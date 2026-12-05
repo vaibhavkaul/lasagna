@@ -230,6 +230,8 @@ final class SnapshotTests: XCTestCase {
             }())), CGSize(width: 1360, height: 820)),
             ("teammates-add", AnyView(AddTeammateSheet(preview: SampleData.lookup).environment(SampleData.withTeammates(SampleData.store()))),
              CGSize(width: 560, height: 520)),
+            ("teammate-refresh", AnyView(RefreshTeammateSheet(teammate: SampleData.dana, preview: SampleData.lookup.repos)
+                .environment(SampleData.withTeammates(SampleData.store()))), CGSize(width: 560, height: 520)),
             ("teammate-profile", AnyView(RootView().environment({
                 let s = SampleData.withTeammates(SampleData.store())
                 s.showTeammates = true

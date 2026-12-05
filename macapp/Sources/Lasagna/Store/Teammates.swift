@@ -51,11 +51,18 @@ extension AppStore {
         await loadTeammates()
     }
 
+    /// Builds a profile again as it was.
     func refreshTeammate(_ login: String) {
         run {
             _ = try await self.client.refreshTeammate(login)
             await self.loadTeammates()
         }
+    }
+
+    /// Builds a profile again with new settings, which it keeps.
+    func refreshTeammate(_ login: String, _ req: RefreshTeammate) async throws {
+        _ = try await client.refreshTeammate(login, req)
+        await loadTeammates()
     }
 
     func stopTeammate(_ login: String) {

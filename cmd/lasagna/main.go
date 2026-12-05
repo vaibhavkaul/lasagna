@@ -60,7 +60,7 @@ const usage = `lasagna
   lasagna node [ls|invite|remove <name>]   the machines joined to this one (the main)
   lasagna workflow [list|add "<sentence>"|on <name>|off <name>|rm <name>]
                                            your workflows: "when X happens to a work, do Y"
-  lasagna teammate [list|show|add <login> [--repo r]...|refresh <login>|rm <login>]
+  lasagna teammate [list|show|add <login> [--repo r]...|refresh <login> [--since 24m]|rm <login>]
                                            profiles of how your teammates review and write code
   lasagna take <work> --as <login>         a teammate's take on a work's plan, changes or PR
                                            (also: lasagna prereview)

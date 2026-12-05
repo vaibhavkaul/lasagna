@@ -48,6 +48,14 @@ struct Teammate: Codable, Hashable, Identifiable {
         (repos ?? []).map { $0.split(separator: "/").last.map(String.init) ?? $0 }.joined(separator: ", ")
     }
 
+    /// What the profile learns from: "last 12 months · appian-server, api".
+    var settings: String {
+        var parts = [TeammateRange.short(since)]
+        if !repoNames.isEmpty { parts.append(repoNames) }
+        if comments == false { parts.append("PRs only") } else if prs == false { parts.append("review comments only") }
+        return parts.joined(separator: " · ")
+    }
+
     var updatedDate: Date? { updated.flatMap { $0 > 0 ? Date(timeIntervalSince1970: TimeInterval($0)) : nil } }
 
     func lines(_ section: String) -> [ProfileLine] {
@@ -117,6 +125,30 @@ struct AddTeammate: Codable {
     var since: String
     var comments: Bool
     var prs: Bool
+}
+
+/// POST /teammates/{login}/refresh: what to learn from from now on. Left
+/// out (nil) stays as saved; all nil builds it again as it was.
+struct RefreshTeammate: Codable, Equatable {
+    var repos: [String]?
+    var since: String?
+    var comments: Bool?
+    var prs: Bool?
+}
+
+/// The ranges a profile reads back over, for the pickers.
+enum TeammateRange {
+    static let all: [(tag: String, label: String)] = [("3m", "3 months"), ("6m", "6 months"), ("1y", "1 year"), ("2y", "2 years")]
+
+    /// "last 12 months".
+    static func short(_ s: String?) -> String {
+        switch s {
+        case "3m": return "last 3 months"
+        case "1y": return "last 12 months"
+        case "2y": return "last 2 years"
+        default: return "last 6 months"
+        }
+    }
 }
 
 struct TeammateLookup: Codable, Hashable {
@@ -280,8 +312,8 @@ extension DaemonClient {
     }
     func addTeammate(_ req: AddTeammate) async throws -> Teammate { try await call("POST", "/teammates", req) }
     func teammatePath(_ login: String) -> String { "/teammates/" + Self.escape(login) }
-    func refreshTeammate(_ login: String) async throws -> Teammate {
-        try await call("POST", teammatePath(login) + "/refresh", [String: String]())
+    func refreshTeammate(_ login: String, _ req: RefreshTeammate = RefreshTeammate()) async throws -> Teammate {
+        try await call("POST", teammatePath(login) + "/refresh", req)
     }
     func stopTeammate(_ login: String) async throws {
         _ = try await send(request("POST", teammatePath(login) + "/stop", body: Data("{}".utf8)))

@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -270,12 +272,53 @@ func (s *Server) AddTeammate(ctx context.Context, req api.AddTeammate) (api.Team
 	return s.teammate(t.Login)
 }
 
-// RefreshTeammate builds a profile again with what it learns from.
-func (s *Server) RefreshTeammate(login string) (api.Teammate, error) {
-	if _, err := teammates.Load(s.tmDir(), login); err != nil {
+// RefreshTeammate builds a profile again. What the request sets (repos,
+// range, comments or PRs) is checked like an add and saved first; the rest
+// stays as it was. The user's edits are kept either way.
+func (s *Server) RefreshTeammate(login string, req api.RefreshTeammate) (api.Teammate, error) {
+	f, err := teammates.Load(s.tmDir(), login)
+	if err != nil {
 		return api.Teammate{}, err
 	}
-	if err := s.startBuild(login); err != nil {
+	st := s.tm()
+	st.mu.Lock()
+	_, busy := st.builds[strings.ToLower(f.Profile.Login)]
+	st.mu.Unlock()
+	if busy {
+		return api.Teammate{}, errBuilding
+	}
+	p := f.Profile
+	if req.Since != "" {
+		since, ok := teammates.ParseSince(req.Since)
+		if !ok {
+			return api.Teammate{}, fmt.Errorf("%q isn't a range Lasagna reads: 3m, 6m, 12m or 24m", req.Since)
+		}
+		p.Since = since
+	}
+	if req.Repos != nil {
+		if p.Repos, err = s.resolveRepos(req.Repos); err != nil {
+			return api.Teammate{}, err
+		}
+	}
+	if req.Comments != nil {
+		p.Comments = *req.Comments
+	}
+	if req.PRs != nil {
+		p.PRs = *req.PRs
+	}
+	if !p.Comments && !p.PRs {
+		return api.Teammate{}, errors.New("learn from their review comments, their own PRs, or both")
+	}
+	if p.Since != f.Profile.Since || p.Comments != f.Profile.Comments || p.PRs != f.Profile.PRs ||
+		!slices.Equal(p.Repos, f.Profile.Repos) {
+		if _, err := teammates.Update(s.tmDir(), login, func(f *teammates.File) error {
+			f.Profile.Since, f.Profile.Repos, f.Profile.Comments, f.Profile.PRs = p.Since, p.Repos, p.Comments, p.PRs
+			return nil
+		}); err != nil {
+			return api.Teammate{}, err
+		}
+	}
+	if err := s.startBuild(f.Profile.Login); err != nil {
 		return api.Teammate{}, err
 	}
 	return s.teammate(login)
@@ -952,7 +995,13 @@ func (s *Server) teammateRoutes(mux *http.ServeMux, guard func(http.HandlerFunc)
 		tmReply(w, http.StatusNoContent, nil, s.RemoveTeammate(r.PathValue("login")))
 	}))
 	mux.HandleFunc("POST /teammates/{login}/refresh", guard(func(w http.ResponseWriter, r *http.Request) {
-		t, err := s.RefreshTeammate(r.PathValue("login"))
+		// No body, or {}, builds it again as it was.
+		var req api.RefreshTeammate
+		if err := decode(r, &req); err != nil && !errors.Is(err, io.EOF) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		t, err := s.RefreshTeammate(r.PathValue("login"), req)
 		tmReply(w, http.StatusOK, t, err)
 	}))
 	mux.HandleFunc("POST /teammates/{login}/stop", guard(func(w http.ResponseWriter, r *http.Request) {

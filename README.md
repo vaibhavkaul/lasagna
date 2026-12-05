@@ -200,9 +200,10 @@ The **Before** triggers, **Before a PR is opened** and **Before a commit**, run 
 Teammates are profiles of how the people you work with review and write code, so your agents can plan and write the way they'd want, and you can get their take before you ask for a review. Open **Teammates** at the foot of the sidebar and press **Add teammate**:
 
 - Type their GitHub username. Lasagna looks them up and shows how active they've been in the repos you have in Lasagna; those repos are picked to learn from, and you can add another (`owner/name`).
-- Choose what to learn from (their review comments on other people's PRs, their own PRs) and how far back (3 months, 6 months or a year).
+- Choose what to learn from (their review comments on other people's PRs, their own PRs) and how far back (3 months, 6 months, a year or 2 years).
 - **Build profile** runs in the background with `gh`: it reads up to the 400 most recent review comments and the 60 most recent PRs (and says when it capped them), then one Claude pass sums them up as what they ask for in reviews (ranked, each with links to the comments it came from), how they write code, and what they've blocked PRs for. Lasagna checks every link against what it read and drops anything else. The areas they review or touch most come from the files themselves, not the model.
-- The profile page lets you edit, add or delete any line. Your edits are marked and kept apart from what was built, so they survive **Refresh** and the automatic refresh every two weeks.
+- The profile page lets you edit, add or delete any line. Your edits are marked and kept apart from what was built, so they survive **Refresh…** and the automatic refresh every two weeks.
+- **Refresh…** can also change a profile's range or repos, say to go back 2 years; the new settings are kept for later refreshes. Option-click it, or use **Refresh now** in the **…** menu, to build it again as it is.
 
 **Built only from what your GitHub login can already see, and kept on this Mac. Profiles describe how someone reviews and writes code; they don't rate anyone.** Each profile is `~/.lasagna/teammates/<login>.md` (readable, with front matter) beside a JSON sidecar and their cached avatar.
 
@@ -218,7 +219,7 @@ Works on a joined machine get takes too. The take runs on this Mac, where the pr
 
 **Who will review this.** Each work's details panel suggests reviewers whose areas match what the work changes, adds anyone asked to review its PR, and lets you add or remove people. Their top asks, style and blocks go into the work's `CLAUDE.md` under "Who will review this", a few short lines each, so the agent plans with them in mind.
 
-The web UI has the same page, menus and cards. The terminal UI lists teammates with `T` and shows a work's latest take in its pane. From a terminal: `lasagna teammate list|show <login>|add <login> [--repo r]...|refresh <login>|rm <login>` and `lasagna take <work> --as <login>` (or `lasagna prereview`).
+The web UI has the same page, menus and cards. The terminal UI lists teammates with `T` and shows a work's latest take in its pane. From a terminal: `lasagna teammate list|show <login>|add <login> [--repo r]...|refresh <login> [--since 3m|6m|12m|24m] [--repo r]...|rm <login>` and `lasagna take <work> --as <login>` (or `lasagna prereview`).
 
 ## More machines
 
