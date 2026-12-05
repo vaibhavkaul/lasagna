@@ -44,7 +44,7 @@ There is also a visual version, with mock-ups of each iteration: https://claude.
   - Nodes on an older version answer new requests with an error that the app shows. They never crash.
 - **The app's terminal view uses the screen stream's existing fit and unfit, with its viewer counting.** It must not leave a tmux window at the wrong size. That bug was fixed in v0.1.11 (#33); don't reintroduce it.
 - **A broken app build can't block a CLI release.**
-  - The app builds in its own release job, after the CLI assets have been uploaded.
+  - The app builds in its own release job, after the CLI assets have been uploaded. (Releases now come from `scripts/release.sh`, which builds everything before it publishes; see [releasing.md](releasing.md).)
   - `install.sh` and `update` treat the app as optional. If it is missing or fails, they warn and carry on.
 - **CI.**
   - Swift build and tests run on `macos-latest`, only when `macapp/**` or the release workflow changes.
@@ -260,7 +260,7 @@ The prompt routes go through to nodes and join the node allow-list.
 
 ### A4. Packaging, release, install
 
-**release.yml:**
+**release.yml** (since replaced by `scripts/release.sh`; see [releasing.md](releasing.md)):
 - New job `macapp` on `macos-latest`, after the CLI job.
 - It runs `macapp/scripts/bundle.sh` with the tag, uploads `Lasagna.app.zip`, and appends its sha256 to `checksums.txt` by re-uploading that file.
 - If this job fails, the CLI release still stands.

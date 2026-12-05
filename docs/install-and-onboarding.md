@@ -25,7 +25,7 @@ That's the whole install:
 go install github.com/vaibhavkaul/lasagna/cmd/lasagna@latest
 ```
 
-**Releases.** Pushing a tag like `v0.1.0` runs `.github/workflows/release.yml`. It builds static binaries for darwin-arm64, darwin-amd64, linux-arm64 and linux-amd64 with `CGO_ENABLED=0`, and attaches them and a checksum file to a GitHub release. The same binary runs on a laptop or a remote Linux box.
+**Releases.** `scripts/release.sh v0.1.0`, run on the maintainer's Mac, builds static binaries for darwin-arm64, darwin-amd64, linux-arm64 and linux-amd64 with `CGO_ENABLED=0`, plus `Lasagna.app.zip`, and attaches them and a checksum file to a GitHub release. See [releasing.md](releasing.md). The same binary runs on a laptop or a remote Linux box.
 
 ## Setup
 

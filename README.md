@@ -59,6 +59,7 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 - [What the agent can do](#what-the-agent-can-do)
 - [Updating, stopping, removing](#updating-stopping-removing)
 - [How it works](#how-it-works)
+- [Releasing](#releasing)
 - [Credits](#credits)
 
 ## Getting started
@@ -383,6 +384,16 @@ One daemon per machine owns the works. Each work is a folder with git worktrees 
 The Mac app, the TUI, the web UI and the CLI all talk to the daemon over one API (HTTP, plus WebSockets for live events and terminal streams). Claude Code hooks report each agent's status and `lasagna mcp` serves its tools. Both are handed to each agent when it starts, so your own `~/.claude/settings.json` is never edited.
 
 More detail: [docs/install-and-onboarding.md](docs/install-and-onboarding.md) and [docs/mac-app.md](docs/mac-app.md).
+
+## Releasing
+
+From a clean, up-to-date `main` on a Mac:
+
+```sh
+scripts/release.sh v0.3.15
+```
+
+It tests, builds the CLI binaries and the Mac app, uploads them with `checksums.txt` to a draft release, checks the upload and publishes it. Details, `--notes`, `--dry-run` and what to do when it fails: [docs/releasing.md](docs/releasing.md).
 
 ## Credits
 
