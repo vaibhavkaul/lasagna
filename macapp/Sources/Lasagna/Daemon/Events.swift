@@ -46,9 +46,11 @@ final class EventStream: @unchecked Sendable {
         self.onState = onState
     }
 
+    /// Reads and decodes off the main thread; only taking an event in
+    /// happens there.
     func start() {
         loop?.cancel()
-        loop = Task { [weak self] in await self?.run() }
+        loop = Task.detached { [weak self] in await self?.run() }
     }
 
     func stop() {

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ImageIO
 
 /// Teammates: the page, profiles, who will review each work, and a
 /// teammate's take on a work.
@@ -38,7 +39,12 @@ extension AppStore {
         if has && !avatarLoads.contains(login) {
             avatarLoads.insert(login)
             Task {
-                if let data = try? await client.avatar(login), let img = NSImage(data: data) {
+                guard let data = try? await client.avatar(login) else { return }
+                // Decoded off the main thread, rather than when first drawn.
+                let decoded = await Task.detached(priority: .userInitiated) { AvatarDecoder.decode(data) }.value
+                if let cg = decoded {
+                    avatars[login] = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+                } else if let img = NSImage(data: data) {
                     avatars[login] = img
                 }
             }
@@ -97,6 +103,13 @@ extension AppStore {
 
     /// Teammates for a work's take menu: its likely reviewers first, then
     /// everyone else with a profile.
+    /// The logins whose take on a work is still running, lower-cased.
+    func runningTakes(_ id: String) -> Set<String> { slot(id).runningTakes() }
+
+    /// Whether any teammate has a profile to take from: the take menus
+    /// show only then.
+    var hasTakePeople: Bool { teammates.contains(where: \.hasProfile) }
+
     func likely(for id: String) -> [Teammate] {
         let built = teammates.filter(\.hasProfile)
         let first = (reviewers[id]?.reviewers ?? []).compactMap { r in built.first { $0.login == r.login } }
@@ -123,10 +136,7 @@ extension AppStore {
     /// own reason, or their take on it still running.
     func takeBlocker(_ w: Work, _ t: Teammate) -> String? {
         if let why = takeBlocker(w) { return why }
-        let running = thread(w.id).items.contains { item in
-            guard let p = item.prereview else { return false }
-            return p.state == TakeState.running && p.login.caseInsensitiveCompare(t.login) == .orderedSame
-        }
+        let running = runningTakes(w.id).contains(t.login.lowercased())
         return running ? "\(t.firstName)'s take on this work is still running" : nil
     }
 
@@ -142,7 +152,7 @@ extension AppStore {
         var item = ChatItem(id: "pre-" + p.id, kind: ChatKind.prereview)
         item.at = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: TimeInterval(p.created)))
         item.prereview = p
-        if state.chats[p.work]?.loaded == true { state.chats[p.work]?.merge([item]) }
+        if state.chats[p.work]?.loaded == true { mutate { $0.chats[p.work]?.merge([item]) } }
     }
 
     func fixTake(_ p: PreReview, ids: [String]) {
@@ -165,4 +175,22 @@ extension AppStore {
     var takeHelpers: [String] { catalog.helpers }
 
     func toggleSidebar() { sidebarCollapsed.toggle() }
+}
+
+/// Turns an avatar's file into a ready-to-draw bitmap, off the main
+/// thread. Avatars draw at 52 points at most, so they are kept at up to
+/// 256 pixels across.
+enum AvatarDecoder {
+    static let maxPixels = 256
+
+    static func decode(_ data: Data) -> CGImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+    }
 }

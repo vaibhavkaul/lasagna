@@ -338,7 +338,18 @@ struct SectionLabel: View {
 extension MarkdownUI.Theme {
     /// Agent replies: the app's type and colours, hairline tables, quiet
     /// code. No backgrounds of its own, so it sits on the canvas.
-    static var lasagna: MarkdownUI.Theme { MarkdownUI.Theme()
+    /// Built once per look: it is the same for every reply until the
+    /// theme changes. Reading the palette here keeps views that use it
+    /// redrawing when it does.
+    @MainActor static var lasagna: MarkdownUI.Theme {
+        let key = LasagnaMarkdown.Key(palette: ThemeStore.shared.palette, traits: ThemeStore.shared.traits)
+        if let (k, theme) = LasagnaMarkdown.cached, k == key { return theme }
+        let theme = buildLasagna()
+        LasagnaMarkdown.cached = (key, theme)
+        return theme
+    }
+
+    private static func buildLasagna() -> MarkdownUI.Theme { MarkdownUI.Theme()
         .text {
             ForegroundColor(Palette.text)
             FontSize(14)
@@ -393,4 +404,15 @@ extension MarkdownUI.Theme {
                 .relativeLineSpacing(.em(0.2))
         }
     }
+}
+
+/// The cached Markdown theme and the look it was built for.
+@MainActor
+enum LasagnaMarkdown {
+    struct Key: Equatable {
+        var palette: ResolvedPalette
+        var traits: ThemeTraits
+    }
+
+    static var cached: (Key, MarkdownUI.Theme)?
 }

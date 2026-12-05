@@ -46,24 +46,15 @@ struct Sidebar: View {
             .padding(.horizontal, 10)
             .padding(.bottom, 6)
 
+            // The list reads only the works' ids: a status change redraws
+            // that work's row alone.
+            let ids = store.shownIDs
+            let pageOpen = store.showWorkflows || store.showTeammates
             ScrollView {
                 LazyVStack(spacing: 2) {
-                    ForEach(store.shownWorks) { w in
-                        let inWindow = store.isPoppedOut(w.id)
-                        WorkRow(work: w, lastActive: store.activity[w.id],
-                                selected: !inWindow && w.id == store.selectedID && !store.showWorkflows && !store.showTeammates,
-                                inWindow: inWindow)
-                            .onTapGesture {
-                                // ⌘-click opens it in a window of its own;
-                                // one already in its own window comes forward.
-                                if NSEvent.modifierFlags.contains(.command) {
-                                    store.popOut(w.id)
-                                } else {
-                                    store.select(w.id)
-                                }
-                            }
-                            .help(w.isOffline ? "\(w.node ?? "That machine") is offline" : "")
-                            .contextMenu { WorkMenu(work: w) }
+                    ForEach(ids, id: \.self) { id in
+                        let inWindow = store.isPoppedOut(id)
+                        SidebarRow(id: id, selected: !inWindow && id == store.selectedID && !pageOpen, inWindow: inWindow)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -71,13 +62,13 @@ struct Sidebar: View {
             }
             .scrollIndicators(.never)
             .overlay {
-                if store.state.works.isEmpty {
+                if store.sidebarIDs.isEmpty {
                     if case .live = store.connection {
                         EmptyNote(symbol: "square.stack.3d.up", title: "No works yet", detail: "Start one with ⌘N.")
                     } else {
                         ProgressView().controlSize(.small)
                     }
-                } else if store.shownWorks.isEmpty {
+                } else if ids.isEmpty {
                     EmptyNote(symbol: "magnifyingglass", title: "No matches", detail: "Nothing matches “\(store.search)”.")
                 }
             }
@@ -110,6 +101,42 @@ struct Sidebar: View {
         }
         .background(Palette.sidebar)
         .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searching = true }
+    }
+}
+
+/// One work in the sidebar list, read from its slot: it redraws when that
+/// work changes, not when any work does.
+struct SidebarRow: View {
+    @Environment(AppStore.self) private var store
+    let id: String
+    let selected: Bool
+    let inWindow: Bool
+
+    var body: some View {
+        let slot = store.slot(id)
+        // Always one view (a ZStack), so the lazy list can count its rows
+        // without building them.
+        ZStack {
+            if let w = slot.work {
+                let _ = slot.ageTick
+                row(w)
+            }
+        }
+    }
+
+    private func row(_ w: Work) -> some View {
+            WorkRow(work: w, lastActive: store.slot(id).lastActiveUntracked, selected: selected, inWindow: inWindow)
+                .onTapGesture {
+                    // ⌘-click opens it in a window of its own;
+                    // one already in its own window comes forward.
+                    if NSEvent.modifierFlags.contains(.command) {
+                        store.popOut(w.id)
+                    } else {
+                        store.select(w.id)
+                    }
+                }
+                .help(w.isOffline ? "\(w.node ?? "That machine") is offline" : "")
+                .contextMenu { WorkMenu(work: w) }
     }
 }
 

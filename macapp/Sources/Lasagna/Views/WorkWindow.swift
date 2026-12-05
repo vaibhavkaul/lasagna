@@ -38,6 +38,7 @@ struct WorkWindowContent: View {
                     if pane.showDetails {
                         ResizeHandle(width: $store.detailsWidth, pane: .details, direction: -1)
                         DetailsPanel(work: w)
+                            .equatable()
                             .frame(width: store.detailsWidth)
                     }
                 }
