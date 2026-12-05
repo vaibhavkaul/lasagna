@@ -563,11 +563,18 @@ extension ChatItem {
 
     static func parse(_ at: String?) -> Date? {
         guard let at else { return nil }
-        let f = ISO8601DateFormatter()
-        if let d = f.date(from: at) { return d }
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f.date(from: at)
+        if let d = plain.date(from: at) { return d }
+        return fractional.date(from: at)
     }
+
+    /// Made once: a formatter is slow to make, and chat views read times
+    /// as they draw. ISO8601DateFormatter is safe to share across threads.
+    private static let plain = ISO8601DateFormatter()
+    private static let fractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
 }
 
 /// A machine Lasagna can run works on (GET /machines).

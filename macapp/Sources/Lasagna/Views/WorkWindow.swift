@@ -27,6 +27,7 @@ struct WorkWindowContent: View {
     let pane: WorkPane
 
     var body: some View {
+        let _ = RenderCount.hit("WorkWindowContent")
         @Bindable var store = store
         Group {
             if store.daemonDown {
@@ -37,6 +38,7 @@ struct WorkWindowContent: View {
                     if pane.showDetails {
                         ResizeHandle(width: $store.detailsWidth, pane: .details, direction: -1)
                         DetailsPanel(work: w)
+                            .equatable()
                             .frame(width: store.detailsWidth)
                     }
                 }

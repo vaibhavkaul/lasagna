@@ -2,11 +2,23 @@ import SwiftUI
 
 /// The work's details, right of the chat: tickets, repos, PRs by repo, docs
 /// and attachments, and where it runs.
-struct DetailsPanel: View {
+struct DetailsPanel: View, Equatable {
     @Environment(AppStore.self) private var store
     let work: Work
 
+    /// The panel doesn't show the work's status: a turn starting or ending
+    /// doesn't redraw it.
+    static func == (a: DetailsPanel, b: DetailsPanel) -> Bool {
+        var x = a.work, y = b.work
+        x.status = ""
+        y.status = ""
+        x.statusDetail = nil
+        y.statusDetail = nil
+        return x == y
+    }
+
     var body: some View {
+        let _ = RenderCount.hit("DetailsPanel")
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 if !(work.tickets ?? []).isEmpty {

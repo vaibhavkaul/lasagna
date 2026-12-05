@@ -52,6 +52,65 @@ final class LiveTests: XCTestCase {
         XCTAssertEqual(ChangesCard.shortPath("/elsewhere/x.go", folder: "/work/w-1"), "/elsewhere/x.go")
     }
 
+    /// The chat's rows, worked out again only from the first change, match
+    /// working them out whole, through appends, grown tool groups, edits
+    /// far up the chat, older pages in front and items that draw nothing.
+    func testChatRowsMatchAWholeRecount() {
+        let edit = { (p: String, a: Int) in ChatCall(tool: "Edit", summary: p, ok: true, path: p, added: a, removed: 0) }
+        var rng = SystemRandomNumberGenerator()
+        func item(_ n: Int) -> ChatItem {
+            switch Int.random(in: 0..<5, using: &rng) {
+            case 0: return ChatItem(id: "i\(n)", kind: ChatKind.user, text: "u\(n)")
+            case 1, 2: return ChatItem(id: "i\(n)", kind: ChatKind.tools, calls: [edit("f\(n % 4).go", n % 7 + 1)])
+            case 3: return ChatItem(id: "i\(n)", kind: n % 9 == 0 ? "from-a-newer-daemon" : ChatKind.assistant, markdown: "a\(n)")
+            default: return ChatItem(id: "i\(n)", kind: ChatKind.note, text: "n\(n)")
+            }
+        }
+        let rows = ChatRows()
+        var thread = ChatThread(items: (0..<40).map(item), cursor: nil, loaded: true)
+        var next = 40
+        for step in 0..<400 {
+            switch step % 5 {
+            case 0, 1:
+                thread.merge([item(next)])
+                next += 1
+            case 2:
+                // A tool group near the end grows.
+                if let i = thread.items.lastIndex(where: { $0.kind == ChatKind.tools }) {
+                    var t = thread.items[i]
+                    t.calls = (t.calls ?? []) + [edit("g.go", step % 3 + 1)]
+                    thread.merge([t])
+                }
+            case 3:
+                // Something far up the chat changes.
+                let i = Int.random(in: 0..<thread.items.count, using: &rng)
+                var t = item(next)
+                t.id = thread.items[i].id
+                next += 1
+                thread.merge([t])
+            default:
+                if step % 50 == 4 {
+                    thread.prepend(ChatPage(items: (0..<5).map { item(100_000 + step * 10 + $0) }, cursor: ""))
+                } else if step % 50 == 29 {
+                    // More changes than the chat's log keeps.
+                    for _ in 0..<40 {
+                        thread.merge([item(next)])
+                        next += 1
+                    }
+                } else if step % 50 == 39 {
+                    // The same work's chat loaded again.
+                    thread = ChatThread(items: thread.items, cursor: nil, loaded: true)
+                }
+            }
+            let got = rows.rows(thread)
+            let changes = StoreState.turnChanges(thread.items)
+            XCTAssertEqual(got.changes, changes, "step \(step)")
+            XCTAssertEqual(got.items.map(\.id), thread.items.filter { ChatItemView.draws($0) || changes[$0.id] != nil }.map(\.id),
+                           "step \(step)")
+            XCTAssertEqual(got.items, thread.items.filter { ChatItemView.draws($0) || changes[$0.id] != nil }, "step \(step)")
+        }
+    }
+
     func testElapsed() {
         let now = Date()
         XCTAssertEqual(Elapsed.text(now.addingTimeInterval(-392), now: now), "6m 32s")

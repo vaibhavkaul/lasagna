@@ -28,6 +28,10 @@ struct Composer: View {
     /// text as it is now.
     @State private var menuIndex = 0
     @State private var menuClosedFor: String?
+    /// The draft is written a moment after typing stops, not on every
+    /// keystroke, and at once when the composer goes away or the app quits.
+    @State private var draftWrite: Task<Void, Never>?
+    static let draftDelay: Duration = .milliseconds(400)
 
     var disabled: Bool { blocked || work.isOffline || work.status == Status.ended || work.status == Status.queued }
 
@@ -40,6 +44,7 @@ struct Composer: View {
     }
 
     var body: some View {
+        let _ = RenderCount.hit("Composer")
         VStack(spacing: 8) {
             if !menuItems.isEmpty {
                 SlashMenuList(items: menuItems, selected: min(menuIndex, menuItems.count - 1)) { choose($0) }
@@ -101,7 +106,7 @@ struct Composer: View {
                     }
                     .onChange(of: text) {
                         menuIndex = 0
-                        store.drafts.set(work.id, text)
+                        keepDraftSoon()
                     }
                     .onKeyPress(characters: ["v"], phases: .down) { press in
                         guard press.modifiers.contains(.command), let image = Self.pastedImage() else { return .ignored }
@@ -157,6 +162,8 @@ struct Composer: View {
             focused = true
             store.loadCommands(work.id)
         }
+        .onDisappear { keepDraftNow() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in keepDraftNow() }
         .confirmationDialog("Interrupt the agent?", isPresented: $askInterrupt) {
             Button("Interrupt") {
                 interruptConfirmed = true
@@ -227,7 +234,24 @@ struct Composer: View {
         guard !t.isEmpty, !disabled else { return }
         store.send(t, to: work.id)
         text = ""
+        draftWrite?.cancel()
         store.drafts.clear(work.id)
+    }
+
+    private func keepDraftSoon() {
+        draftWrite?.cancel()
+        let drafts = store.drafts, id = work.id, t = text
+        draftWrite = Task {
+            try? await Task.sleep(for: Self.draftDelay)
+            if !Task.isCancelled { drafts.set(id, t) }
+        }
+    }
+
+    private func keepDraftNow() {
+        guard let pending = draftWrite else { return }
+        pending.cancel()
+        draftWrite = nil
+        store.drafts.set(work.id, text)
     }
 
     private func interrupt() {

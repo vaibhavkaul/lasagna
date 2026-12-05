@@ -4,29 +4,107 @@ import Observation
 
 /// One work's chat as far as it was loaded: the newest page first, older
 /// pages as the user scrolls up, and live items from events.
+///
+/// It also keeps an index of its items by id and a short log of where each
+/// recent change started, so taking in an event and redrawing after one
+/// never walks or compares the whole chat. Neither counts for equality.
 struct ChatThread: Equatable {
-    var items: [ChatItem] = []
+    var items: [ChatItem] {
+        get { stored }
+        set {
+            stored = newValue
+            index = nil
+            edited(from: 0)
+        }
+    }
     /// Pages further back start from here; nil when there is nothing older.
     var cursor: String?
     var loaded = false
     var error: String?
 
+    private var stored: [ChatItem] = []
+    private var index: [String: Int]?
+    /// Tells this chat from another one, such as the same work's chat
+    /// loaded again.
+    private(set) var token = Int.random(in: 0...Int.max)
+    /// How many changes the items have had.
+    private(set) var revision = 0
+    /// The most recent changes: each one's revision and its first item.
+    private var edits: [(revision: Int, from: Int)] = []
+    private static let kept = 32
+
+    init(items: [ChatItem] = [], cursor: String? = nil, loaded: Bool = false, error: String? = nil) {
+        stored = items
+        self.cursor = cursor
+        self.loaded = loaded
+        self.error = error
+    }
+
+    static func == (a: ChatThread, b: ChatThread) -> Bool {
+        a.stored == b.stored && a.cursor == b.cursor && a.loaded == b.loaded && a.error == b.error
+    }
+
+    /// The first item changed since `revision` of this same chat (count
+    /// when only items were added), or nil when that isn't known any more
+    /// and the reader should look at the whole chat.
+    func firstChange(since revision: Int, token: Int) -> Int? {
+        guard token == self.token, revision <= self.revision else { return nil }
+        if revision == self.revision { return stored.count }
+        guard let oldest = edits.first, oldest.revision <= revision + 1 else { return nil }
+        return edits.filter { $0.revision > revision }.map(\.from).min()
+    }
+
+    private mutating func edited(from i: Int) {
+        revision += 1
+        edits.append((revision, i))
+        if edits.count > Self.kept { edits.removeFirst(edits.count - Self.kept) }
+    }
+
+    /// The index by id, made again when it doesn't cover the items.
+    private mutating func ensureIndex() {
+        if let index, index.count == stored.count { return }
+        var map: [String: Int] = [:]
+        map.reserveCapacity(stored.count)
+        for (i, item) in stored.enumerated() { map[item.id] = i }
+        index = map
+    }
+
     /// Puts items from an event in: a known item is replaced (a group of
-    /// tool calls grew), a new one goes at the end.
-    mutating func merge(_ new: [ChatItem]) {
+    /// tool calls grew), a new one goes at the end. Says whether anything
+    /// changed.
+    @discardableResult
+    mutating func merge(_ new: [ChatItem]) -> Bool {
+        guard !new.isEmpty else { return false }
+        ensureIndex()
+        var first = Int.max
         for item in new {
-            if let i = items.firstIndex(where: { $0.id == item.id }) {
-                items[i] = item
+            if let i = index?[item.id] {
+                if stored[i] != item {
+                    stored[i] = item
+                    first = min(first, i)
+                }
             } else {
-                items.append(item)
+                index?[item.id] = stored.count
+                first = min(first, stored.count)
+                stored.append(item)
             }
         }
+        guard first != .max else { return false }
+        edited(from: first)
+        return true
+    }
+
+    /// The same chat at the same change, told apart without comparing
+    /// items.
+    func isSame(as other: ChatThread) -> Bool {
+        token == other.token && revision == other.revision && cursor == other.cursor
+            && loaded == other.loaded && error == other.error
     }
 
     /// Puts an older page in front.
     mutating func prepend(_ page: ChatPage) {
-        let known = Set(items.map(\.id))
-        items = page.items.filter { !known.contains($0.id) } + items
+        let known = Set(stored.map(\.id))
+        items = page.items.filter { !known.contains($0.id) } + stored
         cursor = page.cursor.isEmpty ? nil : page.cursor
     }
 }
@@ -40,46 +118,64 @@ struct StoreState: Equatable {
     /// What each work's build box is doing for it now.
     var boxes: [String: BoxActivity] = [:]
 
-    mutating func apply(_ ev: Event) {
+    /// Takes an event in, and says whether it changed anything. Each case
+    /// compares only what it touched, so a big chat isn't compared whole.
+    @discardableResult
+    mutating func apply(_ ev: Event) -> Bool {
         switch ev.type {
         case "snapshot":
-            works = ev.works ?? []
-            let ids = Set(works.map(\.id))
-            prompts = prompts.filter { ids.contains($0.key) }
+            let new = ev.works ?? []
+            let ids = Set(new.map(\.id))
+            let kept = prompts.filter { ids.contains($0.key) }
+            defer {
+                works = new
+                prompts = kept
+            }
+            return new != works || kept.count != prompts.count
         case "created", "updated":
-            guard let w = ev.work else { return }
+            guard let w = ev.work else { return false }
             if let i = works.firstIndex(where: { $0.id == w.id }) {
+                if works[i] == w { return false }
                 works[i] = w
             } else {
                 works.append(w)
             }
+            return true
         case "removed":
-            guard let id = ev.id else { return }
+            guard let id = ev.id else { return false }
+            let had = works.contains { $0.id == id } || chats[id] != nil || prompts[id] != nil || boxes[id] != nil
             works.removeAll { $0.id == id }
             chats[id] = nil
             prompts[id] = nil
             boxes[id] = nil
+            return had
         case "status":
-            guard let id = ev.id, let i = works.firstIndex(where: { $0.id == id }) else { return }
-            works[i].status = ev.status ?? works[i].status
+            guard let id = ev.id, let i = works.firstIndex(where: { $0.id == id }) else { return false }
+            let status = ev.status ?? works[i].status
+            if works[i].status == status && works[i].statusDetail == ev.detail { return false }
+            works[i].status = status
             works[i].statusDetail = ev.detail
+            return true
         case "chat":
             // A chat not opened yet loads whole when it is.
-            guard let id = ev.id, var t = chats[id], t.loaded else { return }
-            t.merge(ev.items ?? [])
-            chats[id] = t
+            guard let id = ev.id, var t = chats[id], t.loaded else { return false }
+            let changed = t.merge(ev.items ?? [])
+            if changed { chats[id] = t }
+            return changed
         case "box":
-            guard let id = ev.id else { return }
-            boxes[id] = (ev.boxActivity?.isBusy ?? false) ? ev.boxActivity : nil
+            guard let id = ev.id else { return false }
+            let new = (ev.boxActivity?.isBusy ?? false) ? ev.boxActivity : nil
+            if boxes[id] == new { return false }
+            boxes[id] = new
+            return true
         case "prompt":
-            guard let id = ev.id else { return }
-            if let p = ev.prompt, !p.isEmpty {
-                prompts[id] = p
-            } else {
-                prompts[id] = nil
-            }
+            guard let id = ev.id else { return false }
+            let new = ev.prompt.flatMap { $0.isEmpty ? nil : $0 }
+            if prompts[id] == new { return false }
+            prompts[id] = new
+            return true
         default:
-            break // a newer daemon's event
+            return false // a newer daemon's event
         }
     }
 
@@ -93,6 +189,12 @@ struct StoreState: Equatable {
     /// item: where its card goes. A turn runs from one thing the user said
     /// to the next. Edits by a turn's subagents count too.
     static func turnChanges(_ items: [ChatItem]) -> [String: [FileChange]] {
+        turnChanges(items, from: 0)
+    }
+
+    /// The same for the turns from index `start` on, which must begin a
+    /// turn (the first item, or something the user said).
+    static func turnChanges(_ items: [ChatItem], from start: Int) -> [String: [FileChange]] {
         var out: [String: [FileChange]] = [:]
         var files: [FileChange] = []
         var last: String?
@@ -111,7 +213,7 @@ struct StoreState: Equatable {
             }
             for sub in c.agent?.calls ?? [] { add(sub) }
         }
-        for item in items {
+        for item in items[start...] {
             if item.kind == ChatKind.user { close() }
             for c in item.calls ?? [] { add(c) }
             last = item.id
@@ -170,10 +272,83 @@ enum SheetKind: Identifiable, Equatable {
     }
 }
 
+/// One work's live pieces, observed on their own: a change to one work
+/// redraws only the views that show that work, not every view that reads
+/// the store. The store keeps them in step with its state.
+@Observable
+@MainActor
+final class WorkSlot {
+    var work: Work?
+    var thread = ChatThread()
+    var prompt: Prompt?
+    var box: BoxActivity?
+    /// When the work last did something the app heard of.
+    var lastActive: Date?
+    /// Bumped when the sidebar's age label for the work would read
+    /// differently: the row redraws then, not on every event ("now" stays
+    /// "now"). The row still reads the exact time when it draws.
+    private(set) var ageTick = 0
+
+    init() {}
+
+    /// lastActive, read without making the reader redraw when it changes:
+    /// the sidebar row reads it along with ageTick.
+    @ObservationIgnored private(set) var lastActiveUntracked: Date?
+
+    func heard(at now: Date) {
+        if let w = work, WorkRow.age(w, last: lastActiveUntracked, now: now) != WorkRow.age(w, last: now, now: now) {
+            ageTick &+= 1
+        }
+        lastActive = now
+        lastActiveUntracked = now
+    }
+
+    /// The logins whose take on this work is still running, lower-cased,
+    /// worked out once per change to the chat.
+    func runningTakes() -> Set<String> {
+        let t = thread
+        if let takes, takes.token == t.token, takes.revision == t.revision { return takes.logins }
+        var logins: Set<String> = []
+        for item in t.items {
+            if let p = item.prereview, p.state == TakeState.running { logins.insert(p.login.lowercased()) }
+        }
+        takes = (t.token, t.revision, logins)
+        return logins
+    }
+
+    @ObservationIgnored private var takes: (token: Int, revision: Int, logins: Set<String>)?
+}
+
 @Observable
 @MainActor
 final class AppStore {
-    var state = StoreState()
+    /// What the app knows. Kept out of observation: views read it through
+    /// the work slots, sidebarIDs and waitingIDs, so each redraws only for
+    /// what it shows. `state` reads and writes it whole.
+    @ObservationIgnored private var core = StoreState()
+    @ObservationIgnored private var slots: [String: WorkSlot] = [:]
+    /// The works in the sidebar's order, as last worked out.
+    @ObservationIgnored private var ordered: [Work] = []
+    /// Bumped on any change, for the few readers of the whole state.
+    private(set) var revision = 0
+    /// The sidebar's works, by id, in order.
+    private(set) var sidebarIDs: [String] = []
+    /// The works waiting on the user, by id, in the sidebar's order.
+    private(set) var waitingIDs: [String] = []
+
+    /// The whole state. Reading it in a view redraws the view on any change
+    /// at all; the narrower readers (work, thread, prompt, box) don't.
+    var state: StoreState {
+        get {
+            _ = revision
+            return core
+        }
+        set {
+            core = newValue
+            syncAll()
+        }
+    }
+
     var selectedID: String?
     var connection: EventStream.State = .connecting
     /// Set once the event stream has been live: from then on, losing it
@@ -247,8 +422,8 @@ final class AppStore {
     /// Works with a PR request waiting on the user's OK.
     var shipping: Set<String> = []
     var startingDaemon = false
-    /// When each work last did something the app heard of.
-    var activity: [String: Date] = [:]
+    /// When a work last did something the app heard of.
+    func lastActive(_ id: String) -> Date? { slot(id).lastActive }
 
     /// The workflows, how many are on, and the lists their menus offer.
     var workflows: [Workflow] = []
@@ -313,15 +488,104 @@ final class AppStore {
     }
 
     /// Works waiting on the user, for the menu bar and the dock.
-    var waiting: [Work] { works.filter { $0.waitsOnUser && !$0.isOffline } }
+    var waiting: [Work] { waitingIDs.compactMap { slot($0).work } }
 
-    var works: [Work] { StoreState.sidebarOrder(state.works) }
+    var works: [Work] {
+        _ = revision
+        return ordered
+    }
     var shownWorks: [Work] { StoreState.filter(works, search) }
-    var selected: Work? { state.works.first { $0.id == selectedID } }
+    /// The ids the sidebar lists: all works, or those matching the search.
+    /// Without a search this changes only when works come, go or move.
+    var shownIDs: [String] { search.isEmpty ? sidebarIDs : shownWorks.map(\.id) }
+    var selected: Work? { selectedID.flatMap { slot($0).work } }
 
-    func work(_ id: String) -> Work? { state.works.first { $0.id == id } }
-    func thread(_ id: String) -> ChatThread { state.chats[id] ?? ChatThread() }
-    func prompt(_ id: String) -> Prompt? { state.prompts[id] }
+    func work(_ id: String) -> Work? { slot(id).work }
+    func thread(_ id: String) -> ChatThread { slot(id).thread }
+    func prompt(_ id: String) -> Prompt? { slot(id).prompt }
+    func box(_ id: String) -> BoxActivity? { slot(id).box }
+
+    /// A work's slot, made on first use from the state.
+    func slot(_ id: String) -> WorkSlot {
+        if let s = slots[id] { return s }
+        let s = WorkSlot()
+        s.work = core.works.first { $0.id == id }
+        s.thread = core.chats[id] ?? ChatThread()
+        s.prompt = core.prompts[id]
+        s.box = core.boxes[id]
+        slots[id] = s
+        return s
+    }
+
+    /// Changes the state in one go.
+    func mutate(_ change: (inout StoreState) -> Void) {
+        change(&core)
+        syncAll()
+    }
+
+    /// Brings every slot and list in step with the state.
+    private func syncAll() {
+        revision &+= 1
+        syncOrder()
+        let byID = Dictionary(core.works.map { ($0.id, $0) }) { a, _ in a }
+        for (id, s) in slots {
+            let w = byID[id]
+            if s.work != w { s.work = w }
+            if let t = core.chats[id] {
+                if !s.thread.isSame(as: t) { s.thread = t }
+            } else if s.thread.loaded || !s.thread.items.isEmpty || s.thread.error != nil {
+                s.thread = ChatThread()
+            }
+            let p = core.prompts[id]
+            if s.prompt != p { s.prompt = p }
+            let b = core.boxes[id]
+            if s.box != b { s.box = b }
+        }
+    }
+
+    /// The sidebar's order and the waiting list, after works changed.
+    private func syncOrder() {
+        ordered = StoreState.sidebarOrder(core.works)
+        let ids = ordered.map(\.id)
+        if ids != sidebarIDs { sidebarIDs = ids }
+        let wait = ordered.filter { $0.waitsOnUser && !$0.isOffline }.map(\.id)
+        if wait != waitingIDs { waitingIDs = wait }
+    }
+
+    /// Brings what an event changed into step: one work's slot for most
+    /// events, everything for the rest.
+    private func sync(after ev: Event) {
+        revision &+= 1
+        let id = ev.id ?? ev.work?.id
+        guard let id else { return syncAll() }
+        switch ev.type {
+        case "status":
+            // A status doesn't move a work in the sidebar: only its entry
+            // and the waiting list can change.
+            guard let w = core.works.first(where: { $0.id == id }),
+                  let j = ordered.firstIndex(where: { $0.id == id }) else { return syncAll() }
+            ordered[j] = w
+            if (w.waitsOnUser && !w.isOffline) != waitingIDs.contains(id) {
+                waitingIDs = ordered.filter { $0.waitsOnUser && !$0.isOffline }.map(\.id)
+            }
+            if let s = slots[id], s.work != w { s.work = w }
+        case "created", "updated":
+            syncOrder()
+            if let s = slots[id] {
+                let w = core.works.first { $0.id == id }
+                if s.work != w { s.work = w }
+            }
+        case "chat":
+            // apply said it changed: no need to compare the chats.
+            if let s = slots[id], let t = core.chats[id] { s.thread = t }
+        case "box":
+            if let s = slots[id], s.box != core.boxes[id] { s.box = core.boxes[id] }
+        case "prompt":
+            if let s = slots[id], s.prompt != core.prompts[id] { s.prompt = core.prompts[id] }
+        default:
+            syncAll()
+        }
+    }
 
     // MARK: connection
 
@@ -385,7 +649,7 @@ final class AppStore {
                 }
                 return c
             },
-            onEvent: { [weak self] ev in self?.receive(ev) },
+            onEvent: { [weak self] ev in self?.enqueue(ev) },
             onState: { [weak self] st in self?.connectionChanged(st) })
         events = stream
         stream.start()
@@ -419,11 +683,10 @@ final class AppStore {
             Task { await refreshSide() }
             Task { await loadWorkflows() }
             // Chats missed events while away: each loads again when opened.
-            for id in state.chats.keys { state.chats[id]?.loaded = false }
+            mutate { s in for id in s.chats.keys { s.chats[id]?.loaded = false } }
             Task { await loadAppearance() }
             for id in [selectedID].compactMap({ $0 }) + popouts {
                 // Missed while away: load the chat again.
-                state.chats[id]?.loaded = false
                 Task { await loadChat(id); await loadPrompt(id) }
             }
         case .down:
@@ -439,9 +702,49 @@ final class AppStore {
         }
     }
 
+    /// Events from the live stream not taken in yet.
+    @ObservationIgnored private var pending: [Event] = []
+    @ObservationIgnored private var flushing = false
+    /// How long events gather before they are taken in together, so a
+    /// burst redraws the window a few times rather than once per event.
+    static let gather: TimeInterval = 0.004
+    /// The most main-thread time one pass over gathered events takes; the
+    /// rest wait for the next pass, after the window has drawn.
+    static let passBudget: TimeInterval = 0.008
+
+    /// Takes an event from the live stream. Events are taken in a few
+    /// milliseconds later, in order, with any that came meanwhile.
+    func enqueue(_ ev: Event) {
+        pending.append(ev)
+        scheduleFlush(after: Self.gather)
+    }
+
+    private func scheduleFlush(after delay: TimeInterval) {
+        guard !flushing else { return }
+        flushing = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            MainActor.assumeIsolated { self?.flushEvents() }
+        }
+    }
+
+    /// Takes in the gathered events, for up to passBudget.
+    func flushEvents() {
+        flushing = false
+        let start = CFAbsoluteTimeGetCurrent()
+        var n = 0
+        while n < pending.count {
+            receive(pending[n])
+            n += 1
+            if CFAbsoluteTimeGetCurrent() - start > Self.passBudget { break }
+        }
+        pending.removeFirst(n)
+        if !pending.isEmpty { scheduleFlush(after: 0) }
+    }
+
     func receive(_ ev: Event) {
-        let before = state
-        state.apply(ev)
+        let before = core
+        let changed = core.apply(ev)
+        if changed { sync(after: ev) }
         if ev.type == "nodes" {
             Task { await refreshSide() }
         }
@@ -456,17 +759,19 @@ final class AppStore {
             ThemeStore.shared.apply(a)
             if ThemeStore.shared.current == nil { Task { await loadAppearance() } }
         }
-        if state != before {
-            notifier?.apply(NoteDiff.between(before, state, oldNodes: nodes, newNodes: nodes, front: front),
+        // Chats and build boxes don't post notifications or change the
+        // dock's count.
+        if changed, ev.type != "chat", ev.type != "box" {
+            notifier?.apply(NoteDiff.between(before, core, oldNodes: nodes, newNodes: nodes, front: front),
                             settings: settings)
             updateDock()
         }
         if let id = ev.id ?? ev.work?.id, ["status", "chat", "prompt", "updated"].contains(ev.type) {
-            activity[id] = Date()
+            slot(id).heard(at: Date())
         }
         if ev.type == "snapshot" || ev.type == "removed" { closeGoneWorkWindows(before: before) }
         if ev.type == "snapshot", !restoredWorkWindows { restoreWorkWindows() }
-        if ev.type == "snapshot", selectedID == nil || !state.works.contains(where: { $0.id == selectedID }) {
+        if ev.type == "snapshot", selectedID == nil || !core.works.contains(where: { $0.id == selectedID }) {
             selectedID = firstInMain
             if let id = selectedID { Task { await opened(id) } }
         }
@@ -474,8 +779,8 @@ final class AppStore {
             selectedID = firstInMain
         }
         if ev.type == "removed", let id = ev.id { drafts.clear(id) }
-        if ev.type == "snapshot" { drafts.keep(only: Set(state.works.map(\.id))) }
-        if ev.type == "status", let id = ev.id, isShowing(id), ev.status == Status.needsInput, state.prompts[id] == nil {
+        if ev.type == "snapshot" { drafts.keep(only: Set(core.works.map(\.id))) }
+        if ev.type == "status", let id = ev.id, isShowing(id), ev.status == Status.needsInput, core.prompts[id] == nil {
             Task { await loadPrompt(id) }
         }
         if ev.type == "status", let id = ev.id, isShowing(id), !changingMode {
@@ -502,8 +807,9 @@ final class AppStore {
     private var firstInMain: String? { works.first { !popouts.contains($0.id) }?.id }
 
     func updateDock() {
-        let n = waiting.count
-        NSApp.dockTile.badgeLabel = n > 0 ? String(n) : nil
+        let n = waitingIDs.count
+        let label = n > 0 ? String(n) : nil
+        if NSApp.dockTile.badgeLabel != label { NSApp.dockTile.badgeLabel = label }
     }
 
     func refreshSide() async {
@@ -613,7 +919,7 @@ final class AppStore {
     }
 
     func loadChat(_ id: String) async {
-        if state.chats[id]?.loaded == true { return }
+        if core.chats[id]?.loaded == true { return }
         do {
             let page = try await client.chat(id)
             var t = ChatThread()

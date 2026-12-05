@@ -10,6 +10,7 @@ struct TakeCard: View {
     @State private var unchecked: Set<String> = []
 
     var body: some View {
+        let _ = RenderCount.hit("TakeCard")
         if take.state == TakeState.dismissed {
             dismissed
         } else {
@@ -194,6 +195,7 @@ struct TakePersonButton: View {
     var request: StartPreReview? = nil
 
     var body: some View {
+        let _ = RenderCount.hit("TakePersonButton")
         let why = store.takeBlocker(work, teammate)
         let title = label ?? teammate.display
         Button(why == nil ? title : "\(title) (\(why!))") {
@@ -210,6 +212,7 @@ struct TakeButton: View {
     let work: Work
 
     var body: some View {
+        let _ = RenderCount.hit("TakeButton")
         Menu {
             TakeMenuItems(work: work)
         } label: {
@@ -354,28 +357,42 @@ struct MessageTakeButton: View {
     @State private var hovering = false
 
     var body: some View {
-        let people = store.likely(for: work.id)
-        if !people.isEmpty {
-            Menu {
-                if let why = store.takeBlocker(work) {
-                    Button(why) {}.disabled(true)
+        let _ = RenderCount.hit("MessageTakeButton")
+        if store.hasTakePeople {
+            // The menu is only made while the pointer is over its spot: it
+            // can't be seen before then, and a menu for every reply in the
+            // chat made each one slow to draw.
+            ZStack {
+                if hovering {
+                    menu
                 } else {
-                    ForEach(people.prefix(6)) { t in
-                        TakePersonButton(work: work, teammate: t, label: "Get \(t.firstName)'s take on this",
-                                         request: StartPreReview.on(item, as: t.login))
-                    }
+                    Color.clear.frame(width: 24, height: 22)
                 }
-            } label: {
-                Image(systemName: TeammateSymbol.name).font(.ui(size: 11, weight: .medium)).foregroundStyle(Palette.muted)
-                    .frame(width: 24, height: 22)
             }
-            .modifier(ThemedMenuStyle())
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .opacity(hovering ? 1 : 0.001)
+            .contentShape(Rectangle())
             .onHover { hovering = $0 }
             .help("Get a teammate's take on this message")
         }
+    }
+
+    private var menu: some View {
+        Menu {
+            let people = store.likely(for: work.id)
+            if let why = store.takeBlocker(work) {
+                Button(why) {}.disabled(true)
+            } else {
+                ForEach(people.prefix(6)) { t in
+                    TakePersonButton(work: work, teammate: t, label: "Get \(t.firstName)'s take on this",
+                                     request: StartPreReview.on(item, as: t.login))
+                }
+            }
+        } label: {
+            Image(systemName: TeammateSymbol.name).font(.ui(size: 11, weight: .medium)).foregroundStyle(Palette.muted)
+                .frame(width: 24, height: 22)
+        }
+        .modifier(ThemedMenuStyle())
+        .menuIndicator(.hidden)
+        .fixedSize()
     }
 }
 

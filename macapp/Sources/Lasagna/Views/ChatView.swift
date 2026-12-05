@@ -12,8 +12,10 @@ struct WorkView: View {
     private var pane: WorkPane { injectedPane ?? store.main }
 
     var body: some View {
+        let _ = RenderCount.hit("WorkView")
         VStack(spacing: 0) {
             WorkHeader(work: work)
+                .equatable()
             if pane.showTerminal {
                 TerminalPane(work: work)
                     .padding(.horizontal, 12)
@@ -21,7 +23,7 @@ struct WorkView: View {
             } else {
                 ChatView(work: work)
                     .environment(\.buildBoxName, work.buildBox?.title)
-                    .environment(\.boxActivity, work.buildBox == nil ? nil : store.state.boxes[work.id])
+                    .environment(\.boxActivity, work.buildBox == nil ? nil : store.box(work.id))
                 VStack(spacing: 10) {
                     if let p = store.prompt(work.id) {
                         PromptCard(work: work, prompt: p)
@@ -49,16 +51,29 @@ struct WorkView: View {
 
 /// The breadcrumb (repo / summary), and the chat-terminal switch, the
 /// details toggle and the work's menu on the right.
-struct WorkHeader: View {
+struct WorkHeader: View, Equatable {
     @Environment(AppStore.self) private var store
     @Environment(WorkPane.self) private var injectedPane: WorkPane?
     let work: Work
     @State private var draft = ""
     @FocusState private var editing: Bool
 
+    /// Of the work's status the header shows only whether it ended (Resume
+    /// in its menu): turns starting and ending don't redraw it.
+    static func == (a: WorkHeader, b: WorkHeader) -> Bool {
+        func key(_ w: Work) -> Work {
+            var w = w
+            w.status = w.status == Status.ended ? Status.ended : ""
+            w.statusDetail = nil
+            return w
+        }
+        return key(a.work) == key(b.work)
+    }
+
     private var pane: WorkPane { injectedPane ?? store.main }
 
     var body: some View {
+        let _ = RenderCount.hit("WorkHeader")
         HStack(spacing: 8) {
             if pane.isPopout {
                 // The window's own buttons sit at the top left.
@@ -190,38 +205,68 @@ struct ChatView: View {
     let work: Work
     @State private var atBottom = true
     @State private var unseen = false
+    @State private var layout = ChatRows()
+    /// The first row shown: the chat shows its newest rows, and more as the
+    /// user scrolls to the top, as it does with the daemon's older pages.
+    /// Nil until the chat has rows.
+    @State private var firstShown: String?
+
+    /// Rows shown at first, and added each time the top is reached: the
+    /// daemon's page size.
+    static let window = 200
 
     var body: some View {
+        let _ = RenderCount.hit("ChatView")
         let thread = store.thread(work.id)
-        let changes = StoreState.turnChanges(thread.items)
+        let rows = layout.rows(thread)
+        let first = layout.start(of: firstShown) ?? max(rows.items.count - Self.window, 0)
+        let shown = rows.items[first...]
+        // Only small values from here on: SwiftUI compares what its views
+        // and closures hold on every update, and a whole chat held there is
+        // compared item by item.
+        let reveal = first > 0 ? rows.items[max(first - Self.window, 0)].id : nil
+        let pin = shown.first?.id
+        let older = thread.cursor != nil
+        let loaded = thread.loaded
+        let error = thread.error
+        let empty = thread.items.isEmpty
+        let last = thread.items.last
+        let turnStart = loaded && work.isWorking ? StoreState.turnStart(thread.items) : nil
+        let layout = layout
         ScrollViewReader { proxy in
             ZStack(alignment: .bottom) {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 18) {
-                        if thread.cursor != nil {
+                        if reveal != nil || older {
                             ProgressView()
                                 .controlSize(.small)
                                 .frame(maxWidth: .infinity)
-                                .onAppear { Task { await store.loadOlder(work.id) } }
+                                .onAppear {
+                                    if let reveal {
+                                        firstShown = reveal
+                                    } else {
+                                        Task { await store.loadOlder(work.id) }
+                                    }
+                                }
                         }
-                        ForEach(thread.items) { item in
-                            ChatItemView(item: item, work: work)
+                        // One view per row, so the stack can build only
+                        // the rows on screen.
+                        ForEach(shown) { item in
+                            ChatRow(item: item, work: work, changes: layout.changes(for: item.id))
+                                .equatable()
                                 .id(item.id)
-                            if let c = changes[item.id] {
-                                ChangesCard(changes: c, work: work)
-                            }
                         }
-                        if thread.loaded && work.isWorking && !work.isOffline {
-                            WorkingLine(since: StoreState.turnStart(thread.items) ?? store.activity[work.id])
+                        if loaded && work.isWorking && !work.isOffline {
+                            WorkingFooter(workID: work.id, turnStart: turnStart)
                         }
-                        if let e = thread.error {
+                        if let e = error {
                             VStack(spacing: 12) {
                                 EmptyNote(symbol: "exclamationmark.bubble", title: "Can't read this chat", detail: e)
                                 Button("Show the terminal") { (injectedPane ?? store.main).showTerminal = true }
                                     .buttonStyle(LasagnaButton())
                             }
                             .frame(maxWidth: .infinity)
-                        } else if !thread.loaded {
+                        } else if !loaded {
                             VStack(spacing: 10) {
                                 ProgressView().controlSize(.small)
                                 Text("Loading the conversation…").font(Theme.meta).foregroundStyle(Palette.muted)
@@ -245,13 +290,19 @@ struct ChatView: View {
                 .scrollIndicators(.automatic)
                 .defaultScrollAnchor(.bottom)
                 .overlay {
-                    if thread.loaded && thread.error == nil && thread.items.isEmpty {
+                    if loaded && error == nil && empty {
                         EmptyNote(symbol: "bubble.left.and.bubble.right", title: "Nothing said yet",
                                   detail: "The agent's conversation shows here as it goes.")
                     }
                 }
-                .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
-                .onChange(of: thread.items.last) { old, new in
+                .onAppear {
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                    if firstShown == nil { firstShown = pin }
+                }
+                // Fixes where the shown rows start once there are rows, so
+                // rows coming in don't push the oldest shown one out.
+                .onChange(of: pin) { if firstShown == nil { firstShown = pin } }
+                .onChange(of: last) { old, new in
                     guard old != new else { return }
                     if atBottom {
                         withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
@@ -275,6 +326,119 @@ struct ChatView: View {
     }
 }
 
+/// The working line at the chat's foot. Without the turn's start in the
+/// loaded chat it counts from the work's last event, read here so that
+/// events redraw only this line, not the whole chat.
+struct WorkingFooter: View {
+    @Environment(AppStore.self) private var store
+    let workID: String
+    let turnStart: Date?
+
+    var body: some View {
+        WorkingLine(since: turnStart ?? store.lastActive(workID))
+    }
+}
+
+/// One item of the chat, with the card of the files its turn changed
+/// after it. Always a single view, so the chat's lazy stack can tell how
+/// many rows it has without building them all.
+struct ChatRow: View, Equatable {
+    let item: ChatItem
+    let work: Work
+    let changes: [FileChange]?
+
+    /// Rows show the work's id, machine, folder and whether it's offline,
+    /// never its status: the work starting or finishing a turn doesn't
+    /// redraw every row.
+    static func == (a: ChatRow, b: ChatRow) -> Bool {
+        a.item == b.item && a.changes == b.changes && a.work.id == b.work.id && a.work.node == b.work.node
+            && a.work.offline == b.work.offline && a.work.folder == b.work.folder
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            ChatItemView(item: item, work: work)
+            if let changes {
+                ChangesCard(changes: changes, work: work)
+            }
+        }
+    }
+}
+
+/// The chat's rows and each turn's changed files, worked out once per
+/// change to the chat rather than on every redraw. Items that draw nothing
+/// get no row, as they took no room in the stack before.
+///
+/// Events change the end of a chat, so after a change only the turns from
+/// the first changed item on are worked out again.
+final class ChatRows {
+    struct Rows {
+        var items: [ChatItem] = []
+        var changes: [String: [FileChange]] = [:]
+    }
+
+    private var cached = Rows()
+    /// The chat the rows were worked out for, and at which change.
+    private var token: Int?
+    private var revision = 0
+    private var count = 0
+    /// Where each turn with changes ends, in order, by index and id.
+    private var ends: [(index: Int, id: String)] = []
+    /// Every item draws, so the rows are the items themselves.
+    private var allDraw = true
+
+    /// A turn's changed files, by the id of its last item.
+    func changes(for id: String) -> [FileChange]? { cached.changes[id] }
+
+    private var lastStart: (id: String, index: Int)?
+
+    /// Where a row is among the rows, or nil when it isn't there.
+    func start(of id: String?) -> Int? {
+        guard let id else { return nil }
+        let items = cached.items
+        if let s = lastStart, s.id == id, s.index < items.count, items[s.index].id == id { return s.index }
+        guard let i = items.firstIndex(where: { $0.id == id }) else { return nil }
+        lastStart = (id, i)
+        return i
+    }
+
+    func rows(_ thread: ChatThread) -> Rows {
+        let items = thread.items
+        // The first item that changed, from the chat's own log; the whole
+        // chat when the log doesn't reach back or it is another chat.
+        let common = token.flatMap { thread.firstChange(since: revision, token: $0) } ?? 0
+        if token == thread.token && revision == thread.revision { return cached }
+        // The turn holding the item before the first change is worked out
+        // again too: the change may end that turn or add to it. Items
+        // before that turn's start are as they were.
+        var start = max(min(common, items.count, count) - 1, 0)
+        while start > 0 && items[start].kind != ChatKind.user { start -= 1 }
+        if token != thread.token { start = 0 }
+
+        // Keep the turns that ended before it; work out the rest.
+        var changes = start == 0 ? [:] : cached.changes
+        if start == 0 { ends = [] }
+        while let last = ends.last, last.index >= start {
+            changes[last.id] = nil
+            ends.removeLast()
+        }
+        if !items.isEmpty {
+            let tail = StoreState.turnChanges(items, from: start)
+            for i in start..<items.count where tail[items[i].id] != nil { ends.append((i, items[i].id)) }
+            changes.merge(tail) { _, new in new }
+        }
+
+        // Before start nothing changed, so what was known still holds.
+        allDraw = (start == 0 || allDraw) && items[start...].allSatisfy(ChatItemView.draws)
+        let shown = allDraw ? items : items.filter { ChatItemView.draws($0) || changes[$0.id] != nil }
+        cached = Rows(items: shown, changes: changes)
+        token = thread.token
+        revision = thread.revision
+        count = items.count
+        return cached
+    }
+}
+
 /// "Commit & PR": commit, push and open a PR from the work's branch, after
 /// the user's OK on the approval card, as the agent's pr_create does.
 struct ShipButton: View {
@@ -286,6 +450,7 @@ struct ShipButton: View {
     }
 
     var body: some View {
+        let _ = RenderCount.hit("ShipButton")
         let waiting = store.shipping.contains(work.id)
         Button { store.sheet = .ship(work.id) } label: {
             HStack(spacing: 5) {

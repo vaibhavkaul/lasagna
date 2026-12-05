@@ -29,6 +29,72 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(s, before)
     }
 
+    /// The store's narrow readers (each work's slot, the sidebar's ids
+    /// and the waiting list) follow every kind of event, and agree with the
+    /// whole state.
+    @MainActor
+    func testSlotsFollowEvents() {
+        let store = SampleData.store()
+        store.receive(Event(type: "snapshot", works: [work("a"), work("b"), work("c")]))
+        let a = store.slot("a"), b = store.slot("b")
+        XCTAssertEqual(store.sidebarIDs, ["a", "b", "c"])
+        XCTAssertEqual(a.work?.summary, "work a")
+
+        store.receive(Event(type: "status", id: "b", status: Status.needsInput))
+        XCTAssertEqual(b.work?.status, Status.needsInput)
+        XCTAssertEqual(store.waitingIDs, ["b"])
+        XCTAssertEqual(store.works.first { $0.id == "b" }?.status, Status.needsInput)
+        XCTAssertEqual(store.waiting.map(\.id), ["b"])
+
+        var pinned = work("c")
+        pinned.pinned = true
+        store.receive(Event(type: "updated", work: pinned))
+        XCTAssertEqual(store.sidebarIDs, ["c", "a", "b"])
+        XCTAssertEqual(store.works.map(\.id), ["c", "a", "b"])
+
+        store.mutate { $0.chats["a"] = ChatThread(items: [item("1")], loaded: true) }
+        XCTAssertEqual(a.thread.items.map(\.id), ["1"])
+        store.receive(Event(type: "chat", id: "a", items: [item("2")]))
+        XCTAssertEqual(a.thread.items.map(\.id), ["1", "2"])
+        XCTAssertEqual(store.state.chats["a"]?.items.map(\.id), ["1", "2"])
+        XCTAssertNotNil(a.lastActive)
+
+        let p = Prompt(kind: PromptKind.question, prompt: "Which?", seen: "x")
+        store.receive(Event(type: "prompt", id: "b", prompt: p))
+        XCTAssertEqual(store.prompt("b"), p)
+        store.receive(Event(type: "box", id: "a", boxActivity: BoxActivity(box: "crispy-rigatoni", running: 1)))
+        XCTAssertEqual(store.box("a")?.running, 1)
+
+        store.receive(Event(type: "removed", id: "a"))
+        XCTAssertNil(a.work)
+        XCTAssertTrue(a.thread.items.isEmpty)
+        XCTAssertNil(store.box("a"))
+        XCTAssertEqual(store.sidebarIDs, ["c", "b"])
+
+        // Writing the whole state reaches the slots too.
+        store.state.works[0].summary = "changed"
+        XCTAssertEqual(store.work(store.state.works[0].id)?.summary, "changed")
+    }
+
+    /// Events from the live stream are taken in together a moment later,
+    /// in the order they came.
+    @MainActor
+    func testEnqueuedEventsKeepTheirOrder() {
+        let store = SampleData.store()
+        store.receive(Event(type: "snapshot", works: [work("a")]))
+        store.mutate { $0.chats["a"] = ChatThread(loaded: true) }
+        for n in 0..<50 { store.enqueue(Event(type: "chat", id: "a", items: [item("\(n)")])) }
+        store.enqueue(Event(type: "status", id: "a", status: Status.working))
+        store.enqueue(Event(type: "status", id: "a", status: Status.idle))
+        XCTAssertTrue(store.thread("a").items.isEmpty, "not taken in at once")
+        let deadline = Date().addingTimeInterval(2)
+        while store.thread("a").items.count < 50 || store.work("a")?.status != Status.idle, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertEqual(store.thread("a").items.map(\.id), (0..<50).map { "\($0)" })
+        XCTAssertEqual(store.work("a")?.status, Status.idle)
+    }
+
     func testChatEvents() {
         var s = StoreState()
         s.apply(Event(type: "snapshot", works: [work("a")]))

@@ -2,9 +2,12 @@ import SwiftUI
 
 /// The menu bar item: how many works wait on the user.
 struct MenuBarLabel: View {
-    let count: Int
+    /// Read here rather than in the app's scene, so a change redraws the
+    /// label and not every scene.
+    let store: AppStore
 
     var body: some View {
+        let count = store.waitingIDs.count
         if count > 0 {
             Label("\(count)", systemImage: "square.stack.3d.up.fill")
                 .labelStyle(.titleAndIcon)

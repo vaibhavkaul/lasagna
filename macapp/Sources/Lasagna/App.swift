@@ -56,7 +56,7 @@ struct LasagnaApp: App {
             MenuBarContent()
                 .environment(store)
         } label: {
-            MenuBarLabel(count: store.waiting.count)
+            MenuBarLabel(store: store)
         }
     }
 }
@@ -190,6 +190,7 @@ struct RootView: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
+        let _ = RenderCount.hit("RootView")
         @Bindable var store = store
         VStack(spacing: 0) {
             content
@@ -258,6 +259,7 @@ struct RootView: View {
                     if store.showDetails {
                         ResizeHandle(width: $store.detailsWidth, pane: .details, direction: -1)
                         DetailsPanel(work: w)
+                            .equatable()
                             .frame(width: store.detailsWidth)
                     }
                 } else {

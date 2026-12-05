@@ -9,6 +9,7 @@ struct WorkflowChatCard: View {
     let work: Work
 
     var body: some View {
+        let _ = RenderCount.hit("WorkflowChatCard")
         if let b = run.before {
             before(b)
         } else if run.isPending {

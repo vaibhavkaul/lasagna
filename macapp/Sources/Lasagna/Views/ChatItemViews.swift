@@ -6,6 +6,7 @@ struct ChatItemView: View {
     let work: Work
 
     var body: some View {
+        let _ = RenderCount.hit("ChatItemView")
         switch item.kind {
         case ChatKind.user: UserBubble(item: item, work: work)
         case ChatKind.assistant:
@@ -23,6 +24,17 @@ struct ChatItemView: View {
         default: EmptyView()
         }
     }
+
+    /// Whether the item draws anything: a newer daemon's kinds, and cards
+    /// missing what they show, don't.
+    static func draws(_ item: ChatItem) -> Bool {
+        switch item.kind {
+        case ChatKind.user, ChatKind.assistant, ChatKind.tools, ChatKind.question, ChatKind.approval, ChatKind.note: true
+        case ChatKind.workflow: item.workflow != nil
+        case ChatKind.prereview: item.prereview != nil
+        default: false
+        }
+    }
 }
 
 /// What the user said: a soft bubble on the right.
@@ -32,6 +44,7 @@ struct UserBubble: View {
     let work: Work
 
     var body: some View {
+        let _ = RenderCount.hit("UserBubble")
         HStack {
             Spacer(minLength: 120)
             VStack(alignment: .trailing, spacing: 6) {
@@ -63,13 +76,30 @@ struct UserBubble: View {
     }
 }
 
+/// Parsed replies, so a reply's Markdown is parsed once rather than each
+/// time its view is made (scrolling it back into view, a redraw).
+@MainActor
+enum MarkdownCache {
+    private static var parsed: [String: MarkdownContent] = [:]
+    static let limit = 4000
+
+    static func content(_ markdown: String) -> MarkdownContent {
+        if let c = parsed[markdown] { return c }
+        let c = MarkdownContent(markdown)
+        if parsed.count >= limit { parsed.removeAll(keepingCapacity: true) }
+        parsed[markdown] = c
+        return c
+    }
+}
+
 /// The agent's reply, as markdown on the canvas.
 struct AssistantMessage: View {
     let item: ChatItem
 
     var body: some View {
+        let _ = RenderCount.hit("AssistantMessage")
         VStack(alignment: .leading, spacing: 4) {
-            Markdown(item.markdown ?? "")
+            Markdown(MarkdownCache.content(item.markdown ?? ""))
                 .markdownTheme(.lasagna)
                 .textSelection(.enabled)
             Truncated(item: item)
@@ -152,6 +182,7 @@ struct ToolGroup: View {
     }
 
     var body: some View {
+        let _ = RenderCount.hit("ToolGroup")
         let calls = item.calls ?? []
         let live = calls.last { $0.isRunning }
         let isOpen = open ?? (live != nil)

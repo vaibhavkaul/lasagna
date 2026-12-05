@@ -157,7 +157,7 @@ struct BuildsChip: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help("Where this work's builds and tests run")
-            if work.buildBox != nil, let a = store.state.boxes[work.id], a.isBusy {
+            if work.buildBox != nil, let a = store.box(work.id), a.isBusy {
                 BoxActivityPill(activity: a)
             }
         }
