@@ -3,7 +3,9 @@
 #
 #   macapp/scripts/bundle.sh v0.2.0 [out-dir]
 #
-# The version is the release tag; the app and its zip land in out-dir
+# The version is the release tag, with or without its "v" (v0.2.0 and 0.2.0
+# both make CFBundleShortVersionString 0.2.0); scripts/release.sh and the
+# release workflow pass the tag as is. The app and its zip land in out-dir
 # (default macapp/dist). Ad-hoc signing needs no certificate: an app fetched
 # with curl isn't quarantined, so Gatekeeper doesn't ask.
 set -eu
