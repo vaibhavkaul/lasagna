@@ -54,6 +54,12 @@ extension AppStore {
     /// A pop-out's window is up: kept to bring forward and arrange, put
     /// where it was last time, and its moves saved.
     func workWindowAppeared(_ id: String, window: NSWindow) {
+        // A window for a work that is gone (macOS restoring it, say) is
+        // closed rather than kept as a pop-out.
+        if restoredWorkWindows, work(id) == nil {
+            window.close()
+            return
+        }
         markPoppedOut(id)
         popoutWindows[id] = WeakWindow(window)
         if let f = popoutFrames[id] {

@@ -13,6 +13,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/store"
 )
 
 // The works of joined machines, as the main shows them: each node sends
@@ -91,6 +92,10 @@ func (s *Server) setNodeWorks(n api.Node, works []api.Work) {
 	}
 	tagged := make([]api.Work, 0, len(works))
 	for _, w := range works {
+		if w.Status == api.StatusCompleted {
+			// Not listed by any node today; an older one might.
+			continue
+		}
 		tagged = append(tagged, asRemote(n.Name, w))
 	}
 	nodeWorksMu.Lock()
@@ -101,7 +106,35 @@ func (s *Server) setNodeWorks(n api.Node, works []api.Work) {
 	}
 	m[n.ID] = &nodeWorks{name: n.Name, works: tagged}
 	nodeWorksMu.Unlock()
+	logWorksChange(n.Name, old, tagged)
 	s.publishDiff(old, tagged)
+}
+
+// logWorksChange notes, at debug level, the works a node's new list adds
+// and drops, with their status.
+func logWorksChange(node string, old, next []api.Work) {
+	if !debugOn {
+		return
+	}
+	was := map[string]api.Work{}
+	for _, w := range old {
+		was[w.ID] = w
+	}
+	var added, removed []string
+	for _, w := range next {
+		if _, ok := was[w.ID]; !ok {
+			added = append(added, w.ID+" ("+w.Status+")")
+		}
+		delete(was, w.ID)
+	}
+	for id, w := range was {
+		removed = append(removed, id+" ("+w.Status+")")
+	}
+	sort.Strings(removed)
+	if len(added) > 0 || len(removed) > 0 {
+		debugf("node %s works: %d listed, added [%s], removed [%s]", node, len(next),
+			strings.Join(added, ", "), strings.Join(removed, ", "))
+	}
 }
 
 // nodeOffline marks a node's works offline when its connection drops; they
@@ -147,6 +180,10 @@ func (s *Server) publishDiff(old, next []api.Work) {
 	var evs []api.Event
 	for i := range next {
 		w := next[i]
+		if w.Status == api.StatusCompleted {
+			// Gone: if it was listed, the loop below says removed.
+			continue
+		}
 		if o, ok := was[w.ID]; !ok || !reflect.DeepEqual(o, w) {
 			evs = append(evs, api.Event{Type: "updated", Work: &w})
 		}
@@ -194,8 +231,10 @@ func (s *Server) AllWorks() ([]api.Work, error) {
 	return append(works, s.RemoteWorks()...), nil
 }
 
-// remoteWork finds a joined machine's work by the main's id for it, asking
-// the node for it fresh when it is connected.
+// remoteWork finds a joined machine's open work by the main's id for it,
+// asking the node for it fresh when it is connected. A work the node says
+// is completed or gone is dropped from what the main knows, not served
+// from it.
 func (s *Server) remoteWork(ctx context.Context, id string) (api.Work, bool) {
 	nodeWorksMu.Lock()
 	var (
@@ -224,13 +263,45 @@ func (s *Server) remoteWork(ctx context.Context, id string) (api.Work, bool) {
 	defer cancel()
 	body, err := s.Call(ctx, nodeID, "work.get", map[string]string{"id": local})
 	if err != nil {
+		if err.Error() == store.ErrNotFound.Error() {
+			s.dropNodeWork(nodeID, id)
+			return api.Work{}, false
+		}
 		return found, true
 	}
 	var w api.Work
 	if json.Unmarshal(body, &w) != nil {
 		return found, true
 	}
+	if w.Status == api.StatusCompleted {
+		s.dropNodeWork(nodeID, id)
+		return api.Work{}, false
+	}
 	return asRemote(found.Node, w), true
+}
+
+// dropNodeWork takes one work out of what the main knows of a node's, as
+// its list will once the node sends it again, and tells the clients.
+func (s *Server) dropNodeWork(nodeID, id string) {
+	nodeWorksMu.Lock()
+	cur := s.nodeWorksLocked()[nodeID]
+	if cur == nil {
+		nodeWorksMu.Unlock()
+		return
+	}
+	old := cur.works
+	next := make([]api.Work, 0, len(old))
+	for _, w := range old {
+		if w.ID != id {
+			next = append(next, w)
+		}
+	}
+	cur.works = next
+	nodeWorksMu.Unlock()
+	if len(next) != len(old) {
+		debugf("node %s work %s dropped: completed or gone there", cur.name, id)
+	}
+	s.publishDiff(old, next)
 }
 
 // fetchRemoteWork asks a connected node for one of its works the main
@@ -248,7 +319,8 @@ func (s *Server) fetchRemoteWork(ctx context.Context, id string) (api.Work, bool
 		return api.Work{}, false
 	}
 	var w api.Work
-	if json.Unmarshal(body, &w) != nil || w.ID == "" {
+	if json.Unmarshal(body, &w) != nil || w.ID == "" || w.Status == api.StatusCompleted {
+		// A completed work's record isn't one to open or keep.
 		return api.Work{}, false
 	}
 	tagged := asRemote(n.Name, w)
@@ -258,7 +330,14 @@ func (s *Server) fetchRemoteWork(ctx context.Context, id string) (api.Work, bool
 
 // keepNodeWork puts one of a node's works, already tagged, into what the
 // main knows of it, so it can be opened before the node's next list comes.
+// A completed one (the answer to completing it, or to reading it after) is
+// dropped instead: the node won't list it again, and may have nothing else
+// change that would make it send a list without it.
 func (s *Server) keepNodeWork(n api.Node, w api.Work) {
+	if w.Status == api.StatusCompleted {
+		s.dropNodeWork(n.ID, w.ID)
+		return
+	}
 	nodeWorksMu.Lock()
 	m := s.nodeWorksLocked()
 	cur := m[n.ID]

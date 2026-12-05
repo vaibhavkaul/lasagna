@@ -117,6 +117,25 @@ struct StoreState: Equatable {
     var prompts: [String: Prompt] = [:]
     /// What each work's build box is doing for it now.
     var boxes: [String: BoxActivity] = [:]
+    /// What the reconcile and client answers go by. Never counts for
+    /// equality.
+    var book = Book()
+
+    /// Which works went, and when each work was last heard of, so a late
+    /// answer can't bring a gone work back and a reconcile can't drop one
+    /// that came while it asked.
+    struct Book: Equatable {
+        /// Works removed or completed since the last snapshot listed them.
+        var gone: Set<String> = []
+        /// Counts the events that add or change works.
+        var seq = 0
+        /// The seq of each work's last "created" or "updated".
+        var touched: [String: Int] = [:]
+        /// The seq of the last snapshot.
+        var snapshot = 0
+
+        static func == (_: Book, _: Book) -> Bool { true }
+    }
 
     /// Takes an event in, and says whether it changed anything. Each case
     /// compares only what it touched, so a big chat isn't compared whole.
@@ -124,9 +143,14 @@ struct StoreState: Equatable {
     mutating func apply(_ ev: Event) -> Bool {
         switch ev.type {
         case "snapshot":
-            let new = ev.works ?? []
+            // The list is exactly the daemon's open works.
+            let new = (ev.works ?? []).filter { $0.status != Status.completed }
             let ids = Set(new.map(\.id))
             let kept = prompts.filter { ids.contains($0.key) }
+            book.seq += 1
+            book.snapshot = book.seq
+            book.gone = book.gone.union(works.map(\.id)).subtracting(ids)
+            book.touched = book.touched.filter { ids.contains($0.key) }
             defer {
                 works = new
                 prompts = kept
@@ -134,6 +158,13 @@ struct StoreState: Equatable {
             return new != works || kept.count != prompts.count
         case "created", "updated":
             guard let w = ev.work else { return false }
+            if w.status == Status.completed {
+                // Its record, not an open work: gone from the list.
+                return apply(Event(type: "removed", id: w.id))
+            }
+            book.seq += 1
+            book.touched[w.id] = book.seq
+            book.gone.remove(w.id)
             if let i = works.firstIndex(where: { $0.id == w.id }) {
                 if works[i] == w { return false }
                 works[i] = w
@@ -143,6 +174,8 @@ struct StoreState: Equatable {
             return true
         case "removed":
             guard let id = ev.id else { return false }
+            book.gone.insert(id)
+            book.touched[id] = nil
             let had = works.contains { $0.id == id } || chats[id] != nil || prompts[id] != nil || boxes[id] != nil
             works.removeAll { $0.id == id }
             chats[id] = nil
@@ -176,6 +209,33 @@ struct StoreState: Equatable {
             return true
         default:
             return false // a newer daemon's event
+        }
+    }
+
+    /// Takes in the work a client call answered with (pinning, a build
+    /// box, a PR taken off, a move, a new work). Unlike the daemon's
+    /// events, an answer can be older than what came since: it changes a
+    /// work the app lists, or adds a new one, but never brings back one
+    /// that was removed or completed.
+    @discardableResult
+    mutating func applyAnswer(_ w: Work) -> Bool {
+        if w.status == Status.completed {
+            return apply(Event(type: "removed", id: w.id))
+        }
+        if book.gone.contains(w.id) && !works.contains(where: { $0.id == w.id }) { return false }
+        return apply(Event(type: "updated", work: w))
+    }
+
+    /// The works to drop after asking the daemon for its list (GET
+    /// /works): those it no longer lists, as they were when asking began
+    /// at seq `since`. A work created or changed since, or any work after a
+    /// snapshot came meanwhile, is left for the next time, so a work being
+    /// made never flickers away.
+    func stale(listed: [Work], since: Int) -> [String] {
+        guard book.snapshot <= since else { return [] }
+        let open = Set(listed.filter { $0.status != Status.completed }.map(\.id))
+        return works.map(\.id).filter { id in
+            !open.contains(id) && (book.touched[id] ?? 0) <= since
         }
     }
 
@@ -466,6 +526,7 @@ final class AppStore {
         self.updates = UpdateController(client: client)
     }
     @ObservationIgnored private var events: EventStream?
+    @ObservationIgnored private var reconcileTask: Task<Void, Never>?
     @ObservationIgnored private var notifier: Notifier?
     @ObservationIgnored private var hotKey: HotKey?
     @ObservationIgnored private var launched = false
@@ -680,6 +741,7 @@ final class AppStore {
         case .live:
             daemonDown = false
             everLive = true
+            startReconciling()
             Task { await refreshSide() }
             Task { await loadWorkflows() }
             // Chats missed events while away: each loads again when opened.
@@ -690,6 +752,7 @@ final class AppStore {
                 Task { await loadChat(id); await loadPrompt(id) }
             }
         case .down:
+            reconcileTask?.cancel()
             Task {
                 do {
                     try await client.health()
@@ -698,7 +761,37 @@ final class AppStore {
                 }
             }
         case .connecting:
-            break
+            reconcileTask?.cancel()
+        }
+    }
+
+    /// How often the works are checked against the daemon's list while
+    /// connected.
+    static let reconcileEvery: TimeInterval = 60
+
+    /// Checks the works against the daemon's list now and every
+    /// reconcileEvery while the stream stays live.
+    private func startReconciling() {
+        reconcileTask?.cancel()
+        reconcileTask = Task { [weak self] in
+            await self?.reconcile()
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64(Self.reconcileEvery * 1_000_000_000))
+                guard !Task.isCancelled, let self, self.connection == .live else { return }
+                await self.reconcile()
+            }
+        }
+    }
+
+    /// Drops the works the daemon no longer lists: a "removed" the app
+    /// missed (the daemon drops events for a client that falls behind)
+    /// can't leave a gone work in the sidebar for good. Works heard of
+    /// while asking are kept.
+    func reconcile() async {
+        let since = core.book.seq
+        guard let listed = try? await client.works(), connection == .live else { return }
+        for id in core.stale(listed: listed, since: since) {
+            receive(Event(type: "removed", id: id))
         }
     }
 
@@ -1104,14 +1197,14 @@ final class AppStore {
         let box = m?.cloud.map { BuildBox(provider: $0.provider, id: $0.id, name: m?.name) } ?? .thisMac
         run {
             let w = try await self.client.setBuildBox(id, box)
-            self.state.apply(Event(type: "updated", work: w))
+            self.mutate { $0.applyAnswer(w) }
         }
     }
 
     func pin(_ id: String, _ pinned: Bool) {
         run {
             let w = try await self.client.setPinned(id, pinned)
-            self.state.apply(Event(type: "updated", work: w))
+            self.mutate { $0.applyAnswer(w) }
         }
     }
 
@@ -1135,7 +1228,7 @@ final class AppStore {
     func removePR(_ id: String, _ pr: PR) {
         run {
             let w = try await self.client.unlinkPR(id, url: pr.url)
-            self.state.apply(Event(type: "updated", work: w))
+            self.mutate { $0.applyAnswer(w) }
         }
     }
 
@@ -1156,7 +1249,7 @@ final class AppStore {
             for (name, data) in images { _ = try await client.attach(w.id, name: name, data: data) }
             w = try await client.start(w.id)
         }
-        state.apply(Event(type: "created", work: w))
+        mutate { $0.applyAnswer(w) }
         select(w.id)
     }
 

@@ -123,6 +123,9 @@ func (s *Server) forward(w http.ResponseWriter, ctx context.Context, n api.Node,
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	res, err := s.callHTTP(ctx, n, req)
+	if strings.HasSuffix(req.Path, "/complete") {
+		debugf("node %s: complete %s: status %d, err %v", n.Name, req.Path, res.Status, err)
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -135,7 +138,9 @@ func (s *Server) forward(w http.ResponseWriter, ctx context.Context, n api.Node,
 		out = remoteAnswer(n.Name, kind, out)
 		if kind == answerWork {
 			// The node's list of its works comes a moment later; keep this
-			// one now, so a work just made there can be opened at once.
+			// one now, so a work just made there can be opened at once. A
+			// completed one is dropped now instead: completing it again
+			// changes nothing there, so no new list would come to drop it.
 			var wk api.Work
 			if json.Unmarshal(out, &wk) == nil && wk.ID != "" {
 				s.keepNodeWork(n, wk)

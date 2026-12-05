@@ -1462,6 +1462,12 @@ func (s *Server) hookHandler(w http.ResponseWriter, r *http.Request) {
 // subscriber that has fallen behind loses the event rather than blocking.
 // Chat and prompt events go only to the subscribers that asked for them.
 func (s *Server) broadcast(ev api.Event) {
+	if (ev.Type == "created" || ev.Type == "updated") && ev.Work != nil && ev.Work.Status == api.StatusCompleted {
+		// A completed work is gone from every list: clients drop it rather
+		// than show (or add back) its record.
+		debugf("event %s for completed work %s sent as removed", ev.Type, ev.Work.ID)
+		ev = api.Event{Type: "removed", ID: ev.Work.ID}
+	}
 	subs := s.subs
 	if chatEvent(ev.Type) {
 		subs = s.chatSubsLocked()

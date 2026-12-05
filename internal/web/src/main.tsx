@@ -340,8 +340,10 @@ function useLive(enabled: boolean) {
         if (ev.type === 'removed') setBoxes((b) => { const next = { ...b }; delete next[ev.id]; return next; });
         setWorks((cur) => {
           switch (ev.type) {
-            case 'snapshot': return ev.works || [];
+            // A completed work's record is never listed, nor added back.
+            case 'snapshot': return (ev.works || []).filter((w: any) => w.status !== 'completed');
             case 'created': case 'updated': {
+              if (ev.work.status === 'completed') return cur.filter((w) => w.id !== ev.work.id);
               const i = cur.findIndex((w) => w.id === ev.work.id);
               if (i < 0) return [...cur, ev.work];
               const next = cur.slice(); next[i] = ev.work; return next;
