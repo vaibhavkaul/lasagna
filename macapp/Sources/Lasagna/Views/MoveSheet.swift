@@ -115,8 +115,10 @@ struct MoveSheet: View {
         Task {
             do {
                 let moved = try await store.client.move(workID, to: machine)
-                store.state.apply(Event(type: "removed", id: workID))
-                store.state.apply(Event(type: "updated", work: moved))
+                store.mutate { s in
+                    s.apply(Event(type: "removed", id: workID))
+                    s.applyAnswer(moved)
+                }
                 store.select(moved.id)
                 await store.refreshSide()
                 dismiss()

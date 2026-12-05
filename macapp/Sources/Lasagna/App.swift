@@ -166,6 +166,10 @@ struct LasagnaCommands: Commands {
             Button("Machines") { store.showMachines() }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
         }
+        CommandGroup(after: .help) {
+            // For a bug report: the app's works next to the daemon's.
+            Button("Copy Work Diagnostics") { Task { await store.copyDiagnostics() } }
+        }
         CommandGroup(after: .sidebar) {
             Button(store.sidebarCollapsed ? "Show Sidebar" : "Hide Sidebar") { store.toggleSidebar() }
                 .keyboardShortcut("s", modifiers: [.command, .control])

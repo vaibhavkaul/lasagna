@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/links"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 )
@@ -148,7 +149,8 @@ func (s *Server) refresh() {
 		}
 	}
 	for id := range changed {
-		if w, err := s.Store.Get(id); err == nil {
+		// A work completed while the poll ran is gone: no update for it.
+		if w, err := s.Store.Get(id); err == nil && w.Status != api.StatusCompleted {
 			s.publish("updated", w)
 		}
 	}
