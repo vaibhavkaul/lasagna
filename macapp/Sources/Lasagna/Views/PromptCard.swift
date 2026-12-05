@@ -16,6 +16,7 @@ struct PromptCard: View {
     var options: [PromptOption] { prompt.options ?? [] }
 
     var body: some View {
+        let _ = RenderCount.hit("PromptCard")
         VStack(alignment: .leading, spacing: 12) {
             header
             if prompt.kind == PromptKind.permission {

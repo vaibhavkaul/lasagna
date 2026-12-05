@@ -27,6 +27,7 @@ struct WorkWindowContent: View {
     let pane: WorkPane
 
     var body: some View {
+        let _ = RenderCount.hit("WorkWindowContent")
         @Bindable var store = store
         Group {
             if store.daemonDown {

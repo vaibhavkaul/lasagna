@@ -7,6 +7,7 @@ struct DetailsPanel: View {
     let work: Work
 
     var body: some View {
+        let _ = RenderCount.hit("DetailsPanel")
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 if !(work.tickets ?? []).isEmpty {

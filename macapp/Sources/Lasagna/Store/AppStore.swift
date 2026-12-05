@@ -385,7 +385,7 @@ final class AppStore {
                 }
                 return c
             },
-            onEvent: { [weak self] ev in self?.receive(ev) },
+            onEvent: { [weak self] ev in self?.enqueue(ev) },
             onState: { [weak self] st in self?.connectionChanged(st) })
         events = stream
         stream.start()
@@ -438,6 +438,9 @@ final class AppStore {
             break
         }
     }
+
+    /// Takes an event from the live stream.
+    func enqueue(_ ev: Event) { receive(ev) }
 
     func receive(_ ev: Event) {
         let before = state

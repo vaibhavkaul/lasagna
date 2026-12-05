@@ -25,6 +25,7 @@ struct WorkingLine: View {
     @Environment(\.boxActivity) private var box
 
     var body: some View {
+        let _ = RenderCount.hit("WorkingLine")
         HStack(spacing: 8) {
             ProgressView().controlSize(.mini).scaleEffect(0.8)
             HStack(spacing: 4) {
@@ -381,6 +382,7 @@ struct ChangesCard: View {
     }
 
     var body: some View {
+        let _ = RenderCount.hit("ChangesCard")
         let added = changes.reduce(0) { $0 + $1.added }
         let removed = changes.reduce(0) { $0 + $1.removed }
         VStack(alignment: .leading, spacing: 0) {

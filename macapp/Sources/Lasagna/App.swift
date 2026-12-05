@@ -190,6 +190,7 @@ struct RootView: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
+        let _ = RenderCount.hit("RootView")
         @Bindable var store = store
         VStack(spacing: 0) {
             content

@@ -40,6 +40,7 @@ struct Composer: View {
     }
 
     var body: some View {
+        let _ = RenderCount.hit("Composer")
         VStack(spacing: 8) {
             if !menuItems.isEmpty {
                 SlashMenuList(items: menuItems, selected: min(menuIndex, menuItems.count - 1)) { choose($0) }

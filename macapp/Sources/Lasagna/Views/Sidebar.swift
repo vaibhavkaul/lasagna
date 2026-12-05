@@ -8,6 +8,7 @@ struct Sidebar: View {
     @FocusState private var searching: Bool
 
     var body: some View {
+        let _ = RenderCount.hit("Sidebar")
         @Bindable var store = store
         VStack(spacing: 0) {
             // The window's buttons sit at the top left; the name goes after them.
@@ -195,6 +196,7 @@ struct MachinesButton: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
+        let _ = RenderCount.hit("MachinesButton")
         let count = max(store.machines.count, store.nodes.count + 1)
         let lowest = store.machines.compactMap(\.stats).min { $0.room < $1.room }
         let warn = store.nodes.contains { $0.connected && !($0.logins ?? []).isEmpty }

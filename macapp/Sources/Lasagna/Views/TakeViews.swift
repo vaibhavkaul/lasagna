@@ -10,6 +10,7 @@ struct TakeCard: View {
     @State private var unchecked: Set<String> = []
 
     var body: some View {
+        let _ = RenderCount.hit("TakeCard")
         if take.state == TakeState.dismissed {
             dismissed
         } else {
@@ -194,6 +195,7 @@ struct TakePersonButton: View {
     var request: StartPreReview? = nil
 
     var body: some View {
+        let _ = RenderCount.hit("TakePersonButton")
         let why = store.takeBlocker(work, teammate)
         let title = label ?? teammate.display
         Button(why == nil ? title : "\(title) (\(why!))") {
@@ -210,6 +212,7 @@ struct TakeButton: View {
     let work: Work
 
     var body: some View {
+        let _ = RenderCount.hit("TakeButton")
         Menu {
             TakeMenuItems(work: work)
         } label: {
@@ -354,6 +357,7 @@ struct MessageTakeButton: View {
     @State private var hovering = false
 
     var body: some View {
+        let _ = RenderCount.hit("MessageTakeButton")
         let people = store.likely(for: work.id)
         if !people.isEmpty {
             Menu {

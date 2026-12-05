@@ -15,6 +15,7 @@ struct WorkRow: View {
     private var selectedText: Color? { selected && Palette.customSelection ? Palette.selFG : nil }
 
     var body: some View {
+        let _ = RenderCount.hit("WorkRow")
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 if let first = work.repoNames.first {
@@ -144,6 +145,7 @@ struct StatusPill: View {
     }
 
     var body: some View {
+        let _ = RenderCount.hit("StatusPill")
         switch Self.kind(work) {
         case .asked:
             label(work.approvals?.isEmpty == false || work.statusDetail?.hasPrefix("asks permission") == true

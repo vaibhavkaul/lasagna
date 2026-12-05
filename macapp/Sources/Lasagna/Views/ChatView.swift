@@ -12,6 +12,7 @@ struct WorkView: View {
     private var pane: WorkPane { injectedPane ?? store.main }
 
     var body: some View {
+        let _ = RenderCount.hit("WorkView")
         VStack(spacing: 0) {
             WorkHeader(work: work)
             if pane.showTerminal {
@@ -59,6 +60,7 @@ struct WorkHeader: View {
     private var pane: WorkPane { injectedPane ?? store.main }
 
     var body: some View {
+        let _ = RenderCount.hit("WorkHeader")
         HStack(spacing: 8) {
             if pane.isPopout {
                 // The window's own buttons sit at the top left.
@@ -192,6 +194,7 @@ struct ChatView: View {
     @State private var unseen = false
 
     var body: some View {
+        let _ = RenderCount.hit("ChatView")
         let thread = store.thread(work.id)
         let changes = StoreState.turnChanges(thread.items)
         ScrollViewReader { proxy in
@@ -286,6 +289,7 @@ struct ShipButton: View {
     }
 
     var body: some View {
+        let _ = RenderCount.hit("ShipButton")
         let waiting = store.shipping.contains(work.id)
         Button { store.sheet = .ship(work.id) } label: {
             HStack(spacing: 5) {

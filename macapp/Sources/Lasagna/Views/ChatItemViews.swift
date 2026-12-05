@@ -6,6 +6,7 @@ struct ChatItemView: View {
     let work: Work
 
     var body: some View {
+        let _ = RenderCount.hit("ChatItemView")
         switch item.kind {
         case ChatKind.user: UserBubble(item: item, work: work)
         case ChatKind.assistant:
@@ -32,6 +33,7 @@ struct UserBubble: View {
     let work: Work
 
     var body: some View {
+        let _ = RenderCount.hit("UserBubble")
         HStack {
             Spacer(minLength: 120)
             VStack(alignment: .trailing, spacing: 6) {
@@ -68,6 +70,7 @@ struct AssistantMessage: View {
     let item: ChatItem
 
     var body: some View {
+        let _ = RenderCount.hit("AssistantMessage")
         VStack(alignment: .leading, spacing: 4) {
             Markdown(item.markdown ?? "")
                 .markdownTheme(.lasagna)
@@ -152,6 +155,7 @@ struct ToolGroup: View {
     }
 
     var body: some View {
+        let _ = RenderCount.hit("ToolGroup")
         let calls = item.calls ?? []
         let live = calls.last { $0.isRunning }
         let isOpen = open ?? (live != nil)
