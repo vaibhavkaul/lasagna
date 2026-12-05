@@ -772,10 +772,11 @@ func (c *Client) Teammate(login string) (api.Teammate, error) {
 	return t, err
 }
 
-// RefreshTeammate builds a profile again.
-func (c *Client) RefreshTeammate(login string) (api.Teammate, error) {
+// RefreshTeammate builds a profile again, with what req changes in what
+// it learns from saved first. A zero req keeps the saved settings.
+func (c *Client) RefreshTeammate(login string, req api.RefreshTeammate) (api.Teammate, error) {
 	var t api.Teammate
-	err := c.do("POST", "/teammates/"+url.PathEscape(login)+"/refresh", nil, &t)
+	err := c.do("POST", "/teammates/"+url.PathEscape(login)+"/refresh", req, &t)
 	return t, err
 }
 

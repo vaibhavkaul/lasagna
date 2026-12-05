@@ -51,7 +51,12 @@ function agoText(unix: number) {
 const plural = (n: number, one: string, many: string) => (n === 1 ? '1 ' + one : n + ' ' + many);
 export const counts = (t: any) => plural(t.read_comments || 0, 'review comment', 'review comments') + ' and ' + plural(t.read_prs || 0, 'PR', 'PRs');
 const repoShort = (r: string) => r.split('/').pop() || r;
-const SINCE: Record<string, string> = { '3m': 'the last 3 months', '6m': 'the last 6 months', '1y': 'the last year' };
+const SINCE: Record<string, string> = { '3m': 'the last 3 months', '6m': 'the last 6 months', '1y': 'the last year', '2y': 'the last 2 years' };
+const SINCE_OPTS: [string, string][] = [['3m', '3 months'], ['6m', '6 months'], ['1y', '1 year'], ['2y', '2 years']];
+const SINCE_SHORT: Record<string, string> = { '3m': 'last 3 months', '6m': 'last 6 months', '1y': 'last 12 months', '2y': 'last 2 years' };
+// "last 12 months · appian-server, api": what a profile learns from.
+export const settingsText = (t: any) => [SINCE_SHORT[t.since] || SINCE_SHORT['6m'], (t.repos || []).map(repoShort).join(', ')].filter(Boolean).join(' · ')
+  + (t.comments === false ? ' · PRs only' : t.prs === false ? ' · review comments only' : '');
 const built = (t: any) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0;
 
 // The teammates' list, kept fresh from "teammates" events by the app.
@@ -65,14 +70,17 @@ export function useTeammates(live: boolean, fromEvent: any) {
 // ---- the page --------------------------------------------------------------
 
 export function TeammatesSheet({ list, works, open: openLogin, onClose }: { list: Teammate[] | null; works: any[]; open?: string; onClose: () => void }) {
-  const [view, setView] = useState<{ kind: 'list' } | { kind: 'add' } | { kind: 'profile'; login: string }>(
+  const [view, setView] = useState<{ kind: 'list' } | { kind: 'add' } | { kind: 'profile'; login: string } | { kind: 'refresh'; login: string; back: 'list' | 'profile' }>(
     openLogin ? { kind: 'profile', login: openLogin } : { kind: 'list' });
   const tms = list || [];
-  const cur = view.kind === 'profile' ? tms.find((t) => t.login.toLowerCase() === view.login.toLowerCase()) : null;
+  const cur = view.kind === 'profile' || view.kind === 'refresh' ? tms.find((t) => t.login.toLowerCase() === view.login.toLowerCase()) : null;
+  const refreshing = (login: string, back: 'list' | 'profile') => setView({ kind: 'refresh', login, back });
   return (
     <Sheet title="Teammates" onClose={onClose} cls="wf-sheet tm-sheet">
-      {view.kind === 'profile' && cur ? (
-        <Profile t={cur} works={works} onBack={() => setView({ kind: 'list' })} onClose={onClose} />
+      {view.kind === 'refresh' && cur ? (
+        <RefreshTeammate t={cur} onDone={() => setView(view.back === 'profile' ? { kind: 'profile', login: cur.login } : { kind: 'list' })} />
+      ) : view.kind === 'profile' && cur ? (
+        <Profile t={cur} works={works} onBack={() => setView({ kind: 'list' })} onClose={onClose} onRefresh={() => refreshing(cur.login, 'profile')} />
       ) : view.kind === 'add' ? (
         <AddTeammate onCancel={() => setView({ kind: 'list' })} onDone={() => setView({ kind: 'list' })} />
       ) : (
@@ -94,7 +102,7 @@ export function TeammatesSheet({ list, works, open: openLogin, onClose }: { list
               </div>
             ) : (
               <div class="tm-grid">
-                {tms.map((t) => <Card key={t.login} t={t} onOpen={() => setView({ kind: 'profile', login: t.login })} />)}
+                {tms.map((t) => <Card key={t.login} t={t} onOpen={() => setView({ kind: 'profile', login: t.login })} onRefresh={() => refreshing(t.login, 'list')} />)}
               </div>
             )}
           <p class="small muted" style="margin:0">Built only from what your GitHub login can already see, and kept on this Mac. Profiles describe how someone reviews and writes code; they don't rate anyone.</p>
@@ -104,11 +112,11 @@ export function TeammatesSheet({ list, works, open: openLogin, onClose }: { list
   );
 }
 
-function Card({ t, onOpen }: { t: Teammate; onOpen: () => void }) {
+function Card({ t, onOpen, onRefresh }: { t: Teammate; onOpen: () => void; onRefresh: () => void }) {
   const b = t.build;
   const pct = b && b.total > 0 ? Math.round((b.done / b.total) * 100) : b?.stage === 'claude' ? 95 : 8;
   const stop = (e: any) => { e.stopPropagation(); api(tpath(t.login) + '/stop', { method: 'POST' }).catch(fail); };
-  const retry = (e: any) => { e.stopPropagation(); api(tpath(t.login) + '/refresh', { method: 'POST' }).catch(fail); };
+  const retry = (e: any) => { e.stopPropagation(); onRefresh(); };
   return (
     <div class="surface tm-card" role="button" tabIndex={0} onClick={onOpen} onKeyDown={(e: any) => e.key === 'Enter' && onOpen()}>
       <div class="tm-card-head">
@@ -129,7 +137,7 @@ function Card({ t, onOpen }: { t: Teammate; onOpen: () => void }) {
         <Fragment>
           {t.updated > 0 && <div class="small muted">From {counts(t)}</div>}
           {t.error && <div class="small c-danger">{t.error}</div>}
-          {t.error && <button class="btn" style="align-self:flex-start;height:28px" onClick={retry}>Retry</button>}
+          {t.error && <button class="btn" style="align-self:flex-start;height:28px" onClick={retry}>Refresh…</button>}
           {(t.asks || []).length > 0 && <div class="tm-chips">{t.asks.slice(0, 3).map((a: any) => <span key={a.id}>{a.text}</span>)}</div>}
         </Fragment>
       )}
@@ -230,7 +238,7 @@ function AddTeammate({ onCancel, onDone }: { onCancel: () => void; onDone: () =>
         </div>
         <label class="tm-field"><span class="small" style="font-weight:600">Going back</span>
           <select class="tm-in" value={since} onChange={(e: any) => setSince(e.target.value)}>
-            <option value="3m">Last 3 months</option><option value="6m">Last 6 months</option><option value="1y">Last year</option>
+            {SINCE_OPTS.map(([v, l]) => <option key={v} value={v}>Last {l}</option>)}
           </select></label>
       </div>
       <div class="small muted tm-note">Uses your <b>gh</b> login, so only what you can already see. The profile stays on this Mac.</div>
@@ -242,14 +250,92 @@ function AddTeammate({ onCancel, onDone }: { onCancel: () => void; onDone: () =>
   );
 }
 
+// ---- refreshing one, maybe going back further or over other repos -------------
+
+function RefreshTeammate({ t, onDone }: { t: Teammate; onDone: () => void }) {
+  const [since, setSince] = useState(t.since || '6m');
+  const [hits, setHits] = useState<any[] | null>(null);
+  const [picked, setPicked] = useState<Record<string, boolean>>(() => Object.fromEntries((t.repos || []).map((r: string) => [r, true])));
+  const [other, setOther] = useState<string[]>([]);
+  const [otherText, setOtherText] = useState('');
+  const [addingOther, setAddingOther] = useState(false);
+  const [comments, setComments] = useState(t.comments !== false);
+  const [prs, setPrs] = useState(t.prs !== false);
+  const [busy, setBusy] = useState(false);
+  const seq = useRef(0);
+  // The same lookup as adding: the repos Lasagna knows, with their counts
+  // over the range picked.
+  useEffect(() => {
+    const n = ++seq.current;
+    api('/teammates/lookup?login=' + enc(t.login) + '&since=' + enc(since))
+      .then((r: any) => { if (n === seq.current) setHits((r.repos || []).filter((x: any) => x.repo)); })
+      .catch(() => { if (n === seq.current) setHits([]); });
+  }, [since]);
+  const known = (hits || []).map((h: any) => h.repo.toLowerCase());
+  const saved = (t.repos || []).filter((r: string) => !known.includes(r.toLowerCase()));
+  const repos = [...Object.keys(picked).filter((k) => picked[k]), ...other];
+  const go = async () => {
+    setBusy(true);
+    try {
+      await api(tpath(t.login) + '/refresh', { method: 'POST', body: { repos, since, comments, prs } });
+      showToast('Building ' + display(t) + "'s profile again");
+      onDone();
+    } catch (e) { fail(e); } finally { setBusy(false); }
+  };
+  const addOther = () => {
+    const v = otherText.trim().replace(/^https:\/\/github\.com\//, '');
+    if (/^[\w.-]+\/[\w.-]+$/.test(v) && !other.includes(v) && !picked[v]) setOther([...other, v]);
+    setOtherText(''); setAddingOther(false);
+  };
+  const chip = (repo: string, label: string, title: string) => (
+    <button key={repo} class={picked[repo] ? 'on' : ''} aria-pressed={!!picked[repo]} title={title}
+      onClick={() => setPicked({ ...picked, [repo]: !picked[repo] })}>{picked[repo] ? '✓ ' : ''}{label}</button>
+  );
+  return (
+    <Fragment>
+      <div>
+        <h2 class="wf-h">Refresh {firstName(t)}'s profile</h2>
+        <div class="muted small">Lasagna reads their reviews and PRs again with these settings, and keeps them for the next refresh. Your edits stay.</div>
+      </div>
+      <label class="tm-field"><span class="small" style="font-weight:600">Going back</span>
+        <select class="tm-in" style="max-width:200px" value={since} onChange={(e: any) => setSince(e.target.value)}>
+          {SINCE_OPTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select></label>
+      <div class="tm-field"><span class="small" style="font-weight:600">Learn from these repos</span>
+        <div class="chips">
+          {(hits || []).map((r: any) => chip(r.repo, r.name, r.repo + (r.error ? ': ' + r.error : ` · reviewed ${r.reviewed || 0}, opened ${r.authored || 0} in ${SINCE[since]}`)))}
+          {saved.map((r: string) => chip(r, repoShort(r), r))}
+          {other.map((r) => <button key={r} class="on" aria-pressed="true" onClick={() => setOther(other.filter((x) => x !== r))}>✓ {r}</button>)}
+          {hits === null && <span class="small muted"><span class="spin" /> Counting…</span>}
+          {addingOther ? (
+            <input class="tm-in" style="width:200px;height:30px" autoFocus value={otherText} placeholder="owner/name" onInput={(e: any) => setOtherText(e.target.value)}
+              onKeyDown={(e: any) => { if (e.key === 'Enter') addOther(); if (e.key === 'Escape') setAddingOther(false); }} onBlur={addOther} />
+          ) : <button onClick={() => setAddingOther(true)}>Other repo…</button>}
+        </div>
+      </div>
+      <div class="tm-field"><span class="small" style="font-weight:600">Learn from</span>
+        <label class="small"><input type="checkbox" checked={comments} onChange={(e: any) => setComments(e.target.checked)} /> Their review comments</label>
+        <label class="small"><input type="checkbox" checked={prs} onChange={(e: any) => setPrs(e.target.checked)} /> Their own PRs</label>
+      </div>
+      <div class="small muted tm-note">However far back it goes, it reads at most the 400 most recent review comments and 60 PRs.</div>
+      <div class="acts" style="display:flex;justify-content:flex-end;gap:8px">
+        <button class="btn" onClick={onDone}>Cancel</button>
+        <button class="btn primary" disabled={busy || !!t.build || !repos.length || (!comments && !prs)} onClick={go}>{busy ? 'Starting…' : 'Refresh profile'}</button>
+      </div>
+    </Fragment>
+  );
+}
+
 // ---- a profile ---------------------------------------------------------------
 
-function Profile({ t, works, onBack, onClose }: { t: Teammate; works: any[]; onBack: () => void; onClose: () => void }) {
+function Profile({ t, works, onBack, onClose, onRefresh }: { t: Teammate; works: any[]; onBack: () => void; onClose: () => void; onRefresh: () => void }) {
   const first = firstName(t);
   const [more, setMore] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [picking, setPicking] = useState(false);
-  const refresh = () => api(tpath(t.login) + '/refresh', { method: 'POST' }).catch(fail);
+  // Alt-click, or "Refresh now" in the … menu: build again as it was.
+  const refreshNow = () => api(tpath(t.login) + '/refresh', { method: 'POST', body: {} }).catch(fail);
+  const refresh = (e?: any) => (e?.altKey ? refreshNow() : onRefresh());
   const remove = async () => {
     try { await api(tpath(t.login), { method: 'DELETE' }); onBack(); } catch (e) { fail(e); }
   };
@@ -274,8 +360,9 @@ function Profile({ t, works, onBack, onClose }: { t: Teammate; works: any[]; onB
           <div class="small muted">@{t.login}
             {t.updated > 0 && ` · from ${counts(t)} in ${(t.repos || []).map(repoShort).join(' and ')} · updated ${agoText(t.updated)}`}
             {t.capped && ` · read ${t.capped}`}</div>
+          <div class="small faint">{settingsText(t)}</div>
         </div>
-        <button class="btn" onClick={refresh} disabled={!!t.build}>{t.build ? 'Building…' : 'Refresh'}</button>
+        <button class="btn" onClick={refresh} disabled={!!t.build} title="Change how far back and which repos, then build again (alt-click: build again as it is)">{t.build ? 'Building…' : 'Refresh…'}</button>
         <span style="position:relative">
           <button class="btn primary" disabled={!built(t)} onClick={() => setPicking(!picking)}>Get {first}'s take on a work…</button>
           {picking && (
@@ -296,6 +383,7 @@ function Profile({ t, works, onBack, onClose }: { t: Teammate; works: any[]; onB
           <button class="btn quiet" aria-label="More" onClick={() => setMore(!more)}>…</button>
           {more && (
             <div class="pop tm-pop" style="right:0;top:36px">
+              <button class="tm-pop-i" disabled={!!t.build} onClick={() => { setMore(false); refreshNow(); }}>Refresh now</button>
               <button class="tm-pop-i c-danger" onClick={() => { setMore(false); setConfirm(true); }}>Remove teammate…</button>
             </div>
           )}
@@ -310,7 +398,7 @@ function Profile({ t, works, onBack, onClose }: { t: Teammate; works: any[]; onB
         </div>
       )}
       {t.build && <div class="small c-warning">Building profile: {t.build.message}</div>}
-      {t.error && !t.build && <div class="small c-danger">{t.error} <button class="btn" style="height:26px;margin-left:8px" onClick={refresh}>Retry</button></div>}
+      {t.error && !t.build && <div class="small c-danger">{t.error} <button class="btn" style="height:26px;margin-left:8px" onClick={refresh}>Refresh…</button></div>}
       <div class="tm-cols">
         <Section t={t} section="asks" title={`What ${first} asks for in reviews`} lines={t.asks || []} ranked />
         <div style="display:flex;flex-direction:column;gap:14px">

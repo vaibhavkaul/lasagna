@@ -62,4 +62,19 @@ final class TeammateRepoTests: XCTestCase {
         let repos = (1...8).map { TeammateRepoHit(name: "r\($0)", repo: "acme/r\($0)", reviewed: $0 == 8 ? 0 : $0, authored: 0) }
         XCTAssertEqual(AddTeammateSheet.preselect(repos), ["r7", "r6", "r5", "r4", "r3"])
     }
+
+    /// The refresh sheet offers the saved repos ticked, the lookup's others,
+    /// once each; the header says what the profile learns from; a plain
+    /// refresh sends {}.
+    func testRefreshChipsSettingsAndPayload() throws {
+        let chips = RefreshTeammateSheet.chips(saved: ["acme/api", "acme/old"], hits: SampleData.lookup.repos, typed: ["acme/new"])
+        XCTAssertEqual(chips.map(\.repo), ["acme/billing-service", "acme/api", "acme/web", "acme/old", "acme/new"])
+        XCTAssertEqual(chips.map(\.label)[3], "old")
+        var t = SampleData.dana
+        t.since = "1y"
+        XCTAssertEqual(t.settings, "last 12 months · billing-service, api")
+        t.prs = false
+        XCTAssertEqual(t.settings, "last 12 months · billing-service, api · review comments only")
+        XCTAssertEqual(String(decoding: try JSON.encoder.encode(RefreshTeammate()), as: UTF8.self), "{}")
+    }
 }

@@ -115,6 +115,7 @@ struct TeammateCard: View {
     @Environment(AppStore.self) private var store
     let teammate: Teammate
     @State private var hovering = false
+    @State private var refreshing = false
 
     var body: some View {
         let t = teammate
@@ -144,9 +145,10 @@ struct TeammateCard: View {
                 if let e = t.error, !e.isEmpty {
                     Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button("Retry") { store.refreshTeammate(t.login) }
+                    Button("Refresh…") { refresh(t) }
                         .buttonStyle(LasagnaButton(kind: .secondary))
                         .controlSize(.small)
+                        .help("Change how far back and which repos, then build again (option-click: build again as it is)")
                 }
                 let asks = Array((t.asks ?? []).prefix(3))
                 if !asks.isEmpty {
@@ -171,10 +173,16 @@ struct TeammateCard: View {
         .onTapGesture { if !t.isBuilding { store.openTeammate = t.login } }
         .contextMenu {
             Button("Open Profile") { store.openTeammate = t.login }
-            Button("Refresh") { store.refreshTeammate(t.login) }.disabled(t.isBuilding)
+            Button("Refresh…") { refreshing = true }.disabled(t.isBuilding)
+            Button("Refresh Now") { store.refreshTeammate(t.login) }.disabled(t.isBuilding)
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+        .sheet(isPresented: $refreshing) { RefreshTeammateSheet(teammate: t) }
+    }
+
+    private func refresh(_ t: Teammate) {
+        if NSEvent.modifierFlags.contains(.option) { store.refreshTeammate(t.login) } else { refreshing = true }
     }
 }
 
@@ -237,6 +245,7 @@ struct TeammateProfile: View {
     let teammate: Teammate
     @State private var confirmRemove = false
     @State private var picking = false
+    @State private var refreshing = false
 
     var body: some View {
         let t = teammate
@@ -257,7 +266,7 @@ struct TeammateProfile: View {
                 HStack(spacing: 10) {
                     Label(e, systemImage: "exclamationmark.circle.fill").font(.ui(size: 12)).foregroundStyle(Palette.danger)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button("Retry") { store.refreshTeammate(t.login) }
+                    Button("Refresh…") { refresh(t) }
                         .buttonStyle(LasagnaButton(kind: .secondary))
                         .controlSize(.small)
                 }
@@ -277,6 +286,12 @@ struct TeammateProfile: View {
             Text("Their profile and your edits to it are deleted from this Mac, and they come off every work's reviewers.")
         }
         .sheet(isPresented: $picking) { PickWorkSheet(teammate: t) }
+        .sheet(isPresented: $refreshing) { RefreshTeammateSheet(teammate: t) }
+    }
+
+    /// Opens the refresh sheet; option-click builds again as it is.
+    private func refresh(_ t: Teammate) {
+        if NSEvent.modifierFlags.contains(.option) { store.refreshTeammate(t.login) } else { refreshing = true }
     }
 
     private func header(_ t: Teammate) -> some View {
@@ -286,16 +301,19 @@ struct TeammateProfile: View {
                 Text(t.display).font(.ui(size: 22, weight: .semibold)).foregroundStyle(Palette.text)
                 Text(subtitle(t)).font(.ui(size: 12)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
+                Text(t.settings).font(.ui(size: 12)).foregroundStyle(Palette.faint)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 12)
-            Button("Refresh") { store.refreshTeammate(t.login) }
+            Button("Refresh…") { refresh(t) }
                 .buttonStyle(LasagnaButton(kind: .secondary))
                 .disabled(t.isBuilding)
-                .help("Read their reviews and PRs again (also every two weeks)")
+                .help("Change how far back and which repos, then read their reviews and PRs again (option-click: as it is; also every two weeks)")
             Button("Get \(t.firstName)'s take on a work…") { picking = true }
                 .buttonStyle(LasagnaButton(kind: .primary))
                 .disabled(!t.hasProfile)
             Menu {
+                Button("Refresh now") { store.refreshTeammate(t.login) }.disabled(t.isBuilding)
                 Button("Open on GitHub") { store.open("https://github.com/" + t.login) }
                 Divider()
                 Button("Remove \(t.firstName)…", role: .destructive) { confirmRemove = true }
@@ -574,9 +592,7 @@ struct AddTeammateSheet: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Going back").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.text2)
                         Picker("Going back", selection: $since) {
-                            Text("Last 3 months").tag("3m")
-                            Text("Last 6 months").tag("6m")
-                            Text("Last year").tag("1y")
+                            ForEach(TeammateRange.all, id: \.tag) { r in Text("Last " + r.label).tag(r.tag) }
                         }
                         .labelsHidden()
                         .frame(width: 160)
@@ -650,26 +666,13 @@ struct AddTeammateSheet: View {
         switch s {
         case "3m": return "the last 3 months"
         case "1y": return "the last year"
+        case "2y": return "the last 2 years"
         default: return "the last 6 months"
         }
     }
 
     private func chip(_ name: String, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                if on { Image(systemName: "checkmark").font(.ui(size: 10, weight: .bold)) }
-                Text(name)
-            }
-            .font(.ui(size: 12, weight: .medium))
-            .foregroundStyle(on ? Palette.primary : Palette.text2)
-            .padding(.horizontal, 10).frame(height: 26)
-            .background(on ? Palette.primary.opacity(0.14) : Palette.raised,
-                        in: RoundedRectangle(cornerRadius: Theme.r(7), style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.r(7), style: .continuous)
-                .strokeBorder(on ? Palette.primary.opacity(0.5) : Palette.border))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
+        RepoChip(name: name, on: on, action: action)
     }
 
     private func toggle(_ n: String) {
@@ -718,6 +721,193 @@ struct AddTeammateSheet: View {
             defer { saving = false }
             do {
                 try await store.addTeammate(AddTeammate(login: l.login, repos: Array(picked).sorted(), since: since, comments: comments, prs: prs))
+                dismiss()
+            } catch {
+                saveError = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// A repo to learn from, ticked or not.
+struct RepoChip: View {
+    let name: String
+    let on: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if on { Image(systemName: "checkmark").font(.ui(size: 10, weight: .bold)) }
+                Text(name)
+            }
+            .font(.ui(size: 12, weight: .medium))
+            .foregroundStyle(on ? Palette.primary : Palette.text2)
+            .padding(.horizontal, 10).frame(height: 26)
+            .background(on ? Palette.primary.opacity(0.14) : Palette.raised,
+                        in: RoundedRectangle(cornerRadius: Theme.r(7), style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.r(7), style: .continuous)
+                .strokeBorder(on ? Palette.primary.opacity(0.5) : Palette.border))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Refreshing a profile with other settings: how far back, which repos
+/// (the saved ones ticked, the others from the add sheet's lookup), and
+/// what to learn from. The settings are kept for later refreshes; the
+/// user's edits stay.
+struct RefreshTeammateSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let teammate: Teammate
+    @State private var since: String
+    @State private var picked: Set<String>
+    @State private var hits: [TeammateRepoHit]?
+    @State private var others: [String] = []
+    @State private var other = ""
+    @State private var addingOther = false
+    @State private var comments: Bool
+    @State private var prs: Bool
+    @State private var saving = false
+    @State private var saveError: String?
+    private let live: Bool
+
+    init(teammate: Teammate, preview: [TeammateRepoHit]? = nil) {
+        self.teammate = teammate
+        _since = State(initialValue: teammate.since ?? "6m")
+        _picked = State(initialValue: Set((teammate.repos ?? []).map { $0.lowercased() }))
+        _hits = State(initialValue: preview)
+        _comments = State(initialValue: teammate.comments ?? true)
+        _prs = State(initialValue: teammate.prs ?? true)
+        live = preview == nil
+    }
+
+    /// The chips: the repos Lasagna knows, then saved ones it doesn't, then
+    /// ones typed here; each as (owner/name, label).
+    static func chips(saved: [String], hits: [TeammateRepoHit], typed: [String]) -> [(repo: String, label: String)] {
+        var out: [(repo: String, label: String)] = []
+        var seen = Set<String>()
+        func add(_ repo: String, _ label: String) {
+            if seen.insert(repo.lowercased()).inserted { out.append((repo, label)) }
+        }
+        for h in hits where !h.repo.isEmpty { add(h.repo, h.name) }
+        for r in saved { add(r, r.split(separator: "/").last.map(String.init) ?? r) }
+        for r in typed { add(r, r) }
+        return out
+    }
+
+    var body: some View {
+        let t = teammate
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Refresh \(t.firstName)'s profile").font(.ui(size: 18, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("Lasagna reads their reviews and PRs again with these settings and keeps them for the next refresh. Your edits stay.")
+                    .font(.ui(size: 13)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Going back").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.text2)
+                Picker("Going back", selection: $since) {
+                    ForEach(TeammateRange.all, id: \.tag) { r in Text(r.label).tag(r.tag) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 340)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Learn from these repos").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.text2)
+                ChipFlow(spacing: 6) {
+                    ForEach(Self.chips(saved: t.repos ?? [], hits: hits ?? [], typed: others), id: \.repo) { c in
+                        RepoChip(name: c.label, on: picked.contains(c.repo.lowercased())) { toggle(c.repo) }
+                            .help(c.repo)
+                    }
+                    if hits == nil {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("Finding other repos…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                        }
+                        .frame(height: 26)
+                    }
+                    if addingOther {
+                        TextField("", text: $other, prompt: Text("owner/name").foregroundStyle(Palette.faint))
+                            .textFieldStyle(.plain).font(.ui(size: 12))
+                            .padding(.horizontal, 8).frame(width: 150, height: 26)
+                            .surface(Palette.canvas, radius: 7, stroke: Palette.input)
+                            .onSubmit(addOther)
+                    } else {
+                        Button("Other repo…") { addingOther = true }
+                            .buttonStyle(.plain)
+                            .font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
+                            .padding(.horizontal, 10).frame(height: 26)
+                            .overlay(RoundedRectangle(cornerRadius: Theme.r(7), style: .continuous)
+                                .strokeBorder(Palette.border, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Learn from").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.text2)
+                Toggle("Their review comments", isOn: $comments).toggleStyle(.checkbox)
+                Toggle("Their own PRs", isOn: $prs).toggleStyle(.checkbox)
+            }
+            .font(.ui(size: 13))
+            Text("However far back it goes, it reads at most the 400 most recent review comments and 60 PRs.")
+                .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+            if let e = saveError {
+                Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(LasagnaButton(kind: .secondary))
+                    .keyboardShortcut(.cancelAction)
+                Button(saving ? "Starting…" : "Refresh profile", action: save)
+                    .buttonStyle(LasagnaButton(kind: .primary))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(picked.isEmpty || !(comments || prs) || saving || t.isBuilding)
+            }
+        }
+        .padding(24)
+        .frame(width: 560)
+        .background(Palette.card)
+        .task(id: since) { await look() }
+    }
+
+    private func toggle(_ repo: String) {
+        let k = repo.lowercased()
+        if picked.contains(k) { picked.remove(k) } else { picked.insert(k) }
+    }
+
+    private func addOther() {
+        let o = other.trimmingCharacters(in: .whitespaces)
+        if !o.isEmpty && !others.contains(o) {
+            others.append(o)
+            picked.insert(o.lowercased())
+        }
+        other = ""
+        addingOther = false
+    }
+
+    /// The add sheet's lookup, for the repos on offer and their counts.
+    private func look() async {
+        guard live else { return }
+        do {
+            let l = try await store.client.lookUpTeammate(teammate.login, since: since)
+            if !Task.isCancelled { hits = l.repos }
+        } catch {
+            if !Task.isCancelled && hits == nil { hits = [] }
+        }
+    }
+
+    private func save() {
+        let chosen = Self.chips(saved: teammate.repos ?? [], hits: hits ?? [], typed: others)
+            .map(\.repo).filter { picked.contains($0.lowercased()) }
+        saving = true
+        saveError = nil
+        Task {
+            defer { saving = false }
+            do {
+                try await store.refreshTeammate(teammate.login, RefreshTeammate(repos: chosen, since: since, comments: comments, prs: prs))
                 dismiss()
             } catch {
                 saveError = error.localizedDescription

@@ -14,7 +14,7 @@ type Teammate struct {
 	Avatar    bool   `json:"avatar,omitempty"`
 	// Repos are owner/name, the repos the profile is learned from.
 	Repos []string `json:"repos"`
-	// Since is how far back it reads: 3m, 6m or 1y.
+	// Since is how far back it reads: 3m, 6m, 1y or 2y.
 	Since string `json:"since"`
 	// Comments and PRs say what to read: their review comments, their own
 	// PRs. Both are on when the profile is made without saying.
@@ -93,6 +93,17 @@ type TeammateList struct {
 type AddTeammate struct {
 	Login    string   `json:"login"`
 	Repos    []string `json:"repos"`
+	Since    string   `json:"since,omitempty"`
+	Comments *bool    `json:"comments,omitempty"`
+	PRs      *bool    `json:"prs,omitempty"`
+}
+
+// RefreshTeammate is the body of POST /teammates/{login}/refresh: what to
+// learn from from now on. Anything left out stays as saved, so an empty
+// body builds the profile again as it was. Repos, when given, replace the
+// saved ones; Since is 3m, 6m, 1y (or 12m) or 2y (or 24m).
+type RefreshTeammate struct {
+	Repos    []string `json:"repos,omitempty"`
 	Since    string   `json:"since,omitempty"`
 	Comments *bool    `json:"comments,omitempty"`
 	PRs      *bool    `json:"prs,omitempty"`

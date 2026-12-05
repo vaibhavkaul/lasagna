@@ -34,6 +34,7 @@ const (
 	Since3m = "3m"
 	Since6m = "6m"
 	Since1y = "1y"
+	Since2y = "2y"
 )
 
 // SinceTime is the start of a range, from now.
@@ -43,6 +44,8 @@ func SinceTime(since string, now time.Time) time.Time {
 		return now.AddDate(0, -3, 0)
 	case Since1y:
 		return now.AddDate(-1, 0, 0)
+	case Since2y:
+		return now.AddDate(-2, 0, 0)
 	}
 	return now.AddDate(0, -6, 0)
 }
@@ -54,15 +57,32 @@ func SinceLabel(since string) string {
 		return "the last 3 months"
 	case Since1y:
 		return "the last year"
+	case Since2y:
+		return "the last 2 years"
 	}
 	return "the last 6 months"
 }
 
+// ParseSince is a range as typed: 3m, 6m, 1y or 2y, and 12m and 24m for
+// the last two.
+func ParseSince(since string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(since)) {
+	case Since3m:
+		return Since3m, true
+	case Since6m:
+		return Since6m, true
+	case Since1y, "12m":
+		return Since1y, true
+	case Since2y, "24m":
+		return Since2y, true
+	}
+	return "", false
+}
+
 // CleanSince is a known range, 6m by default.
 func CleanSince(since string) string {
-	switch since {
-	case Since3m, Since1y:
-		return since
+	if s, ok := ParseSince(since); ok {
+		return s
 	}
 	return Since6m
 }

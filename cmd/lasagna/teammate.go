@@ -8,18 +8,21 @@ import (
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/client"
+	"github.com/vaibhavkaul/lasagna/internal/teammates"
 )
 
 const teammateUsage = `lasagna teammate                         how the people you work with review and write code
 
   lasagna teammate list                    each teammate, what their profile is built from, their top asks
   lasagna teammate show <login>            one profile: asks, how they write code, what they've blocked
-  lasagna teammate add <login> [--repo r]... [--since 3m|6m|1y] [--no-comments] [--no-prs] [--no-wait]
+  lasagna teammate add <login> [--repo r]... [--since 3m|6m|12m|24m] [--no-comments] [--no-prs] [--no-wait]
                                            build a profile from their review comments and PRs in the
                                            repos (a config repo's name or owner/name; default: the
                                            config's repos), with your gh login, kept on this Mac
-  lasagna teammate refresh <login> [--no-wait]
-                                           build a profile again
+  lasagna teammate refresh <login> [--since 3m|6m|12m|24m] [--repo r]... [--no-comments|--no-prs] [--no-wait]
+                                           build a profile again; the flags change what it learns
+                                           from (--repo replaces its repos), and without them it
+                                           keeps what it had
   lasagna teammate rm <login>              delete a profile
 
   lasagna take <work> --as <login> [--helper h]
@@ -38,7 +41,7 @@ func runTeammate(args []string) error {
 		fmt.Print(teammateUsage)
 		return nil
 	}
-	pos, flags, err := workArgs(args[min(1, len(args)):], "since")
+	pos, flags, err := workArgs(args[min(1, len(args)):], "since", "repo")
 	if err != nil {
 		return err
 	}
@@ -123,11 +126,15 @@ func runTeammate(args []string) error {
 		if err := need(); err != nil {
 			return err
 		}
-		t, err := c.RefreshTeammate(login)
+		req, err := refreshRequest(flags, repos)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Building %s's profile again.\n", teammateName(t))
+		t, err := c.RefreshTeammate(login, req)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Building %s's profile again from %s, over %s.\n", teammateName(t), strings.Join(t.Repos, ", "), teammates.SinceLabel(t.Since))
 		return waitBuild(c, t.Login, noWait)
 	case "rm", "remove", "delete":
 		if err := need(); err != nil {
@@ -141,6 +148,30 @@ func runTeammate(args []string) error {
 	}
 	fmt.Print(teammateUsage)
 	return fmt.Errorf("unknown teammate command %q", sub)
+}
+
+// refreshRequest is what lasagna teammate refresh's flags change in what a
+// profile learns from; no flags keep what it has.
+func refreshRequest(flags map[string]string, repos []string) (api.RefreshTeammate, error) {
+	req := api.RefreshTeammate{Repos: repos}
+	if v, ok := flags["since"]; ok {
+		since, known := teammates.ParseSince(v)
+		if !known {
+			return req, fmt.Errorf("--since takes 3m, 6m, 12m or 24m, not %q", v)
+		}
+		req.Since = since
+	}
+	_, noComments := flags["no-comments"]
+	_, noPRs := flags["no-prs"]
+	if noComments && noPRs {
+		return req, errors.New("--no-comments and --no-prs leave nothing to learn from; give one")
+	}
+	if noComments || noPRs {
+		// Turning one off turns the other back on.
+		comments, prs := !noComments, !noPRs
+		req.Comments, req.PRs = &comments, &prs
+	}
+	return req, nil
 }
 
 // repeated collects every value of a flag given more than once.

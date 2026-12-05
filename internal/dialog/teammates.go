@@ -13,7 +13,7 @@ import (
 // TeammatesClient is the part of the daemon's API the teammates popup uses.
 type TeammatesClient interface {
 	Teammates() (api.TeammateList, error)
-	RefreshTeammate(login string) (api.Teammate, error)
+	RefreshTeammate(login string, req api.RefreshTeammate) (api.Teammate, error)
 	StopTeammate(login string) error
 	RemoveTeammate(login string) error
 }
@@ -118,7 +118,7 @@ func (m teammatesModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.open = !m.open && m.cursor < len(m.list)
 		case "r":
 			if m.cursor < len(m.list) {
-				if _, err := m.c.RefreshTeammate(m.list[m.cursor].Login); err != nil {
+				if _, err := m.c.RefreshTeammate(m.list[m.cursor].Login, api.RefreshTeammate{}); err != nil {
 					m.err = err.Error()
 				}
 				m = m.reload()
