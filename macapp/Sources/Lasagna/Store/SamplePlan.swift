@@ -1,0 +1,78 @@
+import Foundation
+
+/// A made-up plan with teammates' takes, for previews and the snapshot
+/// tests.
+extension SampleData {
+    static let planText = """
+    1. Store failed deliveries in a new `webhook_retries` table.
+    2. A worker retries every 5 minutes until the delivery succeeds.
+    3. Mark the invoice as delivered on success.
+    4. Add a test for a successful retry.
+    """
+
+    static let planPrompt = Prompt(kind: PromptKind.plan, tool: "ExitPlanMode", input: planText, prompt: "Would you like to proceed?",
+                                   options: [PromptOption(key: "1", label: "Yes, and use auto mode"),
+                                             PromptOption(key: "2", label: "Yes, manually approve edits")],
+                                   other: "3", seen: "plan-1")
+
+    static func concern(_ id: String, _ say: String, _ from: String) -> PreReviewFinding {
+        PreReviewFinding(id: id, file: nil, line: nil, say: say, from: id, fromText: from)
+    }
+
+    static let planRun = WorkflowRun(
+        id: "wr-41", rule: "wf-plan", ruleName: "Plan review", work: "w-324c", trigger: WorkflowTriggerKind.planReady,
+        why: "the agent presented a plan", state: RunState.done, created: Int64(now - 60),
+        planning: PlanRound(mode: PlanOutcome.show, phase: PlanPhase.ready, plan: planText, takes: [
+            PlanTake(login: "dortiz", name: "Dana Ortiz", avatar: true, state: "done", concerns: [
+                concern("f1", "Retrying forever has no cap. Stop after 5 tries with backoff, then flag the invoice.", "retries need a cap"),
+                concern("f2", "Step 4 only tests success. Plan a test for giving up.", "failure-path tests"),
+            ]),
+            PlanTake(login: "pshah", name: "Priya Shah", avatar: true, state: "done", concerns: [
+                concern("f1", "Reuse the existing job queue instead of a new worker.", "reuse existing infrastructure"),
+            ]),
+            PlanTake(login: "mlee", name: "Marcus Lee", state: "done", concerns: []),
+        ]))
+
+    /// The work the plan is for.
+    static var planWork: Work {
+        var w = works[1]
+        w.summary = "Retry failed invoice webhooks"
+        return w
+    }
+
+    /// The sample store with billing-service's plan waiting for approval,
+    /// and Dana's, Priya's and Marcus's takes on it.
+    @MainActor static func planStore() -> AppStore {
+        let s = withTeammates(store(selected: "w-324c", prompt: planPrompt))
+        if let i = s.state.works.firstIndex(where: { $0.id == "w-324c" }) {
+            s.state.works[i].summary = "Retry failed invoice webhooks"
+            s.state.works[i].status = Status.needsInput
+            s.state.works[i].statusDetail = Status.planReady
+        }
+        var item = ChatItem(id: "wf-wr-41", kind: ChatKind.workflow)
+        item.at = ISO8601DateFormatter().string(from: planRun.date)
+        item.workflow = planRun
+        s.state.chats["w-324c"]?.merge([item])
+        return s
+    }
+}
+
+extension SampleData {
+    /// "when a plan is ready in billing-service get Dana and Priya's take
+    /// and show it with the plan", as the free-form box makes it.
+    static let draftPlan: NewRuleDraft = {
+        var w = Workflow()
+        w.name = "Plan review"
+        w.trigger = WorkflowTrigger(kind: WorkflowTriggerKind.planReady)
+        w.scope = WorkflowScope(kind: WorkflowScopeKind.repo, value: "billing-service")
+        var take = WorkflowAction(kind: WorkflowActionKind.preReview, outcome: PlanOutcome.show)
+        take.takers = ["dortiz", "pshah"]
+        w.actions = [take]
+        w.sentence = "when a plan is ready in billing-service get Dana and Priya's take and show it with the plan"
+        return NewRuleDraft(workflow: w, parts: [
+            WorkflowPart(text: "when a plan is ready", role: "trigger", mapped: true, as: "A plan is ready"),
+            WorkflowPart(text: "in billing-service", role: "scope", mapped: true, as: "a repo billing-service"),
+            WorkflowPart(text: "get Dana and Priya's take and show it with the plan", role: "action", mapped: true, as: "Get a teammate's take"),
+        ], notes: ["Plan rules run for works on this Mac, when the agent presents a plan in plan mode (turn on Plan mode when you start a work)."])
+    }()
+}

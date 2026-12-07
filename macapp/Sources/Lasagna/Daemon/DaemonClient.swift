@@ -266,6 +266,17 @@ final class DaemonClient: @unchecked Sendable {
         try await callNoResult("POST", work(id) + "/prompt", a)
     }
 
+    /// The plan card's buttons: approve, approve and address the checked
+    /// concerns, or send them back. Answers the round's run.
+    func planAct(_ id: String, _ a: PlanAction) async throws -> WorkflowRun {
+        try await call("POST", work(id) + "/plan", a)
+    }
+
+    /// "Get another take" on the plan the agent shows.
+    func planTake(_ id: String, login: String) async throws -> WorkflowRun {
+        try await call("POST", work(id) + "/plan/takes", ["login": login])
+    }
+
     // MARK: settings
 
     struct Health: Decodable {

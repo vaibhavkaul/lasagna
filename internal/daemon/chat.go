@@ -421,6 +421,9 @@ func (s *Server) Answer(wk api.Work, a api.Answer) error {
 	}
 	p := d.Prompt
 	switch {
+	case p.Kind == api.PromptPlan:
+		return s.answerPlan(d, a, keys, wait)
+
 	case p.Kind == api.PromptPermission && a.Choose != "":
 		if !has(a.Choose) {
 			return &badAnswer{fmt.Sprintf("the dialog has no option %s", a.Choose)}
@@ -573,7 +576,7 @@ var promptWait = 5 * time.Second
 // asksDialog reports whether a status means the agent shows one of Claude
 // Code's dialogs.
 func asksDialog(status, detail string) bool {
-	return status == api.StatusNeedsInput && (strings.HasPrefix(detail, "asks permission") || detail == "has a question for you" || detail == NeedsAnswer)
+	return status == api.StatusNeedsInput && (strings.HasPrefix(detail, "asks permission") || detail == "has a question for you" || detail == NeedsAnswer || detail == api.PlanReadyDetail)
 }
 
 // promptStatus follows a work's status for its dialogs: one that starts

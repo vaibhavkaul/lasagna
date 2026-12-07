@@ -261,3 +261,54 @@ func TestPRNote(t *testing.T) {
 		t.Fatal("added a second note, or one with no findings")
 	}
 }
+
+// "when a plan is ready in billing-service get Dana and Priya's take and
+// show it with the plan" maps to a plan rule that shows the takes. The
+// rule runs only on the machine with the teammates.
+func TestParsePlanReadyWithFakeClaude(t *testing.T) {
+	dir := t.TempDir()
+	answer := `{"type":"result","is_error":false,"result":"","structured_output":{
+	  "name":"Plan review","trigger":{"kind":"plan_ready"},"scope":{"kind":"repo","value":"billing-service"},
+	  "actions":[{"kind":"prereview","teammates":["dortiz","pshah"],"outcome":"show"}],"ask_first":false,"once_per_pr":true,
+	  "parts":[{"text":"when a plan is ready","role":"trigger","mapped":true,"as":"plan_ready"},
+	   {"text":"in billing-service","role":"scope","mapped":true,"as":"repo"},
+	   {"text":"get Dana and Priya's take and show it with the plan","role":"action","mapped":true,"as":"prereview"}]}}`
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + filepath.Join(dir, "args") + "\"\ncat <<'EOF'\n" + answer + "\nEOF\n"
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	h := Have{Repos: []string{"billing-service"}, Teammates: []string{"dortiz", "pshah"},
+		TeammateNames: map[string]string{"dortiz": "Dana Ortiz", "pshah": "Priya Shah"}}
+	d, err := Parse(context.Background(), "when a plan is ready in billing-service get Dana and Priya's take and show it with the plan", h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := d.Workflow
+	if !d.OK || w.Trigger.Kind != api.TriggerPlanReady || w.Scope.Value != "billing-service" ||
+		strings.Join(w.Actions[0].Teammates, ",") != "dortiz,pshah" || w.Actions[0].Outcome != api.OutcomeShow {
+		t.Fatalf("draft = %+v", d)
+	}
+	if d.Parts[0].As != "A plan is ready" || len(d.Notes) != 1 || !strings.Contains(d.Notes[0], "this Mac") {
+		t.Fatalf("parts %+v notes %v", d.Parts, d.Notes)
+	}
+	if got := RuleLine(w); got != "When A plan is ready in billing-service → Get a take from dortiz, pshah → show with the plan" {
+		t.Fatalf("line = %q", got)
+	}
+	args, _ := os.ReadFile(filepath.Join(dir, "args"))
+	for _, want := range []string{"plan_ready", `"revise"`, "A plan is ready"} {
+		if !strings.Contains(string(args), want) {
+			t.Errorf("claude wasn't given %q", want)
+		}
+	}
+	// On a joined machine the guard has no teammates: v1 says so.
+	h.Joined = true
+	if p := Validate(w, h); len(p) != 1 || !strings.Contains(p[0], "Plan rules run on the main machine") {
+		t.Fatalf("joined: %v", p)
+	}
+	// A plan's take can't fix or report; anything but revise shows.
+	w.Actions[0].Outcome = api.OutcomeFix
+	if Clean(w).Actions[0].Outcome != api.OutcomeShow {
+		t.Fatal("a plan take's outcome wasn't show")
+	}
+}

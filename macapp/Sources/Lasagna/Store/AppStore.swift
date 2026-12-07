@@ -111,6 +111,19 @@ struct ChatThread: Equatable {
 
 /// What the app knows, and how each event changes it. Kept apart from the
 /// store's actions so it can be tested without a daemon.
+extension StoreState {
+    /// The plan round that waits with a plan, from a chat's items: the
+    /// latest workflow item with a round that isn't approved or ended.
+    static func planRound(in items: [ChatItem]) -> WorkflowRun? {
+        for it in items.reversed() where it.kind == ChatKind.workflow {
+            if let r = it.workflow, let p = r.planning {
+                return p.isOpen ? r : nil
+            }
+        }
+        return nil
+    }
+}
+
 struct StoreState: Equatable {
     var works: [Work] = []
     var chats: [String: ChatThread] = [:]
@@ -1241,9 +1254,10 @@ final class AppStore {
     }
 
     func create(summary: String, jiraSpace: String, node: String?, images: [(String, Data)],
-                helpers: Bool? = nil, buildBox: BuildBox? = nil) async throws {
+                helpers: Bool? = nil, buildBox: BuildBox? = nil, planMode: Bool = false) async throws {
         let req = CreateWork(summary: summary, jiraSpace: jiraSpace.isEmpty ? nil : jiraSpace,
-                             hold: images.isEmpty ? nil : true, node: node, helpers: helpers, buildBox: buildBox)
+                             hold: images.isEmpty ? nil : true, node: node, helpers: helpers, buildBox: buildBox,
+                             planMode: planMode ? true : nil)
         var w = try await client.create(req)
         if !images.isEmpty {
             for (name, data) in images { _ = try await client.attach(w.id, name: name, data: data) }
@@ -1307,6 +1321,57 @@ final class AppStore {
         run {
             try await self.client.deleteWorkflow(w.id)
             await self.loadWorkflows()
+        }
+    }
+
+    // MARK: plans
+
+    /// The work's plan round that waits with its plan: the latest one not
+    /// approved or ended.
+    func planRound(_ id: String) -> WorkflowRun? {
+        StoreState.planRound(in: thread(id).items)
+    }
+
+    /// Keeps a run the daemon answered with in the work's chat.
+    private func keepRun(_ workID: String, _ r: WorkflowRun) {
+        var item = ChatItem(id: "wf-" + r.id, kind: ChatKind.workflow)
+        item.at = ISO8601DateFormatter().string(from: r.date)
+        item.workflow = r
+        if state.chats[workID]?.loaded == true { state.chats[workID]?.merge([item]) }
+    }
+
+    /// The plan card's buttons. A work on a joined machine has no rounds:
+    /// approving answers its dialog as any other.
+    func planAct(_ workID: String, _ action: String, run: WorkflowRun? = nil, concerns: [String] = []) {
+        guard let p = prompt(workID) else { return }
+        if work(workID)?.isRemote == true {
+            answer(workID, choose: p.approveKey)
+            return
+        }
+        Task {
+            do {
+                let r = try await client.planAct(workID, PlanAction(seen: p.seen, action: action, run: run?.id,
+                                                                    concerns: concerns.isEmpty ? nil : concerns))
+                if !r.id.isEmpty { keepRun(workID, r) }
+                await loadPrompt(workID)
+                await loadAgentState(workID)
+            } catch let e as DaemonError where e.status == 409 {
+                await loadPrompt(workID)
+                self.error = e.localizedDescription
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    /// "Get another take" from one teammate on the plan the agent shows.
+    func planTake(_ workID: String, login: String) {
+        Task {
+            do {
+                keepRun(workID, try await client.planTake(workID, login: login))
+            } catch {
+                self.error = error.localizedDescription
+            }
         }
     }
 

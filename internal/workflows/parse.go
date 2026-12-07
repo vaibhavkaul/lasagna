@@ -107,7 +107,7 @@ func Schema(h Have) map[string]any {
 					"type": "object", "additionalProperties": false, "required": []string{"kind"},
 					"properties": map[string]any{"kind": enum(ids(Actions)), "text": str, "helper": helperProp,
 						"reviewer": str, "status": str, "box": str, "teammates": teammateProp,
-						"outcome": enum([]string{api.OutcomeFix, api.OutcomeReport, api.OutcomeComment})},
+						"outcome": enum([]string{api.OutcomeFix, api.OutcomeReport, api.OutcomeComment, api.OutcomeShow, api.OutcomeRevise})},
 				},
 			},
 			"ask_first":   map[string]any{"type": "boolean"},
@@ -181,6 +181,7 @@ Rules:
 - review_helper's outcome: "fix" when the agent should apply the findings ("review and fix", or nothing said), "report" when it should only tell you what was found ("just review it", "tell me what it finds"), "comment" when the findings go on the PR as a comment ("leave a comment", "post the review on the PR").
 - prereview gets a take on the work (its plan, changes or PR) from one or more of the teammates above, each by login in teammates ("have Dana pre-review it", "get Priya's take", "have Dana and Priya review it" gives two). Match people by first name, full name or login. Its outcome: "report" when the findings only show in the chat (the default), "fix" when the agent should fix them right away.
 - before_pr is the moment before the agent opens a pull request ("before I make a PR", "before opening a PR", "before the PR goes up"); before_commit the moment before it commits ("before each commit", "before committing"). Lasagna holds the PR or commit while the rule runs. With a before trigger, prereview's outcome is "fix" (fix the findings, then open), unless the sentence says only to report or not to wait.
+- plan_ready is the moment the agent presents its plan for approval ("when a plan is ready", "when the agent has a plan", "before I approve a plan"). With plan_ready, prereview's outcome is "show" (show the takes with the plan, so I decide; the default, also for "show it with the plan") or "revise" (the agent revises the plan with them first: "have it revise the plan", "fix the plan first").
 - "ask me first", "check with me" set ask_first. once_per_pr is true unless the sentence says every time.
 - name is a short title of two to four words.
 - Answer with the JSON object only.`

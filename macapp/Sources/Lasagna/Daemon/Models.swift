@@ -13,6 +13,8 @@ enum Status {
     static let running = "running"
     static let completed = "completed"
     static let queued = "queued"
+    /// The status detail of a work whose plan waits for approval.
+    static let planReady = "plan ready"
 }
 
 struct Work: Codable, Identifiable, Hashable {
@@ -67,6 +69,8 @@ struct Work: Codable, Identifiable, Hashable {
     }
     var isOffline: Bool { offline ?? false }
     var waitsOnUser: Bool { status == Status.needsInput || !(approvals ?? []).isEmpty }
+    /// The agent presented a plan that waits for approval.
+    var planReady: Bool { status == Status.needsInput && statusDetail == Status.planReady }
     var isWorking: Bool { status == Status.working || status == Status.starting }
 
     /// Every PR of the work: its repos' first, then the linked ones.
@@ -392,6 +396,21 @@ struct ChatPage: Codable {
 enum PromptKind {
     static let permission = "permission"
     static let question = "question"
+    /// Claude Code's plan approval: input is the plan, options the ways to
+    /// approve it, other the row that takes feedback to keep planning.
+    static let plan = "plan"
+}
+
+extension Prompt {
+    var isPlan: Bool { kind == PromptKind.plan }
+
+    /// The plan dialog's way to approve that keeps asking about edits,
+    /// else its first: approving never turns on a looser mode.
+    var approveKey: String {
+        let opts = options ?? []
+        if let o = opts.first(where: { $0.label.lowercased().contains("manually") }) { return o.key }
+        return opts.first(where: { $0.label.hasPrefix("Yes") })?.key ?? opts.first?.key ?? "1"
+    }
 }
 
 /// A dialog Claude Code shows in a work's agent pane. An empty one (`{}`)
@@ -432,6 +451,8 @@ struct CreateWork: Codable {
     var helpers: Bool?
     /// The build box its heavy commands run on; nil is this Mac.
     var buildBox: BuildBox?
+    /// Starts the agent in plan mode: a plan before any code.
+    var planMode: Bool?
 }
 
 /// Where a work's heavy commands run: a cloud machine at a provider. An

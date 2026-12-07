@@ -1,0 +1,18 @@
+{
+  "kind": "plan",
+  "tool": "ExitPlanMode",
+  "input": "1. Create hello.txt in /tmp/repo containing the text hi.\n2. Verify by reading the file back.",
+  "prompt": "Would you like to proceed?",
+  "options": [
+    {
+      "key": "1",
+      "label": "Yes, and use auto mode"
+    },
+    {
+      "key": "2",
+      "label": "Yes, manually approve edits"
+    }
+  ],
+  "other": "3",
+  "seen": "b35a35a43559d2d8"
+}

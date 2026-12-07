@@ -165,12 +165,28 @@ A *work* is one piece of work: a summary you can edit, a folder with one Claude 
 
 A workflow is a rule of your own: "when X happens to a work, do Y". Open **Workflows** at the foot of the sidebar, type what you want ("when a PR is opened in api, have codex review it, then notify me") and press Return. Lasagna turns the sentence into a rule of dropdown pills, checks every part against what it can really do, and says what it can't ("Lasagna doesn't watch Slack. Closest: New review comments, Changes requested"). Or build it step by step from the pills.
 
-- **When:** PR opened, ready for review, new review comments, changes requested, approved, merged, closed without merging, checks failed or passed, a ticket's status changed (to any status, or a named one), or a ticket linked. Lasagna sees these between two polls of a work's PRs and tickets, so a work it has only just seen, or the first poll after a restart, fires nothing.
+- **When:** a plan is ready, PR opened, ready for review, new review comments, changes requested, approved, merged, closed without merging, checks failed or passed, a ticket's status changed (to any status, or a named one), or a ticket linked. Lasagna sees these between two polls of a work's PRs and tickets, so a work it has only just seen, or the first poll after a restart, fires nothing.
 - **In:** any work, a repo, tickets with a prefix (`BIL-`), or a machine.
 - **Do, in order:** tell the agent (with `{pr}` `{pr_url}` `{repo}` `{branch}` `{ticket}` `{ticket_status}` `{work}` `{ci_failures}`; it waits until the agent is free), have another model review the PR, request a reviewer, notify you, move the ticket, pin or unpin the work, mark it complete (never with unsaved changes), or switch its build box. **Get a teammate's take** names one or more teammates with a built profile ("Get a take from Dana, Priya"); their takes run side by side.
 - **Ask me first** puts a "wants to run" card in the work's chat with **Run now** and **Skip**. **Once per PR** (on by default) fires a rule at most once per PR and trigger, and no rule fires more than five times an hour on one work.
 - Each firing shows in the work's chat as a card saying why it ran and what it did. The web UI has the same page and cards; the terminal UI lists the rules with `W` and shows waiting ones on the work with keys to run or skip.
 - Rules live in `~/.lasagna/workflows.yaml` on your main machine, and joined machines fire them for their own works. From a terminal: `lasagna workflow list|triggers|add "<sentence>"|on <name>|off <name>|rm <name>`.
+
+### A plan is ready
+
+<p align="center">
+  <img src="docs/images/plan-card-dark.png" alt="A plan waiting for approval, with Dana's and Priya's concerns under it as checkboxes and Marcus with no concerns" width="100%">
+</p>
+
+Turn on **Plan mode** when you start a work (the New work sheet, the web UI's form, or `lasagna work new "…" --plan`) and its agent starts in Claude Code's plan mode: it shows you a plan before writing any code. The sheet remembers the last choice for the repo the summary names. While the agent plans, the work's header shows a **Plan mode** pill, and the sidebar says **Plan ready** once a plan waits for you. The plan comes as a card above the composer, with **Approve** and a field to tell Claude what to change.
+
+The **Planning** trigger, **A plan is ready**, gets teammates' takes on that plan. Say "when a plan is ready in billing-service, get Dana and Priya's take and show it with the plan".
+
+- **Show them with the plan** (the default). The plan's card shows at once and fills in a **Teammates' takes** section as they come back ("Getting takes from Dana, Priya…" until then): each teammate with their concerns, each a checked box with the line of their profile it comes from, or "no concerns". **Approve and address N** approves the plan and tells the agent to work the checked concerns into what it builds. **Send back with these** keeps it planning, with the checked concerns as feedback. **Approve as is** approves it. **Get another take** asks anyone else, there and then.
+- **Revise the plan first.** Lasagna's guard holds the plan (the agent is told to wait), gets the takes, and sends them to the agent to address before it presents the plan again. One round: the revised plan goes through, and its card says "Shaped by Dana's and Priya's takes", with what they raised under a disclosure.
+- **Never stuck.** Takes that fail or run past three minutes leave the plan as it is, with a note. Approving never waits on them.
+- Approving from a card picks Claude Code's "manually approve edits", so it never turns on a looser mode for you; pick another way in the terminal if you want one.
+- Plan rules can't ask first, tell the agent (it waits on the plan; send it back instead) or run steps that need a PR. For now they run for works on this Mac, where the teammates are.
 
 ### Before a PR or a commit
 

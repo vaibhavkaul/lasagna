@@ -66,7 +66,10 @@ func ReadDialog(screen []string) *Dialog {
 	for i, l := range screen {
 		lines[i] = strings.TrimRight(Strip(l), " ")
 	}
-	d := readPermission(lines)
+	d := readPlan(lines)
+	if d == nil {
+		d = readPermission(lines)
+	}
 	if d == nil {
 		d = readQuestion(lines)
 	}
@@ -336,6 +339,110 @@ func readQuestion(lines []string) *Dialog {
 		return nil
 	}
 	return d
+}
+
+// The plan approval ExitPlanMode shows: "Ready to code?", "Here is
+// Claude's plan:", the plan between dashed rules, then "Would you like to
+// proceed?" and its options. The last option takes feedback to keep
+// planning ("Tell Claude what to change"; older versions say "No, keep
+// planning"), and with the cursor on it, what's typed replaces its label.
+var (
+	planHead     = regexp.MustCompile(`^\s*Here is Claude's plan:\s*$`)
+	planQuestion = regexp.MustCompile(`^\s*Would you like to proceed\?\s*$`)
+	planFeedback = regexp.MustCompile(`^(Tell Claude what to change|No, keep planning)`)
+	planFooter   = regexp.MustCompile(`^\s*(ctrl\+g to edit|Esc to|shift\+tab to approve)`)
+)
+
+func readPlan(lines []string) *Dialog {
+	qAt := lastIndex(lines, planQuestion.MatchString)
+	if qAt < 0 {
+		return nil
+	}
+	var rows []row
+	for _, l := range lines[qAt+1:] {
+		if planFooter.MatchString(l) || rule.MatchString(l) {
+			if strings.Contains(l, "shift+tab to approve") {
+				continue
+			}
+			break
+		}
+		if m := option.FindStringSubmatch(l); m != nil {
+			k, _ := strconv.Atoi(m[2])
+			rows = append(rows, row{key: k, label: m[3], selected: m[1] != ""})
+		}
+	}
+	head := lastIndex(lines[:qAt], planHead.MatchString)
+	feedback := -1
+	for i, r := range rows {
+		if planFeedback.MatchString(r.label) || (i == len(rows)-1 && r.selected && !strings.HasPrefix(r.label, "Yes")) {
+			feedback = i
+		}
+	}
+	// Without its feedback row or its head, it's another dialog that asks
+	// the same.
+	if len(rows) < 2 || (feedback < 0 && head < 0) {
+		return nil
+	}
+	if feedback < 0 {
+		feedback = len(rows) - 1
+	}
+	d := &Dialog{Prompt: api.Prompt{Kind: api.PromptPlan, Tool: "ExitPlanMode", Prompt: strings.TrimSpace(lines[qAt])}}
+	// The plan: between the dashed rules under its head (or, when the
+	// head scrolled off, above the question).
+	from := head + 1
+	body := lines[from:qAt]
+	if s, e := firstIndex(body, dashedRule.MatchString), lastIndex(body, dashedRule.MatchString); s >= 0 && e > s {
+		d.Prompt.Input = dedent(boxText(body[s+1 : e]))
+	} else if e >= 0 {
+		d.Prompt.Input = dedent(boxText(body[:e]))
+	}
+	for i, r := range rows {
+		k := strconv.Itoa(r.key)
+		if r.selected {
+			d.Cursor = k
+		}
+		d.Last = k
+		if i == feedback {
+			d.Prompt.Other = k
+			if !planFeedback.MatchString(r.label) {
+				d.Typed = r.label
+			}
+			d.TextOpen = r.selected
+			continue
+		}
+		d.Prompt.Options = append(d.Prompt.Options, api.PromptOption{Key: k, Label: r.label})
+	}
+	return d
+}
+
+// dedent takes off the indent every line of text shares.
+func dedent(text string) string {
+	lines := strings.Split(text, "\n")
+	cut := -1
+	for _, l := range lines {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		n := len(l) - len(strings.TrimLeft(l, " "))
+		if cut < 0 || n < cut {
+			cut = n
+		}
+	}
+	for i, l := range lines {
+		if len(l) >= cut && cut > 0 {
+			lines[i] = l[cut:]
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func firstIndex(lines []string, ok func(string) bool) int {
+	for i, l := range lines {
+		if ok(l) {
+			return i
+		}
+	}
+	return -1
 }
 
 // inputLine is the first line of Claude Code's input box: its prompt

@@ -11,7 +11,7 @@ import {
 } from './common';
 import { Settings } from './settings';
 import { WorkflowsSheet, WorkflowCard } from './workflows';
-import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, firstName, takeBlocker } from './teammates';
+import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, firstName, takeBlocker, Avatar } from './teammates';
 const builtTm = (t: any) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0;
 import * as Look from './theme';
 import { workFromHash, workHash } from './route';
@@ -420,6 +420,7 @@ function UpdateNotice({ live, tick }: { live: boolean; tick: number }) {
 
 function Status({ w, age }: { w: Work; age: string }) {
   if (w.offline) return <span class="st c-faint">○ Offline</span>;
+  if (w.status === 'needs_input' && w.status_detail === 'plan ready' && !(w.approvals || []).length) return <span class="st c-warning">☰ Plan ready</span>;
   if (waits(w)) {
     const perm = (w.approvals || []).length > 0 || (w.status_detail || '').startsWith('asks permission');
     return <span class="st c-warning">{perm ? '⛉ Approval' : '? Asked'}</span>;
@@ -970,6 +971,123 @@ function PromptCard({ w, p, onTerminal, onReload }: any) {
   );
 }
 
+// The work's plan round still open: the latest workflow item with takes on
+// a plan that wasn't approved or ended.
+function openPlanRound(items?: Item[]): any {
+  for (let i = (items || []).length - 1; i >= 0; i--) {
+    const r = (items as any[])[i].workflow;
+    if (r?.planning) return ['approved', 'ended'].includes(r.planning.phase) ? null : r;
+  }
+  return null;
+}
+
+const firstOf = (t: any) => firstName({ login: t.login, name: t.name || '' });
+function andNames(n: string[]) { return n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1]; }
+
+// The plan dialog: the plan, teammates' takes on it when a rule (or Get
+// another take) got them, and buttons that answer it. Approving never
+// waits on the takes.
+function PlanCard({ w, p, round, tms, onTerminal, onReload }: any) {
+  const pl = round?.planning;
+  const takes: any[] = pl?.takes || [];
+  const remote = (w.id || '').includes(':');
+  const all = takes.flatMap((t) => (t.concerns || []).map((c: any) => t.login + '/' + c.id));
+  const [off, setOff] = useState<string[]>([]);
+  const [reply, setReply] = useState('');
+  const [menu, setMenu] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setOff([]); }, [round?.id]);
+  const checked = all.filter((k) => !off.includes(k));
+  const n = checked.length;
+  const done = (e: any) => { if (e?.status === 409) { showToast('The plan changed; showing it again.'); onReload(); } else fail(e); };
+  const generic = async (body: any) => {
+    try { await api(wpath(w.id) + '/prompt', { method: 'POST', body: { seen: p.seen, ...body } }); onReload(); } catch (e) { done(e); }
+  };
+  const act = async (action: string, concerns?: string[]) => {
+    if (remote) {
+      const o = (p.options || []).find((x: any) => /manually/i.test(x.label)) || (p.options || [])[0];
+      if (o) generic({ choose: o.key });
+      return;
+    }
+    setBusy(true);
+    try { await api(wpath(w.id) + '/plan', { method: 'POST', body: { seen: p.seen, action, run: round?.id, concerns } }); onReload(); }
+    catch (e) { done(e); } finally { setBusy(false); }
+  };
+  const another = async (login: string) => {
+    setMenu(false);
+    try { await api(wpath(w.id) + '/plan/takes', { method: 'POST', body: { login } }); } catch (e) { fail(e); }
+  };
+  const text = pl ? pl.revised || pl.plan : p.input;
+  const sentNames = takes.filter((t) => (t.sent || []).length).map(firstOf);
+  const canAddress = n > 0 && pl && ['ready', 'timed_out', 'taking'].includes(pl.phase);
+  const people = (tms || []).filter((t: any) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0);
+  return (
+    <div class="surface pcard plan-card" role="group" aria-label="Plan waiting for approval">
+      <div class="row" style="flex-wrap:nowrap">
+        <span class="lab plan-lab">PLAN</span>
+        <span class="grow" />
+        <span class="small muted">Waiting for your approval</span>
+        <button class="btn quiet" style="height:24px;padding:0 6px;font-weight:400;font-size:12px" onClick={onTerminal}>Answer in terminal</button>
+      </div>
+      <div class="md plan-md" onClick={copyCode} dangerouslySetInnerHTML={{ __html: markdown(text || '') }} />
+      {pl && pl.phase === 'revised' && (
+        <div class="plan-shaped small">
+          {sentNames.length ? 'Shaped by ' + andNames(sentNames.map((x) => x + "'s")) + ' takes' : andNames(takes.map(firstOf)) + ' had' + ' no concerns'}
+          {sentNames.length > 0 && <details><summary class="muted">What they raised</summary>
+            <ul>{takes.flatMap((t) => (t.concerns || []).filter((c: any) => (t.sent || []).includes(c.id)).map((c: any) =>
+              <li key={t.login + c.id}><b>{firstOf(t)}:</b> {c.say} {c.from_text && <span class="faint">({c.from_text})</span>}</li>))}</ul>
+          </details>}
+        </div>
+      )}
+      {pl && pl.phase !== 'revised' && (
+        <div class="plan-takes">
+          <div class="row small"><b>Teammates' takes</b>{round.rule_name && <span class="muted">from your rule "{round.rule_name}"</span>}</div>
+          {pl.phase === 'taking' && takes.some((t) => t.state === 'running') && <div class="small muted"><span class="spin" /> Getting takes from {takes.filter((t) => t.state === 'running').map(firstOf).join(', ')}…</div>}
+          {takes.filter((t) => t.state !== 'running').map((t) => {
+            const cs = t.concerns || [];
+            if (t.state === 'failed') return <div key={t.login} class="plan-take small muted"><Avatar t={t} size={24} /> {t.name || t.login}: their take didn't finish{t.error ? ' (' + t.error + ')' : ''}</div>;
+            if (!cs.length) return <div key={t.login} class="plan-take small muted"><Avatar t={t} size={24} /> {t.name || t.login}: no concerns</div>;
+            return (
+              <div key={t.login} class="plan-take">
+                <Avatar t={t} size={24} />
+                <div class="grow" style="display:flex;flex-direction:column;gap:6px">
+                  <div class="small" style="font-weight:600">{t.name || t.login} <span class="c-warning" style="font-weight:400">· {cs.length} {cs.length === 1 ? 'concern' : 'concerns'}</span></div>
+                  {cs.map((c: any) => {
+                    const k = t.login + '/' + c.id;
+                    return (
+                      <label key={k} class="check-row plan-concern">
+                        <input type="checkbox" checked={!off.includes(k)} onChange={() => setOff(off.includes(k) ? off.filter((x) => x !== k) : [...off, k])} />
+                        <span>{c.say}{c.from_text && <span class="faint small"> ({c.from_text})</span>}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+          {pl.note && <div class="small muted">{pl.note}</div>}
+        </div>
+      )}
+      <div class="row">
+        {canAddress && <button class="btn primary" disabled={busy} onClick={() => act('address', checked)}>Approve and address {n}</button>}
+        {canAddress && <button class="btn" disabled={busy} onClick={() => act('send_back', checked)}>Send back with these</button>}
+        <button class={'btn' + (canAddress ? '' : ' primary')} disabled={busy} onClick={() => act('approve')}>{pl ? 'Approve as is' : 'Approve'}</button>
+        <span class="grow" />
+        {!remote && people.length > 0 && <span class="wf-tm-wrap">
+          <button class="btn quiet" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>{pl ? 'Get another take' : 'Get a take'} ▾</button>
+          {menu && <div class="menu plan-menu" role="menu">{people.map((t: any) => <button key={t.login} role="menuitem" onClick={() => another(t.login)}>{t.name || t.login}</button>)}</div>}
+        </span>}
+      </div>
+      {(!pl || pl.phase === 'revised') && p.other && (
+        <form class="row" style="flex-wrap:nowrap" onSubmit={(e: any) => { e.preventDefault(); if (reply.trim()) { generic({ text: reply.replace(/\n/g, ' ').trim() }); setReply(''); } }}>
+          <input class="field" style="height:32px;padding:0 10px;font-size:13px" placeholder="Tell Claude what to change" value={reply} onInput={(e: any) => setReply(e.target.value)} />
+          <button class="btn" type="submit" disabled={!reply.trim()}>Send back</button>
+        </form>
+      )}
+    </div>
+  );
+}
+
 function ApprovalCard({ a, ro }: { a: any; ro: boolean }) {
   const decide = (approve: boolean) => api('/approvals/' + enc(a.id), { method: 'POST', body: { approve } }).catch(fail);
   return (
@@ -1415,7 +1533,21 @@ function BuildsChip({ w, machines, act, host }: any) {
 // works open theirs from there.
 const canShip = (w: Work) => !w.node && !w.offline && (w.repos || []).some((r: any) => r.worktree);
 
-function Header({ w, machines, boxAct, host, shipping, term, setTerm, details, setDetails, onBack, onMenu, onShip, onMore, tms, sideHidden, onShowSide }: any) {
+// Whether the agent is in plan mode: its screen says so, or a plan waits
+// for approval.
+function usePlanMode(w: Work, prompt: any) {
+  const [mode, setMode] = useState('');
+  useEffect(() => {
+    let gone = false;
+    if (w.node || !hasAgent(w)) { setMode(''); return; }
+    api(wpath(w.id) + '/mode').then((s: any) => { if (!gone) setMode(s?.mode || ''); }).catch(() => {});
+    return () => { gone = true; };
+  }, [w.id, w.status, w.status_detail]);
+  return mode === 'plan' || prompt?.kind === 'plan';
+}
+
+function Header({ w, machines, boxAct, host, shipping, term, setTerm, details, setDetails, onBack, onMenu, onShip, onMore, tms, sideHidden, onShowSide, prompt }: any) {
+  const planMode = usePlanMode(w, prompt);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(w.summary);
   useEffect(() => { setEditing(false); setDraft(w.summary); }, [w.id, w.summary]);
@@ -1441,6 +1573,7 @@ function Header({ w, machines, boxAct, host, shipping, term, setTerm, details, s
           <span class="sum" title={canEdit ? 'Double-click to edit' : ''} onDblClick={() => canEdit && setEditing(true)}>{w.summary || w.id}</span>
         )}
         {w.node && <span class="pill-node">▣ {w.node}</span>}
+        {planMode && <span class="pill-plan" title="The agent plans before it writes code">Plan mode</span>}
         {w.workflows > 0 && <span class="faint small wf-count" title="Workflows that watch this work">{w.workflows} workflow{w.workflows === 1 ? '' : 's'}</span>}
       </div>
       <TakeMenu w={w} tms={tms} />
@@ -1697,6 +1830,25 @@ function RoomChip({ hint, children }: any) {
   );
 }
 
+// Plan mode's last choice, per repo: the first of the machine's repos the
+// summary names, else "" (any). Works add repos as they go, so the summary
+// is the only hint of one.
+const PLAN_KEY = 'lasagna.planMode';
+function planRepoKey(summary: string, repos: string[]) {
+  const low = summary.toLowerCase();
+  return repos.find((r) => new RegExp('(^|[^a-z0-9_-])' + r.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^a-z0-9_-])').test(low)) || '';
+}
+function planChoices(): Record<string, boolean> {
+  try { return JSON.parse(localStorage.getItem(PLAN_KEY) || '{}') || {}; } catch { return {}; }
+}
+function planChoice(repo: string) {
+  const c = planChoices();
+  return repo in c ? !!c[repo] : !!c[''];
+}
+function rememberPlan(repo: string, on: boolean) {
+  try { localStorage.setItem(PLAN_KEY, JSON.stringify({ ...planChoices(), [repo]: on, '': on })); } catch { /* private window */ }
+}
+
 // Whether a helper is allowed: an empty list allows all.
 const helperAllowed = (name: string, list?: string[]) => !(list || []).length || (list || []).includes(name);
 
@@ -1710,6 +1862,12 @@ function NewWork({ nodes, machines, host, onClose, onMade }: any) {
   const [box, setBox] = useState('');
   const [helpers, setHelpers] = useState<any>(null);
   const [useHelpers, setUseHelpers] = useState(true);
+  const [repos, setRepos] = useState<string[]>([]);
+  useEffect(() => { api('/workflows/catalog').then((c: any) => setRepos(c?.repos || [])).catch(() => {}); }, []);
+  const planKey = planRepoKey(summary, repos);
+  const [planMode, setPlanMode] = useState(() => planChoice(''));
+  // The last choice for the repo the summary names, else for any.
+  useEffect(() => { setPlanMode(planChoice(planKey)); }, [planKey]);
   const boxes = buildBoxes(machines);
   const hintFor = (name: string) => roomHint((name ? machines.find((m: any) => m.name === name) : machines.find((m: any) => m.this))?.stats);
   // The chosen machine's helpers; the switch starts at its default.
@@ -1733,11 +1891,13 @@ function NewWork({ nodes, machines, host, onClose, onMade }: any) {
     setBusy(true);
     try {
       ls.set('space', space.trim());
+      rememberPlan(planKey, planMode);
       const m = !node && box ? boxes.find((x: any) => x.cloud.id === box) : null;
       // Made held so the images are there before the agent starts.
       const w = await api('/works', { method: 'POST', body: {
         summary: summary.trim(), jira_space: keys.length ? undefined : space.trim() || undefined, hold: true, node: node || undefined,
         helpers: brigade?.installed ? useHelpers : undefined,
+        plan_mode: planMode || undefined,
         build_box: m ? { provider: m.cloud.provider, id: m.cloud.id, name: m.name } : undefined,
       } });
       for (const [i, f] of files.entries()) {
@@ -1787,6 +1947,11 @@ function NewWork({ nodes, machines, host, onClose, onMade }: any) {
             <Switch on={useHelpers} label="Helpers" onChange={setUseHelpers} />
           </div>
         )}
+        <div class="helpers-t">
+          <span class="grow"><div style="font-weight:600;font-size:13px">Plan mode</div>
+            <div class="small muted">The agent starts in plan mode and shows you a plan before writing any code.</div></span>
+          <Switch on={planMode} label="Plan mode" onChange={setPlanMode} />
+        </div>
         <div class={'drop' + (over ? ' over' : '')}
           onDragOver={(e: any) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
           onDrop={(e: any) => { e.preventDefault(); setOver(false); add(e.dataTransfer?.files); }}>
@@ -2256,7 +2421,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
               term={term} setTerm={setTerm} details={details} setDetails={setDetails}
               onBack={() => setScreen('list')} onMenu={() => setDrawer(true)} onShip={() => setSheet({ kind: 'ship', w })}
               onMore={(x: number, y: number) => workMenu(w, x, y)}
-              tms={tms} sideHidden={sideHidden && isWide()} onShowSide={() => setSideHidden(false)} />
+              tms={tms} sideHidden={sideHidden && isWide()} onShowSide={() => setSideHidden(false)} prompt={prompt} />
             {ro ? (
               <div class="empty" style="flex:1;justify-content:center"><b>{w.node} is offline</b>Its works come back, live, when it reconnects.</div>
             ) : term ? (
@@ -2269,7 +2434,9 @@ function Main({ onLogout }: { onLogout: () => void }) {
                 <ChatView w={w} thread={chats[w.id]} boxAct={boxAct} since={activity[w.id]} onOlder={(c: string) => loadOlder(w.id, c)}
                   onDiff={() => setSheet({ kind: 'diff', w })} onTerminal={() => setTerm(true)} tms={tms} />
                 <div class="foot">
-                  {prompt && <PromptCard w={w} p={prompt} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} />}
+                  {prompt && (prompt.kind === 'plan'
+                    ? <PlanCard w={w} p={prompt} round={openPlanRound(chats[w.id]?.items)} tms={tms} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} />
+                    : <PromptCard w={w} p={prompt} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} />)}
                   {(w.approvals || []).map((a: any) => <ApprovalCard key={a.id} a={a} ro={ro} />)}
                   {w.status === 'queued' && <button class="btn primary" style="align-self:center" onClick={() => api(wpath(w.id) + '/start', { method: 'POST' }).catch(fail)}>Start this work</button>}
                   {w.status === 'ended' && <button class="btn" style="align-self:center" onClick={resume}>Resume the agent</button>}

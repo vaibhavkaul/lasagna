@@ -147,6 +147,8 @@ struct StatusPill: View {
     var body: some View {
         let _ = RenderCount.hit("StatusPill")
         switch Self.kind(work) {
+        case .asked where work.planReady:
+            label("Plan ready", symbol: "list.bullet.clipboard", Palette.warning)
         case .asked:
             label(work.approvals?.isEmpty == false || work.statusDetail?.hasPrefix("asks permission") == true
                 ? "Approval" : "Asked",

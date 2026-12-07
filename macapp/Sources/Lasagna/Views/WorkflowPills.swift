@@ -201,9 +201,17 @@ struct RuleSentence: View {
             RulePill(text: RuleText.trigger(rule.trigger, catalog) ?? "Choose a trigger", accent: true,
                      missing: rule.trigger.kind.isEmpty, disabled: disabled) { close in
                 TriggerMenu(trigger: Binding(get: { rule.trigger }, set: { t in
+                    let wasPlan = rule.trigger.kind == WorkflowTriggerKind.planReady
                     rule.trigger = t
-                    // A Before rule can't ask first: it holds the agent until its takes are back.
-                    if WorkflowTriggerKind.isBefore(t.kind) { rule.askFirst = nil }
+                    // A Before or plan rule can't ask first: it holds the agent (or shows
+                    // with the plan) as its takes come back.
+                    if WorkflowTriggerKind.isGuarded(t.kind) { rule.askFirst = nil }
+                    // A take's outcomes differ on a plan: start from the default.
+                    if wasPlan != (t.kind == WorkflowTriggerKind.planReady) {
+                        for i in rule.actions.indices where rule.actions[i].kind == WorkflowActionKind.preReview {
+                            rule.actions[i].outcome = nil
+                        }
+                    }
                 }), catalog: catalog, close: close)
             }
             word("in")
@@ -214,14 +222,17 @@ struct RuleSentence: View {
                 let a = rule.actions[i]
                 let take = a.kind == WorkflowActionKind.preReview
                 arrow
-                RulePill(text: take ? RuleText.takeFrom(a, catalog) : RuleText.action(a, catalog, trigger: rule.trigger.kind),
+                // On a plan the take and what happens to it read as one pill; the
+                // choice sits under the sentence (PlanTakesChoice).
+                let plan = rule.trigger.kind == WorkflowTriggerKind.planReady
+                RulePill(text: take && !plan ? RuleText.takeFrom(a, catalog) : RuleText.action(a, catalog, trigger: rule.trigger.kind),
                          missing: !RuleText.complete(a), disabled: disabled) { close in
                     ActionMenu(action: action(i), catalog: catalog, trigger: rule.trigger.kind, close: close, remove: {
                         if i < rule.actions.count { rule.actions.remove(at: i) }
                         close()
                     })
                 }
-                if take {
+                if take && !plan {
                     // A take's outcome is its own pill: what happens to its findings.
                     RulePill(text: RuleText.takeOutcome(a, trigger: rule.trigger.kind), disabled: disabled) { close in
                         TakeOutcomeMenu(action: action(i), trigger: rule.trigger.kind, close: close)
@@ -318,6 +329,53 @@ struct ScopeMenu: View {
                 close()
             }
         }
+    }
+}
+
+/// A plan rule's choice of what its takes do: show them with the plan, or
+/// have the agent revise the plan with them first.
+struct PlanTakesChoice: View {
+    @Binding var rule: Workflow
+
+    private var takes: [Int] { rule.actions.indices.filter { rule.actions[$0].kind == WorkflowActionKind.preReview } }
+    private var outcome: String { takes.first.flatMap { rule.actions[$0].outcome } ?? PlanOutcome.show }
+
+    var body: some View {
+        if rule.trigger.kind == WorkflowTriggerKind.planReady && !takes.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("With the takes").font(.ui(size: 12, weight: .semibold)).foregroundStyle(Palette.muted)
+                HStack(spacing: 8) {
+                    choice("Show them with the plan", PlanOutcome.show)
+                    choice("Revise the plan first", PlanOutcome.revise)
+                }
+                Text(outcome == PlanOutcome.revise
+                     ? "The agent revises the plan with their concerns first, one round. Then you see it, with what they raised."
+                     : "You see the plan with their concerns under it, and decide.")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .top) { Rectangle().fill(Palette.border).frame(height: 1) }
+        }
+    }
+
+    private func choice(_ label: String, _ id: String) -> some View {
+        let on = outcome == id
+        return Button {
+            for i in takes { rule.actions[i].outcome = id }
+        } label: {
+            Text(label)
+                .font(.ui(size: 13))
+                .foregroundStyle(on ? Palette.text : Palette.muted)
+                .padding(.horizontal, 12)
+                .frame(height: 30)
+                .background(on ? Palette.primary.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: Theme.r(8), style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.r(8), style: .continuous).strokeBorder(on ? Palette.primary : Palette.border))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

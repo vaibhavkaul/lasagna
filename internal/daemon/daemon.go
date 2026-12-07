@@ -137,6 +137,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	s.webRoutes(mux, guard)
 	s.workflowRoutes(mux, guard)
 	s.teammateRoutes(mux, guard)
+	s.planRoutes(mux, guard)
 	s.updateRoutes(mux, guard)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "socket": s.Tmux.Socket,
@@ -370,6 +371,9 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	if command == "" {
 		command = "claude"
 	}
+	if req.PlanMode && isClaude(command) {
+		command += " " + planModeFlag
+	}
 	status := api.StatusRunning
 	if isClaude(command) && s.HookSocket != "" {
 		status = api.StatusStarting
@@ -409,6 +413,9 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	switch {
 	case req.Queue:
 		// Started later, from its card.
+		if req.PlanMode && isClaude(command) {
+			s.rememberPlanMode(id)
+		}
 	case req.Hold:
 		s.mu.Lock()
 		if s.held == nil {
@@ -425,6 +432,25 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	s.publish("created", w)
 	s.Refresh()
 	return w, nil
+}
+
+// planModeFlag starts Claude Code in plan mode.
+const planModeFlag = "--permission-mode plan"
+
+// planModeFile marks a queued work that starts in plan mode.
+func (s *Server) planModeFile(id string) string {
+	return filepath.Join(s.StateDir, "plan-mode", id)
+}
+
+func (s *Server) rememberPlanMode(id string) {
+	_ = os.MkdirAll(filepath.Dir(s.planModeFile(id)), 0o700)
+	_ = os.WriteFile(s.planModeFile(id), nil, 0o600)
+}
+
+// takePlanMode says whether a queued work starts in plan mode, and
+// forgets it.
+func (s *Server) takePlanMode(id string) bool {
+	return os.Remove(s.planModeFile(id)) == nil
 }
 
 // abandon undoes a work whose agent could not start.
@@ -459,6 +485,9 @@ func (s *Server) Start(id string) (api.Work, error) {
 		// A queued work waits through daemon restarts, so its agent is
 		// always Claude.
 		command = "claude"
+		if s.takePlanMode(id) {
+			command += " " + planModeFlag
+		}
 		status := api.StatusRunning
 		if s.HookSocket != "" {
 			status = api.StatusStarting
@@ -980,7 +1009,10 @@ func StatusOf(h api.Hook) (status, detail string) {
 		case kind == "elicitation_dialog":
 			return api.StatusNeedsInput, "has a question for you"
 		}
-		return status, NotificationDetail(msg)
+		if d := NotificationDetail(msg); d != "asks permission: ExitPlanMode" {
+			return status, d
+		}
+		return status, api.PlanReadyDetail
 	case "Stop":
 		// Done, unless Claude's last words ask the user something.
 		path, _ := h.Payload["transcript_path"].(string)
@@ -991,8 +1023,12 @@ func StatusOf(h api.Hook) (status, detail string) {
 	case "PreToolUse":
 		// Claude asking the user something is a tool call like any other,
 		// and the only sign of it before the user answers.
-		if tool, _ := h.Payload["tool_name"].(string); tool == "AskUserQuestion" {
+		switch tool, _ := h.Payload["tool_name"].(string); tool {
+		case "AskUserQuestion":
 			return api.StatusNeedsInput, "has a question for you"
+		case "ExitPlanMode":
+			// The plan's approval dialog is next.
+			return api.StatusNeedsInput, api.PlanReadyDetail
 		}
 	}
 	return status, ""
@@ -1131,10 +1167,21 @@ func (s *Server) Hook(h api.Hook) error {
 		s.captureLinks(h)
 		s.captureTouches(h)
 		s.captureCommit(h)
+		s.capturePlan(h)
 	}
 	status, detail := StatusOf(h)
 	if status == "" {
 		return nil
+	}
+	// A plan a revise round holds shows no dialog; a dialog Claude Code
+	// doesn't name while the plan waits is that plan.
+	if detail == api.PlanReadyDetail && s.planHolding(h.Work) {
+		status, detail = api.StatusWorking, ""
+	}
+	if detail == NeedsAnswer {
+		if w, err := s.Store.Get(h.Work); err == nil && w.StatusDetail == api.PlanReadyDetail {
+			detail = api.PlanReadyDetail
+		}
 	}
 	// While Lasagna holds an approval, the work waits on that, whatever the
 	// agent's other hooks say.

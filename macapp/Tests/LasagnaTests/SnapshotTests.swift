@@ -20,6 +20,7 @@ final class SnapshotTests: XCTestCase {
             ("chat", SampleData.store()),
             ("permission", SampleData.store(prompt: SampleData.permission)),
             ("question", SampleData.store(prompt: SampleData.question)),
+            ("plan-takes", SampleData.planStore()),
             ("live-progress", SampleData.store(selected: "mini:w-92fa")),
             ("asking", SampleData.store(selected: "w-1a2b")),
             ("build-box-work", SampleData.store(selected: "w-cac8")),
@@ -208,6 +209,9 @@ final class SnapshotTests: XCTestCase {
             ("workflows-before-rule", AnyView(WorkflowsPage(previewDraft: SampleData.draftBefore,
                                                             previewSentence: SampleData.draftBefore.workflow.sentence ?? "")
                 .environment(SampleData.store())), CGSize(width: 1000, height: 900)),
+            ("workflows-plan-rule", AnyView(WorkflowsPage(previewDraft: SampleData.draftPlan,
+                                                          previewSentence: SampleData.draftPlan.workflow.sentence ?? "")
+                .environment(SampleData.store())), CGSize(width: 1000, height: 900)),
             ("workflows-before-chat", AnyView(VStack(alignment: .leading, spacing: 18) {
                 ForEach(SampleData.beforeChat) { ChatItemView(item: $0, work: SampleData.works[1]) }
                 Spacer()
@@ -218,6 +222,16 @@ final class SnapshotTests: XCTestCase {
             .environment(SampleData.store())), CGSize(width: 760, height: 360)),
             ("new-work-helpers", AnyView(NewWorkSheet(previewHelpers: SampleData.helpers).environment(SampleData.store())),
              CGSize(width: 520, height: 540)),
+            ("new-work-plan", AnyView(NewWorkSheet(previewPlanMode: true).environment(SampleData.store())),
+             CGSize(width: 520, height: 500)),
+            ("plan-card", AnyView(VStack {
+                Spacer()
+                PlanCard(work: SampleData.planWork, prompt: SampleData.planPrompt, previewRound: SampleData.planRun)
+            }
+            .padding(24)
+            .frame(width: 784)
+            .background(Palette.canvas)
+            .environment(SampleData.planStore())), CGSize(width: 784, height: 640)),
             ("update-available", AnyView(UpdateWindow().environment(updateStore(.available))), CGSize(width: 640, height: 500)),
             ("update-downloading", AnyView(UpdateWindow().environment(updateStore(.working(UpdateProgress(
                 step: .downloading, done: 13_002_342, total: 32_505_856, detail: "Lasagna.app.zip", version: "v0.5.0"))))),

@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
 	error      TEXT NOT NULL DEFAULT '',
 	created_at INTEGER NOT NULL,
 	updated_at INTEGER NOT NULL DEFAULT 0,
-	before     TEXT NOT NULL DEFAULT ''
+	before     TEXT NOT NULL DEFAULT '',
+	planning   TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS workflow_runs_work ON workflow_runs (work_id);
 CREATE INDEX IF NOT EXISTS workflow_runs_once ON workflow_runs (once_key);`
@@ -39,20 +40,24 @@ CREATE INDEX IF NOT EXISTS workflow_runs_once ON workflow_runs (once_key);`
 // ErrNoRun means no firing has that id.
 var ErrNoRun = errors.New("no such workflow run")
 
-const runCols = `id, rule, rule_name, work_id, work_summary, trigger, why, pr, ref, state, plan, did, error, created_at, updated_at, before`
+const runCols = `id, rule, rule_name, work_id, work_summary, trigger, why, pr, ref, state, plan, did, error, created_at, updated_at, before, planning`
 
 func scanRun(row interface{ Scan(...any) error }) (api.WorkflowRun, error) {
 	var r api.WorkflowRun
 	var id int64
-	var plan, did, before string
+	var plan, did, before, planning string
 	err := row.Scan(&id, &r.Rule, &r.RuleName, &r.Work, &r.WorkSummary, &r.Trigger, &r.Why, &r.PR, &r.Ref,
-		&r.State, &plan, &did, &r.Error, &r.Created, &r.Updated, &before)
+		&r.State, &plan, &did, &r.Error, &r.Created, &r.Updated, &before, &planning)
 	if err != nil {
 		return r, err
 	}
 	if before != "" {
 		r.Before = &api.BeforeRound{}
 		_ = json.Unmarshal([]byte(before), r.Before)
+	}
+	if planning != "" {
+		r.Planning = &api.PlanRound{}
+		_ = json.Unmarshal([]byte(planning), r.Planning)
 	}
 	r.ID = fmt.Sprintf("wr-%d", id)
 	_ = json.Unmarshal([]byte(plan), &r.Plan)
@@ -80,10 +85,10 @@ func jsonList(l []string) string {
 // empty, is what a once-per-PR rule fired for; event is what set it off,
 // kept for running it later (ask first).
 func (s *Store) AddRun(r api.WorkflowRun, onceKey, event string) (api.WorkflowRun, error) {
-	res, err := s.db.Exec(`INSERT INTO workflow_runs (rule, rule_name, work_id, work_summary, trigger, why, pr, ref, once_key, event, state, plan, did, error, created_at, updated_at, before)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	res, err := s.db.Exec(`INSERT INTO workflow_runs (rule, rule_name, work_id, work_summary, trigger, why, pr, ref, once_key, event, state, plan, did, error, created_at, updated_at, before, planning)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.Rule, r.RuleName, r.Work, r.WorkSummary, r.Trigger, r.Why, r.PR, r.Ref, onceKey, event, r.State,
-		jsonList(r.Plan), jsonList(r.Did), r.Error, r.Created, r.Updated, beforeJSON(r.Before))
+		jsonList(r.Plan), jsonList(r.Did), r.Error, r.Created, r.Updated, beforeJSON(r.Before), planningJSON(r.Planning))
 	if err != nil {
 		return r, err
 	}
@@ -98,8 +103,8 @@ func (s *Store) UpdateRun(r api.WorkflowRun) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`UPDATE workflow_runs SET state = ?, did = ?, error = ?, updated_at = ?, before = ? WHERE id = ?`,
-		r.State, jsonList(r.Did), r.Error, r.Updated, beforeJSON(r.Before), n)
+	_, err = s.db.Exec(`UPDATE workflow_runs SET state = ?, did = ?, error = ?, updated_at = ?, before = ?, planning = ? WHERE id = ?`,
+		r.State, jsonList(r.Did), r.Error, r.Updated, beforeJSON(r.Before), planningJSON(r.Planning), n)
 	return err
 }
 
@@ -108,6 +113,14 @@ func beforeJSON(b *api.BeforeRound) string {
 		return ""
 	}
 	out, _ := json.Marshal(b)
+	return string(out)
+}
+
+func planningJSON(p *api.PlanRound) string {
+	if p == nil {
+		return ""
+	}
+	out, _ := json.Marshal(p)
 	return string(out)
 }
 

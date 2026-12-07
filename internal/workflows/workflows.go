@@ -24,17 +24,19 @@ const MaxPerHour = 5
 
 // Menu groups.
 const (
-	GroupBefore  = "Before"
-	GroupPR      = "Pull request"
-	GroupChecks  = "Checks"
-	GroupTicket  = "Ticket"
-	GroupAgents  = "Agents"
-	GroupGitHub  = "GitHub and tickets"
-	GroupLasagna = "Lasagna"
+	GroupPlanning = "Planning"
+	GroupBefore   = "Before"
+	GroupPR       = "Pull request"
+	GroupChecks   = "Checks"
+	GroupTicket   = "Ticket"
+	GroupAgents   = "Agents"
+	GroupGitHub   = "GitHub and tickets"
+	GroupLasagna  = "Lasagna"
 )
 
 // Triggers is every trigger, in menu order.
 var Triggers = []api.CatalogItem{
+	{ID: api.TriggerPlanReady, Label: "A plan is ready", Group: GroupPlanning},
 	{ID: api.TriggerBeforePR, Label: "Before a PR is opened", Group: GroupBefore},
 	{ID: api.TriggerBeforeCommit, Label: "Before a commit", Group: GroupBefore},
 	{ID: api.TriggerPROpened, Label: "PR opened", Group: GroupPR},
@@ -122,7 +124,8 @@ func Catalog(h Have) api.WorkflowCatalog {
 		return l
 	}
 	return api.WorkflowCatalog{Triggers: Triggers, Scopes: Scopes, Actions: Actions,
-		Helpers: nz(h.Helpers), Repos: nz(h.Repos), Machines: nz(h.Machines), Boxes: append([]string{api.ThisMac}, h.Boxes...), Outcomes: Outcomes, Teammates: nz(h.Teammates), TeammateNames: h.TeammateNames}
+		Helpers: nz(h.Helpers), Repos: nz(h.Repos), Machines: nz(h.Machines), Boxes: append([]string{api.ThisMac}, h.Boxes...), Outcomes: Outcomes,
+		PlanOutcomes: PlanOutcomes, Teammates: nz(h.Teammates), TeammateNames: h.TeammateNames}
 }
 
 func has(list []string, v string) bool {
@@ -167,7 +170,7 @@ func Validate(w api.Workflow, h Have) []string {
 	if len(w.Actions) == 0 {
 		out = append(out, "add at least one action")
 	}
-	if api.IsBefore(w.Trigger.Kind) {
+	if api.Guarded(w.Trigger.Kind) {
 		out = append(out, validateBefore(w, h)...)
 	}
 	for i, a := range w.Actions {
@@ -199,9 +202,12 @@ func Validate(w api.Workflow, h Have) []string {
 					out = append(out, fmt.Sprintf("%s: there is no teammate %q with a built profile (teammates: %s)", n, t, orNone(h.Teammates)))
 				}
 			}
-			switch a.Outcome {
-			case "", api.OutcomeFix, api.OutcomeReport:
-			default:
+			switch {
+			case api.IsPlan(w.Trigger.Kind):
+				if a.Outcome != "" && a.Outcome != api.OutcomeShow && a.Outcome != api.OutcomeRevise {
+					out = append(out, fmt.Sprintf("%s: %q isn't an outcome for a plan (show or revise)", n, a.Outcome))
+				}
+			case a.Outcome != "" && a.Outcome != api.OutcomeFix && a.Outcome != api.OutcomeReport:
 				out = append(out, fmt.Sprintf("%s: %q isn't an outcome (fix or report)", n, a.Outcome))
 			}
 		case api.ActionRequestReviewer:
@@ -225,24 +231,39 @@ func Validate(w api.Workflow, h Have) []string {
 // is a PR to review, request a reviewer on, or a work to complete.
 var needsPR = map[string]bool{api.ActionReviewHelper: true, api.ActionRequestReviewer: true, api.ActionComplete: true}
 
-// validateBefore is what a Before rule can't do: ask first (it holds the
-// agent while it runs), run an action that needs the PR, or watch works
-// on another machine (v1: the guard of a joined machine has no teammates).
+// validateBefore is what a rule the guard runs (a Before rule, or a plan
+// rule) can't do: ask first (it holds the agent or its plan while it
+// runs), run an action that needs the PR, or watch works on another
+// machine (v1: the guard of a joined machine has no teammates). A plan
+// rule can't tell the agent either: it waits on the plan's approval.
 func validateBefore(w api.Workflow, h Have) []string {
 	var out []string
+	kind := "Before rules"
+	if api.IsPlan(w.Trigger.Kind) {
+		kind = "Plan rules"
+	}
 	if w.AskFirst {
-		out = append(out, "Before rules can't ask first: they hold the agent until their takes are back")
+		what := "they hold the agent until their takes are back"
+		if api.IsPlan(w.Trigger.Kind) {
+			what = "they run as the plan is presented"
+		}
+		out = append(out, kind+" can't ask first: "+what)
 	}
 	for i, a := range w.Actions {
-		if needsPR[a.Kind] {
+		switch {
+		case needsPR[a.Kind] && api.IsPlan(w.Trigger.Kind):
+			out = append(out, fmt.Sprintf("action %d: %s needs a PR, and a plan comes before any code", i+1, ActionLabel(a.Kind)))
+		case needsPR[a.Kind]:
 			out = append(out, fmt.Sprintf("action %d: %s needs a PR, and a Before rule runs ahead of it", i+1, ActionLabel(a.Kind)))
+		case a.Kind == api.ActionTellAgent && api.IsPlan(w.Trigger.Kind):
+			out = append(out, fmt.Sprintf("action %d: the agent waits on its plan's approval; get a take and send it back instead", i+1))
 		}
 	}
 	if w.Scope.Kind == api.ScopeMachine && h.Here != "" && !strings.EqualFold(w.Scope.Value, h.Here) {
-		out = append(out, fmt.Sprintf("Before rules run only for works on %s, where the teammates are", h.Here))
+		out = append(out, fmt.Sprintf("%s run only for works on %s, where the teammates are", kind, h.Here))
 	}
 	if h.Joined {
-		out = append(out, "Before rules run on the main machine, where the teammates are: add this one there")
+		out = append(out, kind+" run on the main machine, where the teammates are: add this one there")
 	}
 	return out
 }
@@ -254,6 +275,8 @@ func Notes(w api.Workflow) []string {
 		return []string{"Before-PR rules run for works on this Mac."}
 	case api.TriggerBeforeCommit:
 		return []string{"Before-commit rules run for works on this Mac. After a round, the next one waits for a new batch of changes."}
+	case api.TriggerPlanReady:
+		return []string{"Plan rules run for works on this Mac, when the agent presents a plan in plan mode (turn on Plan mode when you start a work)."}
 	}
 	return nil
 }
@@ -313,6 +336,14 @@ func Clean(w api.Workflow) api.Workflow {
 		a.Outcome = strings.ToLower(strings.TrimSpace(a.Outcome))
 		if a.Kind == api.ActionReviewHelper && a.Outcome == "" {
 			a.Outcome = api.OutcomeFix
+		}
+		// On a plan, the takes show with it by default; nothing else is
+		// an outcome there.
+		if a.Kind == api.ActionPreReview && api.IsPlan(w.Trigger.Kind) && a.Outcome != api.OutcomeRevise {
+			a.Outcome = api.OutcomeShow
+		}
+		if a.Kind == api.ActionPreReview && !api.IsPlan(w.Trigger.Kind) && (a.Outcome == api.OutcomeShow || a.Outcome == api.OutcomeRevise) {
+			a.Outcome = ""
 		}
 		// A teammate's take reports by default: its card lets you pick.
 		// Before a PR or commit, the point is to fix first.
@@ -419,6 +450,12 @@ var Outcomes = []api.CatalogItem{
 	{ID: api.OutcomeComment, Label: "comment on PR"},
 }
 
+// PlanOutcomes are what a plan rule's take does, for the menus.
+var PlanOutcomes = []api.CatalogItem{
+	{ID: api.OutcomeShow, Label: "show with the plan"},
+	{ID: api.OutcomeRevise, Label: "revise the plan first"},
+}
+
 // OutcomeLabel names an outcome: "fix findings", "report", "comment on PR".
 func OutcomeLabel(id string) string {
 	if id == "" {
@@ -449,6 +486,11 @@ func ReviewMessage(helper, target, outcome string) string {
 func TakeOutcomeLabel(trigger, outcome string) string {
 	fix := outcome == api.OutcomeFix
 	switch trigger {
+	case api.TriggerPlanReady:
+		if outcome == api.OutcomeRevise {
+			return "revise the plan first"
+		}
+		return "show with the plan"
 	case api.TriggerBeforePR:
 		if fix {
 			return "fix, then open"

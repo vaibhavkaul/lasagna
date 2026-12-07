@@ -64,7 +64,7 @@ func Settings(exe string) map[string]any {
 	guard["timeout"] = 60
 	hooks["PreToolUse"] = []map[string]any{
 		{"matcher": "*", "hooks": []map[string]any{command("PreToolUse")}},
-		{"matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__lasagna__pr_create|mcp__.*([Aa]tlassian|[Jj]ira).*", "hooks": []map[string]any{guard}},
+		{"matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|ExitPlanMode|mcp__lasagna__pr_create|mcp__.*([Aa]tlassian|[Jj]ira).*", "hooks": []map[string]any{guard}},
 	}
 	// Every finished tool call goes to the daemon, which records the
 	// artifacts, wiki pages and docs it published.
@@ -212,6 +212,12 @@ func (s *Server) Guard(g api.Guard) (api.GuardDecision, error) {
 		return api.GuardDecision{Decision: "deny", Reason: fmt.Sprintf(
 			"%s is in the main checkout of %s, which is shared. This work's worktree of %s is ready: edit %s instead.",
 			p, repo.Name, repo.Name, filepath.Join(target, rel))}, nil
+	case workflows.ExitPlanTool:
+		// A plan rule gets teammates' takes on the plan; a revise one
+		// holds it meanwhile.
+		if d, held := s.guardPlan(w, g); held {
+			return d, nil
+		}
 	case workflows.PRCreateTool:
 		// A Before-PR rule holds Lasagna's own pr_create too.
 		if d, held := s.guardBefore(w, g); held {

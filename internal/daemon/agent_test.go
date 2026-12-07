@@ -89,7 +89,7 @@ func TestClaudeStartsWithToolsSettingsAndWorkdir(t *testing.T) {
 	}
 	var guarded bool
 	for _, e := range settings.Hooks["PreToolUse"] {
-		if e.Matcher == "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__lasagna__pr_create|mcp__.*([Aa]tlassian|[Jj]ira).*" && strings.HasSuffix(e.Hooks[0].Command, " hook guard") {
+		if e.Matcher == "Edit|Write|MultiEdit|NotebookEdit|Bash|ExitPlanMode|mcp__lasagna__pr_create|mcp__.*([Aa]tlassian|[Jj]ira).*" && strings.HasSuffix(e.Hooks[0].Command, " hook guard") {
 			guarded = true
 		}
 	}
@@ -183,5 +183,39 @@ func TestSettingsAreSelfContained(t *testing.T) {
 	b, _ := json.Marshal(s)
 	if strings.Contains(string(b), ".claude/settings") {
 		t.Fatal("settings point at the user's settings")
+	}
+}
+
+// New work's Plan mode starts the agent in plan mode; a queued work keeps
+// it until it starts.
+func TestPlanModeStartsInPlanMode(t *testing.T) {
+	c, _ := start(t)
+	dir := stateDir[c.Base]
+	args := func() string {
+		for i := 0; i < 100; i++ {
+			if b, err := os.ReadFile(filepath.Join(dir, "claude-args")); err == nil && strings.Contains(string(b), "Retry failed invoice webhooks") {
+				_ = os.Remove(filepath.Join(dir, "claude-args"))
+				return string(b)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("claude never started")
+		return ""
+	}
+	if _, err := c.Create(api.CreateWork{Summary: "Retry failed invoice webhooks", Command: "claude", PlanMode: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := args(); !strings.HasPrefix(got, "--permission-mode\nplan\n") {
+		t.Fatalf("claude args = %q", got)
+	}
+	q, err := c.Create(api.CreateWork{Summary: "Retry failed invoice webhooks", PlanMode: true, Queue: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Start(q.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := args(); !strings.HasPrefix(got, "--permission-mode\nplan\n") {
+		t.Fatalf("queued claude args = %q", got)
 	}
 }

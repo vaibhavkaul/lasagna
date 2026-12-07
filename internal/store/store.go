@@ -172,11 +172,23 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("adding workflow_runs.before: %w", err)
 	}
+	// A plan rule's round: the takes on a plan, with it.
+	if err := addColumn(db, "workflow_runs", "planning", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("adding workflow_runs.planning: %w", err)
+	}
 	// A round that was holding when the daemon stopped never finishes; the
 	// agent's next try starts a new one.
 	if _, err := db.Exec(`UPDATE workflow_runs SET state = 'failed', error = 'Lasagna stopped while it ran.' WHERE state = 'running' AND before != ''`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("closing workflow rounds: %w", err)
+	}
+	// A plan's round lives in memory: after a restart its card can't
+	// answer the plan any more, which then shows as Claude Code's own.
+	if _, err := db.Exec(`UPDATE workflow_runs SET state = 'done', planning = json_set(planning, '$.phase', 'ended', '$.note', 'Lasagna restarted while this plan waited.')
+		WHERE planning != '' AND json_extract(planning, '$.phase') NOT IN ('approved', 'ended')`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("closing plan rounds: %w", err)
 	}
 	st := &Store{db: db}
 	if err := st.openTeammates(); err != nil {
