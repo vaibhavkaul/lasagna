@@ -792,6 +792,8 @@ func needsWord(detail string) string {
 		return "approval"
 	case detail == "has a question for you":
 		return "asked a question"
+	case detail == api.PlanReadyDetail:
+		return "plan ready"
 	case detail == NeedsAnswer:
 		// A dialog Claude Code didn't name: a permission or a question.
 		return NeedsAnswer

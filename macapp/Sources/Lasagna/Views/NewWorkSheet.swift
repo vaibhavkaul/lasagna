@@ -20,6 +20,13 @@ struct NewWorkSheet: View {
     @State private var useHelpers = true
     /// Set by the snapshot test, in place of asking the daemon.
     var previewHelpers: Helpers?
+    /// Plan mode: the agent starts with a plan. It follows what was last
+    /// chosen for the repo the summary names, until switched here.
+    @State private var planMode = false
+    @State private var planTouched = false
+    var planMemory = PlanModeMemory()
+    /// Set by the snapshot test, in place of what was last chosen.
+    var previewPlanMode: Bool?
     @FocusState private var summaryFocused: Bool
 
     static let keyPattern = try! NSRegularExpression(pattern: #"\b[A-Z][A-Z0-9]+-[0-9]+\b"#)
@@ -90,6 +97,7 @@ struct NewWorkSheet: View {
             if let h = helpers ?? previewHelpers, h.tool("brigade")?.installed == true {
                 HelpersToggle(helpers: h, on: $useHelpers)
             }
+            PlanModeToggle(on: Binding(get: { planMode }, set: { planMode = $0; planTouched = true }))
             HStack(spacing: 8) {
                 Image(systemName: "photo.on.rectangle.angled").foregroundStyle(Palette.muted)
                 Text(images.isEmpty ? "Paste or drop screenshots" : "\(images.count) image\(images.count == 1 ? "" : "s") attached")
@@ -128,6 +136,10 @@ struct NewWorkSheet: View {
         .onAppear {
             space = store.client.config.lastJiraSpace
             summaryFocused = true
+            planMode = previewPlanMode ?? planMemory.on(for: planRepo)
+        }
+        .onChange(of: summary) {
+            if !planTouched && previewPlanMode == nil { planMode = planMemory.on(for: planRepo) }
         }
     }
 
@@ -142,7 +154,11 @@ struct NewWorkSheet: View {
         useHelpers = helpers?.ready ?? false
     }
 
+    /// The repo the summary names, whose Plan mode choice it follows.
+    private var planRepo: String? { PlanModeMemory.repo(in: summary, repos: store.catalog.repos) }
+
     private func create() {
+        planMemory.set(planMode, for: planRepo)
         busy = true
         error = nil
         let keysFound = !Self.keys(summary).isEmpty
@@ -154,7 +170,8 @@ struct NewWorkSheet: View {
                                        node: node.isEmpty ? nil : node,
                                        images: images.map { ($0.name, $0.data) },
                                        helpers: helpers?.tool("brigade")?.installed == true ? useHelpers : nil,
-                                       buildBox: box?.cloud.map { BuildBox(provider: $0.provider, id: $0.id, name: box?.name) })
+                                       buildBox: box?.cloud.map { BuildBox(provider: $0.provider, id: $0.id, name: box?.name) },
+                                       planMode: planMode)
                 dismiss()
             } catch {
                 self.error = error.localizedDescription
@@ -250,6 +267,27 @@ struct RoomChip<Content: View>: View {
                 .foregroundStyle(Palette.muted)
             }
         }
+    }
+}
+
+/// New work's Plan mode switch: the agent shows a plan before any code.
+struct PlanModeToggle: View {
+    @Binding var on: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "list.bullet.clipboard").foregroundStyle(Palette.primary).padding(.top, 2)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Plan mode").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
+                Text("The agent starts in plan mode and shows you a plan before writing any code.")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Toggle("Plan mode", isOn: $on).toggleStyle(.switch).labelsHidden().controlSize(.small)
+        }
+        .padding(10)
+        .surface(Palette.canvas, radius: 10)
     }
 }
 

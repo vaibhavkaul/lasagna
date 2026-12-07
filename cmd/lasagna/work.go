@@ -94,7 +94,7 @@ func runWork(args []string) error {
 	switch sub {
 	case "new":
 		if len(pos) == 0 {
-			return errors.New(`usage: lasagna work new "<summary>" [--jira SPACE] [--node NAME]`)
+			return errors.New(`usage: lasagna work new "<summary>" [--jira SPACE] [--node NAME] [--plan]`)
 		}
 		images, err := readImages(strings.Split(flags["attach"], "\x00"))
 		if err != nil {
@@ -104,6 +104,8 @@ func runWork(args []string) error {
 		// Queued, or spun off from another work (the one this runs in, by
 		// default, when there's a handoff or --queue).
 		_, req.Queue = flags["queue"]
+		// --plan starts the agent in plan mode: a plan before any code.
+		_, req.PlanMode = flags["plan"]
 		if p := flags["handoff-file"]; p != "" {
 			b, err := os.ReadFile(p)
 			if err != nil {

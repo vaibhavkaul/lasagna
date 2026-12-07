@@ -23,7 +23,18 @@ const (
 	// and holds the call while the rule runs.
 	TriggerBeforePR     = "before_pr"
 	TriggerBeforeCommit = "before_commit"
+	// TriggerPlanReady isn't seen in a poll either: the guard sees the
+	// agent call ExitPlanMode with its plan.
+	TriggerPlanReady = "plan_ready"
 )
+
+// IsPlan reports whether a trigger is "A plan is ready".
+func IsPlan(trigger string) bool { return trigger == TriggerPlanReady }
+
+// Guarded reports whether a trigger is one the guard sees (a Before
+// trigger or a plan's), which runs only where the agent and the
+// teammates are.
+func Guarded(trigger string) bool { return IsBefore(trigger) || IsPlan(trigger) }
 
 // IsBefore reports whether a trigger is one of the Before ones.
 func IsBefore(trigger string) bool {
@@ -114,6 +125,10 @@ const (
 	OutcomeFix     = "fix"     // apply the fixes and reply on the PR
 	OutcomeReport  = "report"  // post the findings in the chat, change nothing
 	OutcomeComment = "comment" // post the findings as a PR comment, change no code
+	// A plan rule's take: show the takes with the plan (the default), or
+	// send them to the agent to revise the plan first, one round.
+	OutcomeShow   = "show"
+	OutcomeRevise = "revise"
 )
 
 // States of a firing.
@@ -150,6 +165,74 @@ type WorkflowRun struct {
 	// Before is the round of a Before rule: the takes it held the PR or
 	// commit for, and how that went.
 	Before *BeforeRound `json:"before,omitempty"`
+	// Planning is the round of a plan rule (or of takes got from the plan
+	// card): the plan, each teammate's concerns, and what became of them.
+	Planning *PlanRound `json:"planning,omitempty"`
+}
+
+// PlanRound is one round of teammates' takes on a plan the agent
+// presented with ExitPlanMode. Mode show attaches the takes to the plan's
+// approval card; revise sends them to the agent first, one round, and the
+// revised plan comes to the card.
+type PlanRound struct {
+	Mode  string `json:"mode"`
+	Phase string `json:"phase"`
+	// Plan is the plan reviewed (Markdown): the ExitPlanMode input.
+	Plan  string     `json:"plan"`
+	Takes []PlanTake `json:"takes"`
+	// Revised is the plan the agent presented after the takes went back.
+	Revised string `json:"revised,omitempty"`
+	// Note says why the takes aren't all there ("they ran past 3m0s").
+	Note string `json:"note,omitempty"`
+}
+
+// PlanTake is one teammate's take on a plan: their concerns, each with
+// the profile line it comes from. Sent are the concerns' ids that went to
+// the agent (sent back, or to address while it implements).
+type PlanTake struct {
+	Login    string             `json:"login"`
+	Name     string             `json:"name,omitempty"`
+	Avatar   bool               `json:"avatar,omitempty"`
+	State    string             `json:"state"` // running, done or failed (PreReview states)
+	Concerns []PreReviewFinding `json:"concerns"`
+	Sent     []string           `json:"sent,omitempty"`
+	Error    string             `json:"error,omitempty"`
+}
+
+// Phases of a plan round.
+const (
+	PlanTaking   = "taking"    // the takes run; a revise round holds the plan
+	PlanReady    = "ready"     // the takes are with the plan, for the user
+	PlanSent     = "sent"      // the concerns went to the agent to revise; the next plan is the revision
+	PlanRevised  = "revised"   // the revised plan waits for the user
+	PlanTimedOut = "timed_out" // the takes failed or ran too long: the plan shows as it is
+	PlanApproved = "approved"  // the plan was approved
+	PlanEnded    = "ended"     // a newer plan came, or Lasagna restarted, before it was answered here
+)
+
+// PlanAction is POST /works/{id}/plan: what the plan card's buttons do.
+// address approves the plan and tells the agent the checked concerns;
+// send_back keeps planning with them as feedback; approve approves it as
+// it is. Concerns are "login/finding id". Seen is the plan dialog's, as
+// GET /works/{id}/prompt gave it.
+type PlanAction struct {
+	Seen     string   `json:"seen"`
+	Action   string   `json:"action"`
+	Run      string   `json:"run,omitempty"`
+	Concerns []string `json:"concerns,omitempty"`
+}
+
+// The plan card's actions.
+const (
+	PlanApprove  = "approve"
+	PlanAddress  = "address"
+	PlanSendBack = "send_back"
+)
+
+// PlanTakeRequest is POST /works/{id}/plan/takes: "Get another take" from
+// one teammate on the plan the agent shows.
+type PlanTakeRequest struct {
+	Login string `json:"login"`
 }
 
 // BeforeRound is one round of a Before rule on a work: the agent went to
@@ -210,8 +293,10 @@ type WorkflowCatalog struct {
 	Repos    []string      `json:"repos"`
 	Machines []string      `json:"machines"`
 	Boxes    []string      `json:"boxes"`
-	// Outcomes are what a review by another agent can end with.
-	Outcomes []CatalogItem `json:"outcomes"`
+	// Outcomes are what a review by another agent can end with, and
+	// PlanOutcomes what a plan rule does with its takes.
+	Outcomes     []CatalogItem `json:"outcomes"`
+	PlanOutcomes []CatalogItem `json:"plan_outcomes,omitempty"`
 	// Teammates are the logins prereview can review as, and
 	// TeammateNames their names by login ("dortiz": "Dana Ortiz").
 	Teammates     []string          `json:"teammates"`

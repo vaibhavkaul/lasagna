@@ -336,6 +336,9 @@ type CreateWork struct {
 	// BuildBox sends the work's heavy commands to a build box from the
 	// start.
 	BuildBox *BuildBox `json:"build_box,omitempty"`
+	// PlanMode starts the agent in plan mode: it shows a plan before
+	// writing any code.
+	PlanMode bool `json:"plan_mode,omitempty"`
 }
 
 // Patch is the body of PATCH /works/{id}.
@@ -694,7 +697,15 @@ type ChatPage struct {
 const (
 	PromptPermission = "permission"
 	PromptQuestion   = "question"
+	// PromptPlan is Claude Code's plan approval: Input is the plan as the
+	// screen shows it, Options the ways to approve, and Other the row
+	// that takes feedback to keep planning.
+	PromptPlan = "plan"
 )
+
+// PlanReadyDetail is the status detail of a work whose agent presented a
+// plan and waits for its approval.
+const PlanReadyDetail = "plan ready"
 
 // Prompt is a dialog Claude Code shows in a work's agent pane and waits on:
 // a permission dialog or a question. Seen identifies the dialog as shown;

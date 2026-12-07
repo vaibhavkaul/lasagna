@@ -75,7 +75,7 @@ const usage = `lasagna
                                            compare repaint cost with the old nested design
 
 for scripts and agents (the UI does all of this for you):
-  lasagna work new "<summary>" [--jira SPACE] [--command CMD] [--queue] [--handoff-file F] [--parent ID] [--node NAME]
+  lasagna work new "<summary>" [--jira SPACE] [--command CMD] [--queue] [--plan] [--handoff-file F] [--parent ID] [--node NAME]
                                            start a piece of work; keys in the summary are linked,
                                            else --jira creates a ticket in that Jira space
   lasagna work list                        list the works
@@ -85,7 +85,8 @@ for scripts and agents (the UI does all of this for you):
   lasagna work link-ticket <KEY> [--work ID]
   lasagna work attach <image>... [--work ID]
                                            add screenshots to a work; its agent is told once idle
-                                           (work new takes --attach <image>, more than once)
+                                           (work new takes --attach <image>, more than once, and
+                                           --plan to start the agent in plan mode)
   lasagna work complete [ID] [--discard]   stop the agent, remove its worktrees, local branches and
                                            folder, and keep a record; refuses while it holds unsaved
                                            work unless --discard

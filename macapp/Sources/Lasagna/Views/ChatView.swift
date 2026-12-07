@@ -26,7 +26,11 @@ struct WorkView: View {
                     .environment(\.boxActivity, work.buildBox == nil ? nil : store.box(work.id))
                 VStack(spacing: 10) {
                     if let p = store.prompt(work.id) {
-                        PromptCard(work: work, prompt: p)
+                        if p.isPlan {
+                            PlanCard(work: work, prompt: p)
+                        } else {
+                            PromptCard(work: work, prompt: p)
+                        }
                     }
                     ForEach(work.approvals ?? []) { a in
                         ApprovalCard(approval: a)
@@ -132,6 +136,7 @@ struct WorkHeader: View, Equatable {
                 .background(Palette.node.opacity(0.12), in: Pill())
             }
             Spacer(minLength: 12)
+            PlanModePill(work: work)
             if let n = work.workflows, n > 0 {
                 WorkflowsChip(count: n)
             }

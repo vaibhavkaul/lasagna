@@ -325,6 +325,7 @@ struct DraftCard: View {
                 }
             }
             RuleSentence(rule: $draft.workflow, catalog: catalog)
+            PlanTakesChoice(rule: $draft.workflow)
             VStack(alignment: .leading, spacing: 6) {
                 statusRow
                 if !draft.status.isProblem && draft.checked == draft.workflow.forSaving {
@@ -412,7 +413,7 @@ struct RuleOptions: View {
     @Binding var rule: Workflow
 
     var body: some View {
-        if !WorkflowTriggerKind.isBefore(rule.trigger.kind) {
+        if !WorkflowTriggerKind.isGuarded(rule.trigger.kind) {
             Toggle("Ask me first", isOn: Binding(get: { rule.asksFirst }, set: { rule.asksFirst = $0 }))
             Toggle("Once per PR", isOn: $rule.oncePerPr)
         }
@@ -514,6 +515,7 @@ struct RuleCard: View {
             }
             if editing {
                 RuleSentence(rule: $edit, catalog: catalog)
+                PlanTakesChoice(rule: $edit)
                 if problem == nil && RuleText.problems(edit).isEmpty {
                     RuleNotes(notes: notes)
                 }

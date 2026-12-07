@@ -217,3 +217,23 @@ func TestReadMode(t *testing.T) {
 		}
 	}
 }
+
+// Claude Code's plan approval reads as a plan prompt: the plan, the ways
+// to approve, and the row that takes feedback, with what's typed in it.
+func TestReadPlanDialog(t *testing.T) {
+	d := chat.ReadDialog(screen(t, "plan"))
+	if d == nil || d.Prompt.Kind != api.PromptPlan || labels(d.Prompt) != "1.Yes, and use auto mode | 2.Yes, manually approve edits" ||
+		d.Prompt.Other != "3" || d.Cursor != "1" || d.Typed != "" ||
+		d.Prompt.Input != "1. Create hello.txt in /tmp/repo containing the text hi.\n2. Verify by reading the file back." {
+		b, _ := json.MarshalIndent(d, "", "  ")
+		t.Fatalf("dialog:\n%s", b)
+	}
+	typed := chat.ReadDialog(screen(t, "plan-typed"))
+	if typed == nil || typed.Typed != "Add a step that checks the file is not empty" || !typed.TextOpen || typed.Cursor != "3" || typed.Prompt.Seen != d.Prompt.Seen {
+		b, _ := json.MarshalIndent(typed, "", "  ")
+		t.Fatalf("typed:\n%s", b)
+	}
+	if r := chat.ReadDialog(screen(t, "plan-revised")); r == nil || !strings.Contains(r.Prompt.Input, "test -s hello.txt") || r.Prompt.Seen == d.Prompt.Seen {
+		t.Fatalf("revised: %+v", r)
+	}
+}

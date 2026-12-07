@@ -10,12 +10,54 @@ struct WorkflowChatCard: View {
 
     var body: some View {
         let _ = RenderCount.hit("WorkflowChatCard")
-        if let b = run.before {
+        if let p = run.planning {
+            planning(p)
+        } else if let b = run.before {
             before(b)
         } else if run.isPending {
             pending
         } else {
             ran
+        }
+    }
+
+    /// A plan round in the chat: one line saying how it went. The plan and
+    /// its takes are on the plan's card while it waits.
+    private func planning(_ p: PlanRound) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "list.bullet.clipboard").font(.ui(size: 12)).foregroundStyle(Palette.pasta)
+            Text(run.ruleName.isEmpty ? "Teammates' takes" : run.ruleName).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+            Text(Self.planLine(p)).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
+            Spacer(minLength: 8)
+            Text(RuleText.ago(run.date)).font(.ui(size: 11)).foregroundStyle(Palette.faint)
+        }
+        .padding(.horizontal, Theme.medium)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surface(Palette.card, radius: 12, stroke: Palette.border)
+    }
+
+    /// "Takes from Dana, Priya on the plan · 2 concerns · approved".
+    static func planLine(_ p: PlanRound) -> String {
+        let names = p.takes.map(\.firstName).joined(separator: ", ")
+        let n = p.takes.reduce(0) { $0 + $1.concerns.count }
+        let concerns = n == 1 ? "1 concern" : "\(n) concerns"
+        switch p.phase {
+        case PlanPhase.taking:
+            return p.isRevise ? "Getting takes from \(names); the plan waits for them" : "Getting takes from \(names) on the plan…"
+        case PlanPhase.sent:
+            return p.isRevise ? "Sent \(concerns) from \(names) to the agent to revise the plan" : "Sent the plan back with \(concerns)"
+        case PlanPhase.revised:
+            return p.shapedLine + " · waiting for you"
+        case PlanPhase.timedOut:
+            return p.note ?? "The takes didn't finish; the plan shows as it is"
+        case PlanPhase.approved:
+            let sent = p.takes.reduce(0) { $0 + ($1.sent ?? []).count }
+            return "Takes from \(names) · \(concerns) · approved" + (sent > 0 && !p.isRevise ? ", \(sent) to address" : "")
+        case PlanPhase.ended:
+            return "Takes from \(names) · \(concerns) · " + (p.note ?? "a newer plan came")
+        default:
+            return "Takes from \(names) · \(concerns) · with the plan"
         }
     }
 

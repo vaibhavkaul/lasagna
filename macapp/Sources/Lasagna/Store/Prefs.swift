@@ -89,3 +89,31 @@ enum WorkNav {
         return list[((at + step) % list.count + list.count) % list.count].id
     }
 }
+
+/// New work's Plan mode switch, remembered per repo. A work starts with no
+/// repos, so the repo is the first one the summary names; a summary naming
+/// none uses the last choice made anywhere.
+struct PlanModeMemory {
+    static let key = "planModeByRepo"
+    var defaults: UserDefaults = .standard
+
+    private var all: [String: Bool] { defaults.dictionary(forKey: Self.key) as? [String: Bool] ?? [:] }
+
+    /// The first of repos named in summary as a word, any case.
+    static func repo(in summary: String, repos: [String]) -> String? {
+        let words = Set(summary.lowercased().split { !($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == ".") }.map(String.init))
+        return repos.first { words.contains($0.lowercased()) }
+    }
+
+    func on(for repo: String?) -> Bool {
+        if let r = repo, let v = all[r] { return v }
+        return all[""] ?? false
+    }
+
+    func set(_ on: Bool, for repo: String?) {
+        var d = all
+        d[""] = on
+        if let r = repo { d[r] = on }
+        defaults.set(d, forKey: Self.key)
+    }
+}

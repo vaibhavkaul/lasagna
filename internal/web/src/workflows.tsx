@@ -43,6 +43,10 @@ function Options({ list }: { list: any[] }) {
 
 // Before triggers run as the agent goes to open a PR or commit.
 export const isBefore = (kind?: string) => kind === 'before_pr' || kind === 'before_commit';
+// "A plan is ready" runs as the agent presents its plan.
+export const isPlan = (kind?: string) => kind === 'plan_ready';
+// Rules the guard runs (Before and plan rules) can't ask first.
+const guarded = (kind?: string) => isBefore(kind) || isPlan(kind);
 
 // The logins a take action names: teammates, or the one teammate of a rule
 // from an older daemon.
@@ -62,19 +66,24 @@ const tmNames = (logins: string[], cat: Catalog) => logins.map((l) => tmName(l, 
 
 // What a take ends with, as the trigger names it.
 function takeOutcomeLabel(trigger: string, outcome: string) {
+  if (isPlan(trigger)) return outcome === 'revise' ? 'revise the plan first' : 'show with the plan';
   const fix = outcome === 'fix';
   if (trigger === 'before_pr') return fix ? 'fix, then open' : "report, don't hold";
   if (trigger === 'before_commit') return fix ? 'fix, then commit' : "report, don't hold";
   return fix ? 'fix findings' : 'report';
 }
 // A take's outcome as the daemon fills it when empty.
-const takeOutcome = (a: any, trigger: string) => a.outcome || (isBefore(trigger) ? 'fix' : 'report');
+const takeOutcome = (a: any, trigger: string) => {
+  if (isPlan(trigger)) return a.outcome === 'revise' ? 'revise' : 'show';
+  return a.outcome && a.outcome !== 'show' && a.outcome !== 'revise' ? a.outcome : (isBefore(trigger) ? 'fix' : 'report');
+};
 
 // A new action of a kind: a review ends with fixes, and so does a take in
 // a Before rule.
 function newAction(kind: string, trigger: string) {
   if (kind === 'review_helper') return { kind, outcome: 'fix' };
   if (kind === 'prereview' && isBefore(trigger)) return { kind, outcome: 'fix' };
+  if (kind === 'prereview' && isPlan(trigger)) return { kind, outcome: 'show' };
   return { kind };
 }
 
@@ -141,7 +150,7 @@ function ActionPill({ a, cat, trigger, onChange, onRemove }: any) {
             .map((o: any) => <option key={o.id} value={o.id}>{o.label}</option>)}
         </select>
       )}
-      {a.kind === 'prereview' && (
+      {a.kind === 'prereview' && !isPlan(trigger) && (
         <select class="wf-in" value={takeOutcome(a, trigger)} onChange={(e: any) => set('outcome', e.target.value)} aria-label="Then">
           {(isBefore(trigger) ? ['fix', 'report'] : ['report', 'fix']).map((o) => <option key={o} value={o}>{takeOutcomeLabel(trigger, o)}</option>)}
         </select>
@@ -166,7 +175,11 @@ export function RuleSentence({ r, cat, onChange }: { r: Rule; cat: Catalog; onCh
       <span class="wf-word">When</span>
       <span class={'wf-pill' + (r.trigger?.kind ? '' : ' missing')}>
         <select value={r.trigger?.kind || ''} aria-label="Trigger"
-          onChange={(e: any) => { const kind = e.target.value; onChange({ ...r, trigger: { kind }, ...(isBefore(kind) ? { ask_first: false } : {}) }); }}>
+          onChange={(e: any) => {
+            const kind = e.target.value;
+            const actions = (r.actions || []).map((a: any) => (a.kind === 'prereview' ? { ...a, outcome: takeOutcome({ ...a, outcome: isPlan(r.trigger?.kind) !== isPlan(kind) ? '' : a.outcome }, kind) } : a));
+            onChange({ ...r, trigger: { kind }, actions, ...(guarded(kind) ? { ask_first: false } : {}) });
+          }}>
           <option value="" disabled>Choose a trigger</option>
           <Options list={cat.triggers} />
         </select>
@@ -192,12 +205,31 @@ export function RuleSentence({ r, cat, onChange }: { r: Rule; cat: Catalog; onCh
             onRemove={() => onChange({ ...r, actions: acts.filter((_: any, j: number) => j !== i) })} />
         </Fragment>
       ))}
+      {isPlan(r.trigger?.kind) && acts.some((a: any) => a.kind === 'prereview') && <PlanOutcome r={r} onChange={onChange} />}
       <span class="wf-pill add">
         <select value="" onChange={(e: any) => { const k = e.target.value; e.target.value = ''; if (k) onChange({ ...r, actions: [...acts, newAction(k, r.trigger?.kind || '')] }); }} aria-label="Add an action">
           <option value="">＋ Add step</option>
           <Options list={cat.actions} />
         </select>
       </span>
+    </div>
+  );
+}
+
+// A plan rule's "With the takes" choice: show them with the plan, or have
+// the agent revise the plan with them first.
+function PlanOutcome({ r, onChange }: { r: Rule; onChange: (r: Rule) => void }) {
+  const take = (r.actions || []).find((a: any) => a.kind === 'prereview');
+  const mode = takeOutcome(take || {}, 'plan_ready');
+  const set = (outcome: string) => onChange({ ...r, actions: (r.actions || []).map((a: any) => (a.kind === 'prereview' ? { ...a, outcome } : a)) });
+  return (
+    <div class="wf-plan-out">
+      <span class="small muted" style="font-weight:600">With the takes</span>
+      <div class="row">
+        <button type="button" class={'btn' + (mode === 'show' ? ' on' : '')} aria-pressed={mode === 'show'} onClick={() => set('show')}>Show them with the plan</button>
+        <button type="button" class={'btn' + (mode === 'revise' ? ' on' : '')} aria-pressed={mode === 'revise'} onClick={() => set('revise')}>Revise the plan first</button>
+      </div>
+      <span class="small faint">{mode === 'revise' ? 'The agent revises the plan with their concerns first, one round, then you see it.' : 'You see the plan with their concerns under it, and decide.'}</span>
     </div>
   );
 }
@@ -299,7 +331,7 @@ function ResultRow({ chk, cat, onUse }: any) {
 // Applies a closest option (a trigger or action label) to the rule.
 function useOption(r: Rule, cat: Catalog, label: string): Rule {
   const t = (cat.triggers || []).find((x: any) => x.label === label);
-  if (t) return { ...r, trigger: { kind: t.id }, ...(isBefore(t.id) ? { ask_first: false } : {}) };
+  if (t) return { ...r, trigger: { kind: t.id }, ...(guarded(t.id) ? { ask_first: false } : {}) };
   const a = (cat.actions || []).find((x: any) => x.label === label);
   if (a) return { ...r, actions: [...(r.actions || []), newAction(a.id, r.trigger?.kind || '')] };
   const s = (cat.scopes || []).find((x: any) => x.label === label);
@@ -332,7 +364,7 @@ function DraftCard({ draft, cat, onSaved, onCancel }: any) {
       <RuleSentence r={r} cat={cat} onChange={setR} />
       <ResultRow chk={chk} cat={cat} onUse={(_p: any, c: string) => setR(useOption(r, cat, c))} />
       <div class="wf-foot">
-        {!isBefore(r.trigger?.kind) && <Fragment>
+        {!guarded(r.trigger?.kind) && <Fragment>
           <label class="check-row"><input type="checkbox" checked={!!r.ask_first} onChange={(e: any) => setR({ ...r, ask_first: e.target.checked })} /> Ask me first</label>
           <label class="check-row"><input type="checkbox" checked={!!r.once_per_pr} onChange={(e: any) => setR({ ...r, once_per_pr: e.target.checked })} /> Once per PR</label>
         </Fragment>}
@@ -391,7 +423,7 @@ function RuleCard({ rule, cat, focus }: any) {
           <RuleSentence r={r} cat={cat} onChange={setR} />
           {dirty && <ResultRow chk={chk} cat={cat} onUse={(_p: any, c: string) => setR(useOption(r, cat, c))} />}
           <div class="wf-foot">
-            {!isBefore(r.trigger?.kind) && <Fragment>
+            {!guarded(r.trigger?.kind) && <Fragment>
               <label class="check-row"><input type="checkbox" checked={!!r.ask_first} onChange={(e: any) => setR({ ...r, ask_first: e.target.checked })} /> Ask me first</label>
               <label class="check-row"><input type="checkbox" checked={!!r.once_per_pr} onChange={(e: any) => setR({ ...r, once_per_pr: e.target.checked })} /> Once per PR</label>
             </Fragment>}
@@ -419,6 +451,7 @@ function RuleCard({ rule, cat, focus }: any) {
 }
 
 function runOutcome(run: any) {
+  if (run.planning) return planPhaseText(run.planning.phase);
   const b = run.before;
   if (b) {
     const what = b.kind === 'commit' ? 'commit' : 'PR';
@@ -432,6 +465,12 @@ function runOutcome(run: any) {
 function strip(r: Rule) {
   const { last_run, ...rest } = r || {};
   return rest;
+}
+
+// Where a plan round stands, in a few words.
+export function planPhaseText(phase: string) {
+  return ({ taking: 'getting takes', ready: 'takes shown with the plan', sent: 'sent to the agent to revise', revised: 'revised plan shown',
+    timed_out: "the takes didn't finish", approved: 'approved', ended: 'ended' } as any)[phase] || phase;
 }
 
 const examples = ['When checks fail, tell the agent to fix them', 'When a PR opens, have Codex review it'];
@@ -576,6 +615,20 @@ export function WorkflowCard({ it, workId, ro }: { it: any; workId: string; ro?:
           {ro && <span class="small muted">Answer it once that machine is back.</span>}
           <span class="grow" />{edit}
         </div>
+      </div>
+    );
+  }
+  if (r.planning) {
+    const pl = r.planning;
+    const takes = pl.takes || [];
+    const n = takes.reduce((k: number, t: any) => k + (t.concerns || []).length, 0);
+    const who = takes.map((t: any) => firstName({ login: t.login, name: t.name || '' })).join(', ');
+    return (
+      <div class="surface wf-ran wf-plan-line small">
+        <b>{r.rule_name || 'Plan takes'}</b>
+        <span class="muted">: takes from {who}{pl.phase !== 'taking' && <Fragment> · {n} {n === 1 ? 'concern' : 'concerns'}</Fragment>} · {planPhaseText(pl.phase)}</span>
+        {pl.phase === 'taking' && <span class="spin" />}
+        <span class="grow" />{r.rule && edit}
       </div>
     );
   }

@@ -10,7 +10,12 @@ enum WorkflowTriggerKind {
     static let beforePR = "before_pr"
     static let beforeCommit = "before_commit"
 
+    /// "A plan is ready": the guard sees the agent present its plan.
+    static let planReady = "plan_ready"
+
     static func isBefore(_ kind: String) -> Bool { kind == beforePR || kind == beforeCommit }
+    /// The triggers the guard sees, which can't ask first.
+    static func isGuarded(_ kind: String) -> Bool { isBefore(kind) || kind == planReady }
 }
 
 enum WorkflowScopeKind {
@@ -177,6 +182,8 @@ struct WorkflowRun: Codable, Hashable, Identifiable {
     var updated: Int64?
     /// The round of a Before rule: the takes it held the PR or commit for.
     var before: BeforeRound?
+    /// The round of a plan rule (or of takes got from the plan card).
+    var planning: PlanRound?
 
     var isPending: Bool { state == RunState.pending }
     var date: Date { Date(timeIntervalSince1970: TimeInterval(created)) }
@@ -206,6 +213,92 @@ struct BeforeTake: Codable, Hashable {
 
     var firstName: String {
         (name ?? "").split(separator: " ").first.map(String.init) ?? login
+    }
+}
+
+/// Teammates' takes on a plan the agent presented: show attaches them to
+/// the plan's card; revise sent them to the agent first.
+struct PlanRound: Codable, Hashable {
+    var mode: String
+    var phase: String
+    var plan: String
+    var takes: [PlanTake]
+    /// The plan presented after the takes went back.
+    var revised: String?
+    var note: String?
+
+    var isOpen: Bool { phase != PlanPhase.approved && phase != PlanPhase.ended }
+    var isRevise: Bool { mode == PlanOutcome.revise }
+
+    /// The first names of the takes whose concerns went to the agent.
+    var shapedBy: [String] { takes.filter { !($0.sent ?? []).isEmpty }.map(\.firstName) }
+
+    /// "Shaped by Dana's and Priya's takes", or, when nobody raised
+    /// anything, that they had no concerns.
+    var shapedLine: String {
+        let names = shapedBy
+        if names.isEmpty {
+            let all = takes.filter { $0.state == "done" }.map(\.firstName)
+            return all.isEmpty ? "The takes didn't finish" : PlanText.and(all) + " had no concerns"
+        }
+        return "Shaped by " + PlanText.and(names.map { $0 + "'s" }) + " takes"
+    }
+}
+
+/// One teammate's take on a plan.
+struct PlanTake: Codable, Hashable, Identifiable {
+    var login: String
+    var name: String?
+    var avatar: Bool?
+    /// running, done or failed.
+    var state: String
+    var concerns: [PreReviewFinding]
+    var sent: [String]?
+    var error: String?
+
+    var id: String { login }
+    var firstName: String { (name ?? "").split(separator: " ").first.map(String.init) ?? login }
+    var fullName: String { (name ?? "").isEmpty ? login : name! }
+    var isRunning: Bool { state == "running" }
+    var failed: Bool { state == "failed" }
+    /// A concern's id as the plan card sends it back: "login/id".
+    func key(_ c: PreReviewFinding) -> String { login + "/" + c.id }
+}
+
+enum PlanPhase {
+    static let taking = "taking"
+    static let ready = "ready"
+    static let sent = "sent"
+    static let revised = "revised"
+    static let timedOut = "timed_out"
+    static let approved = "approved"
+    static let ended = "ended"
+}
+
+enum PlanOutcome {
+    static let show = "show"
+    static let revise = "revise"
+}
+
+/// POST /works/{id}/plan: what the plan card's buttons do.
+struct PlanAction: Codable {
+    static let approve = "approve"
+    static let address = "address"
+    static let sendBack = "send_back"
+    var seen: String?
+    var action: String
+    var run: String?
+    var concerns: [String]?
+}
+
+enum PlanText {
+    /// "Dana", "Dana and Priya", "Dana, Priya and Marcus".
+    static func and(_ names: [String]) -> String {
+        switch names.count {
+        case 0: return ""
+        case 1: return names[0]
+        default: return names.dropLast().joined(separator: ", ") + " and " + names.last!
+        }
     }
 }
 
@@ -314,6 +407,7 @@ extension WorkflowCatalog {
     /// (and for previews): no helpers, repos, machines or boxes.
     static let standard = WorkflowCatalog(
         triggers: [
+            CatalogItem(id: "plan_ready", label: "A plan is ready", group: "Planning"),
             CatalogItem(id: "before_pr", label: "Before a PR is opened", group: "Before"),
             CatalogItem(id: "before_commit", label: "Before a commit", group: "Before"),
             CatalogItem(id: "pr_opened", label: "PR opened", group: "Pull request"),
@@ -382,6 +476,8 @@ enum RuleText {
             return [CatalogItem(id: ReviewOutcome.fix, label: "fix, then open"), CatalogItem(id: "report", label: "report, don't hold")]
         case WorkflowTriggerKind.beforeCommit:
             return [CatalogItem(id: ReviewOutcome.fix, label: "fix, then commit"), CatalogItem(id: "report", label: "report, don't hold")]
+        case WorkflowTriggerKind.planReady:
+            return [CatalogItem(id: PlanOutcome.show, label: "show with the plan"), CatalogItem(id: PlanOutcome.revise, label: "revise the plan first")]
         default:
             return [CatalogItem(id: ReviewOutcome.fix, label: "fix findings"), CatalogItem(id: "report", label: "report")]
         }
@@ -389,14 +485,15 @@ enum RuleText {
 
     /// The outcome prereview starts with: fix in a Before rule, else report.
     static func defaultTakeOutcome(trigger: String) -> String {
-        WorkflowTriggerKind.isBefore(trigger) ? ReviewOutcome.fix : "report"
+        if trigger == WorkflowTriggerKind.planReady { return PlanOutcome.show }
+        return WorkflowTriggerKind.isBefore(trigger) ? ReviewOutcome.fix : "report"
     }
 
     /// A prereview action's outcome, as words.
     static func takeOutcome(_ a: WorkflowAction, trigger: String) -> String {
         let id = a.outcome ?? defaultTakeOutcome(trigger: trigger)
         let all = takeOutcomes(trigger: trigger)
-        return all.first { $0.id == id }?.label ?? all[1].label
+        return all.first { $0.id == id }?.label ?? all[trigger == WorkflowTriggerKind.planReady ? 0 : 1].label
     }
 
     /// "Get a take from Dana, Priya", or "Get a take from…" when no one is
