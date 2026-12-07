@@ -318,6 +318,10 @@ wait:
 		if pr.Takes[i].State == api.PreReviewRunning {
 			ranOut = true
 			pr.Takes[i].State, pr.Takes[i].Error = api.PreReviewFailed, fmt.Sprintf("it ran past %s", planTimeout.Round(time.Second))
+		} else if pr.Takes[i].State == api.PreReviewFailed && strings.Contains(pr.Takes[i].Error, context.DeadlineExceeded.Error()) {
+			// It hit the same deadline just before the wait gave up.
+			ranOut = true
+			pr.Takes[i].Error = fmt.Sprintf("it ran past %s", planTimeout.Round(time.Second))
 		}
 	}
 	if from > 0 || pr.Phase != api.PlanTaking {
