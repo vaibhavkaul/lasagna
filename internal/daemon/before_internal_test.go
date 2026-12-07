@@ -129,7 +129,12 @@ func TestBeforeTimeoutLetsItThrough(t *testing.T) {
 	if !strings.Contains(run.Error, "let it through") {
 		t.Fatalf("run = %+v", run)
 	}
-	if told := ws.told(); len(told) != 1 || !strings.Contains(told[0], "didn't finish") {
+	// The agent is told just after the round is marked; wait for it.
+	told := ws.told()
+	for deadline := time.Now().Add(2 * time.Second); len(told) == 0 && time.Now().Before(deadline); told = ws.told() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(told) != 1 || !strings.Contains(told[0], "didn't finish") {
 		t.Fatalf("told %v", told)
 	}
 	if d := ws.guard(t, commit); d.Decision != "" {
