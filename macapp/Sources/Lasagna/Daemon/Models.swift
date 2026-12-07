@@ -43,6 +43,8 @@ struct Work: Codable, Identifiable, Hashable {
     /// firings waiting for Run now or Skip.
     var workflows: Int?
     var workflowAsks: [WorkflowRun]?
+    /// The teammate pairing on it, when one is.
+    var pair: WorkPair?
 
     var isPinned: Bool { pinned ?? false }
     var isRemote: Bool { node != nil && node != "" }
@@ -208,6 +210,8 @@ struct Event: Codable {
     var run: WorkflowRun?
     /// The teammates' new list, on a "teammates" event.
     var teammates: TeammateList?
+    /// A work's pairing, new or changed, on a "pair" event.
+    var pair: Pairing?
 }
 
 /// What a work's build box is doing for it now: commands running there,
@@ -230,6 +234,7 @@ enum ChatKind {
     static let note = "note"
     static let workflow = "workflow"
     static let prereview = "prereview"
+    static let pair = "pair"
 }
 
 struct ChatItem: Codable, Hashable, Identifiable {
@@ -254,6 +259,8 @@ struct ChatItem: Codable, Hashable, Identifiable {
     var workflow: WorkflowRun?
     /// A teammate's take, on a prereview item.
     var prereview: PreReview?
+    /// A question to a teammate and their answer, on a pair item.
+    var pair: PairItem?
 }
 
 struct ChatCall: Codable, Hashable {
@@ -453,6 +460,8 @@ struct CreateWork: Codable {
     var buildBox: BuildBox?
     /// Starts the agent in plan mode: a plan before any code.
     var planMode: Bool?
+    /// A teammate (a login) to pair with from the start.
+    var pair: String?
 }
 
 /// Where a work's heavy commands run: a cloud machine at a provider. An

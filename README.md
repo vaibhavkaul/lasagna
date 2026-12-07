@@ -50,7 +50,7 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 - [The Mac app](#the-mac-app): [chat](#a-live-chat-with-each-agent) · [commands and pickers](#commands-models-and-modes) · [other models](#other-models-brigade) · [diffs and PRs](#diffs-and-pull-requests) · [shortcuts](#notifications-and-shortcuts)
 - [Works](#works): tickets, links, approvals, hand-offs, finishing
 - [Workflows](#workflows)
-- [Teammates](#teammates)
+- [Teammates](#teammates): profiles, takes, [pairing](#pair-with-a-teammate)
 - [More machines](#more-machines)
 - [Build boxes](#build-boxes)
 - [The terminal UI](#the-terminal-ui)
@@ -237,6 +237,14 @@ Works on a joined machine get takes too. The take runs on this Mac, where the pr
 **Who will review this.** Each work's details panel suggests reviewers whose areas match what the work changes, adds anyone asked to review its PR, and lets you add or remove people. Their top asks, style and blocks go into the work's `CLAUDE.md` under "Who will review this", a few short lines each, so the agent plans with them in mind.
 
 The web UI has the same page, menus and cards. The terminal UI lists teammates with `T` and shows a work's latest take in its pane. From a terminal: `lasagna teammate list|show <login>|add <login> [--repo r]...|refresh <login> [--since 3m|6m|12m|24m] [--repo r]...|rm <login>` and `lasagna take <work> --as <login>` (or `lasagna prereview`).
+
+### Pair with a teammate
+
+Pick **Pair with** in the New work sheet (or `lasagna work new "…" --pair <login>`), or **Pair with ▸** in a work's menu, and that teammate watches the work as it goes. The details panel gets a second tab with their name and an unread badge. They chime in at natural moments: when a plan forms, once a burst of edits settles (about a minute of quiet, or sooner after a lot of lines), before a commit or PR (only a comment: nothing is held), and when the same call fails twice. Each chime-in is one small headless Claude call with their profile, the diff since they last looked and the last few chat messages; at most one runs every three minutes per work, and none when nothing changed. **Quiet** shows only concerns they'd block a PR for, **Normal** concerns and questions, **Chatty** everything.
+
+Each item has **Send to agent**, **Ask why** (answered under it, with links from their profile) and **Ignore**. Ask them anything in the tab's box, or type `@Dana …` in the main composer: a message that starts with a teammate's name goes to them, not the agent, and the answer shows as a purple card in the chat with **Send to agent** and **Reply**. The agent can ask too, with the `ask_teammate` tool; the work's `CLAUDE.md` says so while someone pairs. **End pairing** is in the same menu.
+
+The pair is a simulation from their review history, labelled as one, and never posts anywhere as the person. Pairing runs on this Mac only for now: a joined machine's works can't have a pair yet.
 
 ## More machines
 

@@ -10,6 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/client"
 	"github.com/vaibhavkaul/lasagna/internal/work"
 )
 
@@ -20,6 +21,20 @@ type fake struct {
 	spun    []api.CreateWork
 	do      string
 	looks   []api.BoxLook
+	// pair is the login pairing on the work; asked the questions put to
+	// them.
+	pair  string
+	asked []api.AskPair
+}
+
+func (f *fake) AskTeammate(_ string, req api.AskPair) (api.PairItem, error) {
+	if f.pair == "" {
+		return api.PairItem{}, &client.StatusError{Method: "POST", Path: "/works/w-1/pair/ask", Status: "400 Bad Request",
+			Msg: "no one is pairing on this work, so there's no teammate to ask"}
+	}
+	f.asked = append(f.asked, req)
+	return api.PairItem{Login: f.pair, Name: "Dana Ortiz", Kind: api.PairAnswer, Question: req.Question,
+		Say: "The job queue. It already has backoff and dead-lettering.", Evidence: []string{"https://github.com/acme/billing-service/pull/640"}}, nil
 }
 
 func (f *fake) BoxLook(_ string, req api.BoxLook) (api.BoxLooked, error) {
@@ -112,7 +127,7 @@ func TestTools(t *testing.T) {
 	for _, tl := range tools.Tools {
 		names = append(names, tl.Name)
 	}
-	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || !strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") || len(names) != 12 {
+	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || !strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") || len(names) != 13 {
 		t.Fatalf("tools = %s", got)
 	}
 	// The link tools tell the agent to link what it touches without being asked.
@@ -197,5 +212,38 @@ func TestTools(t *testing.T) {
 	out = call(t, cs, "pr_create", map[string]any{"repo": "tb", "title": "B2B-1 Fix login", "draft": true})
 	if !strings.Contains(out, "https://g/pr/1") || len(f.prs) != 1 || f.prs[0].Repo != "tb" || !f.prs[0].Draft {
 		t.Fatalf("pr_create = %s, prs = %+v", out, f.prs)
+	}
+}
+
+// ask_teammate asks the work's pair, as the agent, and says plainly when
+// no one pairs.
+func TestAskTeammate(t *testing.T) {
+	f := &fake{w: api.Work{ID: "w-1", Summary: "Retry failed invoice webhooks"}}
+	ctx := context.Background()
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := New(f, "w-1").Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "ask_teammate", Arguments: map[string]any{"question": "Job queue or a new worker?"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := res.Content[0].(*mcp.TextContent).Text; !res.IsError || text != "no one is pairing on this work, so there's no teammate to ask" {
+		t.Fatalf("unpaired: error %v %q", res.IsError, text)
+	}
+
+	f.pair = "dortiz"
+	out := call(t, cs, "ask_teammate", map[string]any{"question": "Job queue or a new worker?"})
+	if !strings.HasPrefix(out, "Dana Ortiz (simulated from their review history): The job queue.") || !strings.Contains(out, "pull/640") {
+		t.Fatalf("answer = %q", out)
+	}
+	if len(f.asked) != 1 || f.asked[0].Via != api.AskAgent || f.asked[0].Question != "Job queue or a new worker?" {
+		t.Fatalf("asked = %+v", f.asked)
 	}
 }

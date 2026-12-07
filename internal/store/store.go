@@ -195,6 +195,10 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("creating teammates tables: %w", err)
 	}
+	if err := st.openPairing(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("creating pairing tables: %w", err)
+	}
 	if err := st.moveLinks(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("moving PR and ticket links: %w", err)

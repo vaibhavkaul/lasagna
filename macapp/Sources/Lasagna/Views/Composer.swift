@@ -28,6 +28,10 @@ struct Composer: View {
     /// text as it is now.
     @State private var menuIndex = 0
     @State private var menuClosedFor: String?
+    /// The "@" list: the highlighted row, and whether Esc closed it for the
+    /// text as it is now.
+    @State private var mentionIndex = 0
+    @State private var mentionClosedFor: String?
     /// The draft is written a moment after typing stops, not on every
     /// keystroke, and at once when the composer goes away or the app quits.
     @State private var draftWrite: Task<Void, Never>?
@@ -40,16 +44,30 @@ struct Composer: View {
         if work.isOffline { return "\(work.node ?? "That machine") is offline" }
         if work.status == Status.ended { return "The agent ended. Resume it from the ⋯ menu." }
         if work.status == Status.queued { return "Queued: start it from the TUI's rail" }
+        if let p = work.pair, !work.isRemote { return "Ask anything. @\(p.firstName) to ask your pair." }
         return "Ask anything. Paste or drop a screenshot to attach it."
     }
 
     var body: some View {
         let _ = RenderCount.hit("Composer")
+        let fill = store.slot(work.id).composerFill
         VStack(spacing: 8) {
             if !menuItems.isEmpty {
                 SlashMenuList(items: menuItems, selected: min(menuIndex, menuItems.count - 1)) { choose($0) }
             }
+            let people = mentions
+            if !people.isEmpty {
+                MentionList(people: people, pair: work.pair?.login, selected: min(mentionIndex, people.count - 1)) { mention($0) }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             card
+        }
+        .onChange(of: fill) {
+            guard let f = fill else { return }
+            text = f
+            mentionClosedFor = f
+            focused = true
+            store.slot(work.id).composerFill = nil
         }
     }
 
@@ -74,6 +92,10 @@ struct Composer: View {
                     .disabled(disabled)
                     .onKeyPress(.return, phases: .down) { press in
                         if press.modifiers.contains(.shift) || press.modifiers.contains(.option) { return .ignored }
+                        if let t = mentionChoice {
+                            mention(t)
+                            return .handled
+                        }
                         if let c = menuChoice {
                             choose(c)
                             return .handled
@@ -82,21 +104,39 @@ struct Composer: View {
                         return .handled
                     }
                     .onKeyPress(.tab) {
+                        if let t = mentionChoice {
+                            mention(t)
+                            return .handled
+                        }
                         guard let c = menuChoice else { return .ignored }
                         choose(c)
                         return .handled
                     }
                     .onKeyPress(.upArrow) {
+                        let people = mentions
+                        if !people.isEmpty {
+                            mentionIndex = (mentionIndex - 1 + people.count) % people.count
+                            return .handled
+                        }
                         guard !menuItems.isEmpty else { return .ignored }
                         menuIndex = (menuIndex - 1 + menuItems.count) % menuItems.count
                         return .handled
                     }
                     .onKeyPress(.downArrow) {
+                        let people = mentions
+                        if !people.isEmpty {
+                            mentionIndex = (mentionIndex + 1) % people.count
+                            return .handled
+                        }
                         guard !menuItems.isEmpty else { return .ignored }
                         menuIndex = (menuIndex + 1) % menuItems.count
                         return .handled
                     }
                     .onKeyPress(.escape) {
+                        if !mentions.isEmpty {
+                            mentionClosedFor = text
+                            return .handled
+                        }
                         if !menuItems.isEmpty {
                             menuClosedFor = text
                             return .handled
@@ -106,6 +146,7 @@ struct Composer: View {
                     }
                     .onChange(of: text) {
                         menuIndex = 0
+                        mentionIndex = 0
                         keepDraftSoon()
                     }
                     .onKeyPress(characters: ["v"], phases: .down) { press in
@@ -189,6 +230,26 @@ struct Composer: View {
         return items.isEmpty ? nil : items[min(menuIndex, items.count - 1)]
     }
 
+    /// The teammates the "@" list shows for what's typed, or none. Only
+    /// this Mac's works can ask teammates.
+    private var mentions: [Teammate] {
+        guard !disabled, !work.isRemote, mentionClosedFor != text, let q = PairMention.query(text) else { return [] }
+        let found = PairMention.candidates(q, pair: work.pair?.login, teammates: store.teammates)
+        if found.count == 1, found[0].firstName.caseInsensitiveCompare(q) == .orderedSame { return [] }
+        return Array(found.prefix(8))
+    }
+
+    private var mentionChoice: Teammate? {
+        let people = mentions
+        return people.isEmpty ? nil : people[min(mentionIndex, people.count - 1)]
+    }
+
+    private func mention(_ t: Teammate) {
+        text = PairMention.complete(t)
+        mentionClosedFor = text
+        focused = true
+    }
+
     private func choose(_ c: SlashCommand) {
         text = SlashMenu.complete(c)
         menuClosedFor = text
@@ -232,7 +293,13 @@ struct Composer: View {
     private func submit() {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, !disabled else { return }
-        store.send(t, to: work.id)
+        if !work.isRemote, let to = PairMention.route(t, pair: work.pair?.login, teammates: store.teammates) {
+            // @Name goes to that teammate, not the agent.
+            guard !to.question.isEmpty else { return }
+            store.askPair(work.id, to.question, login: to.login, via: AskVia.composer)
+        } else {
+            store.send(t, to: work.id)
+        }
         text = ""
         draftWrite?.cancel()
         store.drafts.clear(work.id)

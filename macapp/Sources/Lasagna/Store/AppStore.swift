@@ -355,6 +355,13 @@ final class WorkSlot {
     var thread = ChatThread()
     var prompt: Prompt?
     var box: BoxActivity?
+    /// The work's pairing, once loaded or heard of; the right panel's tab
+    /// chosen; and how far the pair's thread was seen (an item's time).
+    var pair: Pairing?
+    var rightTab: RightTab?
+    var pairSeen: Int64?
+    /// Text for the composer to take, such as "@Dana " from Reply.
+    var composerFill: String?
     /// When the work last did something the app heard of.
     var lastActive: Date?
     /// Bumped when the sidebar's age label for the work would read
@@ -857,6 +864,7 @@ final class AppStore {
         if ev.type == "update" || ev.type == "snapshot" { Task { await updates.refresh() } }
         if ev.type == "workflows", let l = ev.workflows { applyWorkflows(l) }
         if ev.type == "teammates", let l = ev.teammates { applyTeammates(l) }
+        if ev.type == "pair", let id = ev.id, let p = ev.pair { applyPair(id, p) }
         if ev.type == "snapshot" { Task { await loadTeammates() } }
         if ev.type == "notify", let n = ev.notice {
             notifier?.post(n, workTitle: n.work.flatMap { work($0)?.summary }, front: front, settings: settings)
@@ -1254,10 +1262,10 @@ final class AppStore {
     }
 
     func create(summary: String, jiraSpace: String, node: String?, images: [(String, Data)],
-                helpers: Bool? = nil, buildBox: BuildBox? = nil, planMode: Bool = false) async throws {
+                helpers: Bool? = nil, buildBox: BuildBox? = nil, planMode: Bool = false, pair: String? = nil) async throws {
         let req = CreateWork(summary: summary, jiraSpace: jiraSpace.isEmpty ? nil : jiraSpace,
                              hold: images.isEmpty ? nil : true, node: node, helpers: helpers, buildBox: buildBox,
-                             planMode: planMode ? true : nil)
+                             planMode: planMode ? true : nil, pair: pair)
         var w = try await client.create(req)
         if !images.isEmpty {
             for (name, data) in images { _ = try await client.attach(w.id, name: name, data: data) }

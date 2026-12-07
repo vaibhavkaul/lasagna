@@ -21,6 +21,8 @@ struct ChatItemView: View {
             if let r = item.workflow { WorkflowChatCard(run: r, work: work) }
         case ChatKind.prereview:
             if let p = item.prereview { TakeCard(take: p, work: work) }
+        case ChatKind.pair:
+            if let p = item.pair { PairChatCard(item: p, work: work) }
         default: EmptyView()
         }
     }
@@ -32,6 +34,7 @@ struct ChatItemView: View {
         case ChatKind.user, ChatKind.assistant, ChatKind.tools, ChatKind.question, ChatKind.approval, ChatKind.note: true
         case ChatKind.workflow: item.workflow != nil
         case ChatKind.prereview: item.prereview != nil
+        case ChatKind.pair: item.pair != nil
         default: false
         }
     }

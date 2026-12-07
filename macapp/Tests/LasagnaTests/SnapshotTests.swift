@@ -305,6 +305,52 @@ final class SnapshotTests: XCTestCase {
         }
     }
 
+    /// Pairing: the right panel's two tabs, asking in the tab, the @ list,
+    /// the chat's cards and the New work chip.
+    func testRenderPairing() throws {
+        _ = NSApplication.shared
+        ThemeFixture.use("lasagna")
+        let paired = SampleData.works.first { $0.id == SampleData.pairID }.map { w -> Work in
+            var w = w
+            w.pair = SampleData.danaPair
+            return w
+        }!
+        let views: [(String, AnyView, CGSize)] = [
+            ("pair-tab", AnyView(RootView().environment(SampleData.withPairing(SampleData.store()))), CGSize(width: 1440, height: 900)),
+            ("pair-details-tab", AnyView(RootView().environment(SampleData.withPairing(SampleData.store(), tab: .details))),
+             CGSize(width: 1440, height: 900)),
+            ("pair-ask", AnyView(PairTab(work: paired, pair: SampleData.danaPair).frame(width: 340)
+                .environment(SampleData.withPairing(SampleData.store()))), CGSize(width: 340, height: 860)),
+            ("pair-mention", AnyView(VStack {
+                Spacer()
+                Composer(work: paired, blocked: false, draft: "@")
+            }
+            .padding(24)
+            .background(Palette.canvas)
+            .environment(SampleData.withPairing(SampleData.store()))), CGSize(width: 760, height: 420)),
+            ("pair-chat-cards", AnyView(VStack(alignment: .leading, spacing: 18) {
+                ForEach(SampleData.pairChat, id: \.id) { ChatItemView(item: $0, work: paired) }
+                Spacer()
+            }
+            .padding(24)
+            .frame(width: 760, alignment: .leading)
+            .background(Palette.canvas)
+            .environment(SampleData.withPairing(SampleData.store()))), CGSize(width: 760, height: 420)),
+            ("pair-new-work", AnyView(NewWorkSheet(previewPair: "dortiz").environment(SampleData.withTeammates(SampleData.store()))),
+             CGSize(width: 520, height: 720)),
+        ]
+        for (name, view, size) in views {
+            for dark in [true, false] {
+                let png = try render(view, size: size, dark: dark)
+                XCTAssertGreaterThan(png.count, 10_000, name)
+                if let folder {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try png.write(to: folder.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+                }
+            }
+        }
+    }
+
     /// The sample store with works open in windows of their own.
     private func popped(_ ids: [String]) -> AppStore {
         let s = SampleData.store()

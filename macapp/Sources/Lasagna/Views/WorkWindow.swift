@@ -37,7 +37,7 @@ struct WorkWindowContent: View {
                     WorkView(work: w)
                     if pane.showDetails {
                         ResizeHandle(width: $store.detailsWidth, pane: .details, direction: -1)
-                        DetailsPanel(work: w)
+                        RightPanel(work: w)
                             .equatable()
                             .frame(width: store.detailsWidth)
                     }

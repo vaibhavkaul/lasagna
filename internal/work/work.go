@@ -132,11 +132,15 @@ const MovedNote = "moved.md"
 // CLAUDE.md carries it whenever it is written.
 const ReviewersNote = "reviewers.md"
 
+// PairNote is the file in a work's folder that tells its agent who pairs
+// on it, and how to ask them, while someone does.
+const PairNote = "pairing.md"
+
 // WriteClaudeMD writes CLAUDE.md into the work's folder, with the helpers
 // and reviewers notes when the work has them.
 func WriteClaudeMD(w api.Work) error {
 	md := ClaudeMD(w)
-	for _, f := range []string{MovedNote, HelpersNote, ReviewersNote} {
+	for _, f := range []string{MovedNote, HelpersNote, ReviewersNote, PairNote} {
 		if note, err := os.ReadFile(filepath.Join(w.Folder, f)); err == nil && len(note) > 0 {
 			md += "\n" + string(note)
 		}

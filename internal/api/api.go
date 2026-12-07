@@ -79,6 +79,8 @@ type Work struct {
 	// WorkflowAsks are ask-first firings waiting for Run now or Skip.
 	Workflows    int           `json:"workflows,omitempty"`
 	WorkflowAsks []WorkflowRun `json:"workflow_asks,omitempty"`
+	// Pair is the teammate pairing on the work, when one is.
+	Pair *WorkPair `json:"pair,omitempty"`
 }
 
 // BuildBox is where a work's heavy commands run: a cloud machine at a
@@ -339,6 +341,9 @@ type CreateWork struct {
 	// PlanMode starts the agent in plan mode: it shows a plan before
 	// writing any code.
 	PlanMode bool `json:"plan_mode,omitempty"`
+	// Pair starts the work paired with this teammate (a login). Only this
+	// machine's works can have a pair.
+	Pair string `json:"pair,omitempty"`
 }
 
 // Patch is the body of PATCH /works/{id}.
@@ -404,6 +409,8 @@ type Event struct {
 	Run *WorkflowRun `json:"run,omitempty"`
 	// Teammates is the teammates' new list, on a "teammates" event.
 	Teammates *TeammateList `json:"teammates,omitempty"`
+	// Pair is a work's pairing, new or changed, on a "pair" event.
+	Pair *Pairing `json:"pair,omitempty"`
 }
 
 // Kinds of chat item.
@@ -448,6 +455,8 @@ type ChatItem struct {
 	Workflow *WorkflowRun `json:"workflow,omitempty"`
 	// PreReview is a pre-review as a teammate, on a prereview item.
 	PreReview *PreReview `json:"prereview,omitempty"`
+	// Pair is a question to a teammate and their answer, on a pair item.
+	Pair *PairItem `json:"pair,omitempty"`
 }
 
 // MaxChatItem is the most one chat item takes, in bytes of JSON.
