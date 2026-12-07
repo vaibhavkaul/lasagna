@@ -450,3 +450,32 @@ func TestFriendlyErrors(t *testing.T) {
 		t.Errorf("rate limited = %q", got)
 	}
 }
+
+// GitHub's passing 502s are tried again, and counting many repos is split
+// into requests small enough not to time out.
+func TestTransientRetryAndSplitCounts(t *testing.T) {
+	oldBackoff := transientBackoff
+	transientBackoff = []time.Duration{time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { transientBackoff = oldBackoff })
+	calls := 0
+	old := GH
+	GH = func(ctx context.Context, args ...string) ([]byte, error) {
+		calls++
+		if calls == 1 {
+			return nil, errors.New("gh: HTTP 502")
+		}
+		return []byte(`{"data":{}}`), nil
+	}
+	t.Cleanup(func() { GH = old })
+	repos := make([]string, 20)
+	for i := range repos {
+		repos[i] = fmt.Sprintf("acme/repo%d", i)
+	}
+	if _, err := RepoCounts(context.Background(), "dortiz", repos, time.Now().AddDate(0, -6, 0)); err != nil {
+		t.Fatal(err)
+	}
+	// 40 searches in requests of 16: 3 requests, plus the one retried 502.
+	if calls != 4 {
+		t.Fatalf("gh ran %d times, want 4", calls)
+	}
+}

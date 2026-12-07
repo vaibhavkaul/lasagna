@@ -189,6 +189,10 @@ func graphQL(ctx context.Context, searches []gqlSearch) (map[string]gqlResult, e
 	return res, nil
 }
 
+// countsPerRequest is how many searches (two per repo) one counting
+// request holds.
+const countsPerRequest = 16
+
 // RepoActivity is how active someone was in one repo lately: PRs they
 // reviewed (not theirs) and PRs they opened.
 type RepoActivity struct{ Reviewed, Authored int }
@@ -205,9 +209,17 @@ func RepoCounts(ctx context.Context, login string, repos []string, since time.Ti
 	if len(qs) == 0 {
 		return out, nil
 	}
-	res, err := graphQL(ctx, qs)
-	if err != nil {
-		return nil, err
+	// A request with too many searches makes GitHub time out (HTTP 502),
+	// so they go a few repos at a time.
+	res := map[string]gqlResult{}
+	for start := 0; start < len(qs); start += countsPerRequest {
+		part, err := graphQL(ctx, qs[start:min(start+countsPerRequest, len(qs))])
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range part {
+			res[k] = v
+		}
 	}
 	for i, r := range repos {
 		out[r] = RepoActivity{Reviewed: res[fmt.Sprintf("r%dr", i)].IssueCount, Authored: res[fmt.Sprintf("r%da", i)].IssueCount}
