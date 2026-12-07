@@ -84,6 +84,11 @@ final class SnapshotTests: XCTestCase {
             ("machines-node", AnyView(MachinesSettings(live: false, previewSelection: MachinesSelection.node("mini"))
                 .environment(SampleData.store())), CGSize(width: 820, height: 600)),
             ("move-work", AnyView(MoveSheet(workID: "w-324c", machine: "mini").environment(SampleData.store())), CGSize(width: 500, height: 520)),
+            ("move-conflict", AnyView(MoveSheet(workID: "w-324c", machine: "mini", preview: MoveCheck(machine: "mini", conflicts: [
+                BranchConflict(repo: "billing-service", branch: "BIL-77-release", unpushed: 3,
+                               log: ["4f2a9c1 Retry the invoice PDF upload", "b81e0d7 Log the tax id lookup", "09c3f55 WIP release notes"],
+                               worktree: "/work/w-11aa/billing-service")]))
+                .environment(SampleData.store())), CGSize(width: 500, height: 600)),
             ("resize-box", AnyView(ResizeBoxSheet(name: "crispy-rigatoni", box: SampleData.machines.compactMap(\.cloud)[0], live: false) {}
                 .environment(SampleData.store())), CGSize(width: 600, height: 520)),
             ("box-commands", AnyView(BoxCommandsPanel(live: false, commands: SampleData.boxCommands).padding(20)

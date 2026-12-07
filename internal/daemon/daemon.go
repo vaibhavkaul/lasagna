@@ -210,6 +210,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("POST /nodes/{id}/update", guard(s.updateNodeHandler))
 	mux.HandleFunc("POST /nodes/update-all", guard(s.updateNodesHandler))
 	mux.HandleFunc("POST /works/{id}/move", guard(s.moveHandler))
+	mux.HandleFunc("POST /works/{id}/move/check", guard(s.moveCheckHandler))
 	mux.HandleFunc("GET /remote", guard(s.remoteHandler))
 	mux.HandleFunc("POST /remote", guard(s.joinMainHandler))
 	mux.HandleFunc("DELETE /remote", guard(s.leaveMainHandler))

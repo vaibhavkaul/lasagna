@@ -1889,32 +1889,63 @@ function Complete({ w, onClose }: any) {
 
 // Moving a work to another Lasagna machine: its branches are pushed, it's
 // made again there on the same branches with a fresh agent, and this copy
-// is completed with its folder kept. Uncommitted changes stop it.
+// is completed with its folder kept. Uncommitted changes stop it. First
+// the daemon says what would stop it: a branch the target already has with
+// commits never pushed is shown with its log, and may be replaced (its
+// commits kept on a backup branch there).
 function MoveSheet({ w, to, label, onClose, onMoved }: any) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const go = async () => {
+  const [conflicts, setConflicts] = useState<any[] | null>(null);
+  const [done, setDone] = useState<any>(null);
+  const check = () => api(wpath(w.id) + '/move/check', { method: 'POST', body: { machine: to } })
+    .then((c: any) => setConflicts(c?.conflicts || [])).catch(() => setConflicts([]));
+  useEffect(() => { check(); }, [w.id, to]);
+  const blocked = (conflicts || []).some((c) => c.blocker);
+  const go = async (replace: boolean) => {
     setBusy(true); setError('');
     try {
-      const moved = await api(wpath(w.id) + '/move', { method: 'POST', body: { machine: to } });
+      const moved = await api(wpath(w.id) + '/move', { method: 'POST', body: { machine: to, replace } });
       showToast('Moved to ' + label);
-      if (moved?.id) onMoved(moved.id); else onClose();
-    } catch (e: any) { setError(e.message || String(e)); }
+      // Replaced branches: say where their commits are kept before closing.
+      if (moved?.backups?.length) setDone(moved);
+      else if (moved?.id) onMoved(moved.id); else onClose();
+    } catch (e: any) { setError(e.message || String(e)); check(); }
     setBusy(false);
   };
+  const n = (c: any) => c.unpushed === 1 ? '1 commit that was' : c.unpushed + ' commits that were';
+  if (done) return (
+    <Sheet title={'Moved to ' + label} onClose={() => onMoved(done.id)}>
+      <h2>Moved to {label}</h2>
+      <span>The commits of the branches it replaced are kept on {label}, on these local branches:</span>
+      <pre class="mono surface" style="margin:0;padding:8px;background:var(--canvas);white-space:pre-wrap;overflow-wrap:anywhere">{done.backups.map((b: any) => b.backup + '  (' + b.repo + ')').join('\n')}</pre>
+      <div class="acts"><button class="btn primary" onClick={() => onMoved(done.id)}>Done</button></div>
+    </Sheet>
+  );
   return (
     <Sheet title={'Move to ' + label + '?'} onClose={onClose}>
       <h2>Move to {label}?</h2>
       <div style="color:var(--text2)">{w.summary}</div>
       <div class="surface" style="padding:12px;display:flex;flex-direction:column;gap:8px;font-size:13px;background:var(--canvas)">
         {(w.repos || []).map((r: any) => <div class="line" key={r.name}><Badge name={r.name} /><span>{r.name}</span>{r.branch && <span class="mono muted t">{r.branch}</span>}</div>)}
-        <span class="small muted">Its branches are pushed, then it's made again on {label} on the same branches, with its tickets, links, pin and build box, and a fresh agent told that it carries on. This copy is completed; its folder and worktrees stay on this machine.</span>
+        <span class="small muted">Its branches are pushed, then it's made again on {label} on the same branches, with its tickets, links, pin and build box, and a fresh agent told that it carries on. This copy is completed; its folder and worktrees stay where they are.</span>
       </div>
-      <span class="small muted">Uncommitted changes stop the move: commit them first.</span>
+      {(conflicts || []).map((c: any) => (
+        <div key={c.repo + c.branch} style="display:flex;flex-direction:column;gap:6px">
+          <span><span class="c-warning">⚠</span> {label} already has its own <span class="mono">{c.branch}</span> branch in {c.repo}, with {n(c)} never pushed</span>
+          {c.log?.length > 0 && <pre class="mono surface" style="margin:0;padding:8px;background:var(--canvas);white-space:pre-wrap;overflow-wrap:anywhere">{c.log.join('\n')}{c.unpushed > c.log.length ? '\nand ' + (c.unpushed - c.log.length) + ' more' : ''}</pre>}
+          {c.blocker && <span class="small c-danger" style="overflow-wrap:anywhere">It can't be replaced: {c.blocker}.</span>}
+        </div>
+      ))}
+      {conflicts && conflicts.length > 0 && !blocked
+        ? <span class="small muted">{conflicts.length === 1 ? 'Those commits are kept on a backup branch, lasagna/backup/' + conflicts[0].branch + '-…' : 'Those commits are kept on backup branches: ' + conflicts.map((c) => 'lasagna/backup/' + c.branch + '-…').join(', ')}</span>
+        : (!conflicts || conflicts.length === 0) && <span class="small muted">Uncommitted changes stop the move: commit them first.</span>}
       {error && <div class="small c-danger" style="overflow-wrap:anywhere">{error}</div>}
       <div class="acts">
         <button class="btn" onClick={onClose}>Cancel</button>
-        <button class="btn primary" disabled={busy} onClick={go}>{busy ? 'Moving…' : 'Move'}</button>
+        {conflicts && conflicts.length > 0
+          ? <button class="btn primary" disabled={busy || blocked} onClick={() => go(true)}>{busy ? 'Moving…' : 'Replace ' + label + "'s " + (conflicts.length === 1 ? 'branch' : 'branches') + ' and move'}</button>
+          : <button class="btn primary" disabled={busy || conflicts === null} onClick={() => go(false)}>{busy ? 'Moving…' : conflicts === null ? 'Checking…' : 'Move'}</button>}
       </div>
     </Sheet>
   );

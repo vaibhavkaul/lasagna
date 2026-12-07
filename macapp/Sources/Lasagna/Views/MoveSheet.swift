@@ -23,6 +23,39 @@ enum WorkMove {
         names.removeAll { n in nodes.contains { $0.name == n && !$0.connected } }
         return names
     }
+
+    /// How the sheet names the machine a work moves to: "This Mac" when
+    /// it's the one the app runs on, else its name.
+    static func place(_ machine: String, this: String?) -> String {
+        machine == this ? "This Mac" : machine
+    }
+
+    /// "This Mac already has its own B2B-7-login branch in tb, with 3
+    /// commits that were never pushed".
+    static func conflictLine(_ c: BranchConflict, at place: String) -> String {
+        let n = c.unpushed == 1 ? "1 commit that was" : "\(c.unpushed) commits that were"
+        return "\(place) already has its own \(c.branch) branch in \(c.repo), with \(n) never pushed"
+    }
+
+    /// The primary button when branches are in the way.
+    static func replaceTitle(_ conflicts: [BranchConflict], at place: String) -> String {
+        let whose = place == "This Mac" ? "this Mac's" : place + "'s"
+        return "Replace \(whose) \(conflicts.count == 1 ? "branch" : "branches") and move"
+    }
+
+    /// Where the replaced commits go.
+    static func backupHint(_ conflicts: [BranchConflict]) -> String {
+        let names = conflicts.map { "lasagna/backup/\($0.branch)-…" }
+        return conflicts.count == 1
+            ? "Those commits are kept on a backup branch, \(names[0])"
+            : "Those commits are kept on backup branches: \(names.joined(separator: ", "))"
+    }
+
+    /// The notice after a move that replaced branches.
+    static func backupsNotice(_ backups: [BranchBackup], on machine: String) -> String {
+        let list = backups.map { "\($0.backup) (\($0.repo))" }.joined(separator: ", ")
+        return "Moved to \(machine). The replaced \(backups.count == 1 ? "branch's commits are" : "branches' commits are") kept there on \(list)."
+    }
 }
 
 /// "Move to <machine>…" items for a work's menus.
@@ -42,15 +75,26 @@ struct MoveMenuItems: View {
 }
 
 /// Asks before moving a work: what happens, then the move itself, which
-/// the daemon does in one go. A work with uncommitted changes is refused
-/// with the daemon's reason.
+/// the daemon does in one go. First it asks the daemon what would stop the
+/// move: a branch the target already has with commits never pushed is
+/// shown with its log, and may be replaced (its commits kept on a backup
+/// branch there). A work with uncommitted changes is refused with the
+/// daemon's reason.
 struct MoveSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let workID: String
     let machine: String
+    /// Set for snapshots: the check, without asking the daemon.
+    var preview: MoveCheck?
     @State private var busy = false
     @State private var error: String?
+    @State private var check: MoveCheck?
+    @State private var checking = false
+
+    private var conflicts: [BranchConflict] { (check ?? preview)?.conflicts ?? [] }
+    private var place: String { WorkMove.place(machine, this: store.machines.first(where: \.isThis)?.name) }
+    private var blocked: Bool { conflicts.contains { !($0.blocker ?? "").isEmpty } }
 
     var body: some View {
         let w = store.work(workID)
@@ -74,32 +118,49 @@ struct MoveSheet: View {
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .surface(Palette.canvas, radius: 12)
-            Text("Uncommitted changes stop the move: commit them first. The agent's conversation stays here.")
-                .font(.ui(size: 12)).foregroundStyle(Palette.muted)
-                .fixedSize(horizontal: false, vertical: true)
+            if !conflicts.isEmpty {
+                ForEach(conflicts, id: \.self) { c in conflictView(c) }
+                if !blocked {
+                    Text(WorkMove.backupHint(conflicts))
+                        .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                Text("Uncommitted changes stop the move: commit them first. The agent's conversation stays here.")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let error {
                 Text(error).foregroundStyle(Palette.danger).font(.ui(size: 12)).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
-                if busy {
+                if busy || checking {
                     ProgressView().controlSize(.small)
-                    Text("Moving…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                    Text(busy ? "Moving…" : "Checking \(machine)…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .buttonStyle(LasagnaButton())
                     .keyboardShortcut(.cancelAction)
                     .disabled(busy)
-                Button("Move to \(machine)") { move() }
-                    .buttonStyle(LasagnaButton(kind: .primary))
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(busy || !(w.map(WorkMove.canMove) ?? false))
+                if conflicts.isEmpty {
+                    Button("Move to \(machine)") { move(replace: false) }
+                        .buttonStyle(LasagnaButton(kind: .primary))
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(busy || checking || !(w.map(WorkMove.canMove) ?? false))
+                } else {
+                    Button(WorkMove.replaceTitle(conflicts, at: place)) { move(replace: true) }
+                        .buttonStyle(LasagnaButton(kind: .primary))
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(busy || checking || blocked || !(w.map(WorkMove.canMove) ?? false))
+                }
             }
         }
         .padding(22)
         .frame(width: 500)
         .background(Palette.card)
+        .task { if preview == nil { await runCheck() } }
     }
 
     private func step(_ symbol: String, _ text: String) -> some View {
@@ -109,21 +170,66 @@ struct MoveSheet: View {
         }
     }
 
-    private func move() {
+    /// One branch in the way: what it is, its newest commits, and what
+    /// stops replacing it, if anything.
+    private func conflictView(_ c: BranchConflict) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle").font(.ui(size: 12)).foregroundStyle(Palette.warning).frame(width: 16)
+                Text(WorkMove.conflictLine(c, at: place)).font(.ui(size: 13)).foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let log = c.log, !log.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(log.enumerated()), id: \.offset) { _, line in
+                        Text(line).font(Theme.mono).foregroundStyle(Palette.text2).lineLimit(1).truncationMode(.tail)
+                    }
+                    if c.unpushed > log.count {
+                        Text("and \(c.unpushed - log.count) more").font(Theme.mono).foregroundStyle(Palette.muted)
+                    }
+                }
+                .textSelection(.enabled)
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .surface(Palette.canvas, radius: 8)
+                .padding(.leading, 24)
+            }
+            if let b = c.blocker, !b.isEmpty {
+                Text("It can't be replaced: \(b).").font(.ui(size: 12)).foregroundStyle(Palette.danger)
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 24)
+            }
+        }
+    }
+
+    private func runCheck() async {
+        checking = true
+        defer { checking = false }
+        do {
+            check = try await store.client.moveCheck(workID, to: machine)
+        } catch {
+            // The move itself says what's wrong, if anything.
+            check = nil
+        }
+    }
+
+    private func move(replace: Bool) {
         busy = true
         error = nil
         Task {
             do {
-                let moved = try await store.client.move(workID, to: machine)
+                let (moved, backups) = try await store.client.move(workID, to: machine, replace: replace)
                 store.mutate { s in
                     s.apply(Event(type: "removed", id: workID))
                     s.applyAnswer(moved)
                 }
                 store.select(moved.id)
+                if !backups.isEmpty { store.notice = WorkMove.backupsNotice(backups, on: machine) }
                 await store.refreshSide()
                 dismiss()
             } catch {
                 self.error = error.localizedDescription
+                await runCheck()
             }
             busy = false
         }
