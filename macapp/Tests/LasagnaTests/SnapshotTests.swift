@@ -351,6 +351,101 @@ final class SnapshotTests: XCTestCase {
         }
     }
 
+    /// The README's pictures, at the sizes and in the modes the README uses.
+    /// Regenerate them with
+    /// `LASAGNA_SNAPSHOTS=../docs/images swift test --filter SnapshotTests/testRenderReadme`
+    /// and shrink them: full windows to 1600px wide, the rest to 1200px and
+    /// the themes to 800px.
+    func testRenderReadme() throws {
+        _ = NSApplication.shared
+        ThemeFixture.use("lasagna")
+        defer {
+            ThemeFixture.use("lasagna")
+            PaneWidth.details.save(PaneWidth.details.standard)
+        }
+        let window = CGSize(width: 1600, height: 1000)
+        func root(_ s: AppStore) -> AnyView { AnyView(RootView().environment(s)) }
+        func chatColumn(_ s: AppStore, @ViewBuilder _ content: () -> some View) -> AnyView {
+            AnyView(VStack(alignment: .leading, spacing: 18) { content(); Spacer(minLength: 0) }
+                .padding(24).frame(width: 760, alignment: .leading).background(Palette.canvas).environment(s))
+        }
+        let paired = SampleData.works.first { $0.id == SampleData.pairID }.map { w -> Work in
+            var w = w
+            w.pair = SampleData.danaPair
+            return w
+        }!
+        let hero = SampleData.withPairing(SampleData.store())
+        hero.detailsWidth = 340
+        let collapsed = SampleData.withTeammates(SampleData.store())
+        collapsed.sidebarCollapsed = true
+        let workflows = SampleData.store()
+        workflows.showWorkflows = true
+        workflows.revealRule = "wf-2"
+        let teammates = SampleData.withTeammates(SampleData.store())
+        teammates.showTeammates = true
+        let profile = SampleData.withTeammates(SampleData.store())
+        profile.showTeammates = true
+        profile.openTeammate = "dortiz"
+        let shots: [(String, AnyView, CGSize, Bool)] = [
+            ("hero-pair", root(hero), window, true),
+            ("chat", root(SampleData.withTeammates(SampleData.store())), window, false),
+            ("live-progress", root(SampleData.store(selected: "mini:w-92fa")), window, true),
+            ("slash-menu", AnyView(VStack {
+                Spacer()
+                Composer(work: SampleData.works[1], blocked: false, draft: "/re")
+            }.padding(24).background(Palette.canvas).environment(SampleData.store())), CGSize(width: 760, height: 560), true),
+            ("diff", AnyView(DiffSheet(workID: "w-324c").environment(SampleData.store())), CGSize(width: 1100, height: 720), true),
+            ("work-window", AnyView(WorkWindowContent(workID: "w-324c", pane: WorkPane(popout: "w-324c", showDetails: false))
+                .environment(popped(["w-324c"]))), CGSize(width: 920, height: 780), true),
+            ("sidebar-collapsed", root(collapsed), CGSize(width: 1200, height: 780), true),
+            ("workflows-page", root(workflows), CGSize(width: 1360, height: 820), true),
+            ("plan-card", AnyView(VStack {
+                Spacer()
+                PlanCard(work: SampleData.planWork, prompt: SampleData.planPrompt, previewRound: SampleData.planRun)
+            }.padding(24).frame(width: 784).background(Palette.canvas).environment(SampleData.planStore())),
+             CGSize(width: 784, height: 640), true),
+            ("new-work-plan", AnyView(NewWorkSheet(previewPlanMode: true).environment(SampleData.store())),
+             CGSize(width: 520, height: 530), true),
+            ("workflows-before-rule", AnyView(WorkflowsPage(previewDraft: SampleData.draftBefore,
+                                                            previewSentence: SampleData.draftBefore.workflow.sentence ?? "")
+                .environment(SampleData.store())), CGSize(width: 1000, height: 900), false),
+            ("workflows-before-chat", chatColumn(SampleData.store()) {
+                ForEach(SampleData.beforeChat) { ChatItemView(item: $0, work: SampleData.works[1]) }
+            }, CGSize(width: 760, height: 360), true),
+            ("teammates-page", root(teammates), CGSize(width: 1360, height: 820), true),
+            ("teammate-profile", root(profile), CGSize(width: 1360, height: 900), true),
+            ("teammate-take", chatColumn(SampleData.withTeammates(SampleData.store())) {
+                TakeCard(take: SampleData.takeOnPR, work: SampleData.works[1])
+                TakeCard(take: SampleData.takeOnPlan, work: SampleData.works[1])
+            }, CGSize(width: 760, height: 720), true),
+            ("pair-chat-cards", chatColumn(SampleData.withPairing(SampleData.store())) {
+                ForEach(SampleData.pairChat, id: \.id) { ChatItemView(item: $0, work: paired) }
+            }, CGSize(width: 760, height: 400), true),
+            ("pair-new-work", AnyView(NewWorkSheet(previewPair: "dortiz").environment(SampleData.withTeammates(SampleData.store()))),
+             CGSize(width: 520, height: 640), true),
+            ("machines", AnyView(MachinesSettings(live: false, previewSelection: MachinesSelection.thisMac)
+                .environment(SampleData.store())), CGSize(width: 820, height: 600), true),
+            ("new-work-room", AnyView(NewWorkSheet().environment(SampleData.store())), CGSize(width: 520, height: 470), true),
+            ("machines-box", AnyView(MachinesSettings(live: false, previewSelection: MachinesSelection.cloud("sb-1"))
+                .environment(SampleData.store())), CGSize(width: 820, height: 640), true),
+            ("update-available", AnyView(UpdateWindow().environment(updateStore(.available))), CGSize(width: 640, height: 500), true),
+            ("settings-general", AnyView(GeneralSettings().environment(SampleData.store())), CGSize(width: 620, height: 688), false),
+        ]
+        for (name, view, size, dark) in shots {
+            let png = try render(view, size: size, dark: dark)
+            XCTAssertGreaterThan(png.count, 10_000, name)
+            try keep(png, "\(name)-\(dark ? "dark" : "light")")
+        }
+        for (id, dark) in [("lasagna", true), ("lasagna", false), ("terminal", true),
+                           ("msdos", true), ("win95", false), ("comrade", true)] {
+            ThemeFixture.use(id)
+            let png = try render(RootView().environment(SampleData.store()),
+                                 size: CGSize(width: 1200, height: 760), dark: dark)
+            XCTAssertGreaterThan(png.count, 10_000, id)
+            try keep(png, "themes/\(id)-\(dark ? "dark" : "light")")
+        }
+    }
+
     /// The sample store with works open in windows of their own.
     private func popped(_ ids: [String]) -> AppStore {
         let s = SampleData.store()
@@ -421,8 +516,9 @@ final class SnapshotTests: XCTestCase {
 
     private func keep(_ png: Data, _ name: String) throws {
         guard let folder else { return }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try png.write(to: folder.appendingPathComponent(name + ".png"))
+        let url = folder.appendingPathComponent(name + ".png")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try png.write(to: url)
     }
 
     private func render(_ view: some View, size: CGSize, dark: Bool) throws -> Data {
