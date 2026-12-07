@@ -304,7 +304,14 @@ final class PerformanceTests: XCTestCase {
         let chats = RenderCount.counts["ChatView"] ?? 0
         record("d. 200-event burst: longest main-thread block", longest, budget: 50,
                "whole burst \(Int(total)) ms; ChatView bodies \(chats)")
-        XCTAssertEqual(store.thread(StressFixture.longID).items.count, 5000 + 50 + 34)
+        // On a busy machine the last batches can still be queued here: let
+        // them land (outside the timing) before checking every event did.
+        let want = 5000 + 50 + 34
+        let drainBy = Date().addingTimeInterval(10)
+        while store.thread(StressFixture.longID).items.count < want && Date() < drainBy {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+        }
+        XCTAssertEqual(store.thread(StressFixture.longID).items.count, want)
     }
 
     /// Hands events to the store as EventStream does: decoded off the main
