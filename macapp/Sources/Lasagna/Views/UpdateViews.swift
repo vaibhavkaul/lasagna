@@ -364,37 +364,84 @@ struct UpToDateView: View {
     }
 }
 
-/// After this Mac updated: the joined machines still behind it, with
-/// Update all.
+/// After this Mac updated: every joined machine with where it stands,
+/// live. While some are behind it offers to update them; once all match,
+/// it says so and only offers Done.
 struct UpdatedMachinesView: View {
     @Environment(AppStore.self) private var store
     let version: String
 
     var body: some View {
         let behind = store.updates.behind(store.nodes)
+        let updatable = behind.filter(\.canUpdate)
+        let allDone = behind.isEmpty
         HStack(alignment: .top, spacing: 18) {
             AppIcon(size: 64)
             VStack(alignment: .leading, spacing: 10) {
-                Text("Lasagna \(version) is installed on this Mac")
+                Text(allDone ? "Lasagna \(version) is installed everywhere" : "Lasagna \(version) is installed on this Mac")
                     .font(.ui(size: 15, weight: .bold))
                     .foregroundStyle(Palette.text)
-                Text("Update your other machines to match; their agents keep running too.")
+                Text(allDone ? "All your machines are up to date." : "Update your other machines to match; their agents keep running too.")
                     .font(.ui(size: 13))
                     .foregroundStyle(Palette.text2)
-                MachinesBehind(nodes: behind, target: version)
+                MachinesStatus(nodes: store.nodes, behind: behind, target: version)
                 HStack {
                     Spacer()
-                    Button("Not Now") { store.updates.close() }
-                        .buttonStyle(LasagnaButton())
-                        .keyboardShortcut(.cancelAction)
-                    Button("Update All") { store.updates.updateNodes(behind) }
-                        .buttonStyle(LasagnaButton(kind: .primary))
-                        .disabled(!behind.contains(where: \.canUpdate))
+                    if allDone {
+                        Button("Done") { store.updates.close() }
+                            .buttonStyle(LasagnaButton(kind: .primary))
+                            .keyboardShortcut(.defaultAction)
+                    } else {
+                        Button("Later") { store.updates.close() }
+                            .buttonStyle(LasagnaButton())
+                            .keyboardShortcut(.cancelAction)
+                        if !updatable.isEmpty {
+                            Button(updatable.count == 1 ? "Update \(updatable[0].name)" : "Update \(updatable.count) machines") {
+                                store.updates.updateNodes(updatable)
+                            }
+                            .buttonStyle(LasagnaButton(kind: .primary))
+                            .keyboardShortcut(.defaultAction)
+                        }
+                    }
                 }
             }
         }
         .padding(20)
-        .frame(width: 520, height: 280, alignment: .top)
+        .frame(width: 520, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Every joined machine: a tick and its version when it matches, else
+/// where its update stands (or a button).
+struct MachinesStatus: View {
+    let nodes: [Node]
+    let behind: [Node]
+    let target: String
+
+    var body: some View {
+        if !nodes.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(nodes) { n in
+                    HStack(spacing: 8) {
+                        Image(systemName: "desktopcomputer").foregroundStyle(Palette.muted).frame(width: 16)
+                        Text(n.name).font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.text)
+                        if behind.contains(where: { $0.id == n.id }) {
+                            Text("on \(n.version ?? "an older version")").font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                            Spacer()
+                            NodeUpdateState(node: n, target: target)
+                        } else {
+                            Spacer()
+                            Label(n.version ?? target, systemImage: "checkmark.circle.fill")
+                                .font(.ui(size: 12))
+                                .foregroundStyle(Palette.success)
+                        }
+                    }
+                }
+            }
+            .padding(10)
+            .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(8)))
+        }
     }
 }
 
