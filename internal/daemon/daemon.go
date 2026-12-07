@@ -137,6 +137,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	s.webRoutes(mux, guard)
 	s.workflowRoutes(mux, guard)
 	s.teammateRoutes(mux, guard)
+	s.pairRoutes(mux, guard)
 	s.planRoutes(mux, guard)
 	s.updateRoutes(mux, guard)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
@@ -271,6 +272,7 @@ func (s *Server) Works() ([]api.Work, error) {
 	for i := range works {
 		works[i].Approvals = s.pendingLocked(works[i].ID)
 		s.wfDecorate(&works[i])
+		s.pairDecorate(&works[i])
 	}
 	return works, err
 }
@@ -311,6 +313,16 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 		}
 	}
 	cfg := s.config()
+	var mate api.Teammate
+	if req.Pair != "" {
+		if cfg.Remote.Main != "" {
+			return api.Work{}, errPairHere
+		}
+		var err error
+		if mate, err = s.pairMate(req.Pair); err != nil {
+			return api.Work{}, fmt.Errorf("pairing with %s: %w", req.Pair, err)
+		}
+	}
 
 	var tickets []api.Ticket
 	var refreshErr, ticketSpace string
@@ -399,6 +411,12 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	}
 	if err := work.WriteClaudeMD(w); err != nil {
 		return api.Work{}, err
+	}
+	if mate.Login != "" {
+		// Before the agent starts, so its CLAUDE.md says who pairs.
+		if err := s.setPair(w, mate, ""); err != nil {
+			return api.Work{}, err
+		}
 	}
 	if isClaude(command) {
 		if err := s.setUpHelpers(w, req.Helpers); err != nil {
@@ -1163,6 +1181,7 @@ func looksLikeList(p string) bool {
 // was queued for it.
 func (s *Server) Hook(h api.Hook) error {
 	s.hookChat(h)
+	s.pairHook(h)
 	if h.Event == "PostToolUse" {
 		s.captureLinks(h)
 		s.captureTouches(h)
@@ -1365,6 +1384,10 @@ func (s *Server) createHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.CreateWork
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.Node != "" && req.Pair != "" {
+		http.Error(w, errPairHere.Error(), http.StatusBadRequest)
 		return
 	}
 	if req.Node != "" {

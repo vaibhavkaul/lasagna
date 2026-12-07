@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -30,6 +31,7 @@ type Backend interface {
 	List() ([]api.Work, error)
 	OpenPR(id string, req api.NewPR) (api.OpenedPR, error)
 	BoxLook(id string, req api.BoxLook) (api.BoxLooked, error)
+	AskTeammate(id string, req api.AskPair) (api.PairItem, error)
 }
 
 // View is what work_get returns: the work, with paths made absolute, and the
@@ -139,6 +141,10 @@ type newTicketIn struct {
 	Summary     string `json:"summary" jsonschema:"the ticket's title"`
 	Description string `json:"description,omitempty" jsonschema:"the ticket's description, plain text"`
 	Type        string `json:"type,omitempty" jsonschema:"the issue type, such as Story or Task; empty uses the work dir's default"`
+}
+
+type askIn struct {
+	Question string `json:"question" jsonschema:"a short, self-contained question for the teammate pairing on this work, such as: Job queue or a new worker for the retries?"`
 }
 
 type boxReadIn struct {
@@ -298,6 +304,32 @@ func New(b Backend, workID string) *mcp.Server {
 				return nil, nil, err
 			}
 			return result(pr)
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "ask_teammate", Annotations: readOnly,
+		Description: "Ask the teammate pairing on this work a question, when you're unsure about a choice they'd have a view on (design, naming, tests, how to split the PR). The answer is a simulation from their review history that Lasagna runs, not the person; weigh it, don't quote it as theirs. Takes a few seconds. When no one is pairing on the work, it says so."},
+		func(_ context.Context, _ *mcp.CallToolRequest, in askIn) (*mcp.CallToolResult, any, error) {
+			it, err := b.AskTeammate(workID, api.AskPair{Question: in.Question, Via: api.AskAgent})
+			if err != nil {
+				msg := err.Error()
+				var se *client.StatusError
+				if errors.As(err, &se) {
+					msg = se.Msg
+				}
+				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: msg}}}, nil, nil
+			}
+			if it.State == api.PairFailed {
+				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "No answer: " + it.Error}}}, nil, nil
+			}
+			who := it.Name
+			if who == "" {
+				who = it.Login
+			}
+			text := who + " (simulated from their review history): " + it.Say
+			if len(it.Evidence) > 0 {
+				text += "\nWhere this comes from: " + strings.Join(it.Evidence, ", ")
+			}
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
 		})
 
 	// Build output stays on the work's build box (the sync leaves it

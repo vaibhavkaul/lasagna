@@ -27,6 +27,10 @@ struct NewWorkSheet: View {
     var planMemory = PlanModeMemory()
     /// Set by the snapshot test, in place of what was last chosen.
     var previewPlanMode: Bool?
+    /// The teammate to pair with, by login; "" is no one.
+    @State private var pair = ""
+    /// Set by the snapshot test.
+    var previewPair: String?
     @FocusState private var summaryFocused: Bool
 
     static let keyPattern = try! NSRegularExpression(pattern: #"\b[A-Z][A-Z0-9]+-[0-9]+\b"#)
@@ -98,6 +102,9 @@ struct NewWorkSheet: View {
                 HelpersToggle(helpers: h, on: $useHelpers)
             }
             PlanModeToggle(on: Binding(get: { planMode }, set: { planMode = $0; planTouched = true }))
+            if node.isEmpty && store.hasTakePeople {
+                PairPicker(repo: planRepo, login: $pair)
+            }
             HStack(spacing: 8) {
                 Image(systemName: "photo.on.rectangle.angled").foregroundStyle(Palette.muted)
                 Text(images.isEmpty ? "Paste or drop screenshots" : "\(images.count) image\(images.count == 1 ? "" : "s") attached")
@@ -137,6 +144,7 @@ struct NewWorkSheet: View {
             space = store.client.config.lastJiraSpace
             summaryFocused = true
             planMode = previewPlanMode ?? planMemory.on(for: planRepo)
+            if let p = previewPair { pair = p }
         }
         .onChange(of: summary) {
             if !planTouched && previewPlanMode == nil { planMode = planMemory.on(for: planRepo) }
@@ -171,7 +179,8 @@ struct NewWorkSheet: View {
                                        images: images.map { ($0.name, $0.data) },
                                        helpers: helpers?.tool("brigade")?.installed == true ? useHelpers : nil,
                                        buildBox: box?.cloud.map { BuildBox(provider: $0.provider, id: $0.id, name: box?.name) },
-                                       planMode: planMode)
+                                       planMode: planMode,
+                                       pair: node.isEmpty && !pair.isEmpty ? pair : nil)
                 dismiss()
             } catch {
                 self.error = error.localizedDescription

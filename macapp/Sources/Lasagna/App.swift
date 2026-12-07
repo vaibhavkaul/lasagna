@@ -262,7 +262,7 @@ struct RootView: View {
                         .id(w.id)
                     if store.showDetails {
                         ResizeHandle(width: $store.detailsWidth, pane: .details, direction: -1)
-                        DetailsPanel(work: w)
+                        RightPanel(work: w)
                             .equatable()
                             .frame(width: store.detailsWidth)
                     }

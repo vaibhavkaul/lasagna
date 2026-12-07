@@ -12,7 +12,7 @@ import (
 // never fill the queue that carries status and work events.
 
 // chatEvent reports whether an event is one only chat subscribers get.
-func chatEvent(t string) bool { return t == "chat" || t == "prompt" }
+func chatEvent(t string) bool { return t == "chat" || t == "prompt" || t == "pair" }
 
 // chatSubs are a server's chat subscribers, under the server's mu.
 var chatSubs sync.Map // *Server -> map[chan api.Event]struct{}

@@ -133,6 +133,7 @@ func (s *Server) pendingLocked(workID string) []api.Approval {
 func (s *Server) decorate(w api.Work) api.Work {
 	w.Approvals = s.pendingFor(w.ID)
 	s.wfDecorate(&w)
+	s.pairDecorate(&w)
 	return w
 }
 

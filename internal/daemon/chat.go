@@ -182,6 +182,7 @@ func (s *Server) chatNews(id string) {
 	if err != nil || len(changed) == 0 {
 		return
 	}
+	s.pairChat(id, changed)
 	if fresh && len(changed) > freshTail {
 		changed = changed[len(changed)-freshTail:]
 	}
@@ -269,7 +270,7 @@ func (s *Server) chatHandler(w http.ResponseWriter, r *http.Request) {
 		s.broadcast(api.Event{Type: "chat", ID: wk.ID, Items: s.markRoutes(wk.ID, changed)})
 		s.mu.Unlock()
 	}
-	writeJSON(w, http.StatusOK, chat.Page(s.withPreReviews(wk.ID, s.withRuns(wk.ID, s.markRoutes(wk.ID, all))), r.URL.Query().Get("after"), limit))
+	writeJSON(w, http.StatusOK, chat.Page(s.withPairItems(wk.ID, s.withPreReviews(wk.ID, s.withRuns(wk.ID, s.markRoutes(wk.ID, all)))), r.URL.Query().Get("after"), limit))
 }
 
 // modeHandler is GET /works/{id}/mode: the model the agent last answered

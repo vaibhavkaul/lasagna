@@ -35,6 +35,9 @@ struct WorkRow: View {
                         .help("In its own window: click to bring it forward")
                         .accessibilityLabel("In its own window")
                 }
+                if let pair = work.pair {
+                    PairDot(pair: pair)
+                }
                 if work.isPinned {
                     Image(systemName: "pin.fill")
                         .font(.ui(size: 9, weight: .semibold))

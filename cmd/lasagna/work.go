@@ -87,20 +87,21 @@ func runWork(args []string) error {
 		return err
 	}
 	sub, rest := args[0], args[1:]
-	pos, flags, err := workArgs(rest, "jira", "command", "work", "attach", "handoff-file", "parent", "node")
+	pos, flags, err := workArgs(rest, "jira", "command", "work", "attach", "handoff-file", "parent", "node", "pair")
 	if err != nil {
 		return err
 	}
 	switch sub {
 	case "new":
 		if len(pos) == 0 {
-			return errors.New(`usage: lasagna work new "<summary>" [--jira SPACE] [--node NAME] [--plan]`)
+			return errors.New(`usage: lasagna work new "<summary>" [--jira SPACE] [--node NAME] [--plan] [--pair LOGIN]`)
 		}
 		images, err := readImages(strings.Split(flags["attach"], "\x00"))
 		if err != nil {
 			return err
 		}
-		req := api.CreateWork{Summary: strings.Join(pos, " "), JiraSpace: flags["jira"], Command: flags["command"], Node: flags["node"]}
+		req := api.CreateWork{Summary: strings.Join(pos, " "), JiraSpace: flags["jira"], Command: flags["command"], Node: flags["node"],
+			Pair: flags["pair"]}
 		// Queued, or spun off from another work (the one this runs in, by
 		// default, when there's a handoff or --queue).
 		_, req.Queue = flags["queue"]

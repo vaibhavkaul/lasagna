@@ -5,6 +5,9 @@ import SwiftUI
 struct DetailsPanel: View, Equatable {
     @Environment(AppStore.self) private var store
     let work: Work
+    /// Room above the first section: the window's top bar, or under the
+    /// pairing tabs, a little.
+    var top: CGFloat = Theme.topBar - 8
 
     /// The panel doesn't show the work's status: a turn starting or ending
     /// doesn't redraw it.
@@ -157,7 +160,7 @@ struct DetailsPanel: View, Equatable {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.never)
-        .padding(.top, Theme.topBar - 8)
+        .padding(.top, top)
         .background(Palette.canvas)
     }
 

@@ -98,12 +98,21 @@ func (c *Client) do(method, path string, body any, out any) error {
 			// The user's no (or no answer): the reason alone is the message.
 			return errors.New(strings.TrimSpace(string(msg)))
 		}
-		return fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(msg)))
+		return &StatusError{Method: method, Path: path, Status: resp.Status, Msg: strings.TrimSpace(string(msg))}
 	}
 	if out != nil {
 		return json.NewDecoder(resp.Body).Decode(out)
 	}
 	return nil
+}
+
+// StatusError is a daemon's answer of 300 or more, and what it said.
+type StatusError struct {
+	Method, Path, Status, Msg string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%s %s: %s: %s", e.Method, e.Path, e.Status, e.Msg)
 }
 
 // Info is what GET /health says about the daemon.
@@ -846,4 +855,34 @@ func (c *Client) DismissPreReview(id, pid string) (api.PreReview, error) {
 	var p api.PreReview
 	err := c.do("POST", "/works/"+url.PathEscape(id)+"/prereviews/"+url.PathEscape(pid)+"/dismiss", nil, &p)
 	return p, err
+}
+
+// Pairing is a work's pair and the items its tab shows.
+func (c *Client) Pairing(id string) (api.Pairing, error) {
+	var p api.Pairing
+	err := c.do("GET", "/works/"+url.PathEscape(id)+"/pair", nil, &p)
+	return p, err
+}
+
+// StartPair starts a teammate pairing on a work, or changes how chatty
+// they are.
+func (c *Client) StartPair(id string, req api.StartPair) (api.Pairing, error) {
+	var p api.Pairing
+	err := c.do("POST", "/works/"+url.PathEscape(id)+"/pair", req, &p)
+	return p, err
+}
+
+// EndPair takes the pair off a work.
+func (c *Client) EndPair(id string) (api.Pairing, error) {
+	var p api.Pairing
+	err := c.do("DELETE", "/works/"+url.PathEscape(id)+"/pair", nil, &p)
+	return p, err
+}
+
+// AskTeammate puts a question to a work's pair (or, from the composer, a
+// teammate). The agent's question waits for the answer.
+func (c *Client) AskTeammate(id string, req api.AskPair) (api.PairItem, error) {
+	var it api.PairItem
+	err := c.do("POST", "/works/"+url.PathEscape(id)+"/pair/ask", req, &it)
+	return it, err
 }
