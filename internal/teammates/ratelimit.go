@@ -94,8 +94,19 @@ func resetWait(ctx context.Context, b string) time.Duration {
 // call runs gh, and when GitHub says to slow down, waits for the limit to
 // reset (reporting it) and tries again, so a build keeps what it has.
 func call(ctx context.Context, args ...string) ([]byte, error) {
-	for waits := 0; ; waits++ {
+	for waits, flaky := 0, 0; ; waits++ {
 		out, err := GH(ctx, args...)
+		// GitHub's 502, 503 and 504 pass: try again a little later.
+		if err != nil && isTransient(err) && flaky < len(transientBackoff) {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(transientBackoff[flaky]):
+			}
+			flaky++
+			waits--
+			continue
+		}
 		if err == nil || !IsRateLimit(err) {
 			return out, err
 		}
@@ -155,4 +166,19 @@ func Friendly(err error) string {
 		return "Couldn't read from GitHub. Try again."
 	}
 	return "Couldn't read from GitHub: " + oneLine(msg, 140) + "."
+}
+
+// transientBackoff is how long to wait before each retry of a request
+// GitHub failed for a moment.
+var transientBackoff = []time.Duration{time.Second, 3 * time.Second, 8 * time.Second}
+
+// isTransient reports a GitHub error that's worth trying again.
+func isTransient(err error) bool {
+	m := err.Error()
+	for _, code := range []string{"HTTP 502", "HTTP 503", "HTTP 504"} {
+		if strings.Contains(m, code) {
+			return true
+		}
+	}
+	return false
 }

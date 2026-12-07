@@ -345,6 +345,11 @@ wait:
 	for i := range hold {
 		name := teammates.FirstName(s.teammateOr(hold[i]))
 		take := &rd.run.Before.Takes[i]
+		// A take that hit the same deadline just before the wait gave up
+		// ran past it too.
+		if finished[i] && results[i].Failed != "" && strings.Contains(results[i].Failed, context.DeadlineExceeded.Error()) {
+			finished[i] = false
+		}
 		if !finished[i] {
 			why := fmt.Sprintf("it ran past %s", beforeTimeout.Round(time.Second))
 			results[i] = workflows.TakeResult{Teammate: s.teammateOr(hold[i]), Failed: why}
