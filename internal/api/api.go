@@ -880,6 +880,56 @@ func (n Node) HasFeature(f string) bool {
 // name (this machine's own name, or a joined one's).
 type MoveWork struct {
 	Machine string `json:"machine"`
+	// Replace lets the move replace a branch of the same name that the
+	// target has with commits never pushed: its tip is kept on a local
+	// backup branch first.
+	Replace bool `json:"replace,omitempty"`
+}
+
+// BranchConflict is a branch the target of a move already has, with
+// commits that origin doesn't: the move stops for it unless it may
+// replace the branch.
+type BranchConflict struct {
+	Repo   string `json:"repo"`
+	Branch string `json:"branch"`
+	// Unpushed is how many commits it has that origin doesn't, and Log
+	// the one-line log of the newest of them (up to 5).
+	Unpushed int      `json:"unpushed"`
+	Log      []string `json:"log,omitempty"`
+	// Worktree is where it's checked out there, if anywhere.
+	Worktree string `json:"worktree,omitempty"`
+	// Blocker says why it can't be replaced either (the worktree has
+	// uncommitted changes, or a work there still uses it).
+	Blocker string `json:"blocker,omitempty"`
+}
+
+// MoveCheck is POST /works/{id}/move/check, and a node's answer to
+// "work.move.check": what would stop a move to Machine before anything
+// is pushed or made.
+type MoveCheck struct {
+	Machine   string           `json:"machine"`
+	Conflicts []BranchConflict `json:"conflicts,omitempty"`
+}
+
+// MoveCheckRequest is the "work.move.check" request: the moving work's
+// repos and branches.
+type MoveCheckRequest struct {
+	Repos []MoveRepo `json:"repos"`
+}
+
+// BranchBackup is a branch a move replaced, and the local branch its old
+// tip was kept on.
+type BranchBackup struct {
+	Repo   string `json:"repo"`
+	Branch string `json:"branch"`
+	Backup string `json:"backup"`
+}
+
+// Moved is the answer to a move: the work where it went (its fields at
+// the top level, as a Work), and the backups made of branches it replaced.
+type Moved struct {
+	Work
+	Backups []BranchBackup `json:"backups,omitempty"`
 }
 
 // MoveBundle is what moves with a work from one machine to another: what
@@ -899,6 +949,9 @@ type MoveBundle struct {
 	Folder    string     `json:"folder,omitempty"`
 	// Queued says it was never started: it waits there too.
 	Queued bool `json:"queued,omitempty"`
+	// Replace: branches the target has with unpushed commits are
+	// replaced, their tips kept on backup branches (MoveWork.Replace).
+	Replace bool `json:"replace,omitempty"`
 }
 
 // MoveRepo is one of a moving work's repos: its branch, and where its
@@ -979,6 +1032,9 @@ const (
 	// FeatureTakes: the main may get teammates' takes on its works, and
 	// write their "Who will review this" (PUT /works/{id}/reviewers-note).
 	FeatureTakes = "takes"
+	// FeatureMoveReplace: "work.move.check" says which branches would stop
+	// a move to it, and "work.move.in" may replace them.
+	FeatureMoveReplace = "move-replace"
 )
 
 // NodeUpdate is an update of a joined machine started from the main: its

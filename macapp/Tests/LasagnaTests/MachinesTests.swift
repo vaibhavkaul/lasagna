@@ -54,6 +54,19 @@ final class MachinesTests: XCTestCase {
         XCTAssertTrue(WorkMove.canMove(w))
     }
 
+    /// A branch in the way of a move is described from the target's side:
+    /// "This Mac" only when the target is the machine the app runs on.
+    func testMoveConflictWording() throws {
+        let check = try JSON.decoder.decode(MoveCheck.self, from: Data("""
+        {"machine":"mini","conflicts":[{"repo":"tb","branch":"B2B-7-login","unpushed":3,"log":["4f2a9c1 Try a cache"],"worktree":"/w/tb"}]}
+        """.utf8))
+        let c = try XCTUnwrap(check.conflicts?.first)
+        XCTAssertEqual(WorkMove.conflictLine(c, at: WorkMove.place("laptop", this: "laptop")),
+                       "This Mac already has its own B2B-7-login branch in tb, with 3 commits that were never pushed")
+        XCTAssertEqual(WorkMove.replaceTitle([c], at: WorkMove.place("mini", this: "laptop")), "Replace mini's branch and move")
+        XCTAssertEqual(WorkMove.backupHint([c]), "Those commits are kept on a backup branch, lasagna/backup/B2B-7-login-…")
+    }
+
     func testRoomHint() {
         XCTAssertEqual(RoomHint(nil).text, "")
         XCTAssertEqual(RoomHint(stats(room: 0)).text, "no room")

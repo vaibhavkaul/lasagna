@@ -663,11 +663,20 @@ func (c *Client) UpdateNodes() ([]api.Node, error) {
 	return out, err
 }
 
-// MoveWork is POST /works/{id}/move: the work moves to the named machine,
-// and this is it there.
-func (c *Client) MoveWork(id, machine string) (api.Work, error) {
-	var out api.Work
-	err := c.do(http.MethodPost, "/works/"+url.PathEscape(id)+"/move", api.MoveWork{Machine: machine}, &out)
+// MoveWork is POST /works/{id}/move: the work moves to the named machine
+// (replacing branches there with unpushed commits, when replace), and this
+// is it there with the backups made of those branches.
+func (c *Client) MoveWork(id, machine string, replace bool) (api.Moved, error) {
+	var out api.Moved
+	err := c.do(http.MethodPost, "/works/"+url.PathEscape(id)+"/move", api.MoveWork{Machine: machine, Replace: replace}, &out)
+	return out, err
+}
+
+// MoveCheck is POST /works/{id}/move/check: what would stop the work
+// moving to the named machine, before anything happens.
+func (c *Client) MoveCheck(id, machine string) (api.MoveCheck, error) {
+	var out api.MoveCheck
+	err := c.do(http.MethodPost, "/works/"+url.PathEscape(id)+"/move/check", api.MoveWork{Machine: machine}, &out)
 	return out, err
 }
 

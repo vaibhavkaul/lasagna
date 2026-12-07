@@ -779,3 +779,29 @@ struct RepoName: Codable, Hashable, Identifiable {
 
     var id: String { name }
 }
+
+/// A branch the machine a work moves to already has, with commits origin
+/// doesn't: the move stops for it unless it replaces the branch.
+struct BranchConflict: Codable, Hashable {
+    var repo: String
+    var branch: String
+    var unpushed: Int
+    var log: [String]?
+    /// Where it's checked out there, if anywhere.
+    var worktree: String?
+    /// Why it can't be replaced either, such as uncommitted changes.
+    var blocker: String?
+}
+
+/// What would stop a move, found before anything is pushed or made.
+struct MoveCheck: Codable, Hashable {
+    var machine: String
+    var conflicts: [BranchConflict]?
+}
+
+/// A branch a move replaced, and the local branch its old tip is kept on.
+struct BranchBackup: Codable, Hashable {
+    var repo: String
+    var branch: String
+    var backup: String
+}

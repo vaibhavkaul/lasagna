@@ -75,13 +75,13 @@ func TestMoveWork(t *testing.T) {
 	}
 	tree := w.Repos[0].Worktree
 	os.WriteFile(filepath.Join(tree, "login.txt"), []byte("faster\n"), 0o644)
-	if _, err := c.MoveWork(w.ID, "mini"); err == nil || !strings.Contains(err.Error(), "uncommitted changes in tb") {
+	if _, err := c.MoveWork(w.ID, "mini", false); err == nil || !strings.Contains(err.Error(), "uncommitted changes in tb") {
 		t.Fatalf("a dirty work moved: %v", err)
 	}
 	gitIn(t, tree, "add", ".")
 	gitIn(t, tree, "commit", "-q", "-m", "faster login")
 
-	moved, err := c.MoveWork(w.ID, "mini")
+	moved, err := c.MoveWork(w.ID, "mini", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,17 +108,124 @@ func TestMoveWork(t *testing.T) {
 
 	// Back again, once its agent there is idle: the copy left here gives
 	// up the branch.
-	if _, err := c.MoveWork(moved.ID, daemon.MachineName()); err == nil || !strings.Contains(err.Error(), "once it's idle") {
+	if _, err := c.MoveWork(moved.ID, daemon.MachineName(), false); err == nil || !strings.Contains(err.Error(), "once it's idle") {
 		t.Fatalf("moved while its agent ran: %v", err)
 	}
 	if _, err := node.Store.SetStatus(local, api.StatusIdle, ""); err != nil {
 		t.Fatal(err)
 	}
-	back, err := c.MoveWork(moved.ID, daemon.MachineName())
+	back, err := c.MoveWork(moved.ID, daemon.MachineName(), false)
 	if err != nil || back.Node != "" || back.Repos[0].Branch != w.Repos[0].Branch {
 		t.Fatalf("back: %+v %v", back, err)
 	}
 	if gone, _ := node.Store.Get(local); gone.Status != api.StatusCompleted {
 		t.Fatalf("still on the node: %s", gone.Status)
 	}
+}
+
+// The machine a work moves to has its own branch of the same name, with a
+// commit never pushed, checked out in a worktree no work owns. The check
+// says so before anything moves; replacing refuses while that worktree has
+// changes; then it keeps the old tip on a local backup branch, removes the
+// worktree, and the move goes through. Origin gets the work's branch and
+// nothing else.
+func TestMoveReplacesStaleBranch(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	mainDir, nodeDir := t.TempDir(), t.TempDir()
+	stubs(t, mainDir)
+	repo := gitRepo(t, t.TempDir(), "tb")
+	origin := filepath.Join(t.TempDir(), "tb.git")
+	gitIn(t, filepath.Dir(repo), "clone", "-q", "--bare", repo+"-origin", origin)
+	gitIn(t, repo, "remote", "set-url", "origin", origin)
+	gitIn(t, repo, "fetch", "-q", "origin")
+	nodeRepo := filepath.Join(t.TempDir(), "tb")
+	gitIn(t, filepath.Dir(nodeRepo), "clone", "-q", origin, nodeRepo)
+	for dir, r := range map[string]string{mainDir: repo, nodeDir: nodeRepo} {
+		if err := setup.Save(dir, setup.Config{Workdir: filepath.Dir(r), Repos: []setup.Repo{{Name: "tb", Path: r}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	main := nodeDaemon(t, mainDir, "", nil)
+	node := nodeDaemon(t, nodeDir, "", nil)
+	withTmux(t, main, "main")
+	withTmux(t, node, "node")
+	join(t, main, node)
+	c := clientOf(main)
+
+	w, err := c.Create(api.CreateWork{Summary: "B2B-1 Faster search", Queue: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w, err = c.AddRepo(w.ID, "tb"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := main.Store.SetStatus(w.ID, api.StatusIdle, ""); err != nil {
+		t.Fatal(err)
+	}
+	branch, tree := w.Repos[0].Branch, w.Repos[0].Worktree
+	os.WriteFile(filepath.Join(tree, "search.txt"), []byte("faster\n"), 0o644)
+	gitIn(t, tree, "add", ".")
+	gitIn(t, tree, "commit", "-q", "-m", "faster search")
+	tip := gitIn(t, tree, "rev-parse", "HEAD")
+
+	// The node's stale branch, in a worktree of no work, with a change.
+	stale := filepath.Join(t.TempDir(), "stale")
+	gitIn(t, nodeRepo, "worktree", "add", "-q", "-b", branch, stale)
+	os.WriteFile(filepath.Join(stale, "old.txt"), []byte("old\n"), 0o644)
+	gitIn(t, stale, "add", ".")
+	gitIn(t, stale, "commit", "-q", "-m", "an old try")
+	old := gitIn(t, stale, "rev-parse", "HEAD")
+	os.WriteFile(filepath.Join(stale, "old.txt"), []byte("older\n"), 0o644)
+
+	check, err := c.MoveCheck(w.ID, "mini")
+	if err != nil || len(check.Conflicts) != 1 {
+		t.Fatalf("check: %+v %v", check, err)
+	}
+	if cf := check.Conflicts[0]; cf.Repo != "tb" || cf.Branch != branch || cf.Unpushed != 1 || len(cf.Log) != 1 ||
+		!strings.HasSuffix(cf.Log[0], "an old try") || !samePath(cf.Worktree, stale) || !strings.Contains(cf.Blocker, "uncommitted changes") {
+		t.Fatalf("conflict: %+v", cf)
+	}
+	if _, err := c.MoveWork(w.ID, "mini", true); err == nil || !strings.Contains(err.Error(), "uncommitted changes") {
+		t.Fatalf("replaced a worktree with changes: %v", err)
+	}
+	if got := gitIn(t, nodeRepo, "rev-parse", branch); got != old {
+		t.Fatalf("the stale branch moved: %s", got)
+	}
+	gitIn(t, stale, "checkout", "--", ".")
+	if _, err := c.MoveWork(w.ID, "mini", false); err == nil || !strings.Contains(err.Error(), "never pushed") {
+		t.Fatalf("moved over the stale branch: %v", err)
+	}
+
+	moved, err := c.MoveWork(w.ID, "mini", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(moved.Backups) != 1 || !strings.HasPrefix(moved.Backups[0].Backup, "lasagna/backup/"+branch+"-") {
+		t.Fatalf("backups: %+v", moved.Backups)
+	}
+	if got := gitIn(t, nodeRepo, "rev-parse", moved.Backups[0].Backup); got != old {
+		t.Fatalf("the backup is at %s, not the old tip %s", got, old)
+	}
+	if got := gitIn(t, nodeRepo, "rev-parse", branch); got != tip {
+		t.Fatalf("the branch there is at %s, not %s", got, tip)
+	}
+	if _, err := os.Stat(stale); err == nil {
+		t.Fatal("the stale worktree is still there")
+	}
+	if left, _ := main.Store.Get(w.ID); left.Status != api.StatusCompleted {
+		t.Fatalf("left here: %s", left.Status)
+	}
+	if refs := gitIn(t, origin, "for-each-ref", "--format=%(refname) %(objectname)"); refs != "refs/heads/"+branch+" "+tip+"\n"+"refs/heads/main "+gitIn(t, origin, "rev-parse", "main") {
+		t.Fatalf("origin has:\n%s", refs)
+	}
+}
+
+func samePath(a, b string) bool {
+	ra, _ := filepath.EvalSymlinks(a)
+	rb, _ := filepath.EvalSymlinks(b)
+	return ra != "" && ra == rb
 }

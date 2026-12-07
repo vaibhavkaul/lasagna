@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // ValidKey is what a space key (and so its branch) may look like.
@@ -188,6 +189,93 @@ func (r Repo) FetchBranch(branch string) error {
 	}
 	_, err := git(r.Root, "update-ref", "refs/heads/"+branch, remote)
 	return err
+}
+
+// Unpushed fetches origin's copy of branch and returns how many commits
+// the local branch has that it doesn't, with the one-line log of the
+// newest (at most max). When origin has no such branch yet, commits on any
+// of origin's branches count as pushed. No local branch: 0.
+func (r Repo) Unpushed(branch string, max int) (int, []string, error) {
+	if !ValidKey.MatchString(branch) {
+		return 0, nil, fmt.Errorf("invalid branch %q", branch)
+	}
+	if _, err := git(r.Root, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
+		return 0, nil, nil
+	}
+	if _, err := git(r.Root, "remote", "get-url", "origin"); err != nil {
+		return 0, nil, fmt.Errorf("%s has no origin remote to fetch %s from", r.Name, branch)
+	}
+	not := []string{"refs/remotes/origin/" + branch}
+	if _, err := git(r.Root, "fetch", "--quiet", "--no-recurse-submodules", "origin", "+refs/heads/"+branch+":refs/remotes/origin/"+branch); err != nil {
+		if !strings.Contains(err.Error(), "couldn't find remote ref") {
+			return 0, nil, fmt.Errorf("fetching %s in %s: %w", branch, r.Name, err)
+		}
+		not = []string{"--remotes=origin"}
+	}
+	n, err := git(r.Root, append([]string{"rev-list", "--count", "refs/heads/" + branch, "--not"}, not...)...)
+	if err != nil {
+		return 0, nil, err
+	}
+	count := 0
+	fmt.Sscan(n, &count)
+	if count == 0 {
+		return 0, nil, nil
+	}
+	out, err := git(r.Root, append([]string{"log", "--oneline", "--no-decorate", fmt.Sprintf("--max-count=%d", max), "refs/heads/" + branch, "--not"}, not...)...)
+	if err != nil {
+		return 0, nil, err
+	}
+	return count, strings.Split(out, "\n"), nil
+}
+
+// CheckedOut is the worktree (or the main checkout) that has branch
+// checked out, or "".
+func (r Repo) CheckedOut(branch string) string {
+	out, err := git(r.Root, "worktree", "list", "--porcelain")
+	if err != nil {
+		return ""
+	}
+	path := ""
+	for _, l := range strings.Split(out, "\n") {
+		if p, ok := strings.CutPrefix(l, "worktree "); ok {
+			path = p
+		} else if l == "branch refs/heads/"+branch {
+			return path
+		}
+	}
+	return ""
+}
+
+// ReplaceBranch keeps branch's tip on a new local branch,
+// lasagna/backup/<branch>-<YYYYMMDD-HHMMSS>, then points branch at
+// origin's copy of it (fetched by Unpushed). It returns the backup's name.
+// Nothing is pushed.
+func (r Repo) ReplaceBranch(branch string, now time.Time) (string, error) {
+	tip, err := git(r.Root, "rev-parse", "--verify", "refs/heads/"+branch)
+	if err != nil {
+		return "", err
+	}
+	remote, err := git(r.Root, "rev-parse", "--verify", "refs/remotes/origin/"+branch)
+	if err != nil {
+		return "", fmt.Errorf("origin has no branch %s in %s to replace it with", branch, r.Name)
+	}
+	base := "lasagna/backup/" + branch + "-" + now.Format("20060102-150405")
+	backup := base
+	for i := 2; ; i++ {
+		if _, err := git(r.Root, "rev-parse", "--verify", "--quiet", "refs/heads/"+backup); err != nil {
+			break
+		}
+		backup = fmt.Sprintf("%s-%d", base, i)
+	}
+	// Created only if new, at the old tip; the branch moves only if it is
+	// still at that tip.
+	if _, err := git(r.Root, "update-ref", "refs/heads/"+backup, tip, ""); err != nil {
+		return "", fmt.Errorf("keeping %s of %s: %w", branch, r.Name, err)
+	}
+	if _, err := git(r.Root, "update-ref", "refs/heads/"+branch, remote, tip); err != nil {
+		return "", fmt.Errorf("replacing %s of %s (its old tip is on %s): %w", branch, r.Name, backup, err)
+	}
+	return backup, nil
 }
 
 // Remove deletes the worktree (the branch stays).

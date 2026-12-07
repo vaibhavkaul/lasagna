@@ -99,23 +99,51 @@ func (s *Server) MoveOut(id, from string) (api.MoveBundle, error) {
 // tickets, docs, linked PRs and pin; a worktree of each repo on the branch
 // it was on there; the same build box when this machine has that provider;
 // and a fresh agent, told the work moved and where it was (a work that was
-// still queued stays queued). Any failure undoes all of it.
-func (s *Server) MoveIn(b api.MoveBundle) (api.Work, error) {
+// still queued stays queued). A branch here with commits origin doesn't
+// have stops it before anything is made, unless b.Replace: then each such
+// branch's tip is kept on a backup branch and the branch replaced. Any
+// later failure undoes the work (the backups stay).
+func (s *Server) MoveIn(b api.MoveBundle) (api.Moved, error) {
+	w, backups, err := s.moveIn(b)
+	return api.Moved{Work: w, Backups: backups}, err
+}
+
+func (s *Server) moveIn(b api.MoveBundle) (api.Work, []api.BranchBackup, error) {
 	cfg := s.config()
 	repos := map[string]worktree.Repo{}
 	for _, r := range b.Repos {
 		ref, ok := cfg.Repo(r.Name)
 		if !ok {
-			return api.Work{}, fmt.Errorf("this machine has no repo %s; clone it into the work dir and run `lasagna setup` there", r.Name)
+			return api.Work{}, nil, fmt.Errorf("this machine has no repo %s; clone it into the work dir and run `lasagna setup` there", r.Name)
 		}
 		repo, err := worktree.Open(ref.Path)
 		if err != nil {
-			return api.Work{}, err
+			return api.Work{}, nil, err
 		}
 		if err := repo.Check(); err != nil {
-			return api.Work{}, err
+			return api.Work{}, nil, err
 		}
 		repos[r.Name] = repo
+	}
+	conflicts, err := s.branchConflicts(b.Repos)
+	if err != nil {
+		return api.Work{}, nil, err
+	}
+	if err := conflictsStop(conflicts, b.Replace); err != nil {
+		return api.Work{}, nil, err
+	}
+	for _, r := range b.Repos {
+		if err := s.reclaimBranch(r); err != nil {
+			return api.Work{}, nil, err
+		}
+	}
+	var backups []api.BranchBackup
+	for _, c := range conflicts {
+		bk, err := replaceBranch(repos[c.Repo], c)
+		if err != nil {
+			return api.Work{}, backups, err
+		}
+		backups = append(backups, bk)
 	}
 	tickets := b.Tickets
 	if tickets == nil {
@@ -123,10 +151,10 @@ func (s *Server) MoveIn(b api.MoveBundle) (api.Work, error) {
 	}
 	w, err := s.create(api.CreateWork{Summary: b.Summary, Queue: true, Command: "claude"}, tickets)
 	if err != nil {
-		return api.Work{}, err
+		return api.Work{}, backups, err
 	}
 	var made []string
-	undo := func(err error) (api.Work, error) {
+	undo := func(err error) (api.Work, []api.BranchBackup, error) {
 		for _, r := range b.Repos {
 			for _, p := range made {
 				if p == filepath.Join(w.Folder, r.Name) {
@@ -135,13 +163,10 @@ func (s *Server) MoveIn(b api.MoveBundle) (api.Work, error) {
 			}
 		}
 		s.abandon(w)
-		return api.Work{}, err
+		return api.Work{}, backups, err
 	}
 	for _, r := range b.Repos {
 		repo := repos[r.Name]
-		if err := s.reclaimBranch(r); err != nil {
-			return undo(err)
-		}
 		if err := repo.FetchBranch(r.Branch); err != nil {
 			return undo(err)
 		}
@@ -189,7 +214,7 @@ func (s *Server) MoveIn(b api.MoveBundle) (api.Work, error) {
 		// Never started there: it waits here as it did, its note in
 		// CLAUDE.md for when it starts.
 		s.publish("updated", w)
-		return w, nil
+		return w, backups, nil
 	}
 	status := api.StatusRunning
 	if s.HookSocket != "" {
@@ -203,10 +228,10 @@ func (s *Server) MoveIn(b api.MoveBundle) (api.Work, error) {
 		return undo(err)
 	}
 	if w, err = s.Store.Get(w.ID); err != nil {
-		return api.Work{}, err
+		return api.Work{}, backups, err
 	}
 	s.publish("updated", w)
-	return w, nil
+	return w, backups, nil
 }
 
 // reclaimBranch frees a branch held by the worktree of a work that moved
@@ -238,6 +263,144 @@ func (s *Server) reclaimBranch(r api.MoveRepo) error {
 		}
 	}
 	return nil
+}
+
+// MoveConflictError is a move stopped by branches the target already has
+// with commits origin doesn't. Moving with Replace replaces them.
+type MoveConflictError struct {
+	Machine   string
+	Conflicts []api.BranchConflict
+}
+
+func (e *MoveConflictError) Error() string {
+	where := "here"
+	if e.Machine != "" {
+		where = "on " + e.Machine
+	}
+	var parts []string
+	for _, c := range e.Conflicts {
+		parts = append(parts, fmt.Sprintf("%s %s already has a branch %s with %d %s that %s never pushed", c.Repo, where, c.Branch, c.Unpushed, plural(c.Unpushed, "commit"), wasWere(c.Unpushed)))
+	}
+	return strings.Join(parts, "; ") + ": push or delete it first, or move again replacing it (its commits are kept on a backup branch)"
+}
+
+func wasWere(n int) string {
+	if n == 1 {
+		return "was"
+	}
+	return "were"
+}
+
+// conflictsStop is the error the conflicts stop a move with: any of them
+// without replace, and with it any that can't be replaced.
+func conflictsStop(conflicts []api.BranchConflict, replace bool) error {
+	if len(conflicts) == 0 {
+		return nil
+	}
+	if !replace {
+		return &MoveConflictError{Conflicts: conflicts}
+	}
+	for _, c := range conflicts {
+		if c.Blocker != "" {
+			return fmt.Errorf("can't replace branch %s of %s: %s", c.Branch, c.Repo, c.Blocker)
+		}
+	}
+	return nil
+}
+
+// MoveCheck says which of a moving work's branches this machine already
+// has with commits origin doesn't, without pushing or making anything
+// (origin's copies are fetched).
+func (s *Server) MoveCheck(repos []api.MoveRepo) (api.MoveCheck, error) {
+	c, err := s.branchConflicts(repos)
+	return api.MoveCheck{Machine: MachineName(), Conflicts: c}, err
+}
+
+// branchConflicts finds the branches of repos that this machine has with
+// commits origin doesn't, where each is checked out, and what would stop
+// replacing it. A repo this machine doesn't have is left to MoveIn.
+func (s *Server) branchConflicts(repos []api.MoveRepo) ([]api.BranchConflict, error) {
+	cfg := s.config()
+	var out []api.BranchConflict
+	for _, r := range repos {
+		ref, ok := cfg.Repo(r.Name)
+		if !ok {
+			continue
+		}
+		repo, err := worktree.Open(ref.Path)
+		if err != nil {
+			continue
+		}
+		n, log, err := repo.Unpushed(r.Branch, 5)
+		if err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			continue
+		}
+		c := api.BranchConflict{Repo: r.Name, Branch: r.Branch, Unpushed: n, Log: log}
+		if wt := repo.CheckedOut(r.Branch); wt != "" {
+			c.Worktree = wt
+			c.Blocker = s.worktreeBlocker(repo, wt)
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// worktreeBlocker says why the worktree at wt can't be removed to replace
+// its branch, or "": only a clean worktree of a completed work, or of no
+// work, may go.
+func (s *Server) worktreeBlocker(repo worktree.Repo, wt string) string {
+	if samePath(wt, repo.Root) {
+		return fmt.Sprintf("it's checked out in %s, the main checkout; switch that to another branch first", wt)
+	}
+	if active, err := s.Store.List(); err == nil {
+		for _, w := range active {
+			if w.Status == api.StatusCompleted {
+				continue
+			}
+			for _, wr := range w.Repos {
+				if wr.Worktree != "" && samePath(wr.Worktree, wt) {
+					return fmt.Sprintf("work %s (%s) is using it in %s; complete that work first", w.ID, w.Summary, wt)
+				}
+			}
+		}
+	}
+	if out, _ := exec.Command("git", "-C", wt, "status", "--porcelain").Output(); strings.TrimSpace(string(out)) != "" {
+		return fmt.Sprintf("it's checked out in %s, which has uncommitted changes; commit or discard them first", wt)
+	}
+	return ""
+}
+
+func samePath(a, b string) bool {
+	if ra, err := filepath.EvalSymlinks(a); err == nil {
+		a = ra
+	}
+	if rb, err := filepath.EvalSymlinks(b); err == nil {
+		b = rb
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+// replaceBranch removes the stale worktree c's branch is checked out in,
+// if any (git refuses one with changes), then keeps the branch's tip on a
+// backup branch and points it at origin's copy.
+func replaceBranch(repo worktree.Repo, c api.BranchConflict) (api.BranchBackup, error) {
+	if c.Worktree != "" {
+		if _, err := os.Stat(c.Worktree); err == nil {
+			if out, err := exec.Command("git", "-C", repo.Root, "worktree", "remove", c.Worktree).CombinedOutput(); err != nil {
+				return api.BranchBackup{}, fmt.Errorf("removing %s, which has branch %s checked out: %s", c.Worktree, c.Branch, strings.TrimSpace(string(out)))
+			}
+		} else {
+			_, _ = exec.Command("git", "-C", repo.Root, "worktree", "prune").CombinedOutput()
+		}
+	}
+	backup, err := repo.ReplaceBranch(c.Branch, time.Now())
+	if err != nil {
+		return api.BranchBackup{}, err
+	}
+	return api.BranchBackup{Repo: c.Repo, Branch: c.Branch, Backup: backup}, nil
 }
 
 // movedNote is what a moved work's agent is told, built from the old
@@ -349,22 +512,38 @@ func (s *Server) moveCall(side moveSide, method string, body, out any) error {
 }
 
 // Move moves a work (by the id the main knows it by) to the machine
-// named to, and returns it there.
-func (s *Server) Move(id, to string) (api.Work, error) {
+// named to, and returns it there. Branches the target has with commits
+// origin doesn't stop it before anything is pushed, unless replace.
+func (s *Server) Move(id, to string, replace bool) (api.Moved, error) {
 	nodeName, local := "", id
 	if isRemote(id) {
 		nodeName, local = splitRemote(id)
 	}
 	from, err := s.moveSideFor(nodeName)
 	if err != nil {
-		return api.Work{}, err
+		return api.Moved{}, err
 	}
 	target, err := s.moveSideFor(to)
 	if err != nil {
-		return api.Work{}, err
+		return api.Moved{}, err
 	}
 	if from.name == target.name {
-		return api.Work{}, fmt.Errorf("it's already on %s", to)
+		return api.Moved{}, fmt.Errorf("it's already on %s", to)
+	}
+	if replace && !target.canReplace() {
+		return api.Moved{}, fmt.Errorf("Update %s to replace branches during a move", target.name)
+	}
+
+	check, err := s.moveCheckOn(from, local, target)
+	if err != nil {
+		return api.Moved{}, err
+	}
+	if err := conflictsStop(check.Conflicts, replace); err != nil {
+		var c *MoveConflictError
+		if errors.As(err, &c) {
+			c.Machine = target.name
+		}
+		return api.Moved{}, err
 	}
 
 	var b api.MoveBundle
@@ -375,21 +554,30 @@ func (s *Server) Move(id, to string) (api.Work, error) {
 		b.From = from.name
 	}
 	if err != nil {
-		return api.Work{}, err
+		return api.Moved{}, err
 	}
+	b.Replace = replace
 
-	var moved api.Work
+	var moved api.Moved
 	if target.node == nil {
 		moved, err = s.MoveIn(b)
 	} else {
 		err = s.moveCall(target, "work.move.in", b, &moved)
 		if err == nil {
-			moved = asRemote(target.name, moved)
-			s.keepNodeWork(*target.node, moved)
+			moved.Work = asRemote(target.name, moved.Work)
+			s.keepNodeWork(*target.node, moved.Work)
 		}
 	}
 	if err != nil {
-		return api.Work{}, fmt.Errorf("making it on %s: %w", target.name, err)
+		var c *MoveConflictError
+		if errors.As(err, &c) {
+			c.Machine = target.name
+			return api.Moved{}, c
+		}
+		if !target.canReplace() && strings.Contains(err.Error(), "commits that aren't on origin") {
+			err = fmt.Errorf("%w. Update %s to replace branches during a move", err, target.name)
+		}
+		return api.Moved{}, fmt.Errorf("making it on %s: %w", target.name, err)
 	}
 
 	where := target.name + " as " + moved.ID
@@ -405,16 +593,84 @@ func (s *Server) Move(id, to string) (api.Work, error) {
 	return moved, nil
 }
 
+// canReplace reports whether this end of a move knows how to replace
+// branches (this machine always does).
+func (m moveSide) canReplace() bool {
+	return m.node == nil || m.node.HasFeature(api.FeatureMoveReplace)
+}
+
+// moveCheckOn asks the target which of the work's branches would stop the
+// move. A joined machine too old to say is taken to have none (its move
+// still refuses them).
+func (s *Server) moveCheckOn(from moveSide, local string, target moveSide) (api.MoveCheck, error) {
+	var w api.Work
+	var err error
+	if from.node == nil {
+		w, err = s.Store.Get(local)
+	} else {
+		err = s.moveCall(from, "work.get", map[string]string{"id": local}, &w)
+	}
+	if err != nil {
+		return api.MoveCheck{}, err
+	}
+	var repos []api.MoveRepo
+	for _, r := range w.Repos {
+		repos = append(repos, api.MoveRepo{Name: r.Name, Branch: r.Branch, Worktree: r.Worktree})
+	}
+	var check api.MoveCheck
+	switch {
+	case len(repos) == 0:
+	case target.node == nil:
+		check, err = s.MoveCheck(repos)
+	case target.canReplace():
+		err = s.moveCall(target, "work.move.check", api.MoveCheckRequest{Repos: repos}, &check)
+	}
+	if err != nil {
+		return api.MoveCheck{}, fmt.Errorf("checking %s: %w", target.name, err)
+	}
+	check.Machine = target.name
+	return check, nil
+}
+
+// MoveCheckFor is the check a move of the work (by the id the main knows
+// it by) to the machine named to makes before it starts.
+func (s *Server) MoveCheckFor(id, to string) (api.MoveCheck, error) {
+	nodeName, local := "", id
+	if isRemote(id) {
+		nodeName, local = splitRemote(id)
+	}
+	from, err := s.moveSideFor(nodeName)
+	if err != nil {
+		return api.MoveCheck{}, err
+	}
+	target, err := s.moveSideFor(to)
+	if err != nil {
+		return api.MoveCheck{}, err
+	}
+	return s.moveCheckOn(from, local, target)
+}
+
+func (s *Server) moveCheckHandler(w http.ResponseWriter, r *http.Request) {
+	var req api.MoveWork
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	check, err := s.MoveCheckFor(r.PathValue("id"), req.Machine)
+	reply(w, http.StatusOK, check, err)
+}
+
 func (s *Server) moveHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.MoveWork
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	moved, err := s.Move(r.PathValue("id"), req.Machine)
+	moved, err := s.Move(r.PathValue("id"), req.Machine, req.Replace)
 	var unsaved *MoveUnsavedError
+	var conflict *MoveConflictError
 	switch {
-	case errors.As(err, &unsaved):
+	case errors.As(err, &unsaved), errors.As(err, &conflict):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case err != nil && moved.ID != "":
 		// It moved; only the old copy is left over.

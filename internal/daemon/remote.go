@@ -345,6 +345,12 @@ func (s *Server) serveMain(method string, body json.RawMessage, name string) (an
 			return nil, err
 		}
 		return s.MoveIn(b)
+	case "work.move.check":
+		var req api.MoveCheckRequest
+		if err := json.Unmarshal(body, &req); err != nil {
+			return nil, err
+		}
+		return s.MoveCheck(req.Repos)
 	case "work.move.done":
 		var req api.MoveDone
 		if err := json.Unmarshal(body, &req); err != nil {

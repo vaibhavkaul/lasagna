@@ -165,8 +165,17 @@ final class DaemonClient: @unchecked Sendable {
     func updateNodes() async throws -> [Node] {
         (try await call("POST", "/nodes/update-all", [String: String]()) as [Node]?) ?? []
     }
-    func move(_ id: String, to machine: String) async throws -> Work {
-        try await call("POST", work(id) + "/move", ["machine": machine])
+    /// Moves a work; with replace, branches there with unpushed commits
+    /// are replaced, and the backups kept of them come back with the work.
+    func move(_ id: String, to machine: String, replace: Bool = false) async throws -> (Work, [BranchBackup]) {
+        struct Req: Encodable { var machine: String; var replace: Bool }
+        struct Backups: Decodable { var backups: [BranchBackup]? }
+        let data = try await send(request("POST", work(id) + "/move", body: try JSON.encoder.encode(Req(machine: machine, replace: replace))))
+        return (try JSON.decoder.decode(Work.self, from: data), (try? JSON.decoder.decode(Backups.self, from: data))?.backups ?? [])
+    }
+    /// What would stop the move, before anything happens.
+    func moveCheck(_ id: String, to machine: String) async throws -> MoveCheck {
+        try await call("POST", work(id) + "/move/check", ["machine": machine])
     }
 
     func create(_ req: CreateWork) async throws -> Work { try await call("POST", "/works", req) }
