@@ -275,3 +275,57 @@ func TestPromptAnswer(t *testing.T) {
 		t.Fatalf("prompt event after the answer = %+v", ev)
 	}
 }
+
+// The user's message shows soon after it goes in: on UserPromptSubmit the
+// transcript is read at once and again shortly after, so a line Claude
+// writes just after the hook arrives well before chatLate or chatPoll.
+func TestChatReadOnSubmit(t *testing.T) {
+	c, sock := start(t)
+	w, err := c.Create(api.CreateWork{Summary: "chat", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	events := listen(t, ctx, c)
+	path, _ := transcript(t, 40)
+	payload := func(event string) *strings.Reader {
+		return strings.NewReader(`{"hook_event_name":"` + event + `","transcript_path":"` + path + `"}`)
+	}
+	if err := hook.Send(ctx, sock, w.ID, "Stop", payload("Stop")); err != nil {
+		t.Fatal(err)
+	}
+	isChat := func(ev api.Event) bool { return ev.Type == "chat" && ev.ID == w.ID }
+	nextEvent(t, ctx, events, "chat after Stop", isChat)
+
+	start := time.Now()
+	if err := hook.Send(ctx, sock, w.ID, "UserPromptSubmit", payload("UserPromptSubmit")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := `{"type":"user","uuid":"u-retry","timestamp":"2026-10-20T13:30:00.000Z","message":{"role":"user","content":"Retry the invoice export twice before failing"}}` + "\n"
+	if _, err := f.WriteString(line); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	ev := nextEvent(t, ctx, events, "the submitted message", func(ev api.Event) bool {
+		if !isChat(ev) {
+			return false
+		}
+		for _, it := range ev.Items {
+			if it.ID == "u-retry" {
+				return true
+			}
+		}
+		return false
+	})
+	took := time.Since(start)
+	t.Logf("message in chat %v after its hook (%d items)", took.Round(time.Millisecond), len(ev.Items))
+	if took >= 600*time.Millisecond {
+		t.Fatalf("message read %v after its hook; want before chatLate", took)
+	}
+}

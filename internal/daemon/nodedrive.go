@@ -336,6 +336,13 @@ func (s *Server) remoteScreen(w http.ResponseWriter, r *http.Request) {
 	c.SetReadLimit(1 << 20)
 	go keepAlive(ctx, cancel, c)
 
+	// Keys go on without the reader waiting for each one's round trip;
+	// what is typed meanwhile goes over in one call, still in order.
+	keys := &keyQueue{send: func(b []byte) {
+		if err := call("term.input", api.TermMsg{Data: string(b)}); errors.Is(err, ErrNodeOffline) {
+			cancel()
+		}
+	}}
 	go func() {
 		defer cancel()
 		for {
@@ -345,7 +352,7 @@ func (s *Server) remoteScreen(w http.ResponseWriter, r *http.Request) {
 			}
 			switch m.T {
 			case "input":
-				err = call("term.input", api.TermMsg{Data: m.Data})
+				keys.add(m.Data)
 			case "fit":
 				err = call("term.fit", api.TermMsg{Cols: m.Cols, Rows: m.Rows})
 			case "unfit":

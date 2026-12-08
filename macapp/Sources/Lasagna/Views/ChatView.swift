@@ -264,6 +264,9 @@ struct ChatView: View {
                                 .equatable()
                                 .id(item.id)
                         }
+                        PendingMessages(workID: work.id) {
+                            withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                        }
                         if loaded && work.isWorking && !work.isOffline {
                             WorkingFooter(workID: work.id, turnStart: turnStart)
                         }

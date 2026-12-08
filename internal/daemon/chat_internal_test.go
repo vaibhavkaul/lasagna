@@ -73,9 +73,9 @@ func fakeTmux(t *testing.T, lost int) func() int {
 	enters := filepath.Join(dir, "enters")
 	script := `#!/bin/sh
 case "$*" in
-*display-message*) echo "160 50 2 10 1" ;;
 *send-keys*Enter*) echo x >> "` + enters + `" ;;
 *capture-pane*)
+  echo "160 50 2 10 1"
   n=$(cat "` + enters + `" 2>/dev/null | wc -l | tr -d ' ')
   echo "────────────────────────────────────────"
   if [ -f "` + filepath.Join(dir, "pasted") + `" ] && [ "$n" -le ` + string(rune('0'+lost)) + ` ]; then
