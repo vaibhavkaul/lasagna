@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/permission-dark.png" alt="Lasagna for Mac: works on the left, an agent's chat with an approval card in the middle, the work's tickets and PRs on the right" width="100%">
+  <img src="docs/images/hero-pair-dark.png" alt="Lasagna for Mac: works on the left, an agent's chat in the middle, and on the right Dana's pairing tab, where the simulated teammate raises a concern about an uncapped retry loop with Send to agent and Ignore" width="100%">
 </p>
 
 You've got five things on the go: a bug, two PRs waiting on review, a ticket nobody's started and a question for the platform team. Lasagna gives each one its own Claude, its own git worktrees and its own branch, and keeps its tickets, PRs, docs and screenshots together. One glance tells you which agent is working, which is done, and which is waiting for you to say yes.
@@ -93,7 +93,7 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 ## The Mac app
 
 <p align="center">
-  <img src="docs/images/chat-light.png" alt="The Mac app in light mode" width="100%">
+  <img src="docs/images/chat-light.png" alt="The Mac app in light mode: the works sidebar, a chat with a table of the release PRs and a changes card, and the work's ticket, repo, PRs and reviewers on the right" width="100%">
 </p>
 
 The same works, with each agent shown as a chat. Lasagna reads Claude's transcript and lays it out as messages, collapsed tool calls ("Worked for 23s") and proper tables. The agents are still real Claude Code sessions, so the TUI carries on working beside it, and ⌘T flips to the agent's terminal whenever you want it.
@@ -140,6 +140,13 @@ Claude leads each work, and with [brigade](https://github.com/sddamico/brigade) 
 - Right-click a work to pin it, edit it, add a link, get a teammate's take, open its folder or terminal, or complete it.
 - **Work windows:** ⌘-click a work, right-click it › Open in New Window, or press ↗ in its header to give it a window of its own: just its chat and composer, sized and tiled like any Mac window, listed in the Window menu by repo and summary. The sidebar marks it, and clicking it brings that window forward. ↙ or ⌘W moves it back. View › Arrange Work Windows puts them side by side, and they reopen where they were at the next launch (Settings › General). In the web UI, a work's menu has Open in new tab.
 - The button at the top of the sidebar (or ⌃⌘S) folds it away; it comes back from the button in the work's header, at the width you left it. The web UI does the same on wide screens.
+<table>
+  <tr>
+    <td width="45%"><img src="docs/images/work-window-dark.png" alt="A work in a window of its own: just its chat and composer, with its header chips"></td>
+    <td width="55%"><img src="docs/images/sidebar-collapsed-dark.png" alt="The main window with the sidebar folded away: the chat and the work's details panel fill the window"></td>
+  </tr>
+</table>
+
 - ⌘N new work · ⌘E edit · ⌘L link · ⌘⌫ complete · ⌘K go to a work · ⌘F search · ⌘1 to ⌘9 jump · ⌥⌘↑ ⌥⌘↓ previous and next · ⌘T terminal · ⇧⌘M Settings > Machines · ⌃⌘S hide or show the sidebar · ⌥⌘L bring Lasagna forward from anywhere · ⌘, settings.
 
 The app is ad-hoc signed. Installed by `install.sh` it opens straight away; downloaded in a browser, macOS wants you to click **Open Anyway** once in System Settings > Privacy & Security.
@@ -174,9 +181,12 @@ A workflow is a rule of your own: "when X happens to a work, do Y". Open **Workf
 
 ### A plan is ready
 
-<p align="center">
-  <img src="docs/images/plan-card-dark.png" alt="A plan waiting for approval, with Dana's and Priya's concerns under it as checkboxes and Marcus with no concerns" width="100%">
-</p>
+<table>
+  <tr>
+    <td width="40%"><img src="docs/images/new-work-plan-dark.png" alt="The New work sheet with the Plan mode switch turned on"></td>
+    <td width="60%"><img src="docs/images/plan-card-dark.png" alt="A plan waiting for approval, with Dana's and Priya's concerns under it as checkboxes and Marcus with no concerns"></td>
+  </tr>
+</table>
 
 Turn on **Plan mode** when you start a work (the New work sheet, the web UI's form, or `lasagna work new "…" --plan`) and its agent starts in Claude Code's plan mode: it shows you a plan before writing any code. The sheet remembers the last choice for the repo the summary names. While the agent plans, the work's header shows a **Plan mode** pill, and the sidebar says **Plan ready** once a plan waits for you. The plan comes as a card above the composer, with **Approve** and a field to tell Claude what to change.
 
@@ -230,6 +240,13 @@ Teammates are profiles of how the people you work with review and write code, so
 - **Changes, no PR:** the diff.
 - **A PR open:** the PR's diff, plus a short "what they meant" for each comment they already left on it.
 
+<table>
+  <tr>
+    <td width="55%"><img src="docs/images/teammate-profile-dark.png" alt="Dana Ortiz's profile: what she asks for in reviews, ranked with links to her comments, how she writes code, and what she has blocked PRs for"></td>
+    <td width="45%"><img src="docs/images/teammate-take-dark.png" alt="Take cards in a work's chat: Dana's findings on a PR and on a plan, each tied to a line of her profile with a box to check"></td>
+  </tr>
+</table>
+
 Right-click an agent message to get someone's take on exactly that message. The take is one headless Claude call, or a brigade helper if you pick one, and comes back as a card in the chat: each finding tied to a line of their profile, with a box to check, then **Fix the checked ones** (code) or **Send to the agent** (a plan), or **Dismiss**.
 
 Works on a joined machine get takes too. The take runs on this Mac, where the profiles are: it reads the work's chat and diff from that machine, the card shows in the work's chat here, and **Fix the checked ones** types into the agent there. That machine needs a Lasagna with takes; an older one says to update it. A Workflows take still runs only on works on this Mac, and so do Before rules. When a take can't run, the menu says why.
@@ -239,6 +256,13 @@ Works on a joined machine get takes too. The take runs on this Mac, where the pr
 The web UI has the same page, menus and cards. The terminal UI lists teammates with `T` and shows a work's latest take in its pane. From a terminal: `lasagna teammate list|show <login>|add <login> [--repo r]...|refresh <login> [--since 3m|6m|12m|24m] [--repo r]...|rm <login>` and `lasagna take <work> --as <login>` (or `lasagna prereview`).
 
 ### Pair with a teammate
+
+<table>
+  <tr>
+    <td width="40%"><img src="docs/images/pair-new-work-dark.png" alt="The New work sheet with Pair with Dana chosen, explaining that Dana watches the work and chimes in"></td>
+    <td width="60%"><img src="docs/images/pair-chat-cards-dark.png" alt="An @Dana question in the chat and Dana's answer as a purple card marked simulated, with Send to agent and Reply to Dana"></td>
+  </tr>
+</table>
 
 Pick **Pair with** in the New work sheet (or `lasagna work new "…" --pair <login>`), or **Pair with ▸** in a work's menu, and that teammate watches the work as it goes. The details panel gets a second tab with their name and an unread badge. They chime in at natural moments: when a plan forms, once a burst of edits settles (about a minute of quiet, or sooner after a lot of lines), before a commit or PR (only a comment: nothing is held), and when the same call fails twice. Each chime-in is one small headless Claude call with their profile, the diff since they last looked and the last few chat messages; at most one runs every three minutes per work, and none when nothing changed. **Quiet** shows only concerns they'd block a PR for, **Normal** concerns and questions, **Chatty** everything.
 
@@ -281,6 +305,10 @@ lasagna join 192.168.1.20:7433 3f9a1c2b7d04
 - **Move a work to another machine** with **Move to mini…** in the work's menu, while its agent is idle or ended. Its branches are pushed, the work is made again there with the same summary, tickets, docs, pin and build box (when that machine has the provider), on the same branches, and a fresh agent starts with a note in its CLAUDE.md saying where the work came from. The copy it left is completed, its folder and worktrees kept. Uncommitted changes stop the move: commit them first. If the other machine already has a branch of the same name with commits that were never pushed, the move sheet shows them before anything happens, and **Replace its branch and move** keeps those commits on a local `lasagna/backup/<branch>-<date>-<time>` branch there, removes a stale worktree it's checked out in (unless that has uncommitted changes), and moves; nothing but the work's own branches is pushed. Both machines need the repos, and a Lasagna with this feature.
 
 ## Build boxes
+
+<p align="center">
+  <img src="docs/images/machines-box-dark.png" alt="Settings > Machines with the build box crispy-rigatoni selected: its size, prices, the works building on it, sync state, forwarded ports and installed tools" width="70%">
+</p>
 
 Need more room for builds? A **build box** is a machine at a cloud provider (Daytona for now) that only runs commands: no Claude, no Lasagna and no secrets on it. Claude stays on your Lasagna machine. Each box gets a pasta name, like `crispy-rigatoni`.
 
@@ -364,6 +392,19 @@ The link carries your daemon's token, so opening it signs you in. Treat it like 
 
 ## Themes
 
+<table>
+  <tr>
+    <td><img src="docs/images/themes/lasagna-dark.png" alt="The Lasagna theme, dark"></td>
+    <td><img src="docs/images/themes/lasagna-light.png" alt="The Lasagna theme, light"></td>
+    <td><img src="docs/images/themes/terminal-dark.png" alt="The Terminal theme: green monospace text on black"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/themes/msdos-dark.png" alt="The MS-DOS theme: white and cyan on blue"></td>
+    <td><img src="docs/images/themes/win95-light.png" alt="The Windows 95 theme: grey bevelled panels and a navy title bar"></td>
+    <td><img src="docs/images/themes/comrade-dark.png" alt="The Comrade theme: red on black"></td>
+  </tr>
+</table>
+
 Lasagna has thirteen built-in themes: Lasagna (its own look, the default), Solarized, Dracula, Gruvbox, Monokai, Terminal, MS-DOS, C64, Windows 95, Windows 3.1, Workers Unite, Comrade and High contrast. Each has a light and a dark side, and colours the terminals too. Pick one in the Mac app or web UI under Settings > Appearance, with `t` on the rail, or from the command line:
 
 ```sh
@@ -392,6 +433,13 @@ Each work's Claude can read your whole work dir, including its `CLAUDE.md`, and 
 Scripts and other agents can drive the same thing from the command line: `lasagna work new|list|show|summary|link-ticket|attach|complete` (see `lasagna --help`).
 
 ## Updating, stopping, removing
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/update-available-dark.png" alt="The update window: the new version's release notes, joined machines that are behind with Update it too, and Install and Relaunch"></td>
+    <td width="50%"><img src="docs/images/settings-general-light.png" alt="Settings > General: login and launch options, which notifications to get, and Updates with automatic checks, automatic installs and the channel"></td>
+  </tr>
+</table>
 
 | To | Do |
 | --- | --- |
