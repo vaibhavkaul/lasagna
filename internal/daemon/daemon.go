@@ -1202,6 +1202,10 @@ func (s *Server) Hook(h api.Hook) error {
 			detail = api.PlanReadyDetail
 		}
 	}
+	// A plan held for Start waits on the user whenever the agent stops.
+	if (status == api.StatusIdle || detail == "asked you something") && s.planHeld(h.Work) {
+		status, detail = api.StatusNeedsInput, api.PlanReadyDetail
+	}
 	// While Lasagna holds an approval, the work waits on that, whatever the
 	// agent's other hooks say.
 	if pending := s.pendingFor(h.Work); len(pending) > 0 && status != api.StatusEnded {

@@ -85,7 +85,7 @@ func PlanReviseMessage(results []TakeResult) string {
 			}
 		}
 	}
-	b.WriteString("\nAddress these, then present your plan again with ExitPlanMode: it goes through this time. Leave out what doesn't hold up and say why.")
+	b.WriteString("\nAddress these, then present your plan again with ExitPlanMode: this time it goes to the user. Leave out what doesn't hold up and say why.")
 	return b.String()
 }
 
@@ -95,13 +95,13 @@ func PlanClearMessage(names []string) string {
 	if len(names) > 1 {
 		verb = "have"
 	}
-	return fmt.Sprintf("%s %s no concerns with this plan. Present it again with ExitPlanMode: it goes through.", And(names), verb)
+	return fmt.Sprintf("%s %s no concerns with this plan. Present it again with ExitPlanMode: it goes to the user.", And(names), verb)
 }
 
 // PlanGaveUpMessage is what the agent is told when a revise round's takes
 // failed or ran too long: they won't hold the plan up.
 func PlanGaveUpMessage(why string) string {
-	return fmt.Sprintf("Lasagna's takes on this plan didn't finish (%s), so they won't hold it up. Present your plan again with ExitPlanMode: it goes through.", why)
+	return fmt.Sprintf("Lasagna's takes on this plan didn't finish (%s), so they won't hold it up. Present your plan again with ExitPlanMode: it goes to the user.", why)
 }
 
 // SendBackFeedback is the plan dialog's feedback for "Send back with
@@ -135,5 +135,39 @@ func AddressMessage(concerns []PlanConcern) string {
 		b.WriteString("\n")
 	}
 	b.WriteString("When you're done, say briefly how you handled each.")
+	return b.String()
+}
+
+// PlanHeldReason is the guard's answer to a plan it holds for the user:
+// nothing starts until they press Start.
+const PlanHeldReason = "Your plan is with the user now, in Lasagna. Stop here and wait: don't start the work, don't call ExitPlanMode again and don't try another way past this until they answer. Their answer comes as your next message: feedback to revise the plan, or word to present it again so it can start."
+
+// PlanStartMessage is what the agent is told when the user presses Start
+// on a held plan: present it again, and it goes through.
+const PlanStartMessage = "The user approved your plan in Lasagna. Call ExitPlanMode now with the same plan to present it again: it goes through this time, and Lasagna approves it. Then carry on with the work."
+
+// FeedbackMessage is what the agent is told when the user sends feedback
+// on a held plan: what they said, and the concerns they checked.
+func FeedbackMessage(text string, concerns []PlanConcern) string {
+	var b strings.Builder
+	b.WriteString("Feedback on your plan from the user:\n")
+	if t := strings.TrimSpace(text); t != "" {
+		b.WriteString(t)
+		b.WriteString("\n")
+	}
+	if len(concerns) > 0 {
+		if strings.TrimSpace(text) != "" {
+			b.WriteString("\n")
+		}
+		b.WriteString("Concerns from your teammates' takes to work in:\n")
+		for i, c := range concerns {
+			fmt.Fprintf(&b, "%d. %s: %s", i+1, teammates.Display(c.Teammate), c.Finding.Say)
+			if c.Finding.FromText != "" {
+				fmt.Fprintf(&b, " (from their profile: %q)", c.Finding.FromText)
+			}
+			b.WriteString("\n")
+		}
+	}
+	b.WriteString("\nRevise the plan for this, then present it again with ExitPlanMode. You're still planning: don't start the work.")
 	return b.String()
 }

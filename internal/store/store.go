@@ -183,12 +183,20 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("closing workflow rounds: %w", err)
 	}
-	// A plan's round lives in memory: after a restart its card can't
-	// answer the plan any more, which then shows as Claude Code's own.
+	// A plan Lasagna holds for Start, a plan being revised for the user's
+	// feedback, and takes back after approval carry on after a restart: the
+	// daemon picks their rounds up again. Any other round answered Claude
+	// Code's dialog, which the card can't follow after a restart.
 	if _, err := db.Exec(`UPDATE workflow_runs SET state = 'done', planning = json_set(planning, '$.phase', 'ended', '$.note', 'Lasagna restarted while this plan waited.')
-		WHERE planning != '' AND json_extract(planning, '$.phase') NOT IN ('approved', 'ended')`); err != nil {
+		WHERE planning != '' AND json_extract(planning, '$.phase') NOT IN ('approved', 'ended', 'starting', 'after', 'sent')
+		AND COALESCE(json_extract(planning, '$.held'), 0) = 0`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("closing plan rounds: %w", err)
+	}
+	// Takes that ran when the daemon stopped never come back.
+	if _, err := db.Exec(`UPDATE workflow_runs SET state = 'done' WHERE planning != '' AND state = 'running'`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("closing plan takes: %w", err)
 	}
 	st := &Store{db: db}
 	if err := st.openTeammates(); err != nil {

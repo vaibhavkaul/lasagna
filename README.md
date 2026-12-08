@@ -184,19 +184,28 @@ A workflow is a rule of your own: "when X happens to a work, do Y". Open **Workf
 <table>
   <tr>
     <td width="40%"><img src="docs/images/new-work-plan-dark.png" alt="The New work sheet with the Plan mode switch turned on"></td>
-    <td width="60%"><img src="docs/images/plan-card-dark.png" alt="A plan waiting for approval, with Dana's and Priya's concerns under it as checkboxes and Marcus with no concerns"></td>
+    <td width="60%"><img src="docs/images/plan-held-card-dark.png" alt="A plan held until Start, version 2, with Start, Start in auto mode, a feedback field and Priya's new concern as a checkbox"></td>
   </tr>
 </table>
 
-Turn on **Plan mode** when you start a work (the New work sheet, the web UI's form, or `lasagna work new "…" --plan`) and its agent starts in Claude Code's plan mode: it shows you a plan before writing any code. The sheet remembers the last choice for the repo the summary names. While the agent plans, the work's header shows a **Plan mode** pill, and the sidebar says **Plan ready** once a plan waits for you. The plan comes as a card above the composer, with **Approve** and a field to tell Claude what to change.
+Turn on **Plan mode** when you start a work (the New work sheet, the web UI's form, or `lasagna work new "…" --plan`) and its agent starts in Claude Code's plan mode: it shows you a plan before writing any code. The sheet remembers the last choice for the repo the summary names. While the agent plans, the work's header shows a **Plan mode** pill, and the sidebar says **Plan ready** once a plan waits for you.
+
+**Nothing starts until you say so.** When the agent presents its plan, Lasagna holds it (the agent is told to wait, still in plan mode) and the plan comes as a card above the composer: **Plan ready · nothing started**.
+
+- **Start** tells the agent to present the plan again, lets that through, and approves Claude Code's dialog the "manually approve edits" way, so it never turns on a looser mode for you. **Start in auto mode** approves it in auto mode instead.
+- **Send feedback** types what you write, and any concerns you checked, into the agent. It revises the plan and presents it again, held again: the card shows it as **v2**, and so on.
+- **Get takes** asks teammates for their take on the plan, there and then.
+- A held plan's card survives a Lasagna restart.
 
 The **Planning** trigger, **A plan is ready**, gets teammates' takes on that plan. Say "when a plan is ready in billing-service, get Dana and Priya's take and show it with the plan".
 
-- **Show them with the plan** (the default). The plan's card shows at once and fills in a **Teammates' takes** section as they come back ("Getting takes from Dana, Priya…" until then): each teammate with their concerns, each a checked box with the line of their profile it comes from, or "no concerns". **Approve and address N** approves the plan and tells the agent to work the checked concerns into what it builds. **Send back with these** keeps it planning, with the checked concerns as feedback. **Approve as is** approves it. **Get another take** asks anyone else, there and then.
-- **Revise the plan first.** Lasagna's guard holds the plan (the agent is told to wait), gets the takes, and sends them to the agent to address before it presents the plan again. One round: the revised plan goes through, and its card says "Shaped by Dana's and Priya's takes", with what they raised under a disclosure.
-- **Never stuck.** Takes that fail or run past three minutes leave the plan as it is, with a note. Approving never waits on them.
-- Approving from a card picks Claude Code's "manually approve edits", so it never turns on a looser mode for you; pick another way in the terminal if you want one.
-- Plan rules can't ask first, tell the agent (it waits on the plan; send it back instead) or run steps that need a PR. For now they run for works on this Mac, where the teammates are.
+- **Show them with the plan** (the default). The held plan's card fills in a **Teammates' takes** section as they come back ("Getting takes from Dana, Priya…" until then): each teammate with their concerns, each a checked box with the line of their profile it comes from, or "no concerns". Send the checked ones as feedback, or Start without them.
+- **Revise the plan first.** Lasagna's guard holds the plan back from you while it gets the takes, and sends them to the agent to address before it presents the plan again. One round: the revised plan comes to you, held, and its card says "Shaped by Dana's and Priya's takes", with what they raised under a disclosure.
+- **Never stuck.** Takes that fail or run past three minutes leave the plan as it is, with a note. Starting never waits on them. Takes that come back after the plan started show on the card with their concerns checked and **Send to agent**, which types them in as a message.
+
+<img src="docs/images/plan-after-card-dark.png" width="60%" alt="Dana's two concerns, back after the plan was approved, with Send 2 concerns to agent and Dismiss">
+
+- Plan rules can't ask first, tell the agent (it waits on the plan; send feedback instead) or run steps that need a PR. For now they, and holding plans for Start, work for works on this Mac, where the teammates are. A joined machine's work shows Claude Code's own plan dialog, which its card answers with **Approve**.
 
 ### Before a PR or a commit
 

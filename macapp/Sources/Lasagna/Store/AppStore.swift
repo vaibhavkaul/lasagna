@@ -122,6 +122,12 @@ extension StoreState {
         }
         return nil
     }
+
+    /// The round whose card shows with no plan dialog on screen.
+    static func planCardRound(in items: [ChatItem]) -> WorkflowRun? {
+        guard let r = planRound(in: items), r.planning?.needsCard == true else { return nil }
+        return r
+    }
 }
 
 struct StoreState: Equatable {
@@ -515,6 +521,10 @@ final class AppStore {
     var revealRule: String?
     /// Ask-first firings being run or skipped now.
     var decidingRuns: Set<String> = []
+    /// Each work's plan card action that failed, shown on the card.
+    var planErrors: [String: String] = [:]
+    /// Works whose plan card action is on its way.
+    var planBusy: Set<String> = []
 
     /// Teammates, and the Teammates page (with a profile open, by login).
     var teammates: [Teammate] = []
@@ -1348,37 +1358,49 @@ final class AppStore {
         if state.chats[workID]?.loaded == true { state.chats[workID]?.merge([item]) }
     }
 
+    /// The round whose card shows with no plan dialog on screen: a plan
+    /// held for Start, starting or being revised, or takes back after
+    /// approval.
+    func planCardRound(_ id: String) -> WorkflowRun? {
+        StoreState.planCardRound(in: thread(id).items)
+    }
+
     /// The plan card's buttons. A work on a joined machine has no rounds:
-    /// approving answers its dialog as any other.
-    func planAct(_ workID: String, _ action: String, run: WorkflowRun? = nil, concerns: [String] = []) {
-        guard let p = prompt(workID) else { return }
+    /// approving answers its dialog as any other. A failure shows on the
+    /// card.
+    func planAct(_ workID: String, _ action: String, run: WorkflowRun? = nil, concerns: [String] = [], text: String? = nil) {
+        let p = prompt(workID)
         if work(workID)?.isRemote == true {
-            answer(workID, choose: p.approveKey)
+            if let p { answer(workID, choose: p.approveKey) }
             return
         }
+        planErrors[workID] = nil
+        planBusy.insert(workID)
         Task {
+            defer { planBusy.remove(workID) }
             do {
-                let r = try await client.planAct(workID, PlanAction(seen: p.seen, action: action, run: run?.id,
-                                                                    concerns: concerns.isEmpty ? nil : concerns))
+                let r = try await client.planAct(workID, PlanAction(seen: p?.seen, action: action, run: run?.id,
+                                                                    concerns: concerns.isEmpty ? nil : concerns, text: text))
                 if !r.id.isEmpty { keepRun(workID, r) }
                 await loadPrompt(workID)
                 await loadAgentState(workID)
             } catch let e as DaemonError where e.status == 409 {
                 await loadPrompt(workID)
-                self.error = e.localizedDescription
+                planErrors[workID] = e.localizedDescription
             } catch {
-                self.error = error.localizedDescription
+                planErrors[workID] = error.localizedDescription
             }
         }
     }
 
-    /// "Get another take" from one teammate on the plan the agent shows.
+    /// "Get takes" from one teammate on the plan the agent shows.
     func planTake(_ workID: String, login: String) {
+        planErrors[workID] = nil
         Task {
             do {
                 keepRun(workID, try await client.planTake(workID, login: login))
             } catch {
-                self.error = error.localizedDescription
+                planErrors[workID] = error.localizedDescription
             }
         }
     }

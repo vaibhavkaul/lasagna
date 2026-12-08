@@ -31,6 +31,8 @@ struct WorkView: View {
                         } else {
                             PromptCard(work: work, prompt: p)
                         }
+                    } else if store.planCardRound(work.id) != nil {
+                        PlanCard(work: work, prompt: nil)
                     }
                     ForEach(work.approvals ?? []) { a in
                         ApprovalCard(approval: a)

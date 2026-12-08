@@ -33,6 +33,39 @@ extension SampleData {
             PlanTake(login: "mlee", name: "Marcus Lee", state: "done", concerns: []),
         ]))
 
+    /// The plan Lasagna holds for Start, its second version: Dana's first
+    /// concern went back as feedback, and Priya's take on the revision is
+    /// back.
+    static let heldPlanRun: WorkflowRun = {
+        var r = planRun
+        r.id = "wr-42"
+        r.planning?.held = true
+        r.planning?.version = 2
+        r.planning?.phase = PlanPhase.revised
+        r.planning?.revised = """
+        1. Queue failed deliveries on the existing job queue.
+        2. Retry with backoff, up to 5 tries, then flag the invoice.
+        3. Mark the invoice as delivered on success.
+        4. Test a successful retry and giving up after 5 tries.
+        """
+        r.planning?.takes[0].sent = ["f1", "f2"]
+        r.planning?.takes[1].concerns = [concern("f2", "Flagged invoices need an alert, or nobody sees them.", "alerts on silent failures")]
+        return r
+    }()
+
+    /// Takes that came back after the plan was approved.
+    static let afterPlanRun: WorkflowRun = {
+        var r = planRun
+        r.id = "wr-43"
+        r.ruleName = ""
+        r.planning?.phase = PlanPhase.after
+        r.planning?.takes = [PlanTake(login: "dortiz", name: "Dana Ortiz", avatar: true, state: "done", concerns: [
+            concern("f1", "Retrying forever has no cap. Stop after 5 tries with backoff, then flag the invoice.", "retries need a cap"),
+            concern("f2", "Step 4 only tests success. Plan a test for giving up.", "failure-path tests"),
+        ])]
+        return r
+    }()
+
     /// The work the plan is for.
     static var planWork: Work {
         var w = works[1]
@@ -52,6 +85,22 @@ extension SampleData {
         var item = ChatItem(id: "wf-wr-41", kind: ChatKind.workflow)
         item.at = ISO8601DateFormatter().string(from: planRun.date)
         item.workflow = planRun
+        s.state.chats["w-324c"]?.merge([item])
+        return s
+    }
+
+    /// The sample store with billing-service's plan held for Start: no
+    /// dialog on screen.
+    @MainActor static func heldPlanStore() -> AppStore {
+        let s = withTeammates(store(selected: "w-324c"))
+        if let i = s.state.works.firstIndex(where: { $0.id == "w-324c" }) {
+            s.state.works[i].summary = "Retry failed invoice webhooks"
+            s.state.works[i].status = Status.needsInput
+            s.state.works[i].statusDetail = Status.planReady
+        }
+        var item = ChatItem(id: "wf-wr-42", kind: ChatKind.workflow)
+        item.at = ISO8601DateFormatter().string(from: heldPlanRun.date)
+        item.workflow = heldPlanRun
         s.state.chats["w-324c"]?.merge([item])
         return s
     }
