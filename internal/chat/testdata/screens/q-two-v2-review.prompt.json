@@ -1,0 +1,16 @@
+{
+  "kind": "question",
+  "prompt": "Ready to submit your answers? Color: Blue · Fruit: Plum",
+  "options": [
+    {
+      "key": "1",
+      "label": "Submit answers"
+    },
+    {
+      "key": "2",
+      "label": "Cancel"
+    }
+  ],
+  "seen": "eae61ddeebbb99d1",
+  "multi": false
+}

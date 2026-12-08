@@ -1,0 +1,24 @@
+{
+  "kind": "question",
+  "prompt": "Which drink do you prefer?",
+  "options": [
+    {
+      "key": "1",
+      "label": "Water",
+      "description": "Water"
+    },
+    {
+      "key": "2",
+      "label": "Juice",
+      "description": "Juice"
+    },
+    {
+      "key": "3",
+      "label": "Soda",
+      "description": "Soda"
+    }
+  ],
+  "other": "4",
+  "seen": "5fcd8519b32c9e22",
+  "multi": false
+}

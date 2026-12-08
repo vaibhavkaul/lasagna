@@ -45,14 +45,20 @@ var (
 	option      = regexp.MustCompile(`^\s*(❯\s*)?(\d+)\.\s+(.+?)\s*$`)
 	firstOption = regexp.MustCompile(`^\s*(?:❯\s*)?1\.\s`)
 	escFooter   = regexp.MustCompile(`^\s*Esc to cancel`)
-	// The question footer; typing into the free-text row puts
-	// "-- INSERT -- · " in front.
-	selectFooter = regexp.MustCompile(`^\s*(?:-- INSERT -- · )?Enter to select · `)
+	// The question footer. Older Claude Code starts it with "Enter to
+	// select · " (and "-- INSERT -- · " while the free-text row is open);
+	// 2.1.339 on puts the keys in another order: "↑/↓ to navigate · ←/→ to
+	// switch · Enter to select", "Space to toggle" on a multi-select and
+	// "Enter to submit" while the free-text row is open.
+	selectFooter = regexp.MustCompile(`^\s*(?:-- INSERT -- · )?(?:[^·]+ · )*(?:Enter to select|Space to toggle|Enter to submit)(?: · |\s*$)`)
 	// The tab bar of a dialog of several questions, which stays up on its
-	// last step, "Review your answers".
-	tabBar     = regexp.MustCompile(`^\s*←.*✔ Submit\s+→\s*$`)
+	// last step, "Review your answers": "←  ☐ Color  ✔ Submit  →" on older
+	// Claude Code, "Ask  Color ✔   Fruit   Submit" from 2.1.339.
+	tabBar = regexp.MustCompile(`^\s*(?:←.*✔ Submit\s+→|Ask\s{2,}\S.*\s{2,}Submit)\s*$`)
+	// The header over a single question from 2.1.339: "Ask · Drink".
+	askHeader  = regexp.MustCompile(`^\s*Ask · \S.*$`)
 	checkbox   = regexp.MustCompile(`^\[([ ✔])\]\s*`)
-	typeSome   = regexp.MustCompile(`^Type something\.?$`)
+	typeSome   = regexp.MustCompile(`^Type something(?: else)?\.?$`)
 	autoDecide = regexp.MustCompile(`will automatically (block|allow) this request`)
 )
 
@@ -264,6 +270,11 @@ func readQuestion(lines []string) *Dialog {
 	if footer < 0 && lastIndex(lines, tabBar.MatchString) >= 0 {
 		footer = len(lines)
 	}
+	// 2.1.339's layout: a header line ("Ask · …" or the tab bar) and no
+	// "Chat about this" row; the free-text row is the last numbered one.
+	newer := lastIndex(lines, func(l string) bool {
+		return tabBar.MatchString(l) && !strings.Contains(l, "←") || askHeader.MatchString(l)
+	}) >= 0
 	if footer < 0 {
 		return nil
 	}
@@ -271,7 +282,9 @@ func readQuestion(lines []string) *Dialog {
 	if first < 0 {
 		return nil
 	}
-	edge := func(l string) bool { return strings.TrimSpace(l) == "" || rule.MatchString(l) || tabBar.MatchString(l) }
+	edge := func(l string) bool {
+		return strings.TrimSpace(l) == "" || rule.MatchString(l) || tabBar.MatchString(l) || askHeader.MatchString(l)
+	}
 	qEnd := first - 1
 	for qEnd >= 0 && strings.TrimSpace(lines[qEnd]) == "" {
 		qEnd--
@@ -299,8 +312,21 @@ func readQuestion(lines []string) *Dialog {
 	if chat > 0 && all[chat-1].key == all[chat].key-1 {
 		text = chat - 1
 	}
-	d := &Dialog{Prompt: api.Prompt{Kind: api.PromptQuestion, Prompt: strings.Join(q, " ")}}
-	d.TextOpen = footer < len(lines) && strings.Contains(lines[footer], "-- INSERT --")
+	review := len(all) > 0 && all[0].label == "Submit answers"
+	if newer && chat < 0 && !review && len(all) > 1 {
+		text = len(all) - 1
+	}
+	prompt := strings.Join(q, " ")
+	if review && !strings.HasSuffix(prompt, "?") {
+		// 2.1.339's review step lists the answers ("Color: Blue") with
+		// no question over them.
+		for i, l := range q {
+			q[i] = strings.Join(strings.Fields(l), " ")
+		}
+		prompt = "Ready to submit your answers? " + strings.Join(q, " · ")
+	}
+	d := &Dialog{Prompt: api.Prompt{Kind: api.PromptQuestion, Prompt: prompt}}
+	d.TextOpen = footer < len(lines) && (strings.Contains(lines[footer], "-- INSERT --") || strings.Contains(lines[footer], "Enter to submit"))
 	for i, r := range all {
 		if i == chat {
 			continue

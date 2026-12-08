@@ -1,0 +1,24 @@
+{
+  "kind": "question",
+  "prompt": "What is your favorite color?",
+  "options": [
+    {
+      "key": "1",
+      "label": "Red",
+      "description": "Red"
+    },
+    {
+      "key": "2",
+      "label": "Blue",
+      "description": "Blue"
+    },
+    {
+      "key": "3",
+      "label": "Green",
+      "description": "Green"
+    }
+  ],
+  "other": "4",
+  "seen": "ff1a4531c739ee8a",
+  "multi": false
+}
