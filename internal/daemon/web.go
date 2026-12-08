@@ -248,6 +248,9 @@ func (s *Server) sendHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if req.Enter {
+		s.chatNewsSoon(wk.ID)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -318,8 +321,13 @@ type screenMsg struct {
 	Rows int    `json:"rows,omitempty"`
 }
 
-// screenInterval is how often the screen stream looks at the pane.
+// screenInterval is how often the screen stream looks at an idle pane.
 const screenInterval = 120 * time.Millisecond
+
+// typedLooks are when, after the last keys typed, the screen stream looks
+// at the pane again, besides the look it takes as soon as they are in:
+// the program draws what was typed a moment after it arrives.
+var typedLooks = []time.Duration{16 * time.Millisecond, 40 * time.Millisecond, 90 * time.Millisecond}
 
 // paneView is a work's agent pane as a stream of frames: what is on it,
 // and what is typed into it. A view can fit the work's window to its
@@ -330,6 +338,11 @@ type paneView struct {
 	pane    string
 	mu      sync.Mutex
 	fitted  bool
+	// keys types what the viewer typed, in order, one tmux call at a time.
+	keys *keyQueue
+	// wake tells the frame loop that keys went in. It holds one wake at
+	// most, so keys typed while the loop is busy make one look, not many.
+	wake chan struct{}
 }
 
 func (s *Server) paneView(wk api.Work) (*paneView, error) {
@@ -337,11 +350,63 @@ func (s *Server) paneView(wk api.Work) (*paneView, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &paneView{s: s, session: wk.Session, pane: pane}, nil
+	return newPaneView(s, wk.Session, pane), nil
 }
 
-// input types what the viewer's terminal produced.
-func (v *paneView) input(data string) { _ = v.s.typeRaw(v.pane, data) }
+func newPaneView(s *Server, session, pane string) *paneView {
+	v := &paneView{s: s, session: session, pane: pane, wake: make(chan struct{}, 1)}
+	v.keys = &keyQueue{send: func(b []byte) {
+		_ = s.typeRaw(pane, string(b))
+		select {
+		case v.wake <- struct{}{}:
+		default:
+		}
+	}}
+	return v
+}
+
+// input types what the viewer's terminal produced. It returns at once:
+// keys that come while earlier ones are being typed go in together.
+func (v *paneView) input(data string) { v.keys.add(data) }
+
+// keyQueue hands typed input to send in the order it came, one call at a
+// time. What is typed while a call runs waits and goes in the next call
+// along with anything else typed meanwhile, so fast typing makes few
+// calls, and at most one goroutine sends.
+type keyQueue struct {
+	mu     sync.Mutex
+	queued []byte
+	busy   bool
+	send   func([]byte)
+}
+
+func (q *keyQueue) add(data string) {
+	if data == "" {
+		return
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.queued = append(q.queued, data...)
+	if !q.busy {
+		q.busy = true
+		go q.run()
+	}
+}
+
+func (q *keyQueue) run() {
+	for {
+		q.mu.Lock()
+		b := q.queued
+		q.queued = nil
+		if len(b) == 0 {
+			q.busy = false
+			q.mu.Unlock()
+			return
+		}
+		q.mu.Unlock()
+		q.send(b)
+	}
+}
 
 // fit resizes the work's window so its agent pane is cols by rows.
 func (v *paneView) fit(cols, rows int) {
@@ -483,11 +548,14 @@ func (v *paneView) frame() (Screen, error) {
 }
 
 // frames sends each new frame to send until ctx ends or the pane goes,
-// which it reports as errPaneGone.
+// which it reports as errPaneGone. It looks at the pane every
+// screenInterval, and when keys go in, at once and then at typedLooks.
 func (v *paneView) frames(ctx context.Context, send func([]byte) error) error {
 	var last string
-	t := time.NewTicker(screenInterval)
+	t := time.NewTimer(screenInterval)
 	defer t.Stop()
+	var typed time.Time
+	next := len(typedLooks)
 	for {
 		frame, err := v.frame()
 		if err != nil {
@@ -500,10 +568,22 @@ func (v *paneView) frames(ctx context.Context, send func([]byte) error) error {
 				return err
 			}
 		}
+		wait := screenInterval
+		for next < len(typedLooks) {
+			d := time.Until(typed.Add(typedLooks[next]))
+			next++
+			if d > 0 {
+				wait = d
+				break
+			}
+		}
+		t.Reset(wait)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-t.C:
+		case <-v.wake:
+			typed, next = time.Now(), 0
 		}
 	}
 }
@@ -602,19 +682,18 @@ func keepAlive(ctx context.Context, cancel context.CancelFunc, c *websocket.Conn
 
 func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
 
-// capture reads a pane's size, cursor and lines with their colours.
+// capture reads a pane's size, cursor and lines with their colours, in one
+// tmux call: the geometry's line, then the pane's.
 func (s *Server) capture(pane string) (Screen, error) {
-	geo, err := s.Tmux.Run("display-message", "-p", "-t", pane, "#{pane_width} #{pane_height} #{cursor_x} #{cursor_y} #{cursor_flag}")
+	out, err := s.Tmux.Run("display-message", "-p", "-t", pane, "#{pane_width} #{pane_height} #{cursor_x} #{cursor_y} #{cursor_flag}",
+		";", "capture-pane", "-p", "-e", "-t", pane)
 	if err != nil {
 		return Screen{}, err
 	}
+	geo, text, _ := strings.Cut(out, "\n")
 	f := strings.Fields(geo)
 	if len(f) != 5 {
 		return Screen{}, fmt.Errorf("unexpected pane geometry %q", geo)
-	}
-	text, err := s.Tmux.Run("capture-pane", "-p", "-e", "-t", pane)
-	if err != nil {
-		return Screen{}, err
 	}
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
 	return Screen{T: "screen", Cols: atoi(f[0]), Rows: atoi(f[1]), CX: atoi(f[2]), CY: atoi(f[3]), Cursor: f[4] == "1", Text: lines}, nil

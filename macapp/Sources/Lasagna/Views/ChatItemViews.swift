@@ -79,6 +79,69 @@ struct UserBubble: View {
     }
 }
 
+/// Messages sent from the composer that the transcript doesn't show yet,
+/// at the chat's foot. Kept apart from the chat's rows, so a message going
+/// out or landing redraws only these.
+struct PendingMessages: View {
+    @Environment(AppStore.self) private var store
+    let workID: String
+    /// Brings the chat's foot into view when a message goes out.
+    var reveal: () -> Void = {}
+
+    var body: some View {
+        let outbox = store.slot(workID).outbox
+        ForEach(outbox) { m in
+            PendingBubble(message: m, workID: workID)
+        }
+        .onChange(of: outbox.count) { old, new in if new > old { reveal() } }
+    }
+}
+
+/// A message on its way: the user's bubble, dimmed, saying it's sending,
+/// or why it failed with a way to send it again.
+struct PendingBubble: View {
+    @Environment(AppStore.self) private var store
+    let message: OutgoingMessage
+    let workID: String
+
+    var body: some View {
+        HStack {
+            Spacer(minLength: 120)
+            VStack(alignment: .trailing, spacing: 6) {
+                Text(message.text)
+                    .font(Theme.body)
+                    .foregroundStyle(Palette.text)
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(16), style: .continuous))
+                    .opacity(message.error == nil ? 0.6 : 1)
+                if let e = message.error {
+                    HStack(spacing: 8) {
+                        Label("Not sent: \(e)", systemImage: "exclamationmark.circle")
+                            .font(Theme.meta)
+                            .foregroundStyle(Palette.danger)
+                            .lineLimit(2)
+                        Button("Retry") { store.retrySend(message.id, to: workID) }
+                            .buttonStyle(LasagnaButton(kind: .secondary))
+                            .controlSize(.small)
+                        Button("Discard") { store.discardSend(message.id, to: workID) }
+                            .buttonStyle(LasagnaButton(kind: .quiet))
+                            .controlSize(.small)
+                    }
+                } else {
+                    Text(message.delivered ? "Sent" : "Sending…")
+                        .font(Theme.meta)
+                        .foregroundStyle(Palette.muted)
+                }
+            }
+        }
+        .padding(.top, 6)
+        .accessibilityIdentifier("pending-message")
+    }
+}
+
 /// Parsed replies, so a reply's Markdown is parsed once rather than each
 /// time its view is made (scrolling it back into view, a redraw).
 @MainActor

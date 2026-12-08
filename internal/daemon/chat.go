@@ -202,9 +202,26 @@ func (s *Server) hookChat(h api.Hook) {
 		_, _ = s.Store.SetTranscript(h.Work, path)
 	}
 	switch h.Event {
-	case "Stop", "PreToolUse", "PostToolUse", "UserPromptSubmit", "Notification":
+	case "UserPromptSubmit":
+		s.chatNewsSoon(h.Work)
+		time.AfterFunc(chatLate, func() { s.chatNews(h.Work) })
+	case "Stop", "PreToolUse", "PostToolUse", "Notification":
 		go s.chatNews(h.Work)
 		time.AfterFunc(chatLate, func() { s.chatNews(h.Work) })
+	}
+}
+
+// chatSoon are when, after the user's message goes in (its
+// UserPromptSubmit hook, or a /send), the transcript is read again: Claude
+// writes the message's line a moment after, and the clients show the
+// message once it is read.
+var chatSoon = []time.Duration{100 * time.Millisecond, 300 * time.Millisecond}
+
+// chatNewsSoon reads a work's transcript now and at chatSoon.
+func (s *Server) chatNewsSoon(id string) {
+	go s.chatNews(id)
+	for _, d := range chatSoon {
+		time.AfterFunc(d, func() { s.chatNews(id) })
 	}
 }
 

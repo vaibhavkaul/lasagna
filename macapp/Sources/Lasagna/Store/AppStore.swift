@@ -354,11 +354,30 @@ enum SheetKind: Identifiable, Equatable {
 /// One work's live pieces, observed on their own: a change to one work
 /// redraws only the views that show that work, not every view that reads
 /// the store. The store keeps them in step with its state.
+/// A message the user sent that the agent's transcript doesn't show yet.
+/// The chat shows it as a pending bubble until the transcript's own item
+/// for it comes, which takes its place.
+struct OutgoingMessage: Identifiable, Equatable {
+    let id = UUID()
+    let text: String
+    /// The daemon took it; it waits for the transcript.
+    var delivered = false
+    /// Why sending it failed; the bubble offers to retry.
+    var error: String?
+
+    /// Text compared without the spacing the transcript may change.
+    static func key(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+}
+
 @Observable
 @MainActor
 final class WorkSlot {
     var work: Work?
     var thread = ChatThread()
+    /// Messages sent from the composer that the chat doesn't show yet.
+    var outbox: [OutgoingMessage] = []
     var prompt: Prompt?
     var box: BoxActivity?
     /// The work's pairing, once loaded or heard of; the right panel's tab
@@ -403,6 +422,20 @@ final class WorkSlot {
     }
 
     @ObservationIgnored private var takes: (token: Int, revision: Int, logins: Set<String>)?
+
+    /// Takes out the pending messages that items from the transcript now
+    /// show: each user item settles the oldest pending message with the
+    /// same text.
+    func settle(_ items: [ChatItem]) {
+        guard !outbox.isEmpty else { return }
+        var left = outbox
+        for item in items where item.kind == ChatKind.user {
+            guard let text = item.text else { continue }
+            let key = OutgoingMessage.key(text)
+            if let i = left.firstIndex(where: { OutgoingMessage.key($0.text) == key }) { left.remove(at: i) }
+        }
+        if left.count != outbox.count { outbox = left }
+    }
 }
 
 @Observable
@@ -893,6 +926,7 @@ final class AppStore {
         if let id = ev.id ?? ev.work?.id, ["status", "chat", "prompt", "updated"].contains(ev.type) {
             slot(id).heard(at: Date())
         }
+        if ev.type == "chat", let id = ev.id, let items = ev.items { slots[id]?.settle(items) }
         if ev.type == "snapshot" || ev.type == "removed" { closeGoneWorkWindows(before: before) }
         if ev.type == "snapshot", !restoredWorkWindows { restoreWorkWindows() }
         if ev.type == "snapshot", selectedID == nil || !core.works.contains(where: { $0.id == selectedID }) {
@@ -1086,11 +1120,60 @@ final class AppStore {
     /// Sends a message to a work. A command that opens its own screen
     /// (/model, /mcp, ...) shows up in the terminal, so the window showing
     /// the work goes there.
+    ///
+    /// The chat shows the message at once as pending, until the agent's
+    /// transcript shows it; a command that opens its own screen doesn't
+    /// wait there, as the terminal shows it.
     func send(_ text: String, to id: String) {
         let opens = SlashMenu.opensTerminal(text, commands: commands[id] ?? [])
-        run {
-            try await self.client.sendText(id, text)
-            if opens { self.pane(for: id).showTerminal = true }
+        guard !opens else {
+            run {
+                try await self.client.sendText(id, text)
+                self.pane(for: id).showTerminal = true
+            }
+            return
+        }
+        let m = OutgoingMessage(text: text)
+        slot(id).outbox.append(m)
+        deliver(m.id, to: id)
+    }
+
+    /// Sends a pending message that failed again.
+    func retrySend(_ message: UUID, to id: String) {
+        let s = slot(id)
+        guard let i = s.outbox.firstIndex(where: { $0.id == message }) else { return }
+        s.outbox[i].error = nil
+        deliver(message, to: id)
+    }
+
+    /// Drops a pending message that failed, without sending it.
+    func discardSend(_ message: UUID, to id: String) {
+        slot(id).outbox.removeAll { $0.id == message }
+    }
+
+    /// How long a delivered message stays pending without the transcript
+    /// showing it, such as one Claude Code queued behind a long turn.
+    static let pendingFor: Duration = .seconds(120)
+
+    private func deliver(_ message: UUID, to id: String) {
+        let s = slot(id)
+        guard let text = s.outbox.first(where: { $0.id == message })?.text else { return }
+        Task {
+            do {
+                try await client.sendText(id, text)
+                guard let i = s.outbox.firstIndex(where: { $0.id == message }) else { return }
+                s.outbox[i].delivered = true
+                try? await Task.sleep(for: Self.pendingFor)
+                s.outbox.removeAll { $0.id == message && $0.delivered }
+            } catch {
+                if let i = s.outbox.firstIndex(where: { $0.id == message }) {
+                    s.outbox[i].error = error.localizedDescription
+                } else {
+                    // The transcript already showed it, so the failure was
+                    // only in hearing back.
+                    self.error = error.localizedDescription
+                }
+            }
         }
     }
 
