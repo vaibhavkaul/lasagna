@@ -65,6 +65,14 @@ func TestReadDialog(t *testing.T) {
 		{screen: "q-text-typed", kind: api.PromptQuestion, prompt: "Which drink do you want?", options: "1.Water | 2.Juice | 3.Soda", other: "4", cursor: "4"},
 		{screen: "q-multi-confirm", kind: api.PromptQuestion,
 			prompt: "Ready to submit your answers?", options: "1.Submit answers | 2.Cancel", cursor: "1"},
+		// Claude Code 2.1.339 lays questions out differently.
+		{screen: "question-one-v2", kind: api.PromptQuestion, prompt: "Which drink do you prefer?", options: "1.Water | 2.Juice | 3.Soda", other: "4", cursor: "1"},
+		{screen: "question-two-v2", kind: api.PromptQuestion, prompt: "What is your favorite color?", options: "1.Red | 2.Blue | 3.Green", other: "4", cursor: "1"},
+		{screen: "question-two-v2-second", kind: api.PromptQuestion, prompt: "What is your favorite fruit?", options: "1.Apple | 2.Pear | 3.Plum", other: "4", cursor: "1"},
+		{screen: "q-two-v2-review", kind: api.PromptQuestion,
+			prompt: "Ready to submit your answers? Color: Blue · Fruit: Plum", options: "1.Submit answers | 2.Cancel", cursor: "1"},
+		{screen: "q-multi-v2", kind: api.PromptQuestion, prompt: "Which pizza toppings do you want?", options: "1.Cheese | 2.Olives | 3.Peppers | 4.Onions", multi: true, cursor: "1"},
+		{screen: "q-text-typed-v2", kind: api.PromptQuestion, prompt: "Which drink do you prefer?", options: "1.Water | 2.Juice | 3.Soda", other: "4", cursor: "4"},
 	} {
 		t.Run(c.screen, func(t *testing.T) {
 			d := chat.ReadDialog(screen(t, c.screen))
@@ -95,6 +103,10 @@ func TestReadDialogTyped(t *testing.T) {
 	d := chat.ReadDialog(screen(t, "q-text-typed"))
 	if !d.TextOpen || d.Typed != "hello there" || d.Last != "4" {
 		t.Fatalf("free-text row: open %v, typed %q, last %q", d.TextOpen, d.Typed, d.Last)
+	}
+	d = chat.ReadDialog(screen(t, "q-text-typed-v2"))
+	if !d.TextOpen || d.Typed != "tea" || d.Last != "4" {
+		t.Fatalf("2.1.339 free-text row: open %v, typed %q, last %q", d.TextOpen, d.Typed, d.Last)
 	}
 	d = chat.ReadDialog(screen(t, "q-multi"))
 	if d.TextOpen || d.Last != "5" {

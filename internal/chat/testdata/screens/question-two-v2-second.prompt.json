@@ -1,0 +1,24 @@
+{
+  "kind": "question",
+  "prompt": "What is your favorite fruit?",
+  "options": [
+    {
+      "key": "1",
+      "label": "Apple",
+      "description": "Apple"
+    },
+    {
+      "key": "2",
+      "label": "Pear",
+      "description": "Pear"
+    },
+    {
+      "key": "3",
+      "label": "Plum",
+      "description": "Plum"
+    }
+  ],
+  "other": "4",
+  "seen": "9ebf1847bec7c43f",
+  "multi": false
+}
