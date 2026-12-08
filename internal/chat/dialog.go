@@ -517,3 +517,42 @@ func ReadMode(screen []string) string {
 	}
 	return api.ModeDefault
 }
+
+// pastedText is Claude Code's placeholder for a long paste in its input
+// box: "[Pasted text #1 +10 lines]".
+var pastedText = regexp.MustCompile(`\[Pasted text #\d+`)
+
+// InputBox is what Claude Code's input box holds on a captured agent pane,
+// its lines joined, without the prompt mark; "" when it's empty or the
+// pane shows no input box (a dialog is up, or the agent isn't Claude
+// Code). Lines may hold escapes.
+func InputBox(screen []string) string {
+	lines := make([]string, len(screen))
+	for i, l := range screen {
+		lines[i] = strings.TrimRight(Strip(l), " ")
+	}
+	end := lastIndex(lines, rule.MatchString)
+	if end < 1 {
+		return ""
+	}
+	start := lastIndex(lines[:end], rule.MatchString)
+	if start < 0 || start+1 >= end {
+		return ""
+	}
+	first := lines[start+1]
+	m := inputLine.FindStringIndex(first)
+	if m == nil || option.MatchString(first) {
+		return ""
+	}
+	box := []string{strings.TrimSpace(first[m[1]:])}
+	for _, l := range lines[start+2 : end] {
+		box = append(box, strings.TrimSpace(l))
+	}
+	return strings.TrimSpace(strings.Join(box, "\n"))
+}
+
+// PastePending reports whether Claude Code's input box still holds a long
+// paste's placeholder: the message wasn't sent.
+func PastePending(screen []string) bool {
+	return pastedText.MatchString(InputBox(screen))
+}

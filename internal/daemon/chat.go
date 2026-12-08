@@ -551,6 +551,13 @@ func ticked(d *chat.Dialog) string {
 }
 
 // paste types text into a pane as one paste, then Enter when asked.
+//
+// Claude Code (2.1.339 at least) folds a long paste into "[Pasted text #1
+// +10 lines]", and an Enter that lands while it does can be lost, leaving
+// the message unsent. So Enter waits for the paste to show in the input
+// box, and is pressed again while the box still holds the placeholder.
+// It's never pressed again otherwise: on an empty box or a dialog, Enter
+// would answer something.
 func (s *Server) paste(pane, text string, enter bool) error {
 	if text != "" {
 		buf := "lasagna-web-" + randomHex(4)
@@ -563,12 +570,47 @@ func (s *Server) paste(pane, text string, enter bool) error {
 			return err
 		}
 	}
-	if enter {
-		_, err := s.Tmux.Run("send-keys", "-t", pane, "Enter")
+	if !enter {
+		return nil
+	}
+	if text != "" {
+		// Settled once the input box shows something.
+		deadline := time.Now().Add(pasteSettle)
+		for time.Now().Before(deadline) {
+			if f, err := s.capture(pane); err != nil || chat.InputBox(f.Text) != "" {
+				break
+			}
+			time.Sleep(pastePoll)
+		}
+	}
+	if _, err := s.Tmux.Run("send-keys", "-t", pane, "Enter"); err != nil {
 		return err
+	}
+	if text == "" {
+		return nil
+	}
+	for i := 0; i < pasteRetries; i++ {
+		time.Sleep(pasteCheck)
+		f, err := s.capture(pane)
+		if err != nil || !chat.PastePending(f.Text) {
+			return nil
+		}
+		if _, err := s.Tmux.Run("send-keys", "-t", pane, "Enter"); err != nil {
+			return err
+		}
 	}
 	return nil
 }
+
+// How paste waits for a paste to show (up to pasteSettle, looking every
+// pastePoll), and how often it looks again (pasteCheck apart) for a
+// message left unsent.
+var (
+	pasteSettle  = time.Second
+	pastePoll    = 50 * time.Millisecond
+	pasteCheck   = 400 * time.Millisecond
+	pasteRetries = 3
+)
 
 // promptWait is how long after a work starts waiting the daemon looks for
 // its dialog: AskUserQuestion's hook comes before the dialog is drawn.

@@ -42,15 +42,27 @@ struct WorkflowChatCard: View {
         let names = p.takes.map(\.firstName).joined(separator: ", ")
         let n = p.takes.reduce(0) { $0 + $1.concerns.count }
         let concerns = n == 1 ? "1 concern" : "\(n) concerns"
+        if p.isHeld {
+            let v = (p.version ?? 1) > 1 ? "Version \(p.version!) of the plan" : "The plan"
+            return v + " waits for you · nothing started" + (p.takes.isEmpty ? "" : " · takes from \(names), \(concerns)")
+        }
         switch p.phase {
+        case PlanPhase.starting:
+            return p.start == "auto" ? "Started the plan in auto mode" : "Started the plan"
+        case PlanPhase.after:
+            return "Takes from \(names) came back after the plan was approved · \(concerns)"
         case PlanPhase.taking:
             return p.isRevise ? "Getting takes from \(names); the plan waits for them" : "Getting takes from \(names) on the plan…"
+        case PlanPhase.sent where p.takes.isEmpty:
+            return "Sent your feedback; the agent revises the plan"
         case PlanPhase.sent:
             return p.isRevise ? "Sent \(concerns) from \(names) to the agent to revise the plan" : "Sent the plan back with \(concerns)"
         case PlanPhase.revised:
             return p.shapedLine + " · waiting for you"
         case PlanPhase.timedOut:
             return p.note ?? "The takes didn't finish; the plan shows as it is"
+        case PlanPhase.approved where p.takes.isEmpty:
+            return p.start == "auto" ? "Plan approved in auto mode" : "Plan approved"
         case PlanPhase.approved:
             let sent = p.takes.reduce(0) { $0 + ($1.sent ?? []).count }
             return "Takes from \(names) · \(concerns) · approved" + (sent > 0 && !p.isRevise ? ", \(sent) to address" : "")

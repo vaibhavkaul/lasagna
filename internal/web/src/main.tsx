@@ -981,72 +981,101 @@ function openPlanRound(items?: Item[]): any {
   return null;
 }
 
+// The round whose card shows with no plan dialog on screen: a plan Lasagna
+// holds for Start, one starting or being revised, or takes back after
+// approval.
+function cardRound(items?: Item[]): any {
+  const r = openPlanRound(items);
+  const pl = r?.planning;
+  return pl && (pl.held || ['starting', 'sent', 'after'].includes(pl.phase)) ? r : null;
+}
+
 const firstOf = (t: any) => firstName({ login: t.login, name: t.name || '' });
 function andNames(n: string[]) { return n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1]; }
 
-// The plan dialog: the plan, teammates' takes on it when a rule (or Get
-// another take) got them, and buttons that answer it. Approving never
-// waits on the takes.
+// The plan card. A plan Lasagna holds ("Plan ready · nothing started"):
+// Start, Start in auto mode, feedback (words and checked concerns) and Get
+// takes. Claude Code's plan dialog on screen: the plan, teammates' takes
+// and buttons that answer it. Takes back after the plan was approved:
+// Send to agent. Errors show on the card.
 function PlanCard({ w, p, round, tms, onTerminal, onReload }: any) {
   const pl = round?.planning;
   const takes: any[] = pl?.takes || [];
   const remote = (w.id || '').includes(':');
-  const all = takes.flatMap((t) => (t.concerns || []).map((c: any) => t.login + '/' + c.id));
+  const held = !!pl?.held;
+  const phase = pl?.phase || '';
+  const after = phase === 'after';
+  const all = takes.flatMap((t) => (t.concerns || []).filter((c: any) => !(t.sent || []).includes(c.id)).map((c: any) => t.login + '/' + c.id));
   const [off, setOff] = useState<string[]>([]);
   const [reply, setReply] = useState('');
   const [menu, setMenu] = useState(false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { setOff([]); }, [round?.id]);
+  const [err, setErr] = useState('');
+  useEffect(() => { setOff([]); setErr(''); }, [round?.id, pl?.version]);
   const checked = all.filter((k) => !off.includes(k));
   const n = checked.length;
-  const done = (e: any) => { if (e?.status === 409) { showToast('The plan changed; showing it again.'); onReload(); } else fail(e); };
+  const done = (e: any) => {
+    if (e?.status === 409 && p) { setErr('The plan changed; showing it again.'); onReload(); } else setErr(e?.message || String(e));
+  };
   const generic = async (body: any) => {
+    setErr('');
     try { await api(wpath(w.id) + '/prompt', { method: 'POST', body: { seen: p.seen, ...body } }); onReload(); } catch (e) { done(e); }
   };
-  const act = async (action: string, concerns?: string[]) => {
-    if (remote) {
+  const act = async (action: string, extra?: any) => {
+    if (remote && p) {
       const o = (p.options || []).find((x: any) => /manually/i.test(x.label)) || (p.options || [])[0];
       if (o) generic({ choose: o.key });
       return;
     }
-    setBusy(true);
-    try { await api(wpath(w.id) + '/plan', { method: 'POST', body: { seen: p.seen, action, run: round?.id, concerns } }); onReload(); }
+    setBusy(true); setErr('');
+    try { await api(wpath(w.id) + '/plan', { method: 'POST', body: { seen: p?.seen || '', action, run: round?.id, ...extra } }); onReload(); }
     catch (e) { done(e); } finally { setBusy(false); }
   };
   const another = async (login: string) => {
-    setMenu(false);
-    try { await api(wpath(w.id) + '/plan/takes', { method: 'POST', body: { login } }); } catch (e) { fail(e); }
+    setMenu(false); setErr('');
+    try { await api(wpath(w.id) + '/plan/takes', { method: 'POST', body: { login } }); } catch (e) { done(e); }
   };
-  const text = pl ? pl.revised || pl.plan : p.input;
+  const feedback = () => {
+    const text = reply.replace(/\n/g, ' ').trim();
+    if (!text && !n) return;
+    setReply('');
+    if (held) act('feedback', { text, concerns: n ? checked : undefined });
+    else generic({ text });
+  };
+  const text = pl ? pl.revised || pl.plan : p?.input;
   const sentNames = takes.filter((t) => (t.sent || []).length).map(firstOf);
-  const canAddress = n > 0 && pl && ['ready', 'timed_out', 'taking'].includes(pl.phase);
+  const canAddress = !held && !after && p && n > 0 && pl && ['ready', 'timed_out', 'taking'].includes(phase);
   const people = (tms || []).filter((t: any) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0);
+  const status = held ? 'Plan ready · nothing started' : phase === 'starting' ? 'Starting…' : phase === 'sent' && !p ? 'Revising with your feedback…'
+    : after ? 'Takes came back after the plan was approved' : 'Waiting for your approval';
+  const showTakes = pl && phase !== 'revised' && takes.length > 0;
   return (
-    <div class="surface pcard plan-card" role="group" aria-label="Plan waiting for approval">
+    <div class="surface pcard plan-card" role="group" aria-label={held ? 'Plan held until you start it' : 'Plan waiting for approval'}>
       <div class="row" style="flex-wrap:nowrap">
         <span class="lab plan-lab">PLAN</span>
+        {(pl?.version || 0) > 1 && <span class="small plan-ver">v{pl.version}</span>}
         <span class="grow" />
-        <span class="small muted">Waiting for your approval</span>
-        <button class="btn quiet" style="height:24px;padding:0 6px;font-weight:400;font-size:12px" onClick={onTerminal}>Answer in terminal</button>
+        <span class="small muted">{status}</span>
+        <button class="btn quiet" style="height:24px;padding:0 6px;font-weight:400;font-size:12px" onClick={onTerminal}>{p ? 'Answer in terminal' : 'Terminal'}</button>
       </div>
-      <div class="md plan-md" onClick={copyCode} dangerouslySetInnerHTML={{ __html: markdown(text || '') }} />
-      {pl && pl.phase === 'revised' && (
+      {!after && <div class="md plan-md" onClick={copyCode} dangerouslySetInnerHTML={{ __html: markdown(text || '') }} />}
+      {pl && phase === 'revised' && (
         <div class="plan-shaped small">
-          {sentNames.length ? 'Shaped by ' + andNames(sentNames.map((x) => x + "'s")) + ' takes' : andNames(takes.map(firstOf)) + ' had' + ' no concerns'}
+          {sentNames.length ? 'Shaped by ' + andNames(sentNames.map((x) => x + "'s")) + ' takes' : takes.length ? andNames(takes.map(firstOf)) + ' had no concerns' : 'Revised with your feedback'}
           {sentNames.length > 0 && <details><summary class="muted">What they raised</summary>
             <ul>{takes.flatMap((t) => (t.concerns || []).filter((c: any) => (t.sent || []).includes(c.id)).map((c: any) =>
               <li key={t.login + c.id}><b>{firstOf(t)}:</b> {c.say} {c.from_text && <span class="faint">({c.from_text})</span>}</li>))}</ul>
           </details>}
         </div>
       )}
-      {pl && pl.phase !== 'revised' && (
+      {showTakes && (
         <div class="plan-takes">
           <div class="row small"><b>Teammates' takes</b>{round.rule_name && <span class="muted">from your rule "{round.rule_name}"</span>}</div>
-          {pl.phase === 'taking' && takes.some((t) => t.state === 'running') && <div class="small muted"><span class="spin" /> Getting takes from {takes.filter((t) => t.state === 'running').map(firstOf).join(', ')}…</div>}
+          {takes.some((t) => t.state === 'running') && <div class="small muted"><span class="spin" /> Getting takes from {takes.filter((t) => t.state === 'running').map(firstOf).join(', ')}…</div>}
           {takes.filter((t) => t.state !== 'running').map((t) => {
-            const cs = t.concerns || [];
+            const cs = (t.concerns || []).filter((c: any) => !(after || held) || !(t.sent || []).includes(c.id));
             if (t.state === 'failed') return <div key={t.login} class="plan-take small muted"><Avatar t={t} size={24} /> {t.name || t.login}: their take didn't finish{t.error ? ' (' + t.error + ')' : ''}</div>;
-            if (!cs.length) return <div key={t.login} class="plan-take small muted"><Avatar t={t} size={24} /> {t.name || t.login}: no concerns</div>;
+            if (!cs.length) return <div key={t.login} class="plan-take small muted"><Avatar t={t} size={24} /> {t.name || t.login}: no {(t.concerns || []).length ? 'new ' : ''}concerns</div>;
             return (
               <div key={t.login} class="plan-take">
                 <Avatar t={t} size={24} />
@@ -1056,7 +1085,7 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload }: any) {
                     const k = t.login + '/' + c.id;
                     return (
                       <label key={k} class="check-row plan-concern">
-                        <input type="checkbox" checked={!off.includes(k)} onChange={() => setOff(off.includes(k) ? off.filter((x) => x !== k) : [...off, k])} />
+                        <input type="checkbox" checked={!off.includes(k)} disabled={phase === 'sent' || phase === 'starting'} onChange={() => setOff(off.includes(k) ? off.filter((x) => x !== k) : [...off, k])} />
                         <span>{c.say}{c.from_text && <span class="faint small"> ({c.from_text})</span>}</span>
                       </label>
                     );
@@ -1068,20 +1097,30 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload }: any) {
           {pl.note && <div class="small muted">{pl.note}</div>}
         </div>
       )}
-      <div class="row">
-        {canAddress && <button class="btn primary" disabled={busy} onClick={() => act('address', checked)}>Approve and address {n}</button>}
-        {canAddress && <button class="btn" disabled={busy} onClick={() => act('send_back', checked)}>Send back with these</button>}
-        <button class={'btn' + (canAddress ? '' : ' primary')} disabled={busy} onClick={() => act('approve')}>{pl ? 'Approve as is' : 'Approve'}</button>
-        <span class="grow" />
-        {!remote && people.length > 0 && <span class="wf-tm-wrap">
-          <button class="btn quiet" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>{pl ? 'Get another take' : 'Get a take'} ▾</button>
-          {menu && <div class="menu plan-menu" role="menu">{people.map((t: any) => <button key={t.login} role="menuitem" onClick={() => another(t.login)}>{t.name || t.login}</button>)}</div>}
-        </span>}
-      </div>
-      {(!pl || pl.phase === 'revised') && p.other && (
-        <form class="row" style="flex-wrap:nowrap" onSubmit={(e: any) => { e.preventDefault(); if (reply.trim()) { generic({ text: reply.replace(/\n/g, ' ').trim() }); setReply(''); } }}>
+      {(err || round?.error) && <div class="small c-danger plan-err" role="alert">{err || round.error}</div>}
+      {after ? (
+        <div class="row">
+          <button class="btn primary" disabled={busy || !n} onClick={() => act('send', { concerns: checked })}>Send to agent</button>
+          <button class="btn quiet" disabled={busy} onClick={() => act('dismiss')}>Dismiss</button>
+        </div>
+      ) : (held || p) ? (
+        <div class="row">
+          {held && <button class="btn primary" disabled={busy} onClick={() => act('start')}>Start</button>}
+          {held && <button class="btn" disabled={busy} onClick={() => act('start_auto')}>Start in auto mode</button>}
+          {!held && canAddress && <button class="btn primary" disabled={busy} onClick={() => act('address', { concerns: checked })}>Approve and address {n}</button>}
+          {!held && canAddress && <button class="btn" disabled={busy} onClick={() => act('send_back', { concerns: checked })}>Send back with these</button>}
+          {!held && <button class={'btn' + (canAddress ? '' : ' primary')} disabled={busy} onClick={() => act('approve')}>{pl ? 'Approve as is' : 'Approve'}</button>}
+          <span class="grow" />
+          {!remote && people.length > 0 && <span class="wf-tm-wrap">
+            <button class="btn quiet" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>{takes.length ? 'Get another take' : 'Get takes'} ▾</button>
+            {menu && <div class="menu plan-menu" role="menu">{people.map((t: any) => <button key={t.login} role="menuitem" onClick={() => another(t.login)}>{t.name || t.login}</button>)}</div>}
+          </span>}
+        </div>
+      ) : null}
+      {(held || (p && (!pl || phase === 'revised') && p.other)) && (
+        <form class="row" style="flex-wrap:nowrap" onSubmit={(e: any) => { e.preventDefault(); feedback(); }}>
           <input class="field" style="height:32px;padding:0 10px;font-size:13px" placeholder="Tell Claude what to change" value={reply} onInput={(e: any) => setReply(e.target.value)} />
-          <button class="btn" type="submit" disabled={!reply.trim()}>Send back</button>
+          <button class="btn" type="submit" disabled={busy || (!reply.trim() && !(held && n))}>{held ? (n && !reply.trim() ? 'Send ' + n + ' as feedback' : 'Send feedback') : 'Send back'}</button>
         </form>
       )}
     </div>
@@ -2437,6 +2476,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
                   {prompt && (prompt.kind === 'plan'
                     ? <PlanCard w={w} p={prompt} round={openPlanRound(chats[w.id]?.items)} tms={tms} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} />
                     : <PromptCard w={w} p={prompt} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} />)}
+                  {!prompt && cardRound(chats[w.id]?.items) && <PlanCard w={w} p={null} round={cardRound(chats[w.id]?.items)} tms={tms} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} />}
                   {(w.approvals || []).map((a: any) => <ApprovalCard key={a.id} a={a} ro={ro} />)}
                   {w.status === 'queued' && <button class="btn primary" style="align-self:center" onClick={() => api(wpath(w.id) + '/start', { method: 'POST' }).catch(fail)}>Start this work</button>}
                   {w.status === 'ended' && <button class="btn" style="align-self:center" onClick={resume}>Resume the agent</button>}

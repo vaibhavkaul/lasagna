@@ -21,6 +21,7 @@ final class SnapshotTests: XCTestCase {
             ("permission", SampleData.store(prompt: SampleData.permission)),
             ("question", SampleData.store(prompt: SampleData.question)),
             ("plan-takes", SampleData.planStore()),
+            ("plan-held", SampleData.heldPlanStore()),
             ("live-progress", SampleData.store(selected: "mini:w-92fa")),
             ("asking", SampleData.store(selected: "w-1a2b")),
             ("build-box-work", SampleData.store(selected: "w-cac8")),
@@ -232,6 +233,23 @@ final class SnapshotTests: XCTestCase {
             .frame(width: 784)
             .background(Palette.canvas)
             .environment(SampleData.planStore())), CGSize(width: 784, height: 640)),
+            ("plan-held-card", AnyView(VStack {
+                Spacer()
+                PlanCard(work: SampleData.planWork, prompt: nil, previewRound: SampleData.heldPlanRun)
+            }
+            .padding(24)
+            .frame(width: 784)
+            .background(Palette.canvas)
+            .environment(SampleData.heldPlanStore())), CGSize(width: 784, height: 640)),
+            ("plan-after-card", AnyView(VStack {
+                Spacer()
+                PlanCard(work: SampleData.planWork, prompt: nil, previewRound: SampleData.afterPlanRun,
+                         previewError: "Couldn't tell the agent: the work's session isn't running")
+            }
+            .padding(24)
+            .frame(width: 784)
+            .background(Palette.canvas)
+            .environment(SampleData.withTeammates(SampleData.store()))), CGSize(width: 784, height: 420)),
             ("update-available", AnyView(UpdateWindow().environment(updateStore(.available))), CGSize(width: 640, height: 500)),
             ("update-downloading", AnyView(UpdateWindow().environment(updateStore(.working(UpdateProgress(
                 step: .downloading, done: 13_002_342, total: 32_505_856, detail: "Lasagna.app.zip", version: "v0.5.0"))))),
@@ -404,6 +422,16 @@ final class SnapshotTests: XCTestCase {
                 PlanCard(work: SampleData.planWork, prompt: SampleData.planPrompt, previewRound: SampleData.planRun)
             }.padding(24).frame(width: 784).background(Palette.canvas).environment(SampleData.planStore())),
              CGSize(width: 784, height: 640), true),
+            ("plan-held-card", AnyView(VStack {
+                Spacer()
+                PlanCard(work: SampleData.planWork, prompt: nil, previewRound: SampleData.heldPlanRun)
+            }.padding(24).frame(width: 784).background(Palette.canvas).environment(SampleData.heldPlanStore())),
+             CGSize(width: 784, height: 640), true),
+            ("plan-after-card", AnyView(VStack {
+                Spacer()
+                PlanCard(work: SampleData.planWork, prompt: nil, previewRound: SampleData.afterPlanRun)
+            }.padding(24).frame(width: 784).background(Palette.canvas).environment(SampleData.withTeammates(SampleData.store()))),
+             CGSize(width: 784, height: 380), true),
             ("new-work-plan", AnyView(NewWorkSheet(previewPlanMode: true).environment(SampleData.store())),
              CGSize(width: 520, height: 530), true),
             ("workflows-before-rule", AnyView(WorkflowsPage(previewDraft: SampleData.draftBefore,

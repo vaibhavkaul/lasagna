@@ -174,6 +174,13 @@ func (s *Store) Runs(work string) ([]api.WorkflowRun, error) {
 	return s.runs(`SELECT `+runCols+` FROM workflow_runs WHERE work_id = ? ORDER BY id`, work)
 }
 
+// OpenPlanRuns lists the plan rounds still open, oldest first: a plan
+// held for Start, one being revised, one starting, or takes back after
+// approval.
+func (s *Store) OpenPlanRuns() ([]api.WorkflowRun, error) {
+	return s.runs(`SELECT ` + runCols + ` FROM workflow_runs WHERE planning != '' AND json_extract(planning, '$.phase') NOT IN ('approved', 'ended') ORDER BY id`)
+}
+
 // PendingRuns lists a work's ask-first firings that wait for the user.
 func (s *Store) PendingRuns(work string) ([]api.WorkflowRun, error) {
 	return s.runs(`SELECT `+runCols+` FROM workflow_runs WHERE work_id = ? AND state = ? ORDER BY id`, work, api.RunPending)

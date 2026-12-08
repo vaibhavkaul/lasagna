@@ -17,25 +17,35 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/workflows"
 )
 
-// Plan rules: the guard sees the agent call ExitPlanMode with its plan. A
-// rule waiting for "A plan is ready" gets the named teammates' takes on
-// that plan, side by side.
+// Plans: the guard sees the agent call ExitPlanMode with its plan, and
+// holds it for the user: nothing starts until they press Start on the
+// plan's card. The agent is told to wait, in plan mode. The card offers:
 //
-// Show (the default) lets the call through, so Claude Code shows its plan
-// dialog at once; the takes fill in on the plan's card as they come back,
-// and the card's buttons answer the dialog: approve and tell the agent the
-// checked concerns, send them back as feedback, or approve as it is.
-// Approving never waits on the takes.
+//   - Get takes: teammates' takes on the held plan.
+//   - Send feedback: the user's words and any checked concerns, typed into
+//     the agent, which revises the plan and presents it again: held again,
+//     the card's next version.
+//   - Start: the agent is told to present the plan again, the guard lets
+//     that one through, and Lasagna answers Claude Code's plan dialog
+//     itself, the "manually approve edits" way (or in auto mode).
 //
-// Revise holds the call (denies it, saying why) while the takes run, then
-// tells the agent what they raised, to address before presenting the plan
-// again. One round: the next presentation goes through, and its card says
-// whose takes shaped it.
+// Plan rules: a rule waiting for "A plan is ready" gets the named
+// teammates' takes on that plan, side by side. Show (the default) runs
+// them on the held plan and they fill in on the card. Revise holds the
+// plan back from the user (denies the call, saying why) while the takes
+// run, then tells the agent what they raised, to address before
+// presenting the plan again; that revision is held for the user, and its
+// card says whose takes shaped it.
 //
-// A round is per (rule, work), kept in memory, and ends when the plan is
-// approved (from the card, or the PostToolUse of ExitPlanMode when it was
-// approved in the terminal). v1 runs plan rules only for works on the
-// machine with the teammates, as Before rules do.
+// A round is per (rule, work), or Lasagna's own when no rule made one. It
+// lives in memory and in the store, so a held plan's card survives a
+// restart, and ends when the plan is approved (the PostToolUse of
+// ExitPlanMode). Takes that come back after that never hang: their
+// concerns can go to the agent as a message.
+//
+// v1 holds plans, and runs plan rules, only for works on the machine with
+// the teammates (this Mac), as Before rules do. A joined machine's work
+// shows Claude Code's own plan dialog, which its card answers.
 
 // planTimeout bounds a round's takes. Past it the plan shows as it is,
 // with a note: takes never hold up approving a plan.
@@ -50,19 +60,36 @@ type planRound struct {
 	started time.Time
 }
 
+// planAnswer is how the plan dialog is answered: approve (in auto mode,
+// or the way that keeps edits asked for), or keep planning with feedback.
+// Wait is how long to wait for the dialog to come up first.
+type planAnswer struct {
+	Seen     string
+	Approve  bool
+	Auto     bool
+	Feedback string
+	Wait     time.Duration
+}
+
 type planState struct {
 	mu     sync.Mutex
+	loaded bool
 	rounds map[planKey]*planRound
 	// last is each work's plan as last presented, for a take got from
 	// the card with no round.
 	last map[string]string
 	// take runs one teammate's take on a plan; respond answers the plan
-	// dialog (approve, or keep planning with feedback). Tests swap them.
-	take    func(ctx context.Context, login, plan string) ([]api.PreReviewFinding, error)
-	respond func(w api.Work, seen string, approve bool, feedback string) error
+	// dialog; dialogUp says whether it is on screen. Tests swap them.
+	take     func(ctx context.Context, login, plan string) ([]api.PreReviewFinding, error)
+	respond  func(w api.Work, a planAnswer) error
+	dialogUp func(w api.Work) bool
 }
 
 var planStates sync.Map // *Server -> *planState
+
+// startWait is how long Start waits for Claude Code's plan dialog once
+// the agent presents the plan again.
+var startWait = 30 * time.Second
 
 func (s *Server) ps() *planState {
 	v, _ := planStates.LoadOrStore(s, &planState{rounds: map[planKey]*planRound{}, last: map[string]string{}})
@@ -74,8 +101,88 @@ func (s *Server) ps() *planState {
 	if p.respond == nil {
 		p.respond = s.respondPlan
 	}
+	if p.dialogUp == nil {
+		p.dialogUp = func(w api.Work) bool {
+			d, _, err := s.readPrompt(w)
+			return err == nil && d != nil && d.Prompt.Kind == api.PromptPlan
+		}
+	}
+	var fixed []api.WorkflowRun
+	if !p.loaded {
+		p.loaded = true
+		fixed = s.loadPlanRounds(p)
+	}
 	p.mu.Unlock()
+	for _, run := range fixed {
+		_ = s.Store.UpdateRun(run)
+	}
 	return p
+}
+
+// loadPlanRounds picks up the rounds still open when the daemon last
+// stopped: takes that were running then didn't finish. p.mu is held; it
+// returns the runs it changed, to save.
+func (s *Server) loadPlanRounds(p *planState) []api.WorkflowRun {
+	if s.Store == nil {
+		return nil
+	}
+	runs, err := s.Store.OpenPlanRuns()
+	if err != nil {
+		return nil
+	}
+	var fixed []api.WorkflowRun
+	for _, run := range runs {
+		pr := run.Planning
+		changed := false
+		for i := range pr.Takes {
+			if pr.Takes[i].State == api.PreReviewRunning {
+				pr.Takes[i].State, pr.Takes[i].Error = api.PreReviewFailed, "Lasagna restarted while it ran"
+				changed = true
+			}
+		}
+		if pr.Phase == api.PlanTaking {
+			pr.Phase, changed = api.PlanReady, true
+		}
+		if run.State == api.RunRunning {
+			run.State, changed = api.RunDone, true
+		}
+		if changed {
+			fixed = append(fixed, run)
+		}
+		k := planKey{run.Rule, run.Work}
+		if run.Rule == "" {
+			k.rule = "take:" + run.ID
+		}
+		p.rounds[k] = &planRound{run: run, started: time.Unix(run.Created, 0)}
+		p.last[run.Work] = latestPlan(pr)
+	}
+	return fixed
+}
+
+// snap is a copy of the round's run to save or send once p.mu is let go:
+// the takes go on changing under the lock.
+func (rd *planRound) snap() api.WorkflowRun {
+	run := rd.run
+	run.Did = append([]string(nil), run.Did...)
+	if run.Planning != nil {
+		pr := *run.Planning
+		pr.Takes = make([]api.PlanTake, len(run.Planning.Takes))
+		for i, t := range run.Planning.Takes {
+			t.Concerns = append([]api.PreReviewFinding(nil), t.Concerns...)
+			t.Sent = append([]string(nil), t.Sent...)
+			pr.Takes[i] = t
+		}
+		run.Planning = &pr
+	}
+	return run
+}
+
+// latestPlan is the round's plan as last presented.
+func latestPlan(pr *api.PlanRound) string {
+	if pr.Revised != "" {
+		return pr.Revised
+	}
+	return pr.Plan
 }
 
 // planTake runs one teammate's take on a plan as a headless Claude call.
@@ -106,20 +213,42 @@ func (s *Server) planRules(w api.Work) []api.Workflow {
 	return out
 }
 
+// holdsPlans says whether Lasagna holds the work's plans for Start: works
+// on this machine, when it isn't joined to another.
+func (s *Server) holdsPlans(w api.Work) bool {
+	return s.config().Remote.Main == "" && !isRemote(w.ID)
+}
+
 func readPlanFile(path string) (string, error) {
 	b, err := os.ReadFile(path)
 	return string(b), err
 }
 
-// guardPlan is the guard's part for plan rules: a deny while a revise
-// round holds the plan; otherwise the call goes through, and show rounds
-// start their takes.
+// guardPlan is the guard's part for plans: a deny while a revise round
+// holds the plan for its takes; else a deny that holds it for the user,
+// whose card the plan goes to; or, once the user pressed Start, the call
+// goes through and Lasagna answers the dialog.
 func (s *Server) guardPlan(w api.Work, g api.Guard) (api.GuardDecision, bool) {
+	if !s.holdsPlans(w) {
+		return api.GuardDecision{}, false
+	}
 	plan := workflows.PlanOf(g.Input, readPlanFile)
 	p := s.ps()
 	p.mu.Lock()
 	p.last[w.ID] = plan
+	start := ""
+	for _, rd := range p.workRounds(w.ID) {
+		if rd.run.Planning.Phase == api.PlanStarting {
+			start = rd.run.Planning.Start
+		}
+	}
 	p.mu.Unlock()
+	if start != "" {
+		// Start was pressed: this presentation goes through, and Lasagna
+		// approves its dialog.
+		go s.answerStart(w, start == api.StartAuto)
+		return api.GuardDecision{}, false
+	}
 	var holding, waiting []string
 	for _, r := range s.planRules(w) {
 		names, still := s.presented(r, w, plan)
@@ -136,17 +265,103 @@ func (s *Server) guardPlan(w api.Work, g api.Guard) (api.GuardDecision, bool) {
 	if len(waiting) > 0 {
 		parts = append(parts, workflows.PlanStillHolding(waiting))
 	}
-	if len(parts) == 0 {
-		return api.GuardDecision{}, false
+	if len(parts) > 0 {
+		// Held for the takes: no dialog shows, whatever the status hook
+		// said.
+		_ = s.setStatus(w.ID, api.StatusWorking, "")
+		return api.GuardDecision{Decision: "deny", Reason: strings.Join(parts, " ")}, true
 	}
-	// Held: no dialog shows, whatever the status hook said.
-	_ = s.setStatus(w.ID, api.StatusWorking, "")
-	return api.GuardDecision{Decision: "deny", Reason: strings.Join(parts, " ")}, true
+	s.holdPlan(w, plan)
+	_ = s.setStatus(w.ID, api.StatusNeedsInput, api.PlanReadyDetail)
+	return api.GuardDecision{Decision: "deny", Reason: workflows.PlanHeldReason}, true
+}
+
+// workRounds are the work's open rounds. p.mu is held.
+func (p *planState) workRounds(workID string) []*planRound {
+	var out []*planRound
+	for k, rd := range p.rounds {
+		if k.work == workID && !rd.closed {
+			out = append(out, rd)
+		}
+	}
+	return out
+}
+
+// holdPlan holds a presented plan for the user: every open round of the
+// work takes it as its latest version, or, with none, Lasagna starts a
+// round of its own for the card.
+func (s *Server) holdPlan(w api.Work, plan string) {
+	p := s.ps()
+	p.mu.Lock()
+	var changed []api.WorkflowRun
+	var open []*planRound
+	for _, rd := range p.workRounds(w.ID) {
+		if rd.run.Planning.Phase == api.PlanAfter {
+			// Takes on an approved plan, never sent: a new plan replaces
+			// them.
+			rd.closed = true
+			rd.run.Planning.Phase, rd.run.Planning.Note, rd.run.State = api.PlanEnded, "a newer plan came", api.RunDone
+			changed = append(changed, rd.snap())
+			continue
+		}
+		open = append(open, rd)
+	}
+	if len(open) == 0 {
+		p.mu.Unlock()
+		for _, run := range changed {
+			s.savePlanRun(run)
+		}
+		run := api.WorkflowRun{Work: w.ID, WorkSummary: w.Summary, Trigger: api.TriggerPlanReady,
+			Why: "the agent presented a plan", State: api.RunDone, Created: time.Now().Unix(),
+			Planning: &api.PlanRound{Mode: api.OutcomeShow, Phase: api.PlanReady, Plan: plan, Takes: []api.PlanTake{}, Held: true, Version: 1}}
+		if saved, err := s.Store.AddRun(run, "", ""); err == nil {
+			run = saved
+		}
+		p.mu.Lock()
+		p.rounds[planKey{"take:" + run.ID, w.ID}] = &planRound{run: run, started: time.Now()}
+		p.mu.Unlock()
+		s.runChanged(run)
+		return
+	}
+	for _, rd := range open {
+		pr := rd.run.Planning
+		if pr.Version == 0 {
+			pr.Version = 1
+		}
+		if latestPlan(pr) != plan {
+			pr.Version++
+			pr.Revised = plan
+		}
+		if pr.Phase == api.PlanSent {
+			pr.Phase = api.PlanRevised
+		}
+		pr.Held = true
+		rd.run.Updated = time.Now().Unix()
+		changed = append(changed, rd.snap())
+	}
+	p.mu.Unlock()
+	for _, run := range changed {
+		s.savePlanRun(run)
+	}
+}
+
+// planHeld says whether a plan waits on the work's card for Start.
+func (s *Server) planHeld(workID string) bool {
+	p := s.ps()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, rd := range p.workRounds(workID) {
+		if rd.run.Planning.Held {
+			return true
+		}
+	}
+	return false
 }
 
 // presented handles a rule seeing a plan presented. It returns the names
 // it holds the plan for: a new revise round's (still false), or a revise
-// round's whose takes still run (still true). None lets the plan through.
+// round's whose takes still run (still true). None lets the plan on to
+// the user: a rule's open round takes it as its next version.
 func (s *Server) presented(r api.Workflow, w api.Work, plan string) (names []string, still bool) {
 	p := s.ps()
 	mode := workflows.PlanMode(r)
@@ -155,37 +370,21 @@ func (s *Server) presented(r api.Workflow, w api.Work, plan string) (names []str
 	rd := p.rounds[k]
 	if rd != nil && !rd.closed {
 		pr := rd.run.Planning
-		switch {
-		case mode == api.OutcomeRevise && pr.Phase == api.PlanTaking:
+		if mode == api.OutcomeRevise && pr.Phase == api.PlanTaking {
 			names := takeNames(pr.Takes)
 			p.mu.Unlock()
 			return names, true
-		case pr.Phase == api.PlanSent || mode == api.OutcomeRevise:
-			// The revision: through, once. A revise round never holds
-			// twice.
-			if pr.Phase == api.PlanSent {
-				pr.Phase = api.PlanRevised
-			}
-			pr.Revised = plan
-			rd.run.Updated = time.Now().Unix()
-			run := rd.run
-			p.mu.Unlock()
-			s.savePlanRun(run)
-			return nil, false
 		}
-		// Shown again without the card's say (declined in the
-		// terminal): a new plan, a new round.
-		rd.closed, pr.Phase, rd.run.State = true, api.PlanEnded, api.RunDone
-		ended := rd.run
 		p.mu.Unlock()
-		s.savePlanRun(ended)
-	} else {
-		p.mu.Unlock()
+		return nil, false
 	}
+	p.mu.Unlock()
 	rd = s.startPlanRound(r, w, plan, mode)
 	if rd == nil || mode != api.OutcomeRevise {
 		return nil, false
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	return takeNames(rd.run.Planning.Takes), false
 }
 
@@ -213,7 +412,7 @@ func (s *Server) startPlanRound(r api.Workflow, w api.Work, text, mode string) *
 	run := api.WorkflowRun{Rule: r.ID, RuleName: r.Name, Work: w.ID, WorkSummary: w.Summary, Trigger: r.Trigger.Kind,
 		Why: "the agent presented a plan", State: api.RunRunning, Plan: plan(r, v), Created: time.Now().Unix()}
 	if len(logins) > 0 {
-		run.Planning = &api.PlanRound{Mode: mode, Phase: api.PlanTaking, Plan: text, Takes: []api.PlanTake{}}
+		run.Planning = &api.PlanRound{Mode: mode, Phase: api.PlanTaking, Plan: text, Takes: []api.PlanTake{}, Version: 1}
 		for _, l := range logins {
 			run.Planning.Takes = append(run.Planning.Takes, s.newPlanTake(l))
 		}
@@ -292,7 +491,7 @@ func (s *Server) runPlanTakes(rd *planRound, w api.Work, from int) {
 				}
 				rd.run.Updated = time.Now().Unix()
 			}
-			run := rd.run
+			run := rd.snap()
 			p.mu.Unlock()
 			if !late {
 				s.savePlanRun(run)
@@ -326,9 +525,24 @@ wait:
 	}
 	if from > 0 || pr.Phase != api.PlanTaking {
 		// A take got from the card, or the user acted already: the takes
-		// only fill in.
+		// only fill in. Once none runs, the run is done; with no plan
+		// held or on screen any more, their concerns can go to the agent.
 		rd.run.Updated = time.Now().Unix()
-		run := rd.run
+		settle := !anyRunning(pr) && !pr.Held && pr.Phase != api.PlanStarting && pr.Phase != api.PlanSent
+		look := settle && pr.Phase != api.PlanApproved
+		dialogUp := p.dialogUp
+		p.mu.Unlock()
+		if look {
+			settle = !dialogUp(w)
+		}
+		p.mu.Lock()
+		if !anyRunning(pr) {
+			rd.run.State = api.RunDone
+			if settle && !pr.Held {
+				p.settleAfter(rd)
+			}
+		}
+		run := rd.snap()
 		p.mu.Unlock()
 		s.savePlanRun(run)
 		return
@@ -380,7 +594,7 @@ wait:
 		pr.Note = fmt.Sprintf("%s's take didn't finish.", workflows.And(failed))
 	}
 	rd.run.State, rd.run.Updated = api.RunDone, time.Now().Unix()
-	run := rd.run
+	run := rd.snap()
 	p.mu.Unlock()
 	s.savePlanRun(run)
 	if pr.Mode == api.OutcomeRevise {
@@ -401,28 +615,70 @@ func (s *Server) planHolding(workID string) bool {
 	return false
 }
 
-// planApproved closes a work's open rounds: its plan was approved.
+// planApproved closes a work's open rounds: its plan was approved. A
+// round whose takes still run stays open for them: their concerns can go
+// to the agent once they're back.
 func (s *Server) planApproved(workID string) {
 	p := s.ps()
 	p.mu.Lock()
 	var changed []api.WorkflowRun
-	for k, rd := range p.rounds {
-		if k.work != workID || rd.closed {
+	for _, rd := range p.workRounds(workID) {
+		pr := rd.run.Planning
+		pr.Held = false
+		if pr.Phase == api.PlanAfter {
 			continue
 		}
-		rd.closed = true
-		rd.run.Planning.Phase, rd.run.State, rd.run.Updated = api.PlanApproved, api.RunDone, time.Now().Unix()
-		for i := range rd.run.Planning.Takes {
-			if rd.run.Planning.Takes[i].State == api.PreReviewRunning {
-				rd.run.Planning.Takes[i].State, rd.run.Planning.Takes[i].Error = api.PreReviewFailed, "the plan was approved first"
-			}
+		pr.Phase, rd.run.Updated = api.PlanApproved, time.Now().Unix()
+		if anyRunning(pr) {
+			rd.run.State = api.RunRunning
+		} else {
+			rd.closed, rd.run.State = true, api.RunDone
 		}
-		changed = append(changed, rd.run)
+		changed = append(changed, rd.snap())
 	}
 	p.mu.Unlock()
 	for _, run := range changed {
 		s.savePlanRun(run)
 	}
+}
+
+func anyRunning(pr *api.PlanRound) bool {
+	for _, t := range pr.Takes {
+		if t.State == api.PreReviewRunning {
+			return true
+		}
+	}
+	return false
+}
+
+// settleAfter ends a round whose takes are all back when no plan is held
+// or on screen: with concerns not yet sent, it waits on the card for them
+// to go to the agent as a message (phase after); else it's done. p.mu is
+// held.
+func (p *planState) settleAfter(rd *planRound) {
+	pr := rd.run.Planning
+	unsent := 0
+	for _, t := range pr.Takes {
+		for _, c := range t.Concerns {
+			if !contains(t.Sent, c.ID) {
+				unsent++
+			}
+		}
+	}
+	if unsent > 0 {
+		rd.closed, pr.Phase = false, api.PlanAfter
+		return
+	}
+	rd.closed, pr.Phase = true, api.PlanApproved
+}
+
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
 }
 
 // capturePlan closes the work's rounds when ExitPlanMode went through:
@@ -457,6 +713,7 @@ func (p *planState) openRound(workID, runID string) *planRound {
 var (
 	errNoPlanRound = errors.New("those takes aren't with a plan waiting for you any more")
 	errNoConcerns  = errors.New("check at least one concern")
+	errNoFeedback  = errors.New("say what to change, or check a concern")
 	errRemotePlan  = errors.New("teammates' takes on a plan run for works on this machine")
 )
 
@@ -480,8 +737,11 @@ func picked(s *Server, pr *api.PlanRound, ids []string) ([]workflows.PlanConcern
 	return out, sent
 }
 
-// PlanAct does what the plan card's button says: approve the plan, with
-// or without telling the agent the checked concerns, or send them back.
+// PlanAct does what the plan card's button says: for a held plan, start
+// it or send feedback; for Claude Code's plan dialog, approve the plan,
+// with or without telling the agent the checked concerns, or send them
+// back; for takes back after approval, send their concerns to the agent
+// or drop them.
 func (s *Server) PlanAct(workID string, a api.PlanAction) (api.WorkflowRun, error) {
 	if isRemote(workID) {
 		return api.WorkflowRun{}, errRemotePlan
@@ -493,19 +753,73 @@ func (s *Server) PlanAct(workID string, a api.PlanAction) (api.WorkflowRun, erro
 	p := s.ps()
 	p.mu.Lock()
 	rd := p.openRound(workID, a.Run)
+	held := false
+	for _, r := range p.workRounds(workID) {
+		held = held || r.run.Planning.Held
+	}
 	var concerns []workflows.PlanConcern
 	var sent map[int][]string
 	if rd != nil {
 		concerns, sent = picked(s, rd.run.Planning, a.Concerns)
 	}
+	after := rd != nil && rd.run.Planning.Phase == api.PlanAfter
 	respond := p.respond
 	p.mu.Unlock()
 	if a.Run != "" && rd == nil {
 		return api.WorkflowRun{}, errNoPlanRound
 	}
+	if held {
+		// The plan waits on the card: the old dialog buttons mean Start
+		// and feedback.
+		switch a.Action {
+		case api.PlanApprove:
+			a.Action = api.PlanStart
+		case api.PlanSendBack:
+			a.Action = api.PlanFeedback
+		case api.PlanAddress:
+			return api.WorkflowRun{}, &badAnswer{"the plan hasn't started: press Start, or send the concerns as feedback"}
+		}
+	}
 	switch a.Action {
+	case api.PlanStart, api.PlanStartAuto:
+		auto := a.Action == api.PlanStartAuto
+		if held {
+			return s.startHeld(w, auto)
+		}
+		if err := respond(w, planAnswer{Seen: a.Seen, Approve: true, Auto: auto}); err != nil {
+			return api.WorkflowRun{}, err
+		}
+	case api.PlanFeedback:
+		text := strings.TrimSpace(a.Text)
+		if text == "" && len(concerns) == 0 {
+			return api.WorkflowRun{}, errNoFeedback
+		}
+		if held {
+			return s.feedbackHeld(w, rd, text, concerns, sent)
+		}
+		one := strings.Join(strings.Fields(text), " ")
+		if len(concerns) > 0 {
+			one = strings.TrimSpace(one + " " + workflows.SendBackFeedback(concerns))
+		}
+		if err := respond(w, planAnswer{Seen: a.Seen, Feedback: one}); err != nil {
+			return api.WorkflowRun{}, err
+		}
+	case api.PlanSend, api.PlanDismiss:
+		if !after {
+			return api.WorkflowRun{}, errNoPlanRound
+		}
+		if a.Action == api.PlanSend {
+			if len(concerns) == 0 {
+				return api.WorkflowRun{}, errNoConcerns
+			}
+			// Typed now, not queued for its next stop: Claude Code takes
+			// it in as it works.
+			if err := s.typeInto(w, workflows.AddressMessage(concerns)); err != nil {
+				return api.WorkflowRun{}, err
+			}
+		}
 	case api.PlanApprove:
-		if err := respond(w, a.Seen, true, ""); err != nil {
+		if err := respond(w, planAnswer{Seen: a.Seen, Approve: true}); err != nil {
 			return api.WorkflowRun{}, err
 		}
 	case api.PlanAddress, api.PlanSendBack:
@@ -513,12 +827,12 @@ func (s *Server) PlanAct(workID string, a api.PlanAction) (api.WorkflowRun, erro
 			return api.WorkflowRun{}, errNoConcerns
 		}
 		if a.Action == api.PlanSendBack {
-			if err := respond(w, a.Seen, false, workflows.SendBackFeedback(concerns)); err != nil {
+			if err := respond(w, planAnswer{Seen: a.Seen, Feedback: workflows.SendBackFeedback(concerns)}); err != nil {
 				return api.WorkflowRun{}, err
 			}
 			break
 		}
-		if err := respond(w, a.Seen, true, ""); err != nil {
+		if err := respond(w, planAnswer{Seen: a.Seen, Approve: true}); err != nil {
 			return api.WorkflowRun{}, err
 		}
 		// Typed now, not queued for its next stop: Claude Code takes it in
@@ -534,28 +848,172 @@ func (s *Server) PlanAct(workID string, a api.PlanAction) (api.WorkflowRun, erro
 	}
 	p.mu.Lock()
 	for i, ids := range sent {
-		rd.run.Planning.Takes[i].Sent = appendNew(rd.run.Planning.Takes[i].Sent, ids...)
+		if a.Action != api.PlanDismiss {
+			rd.run.Planning.Takes[i].Sent = appendNew(rd.run.Planning.Takes[i].Sent, ids...)
+		}
 	}
-	names := []string{}
-	for _, c := range concerns {
-		names = appendNew(names, teammates.FirstName(c.Teammate))
-	}
+	n := len(concerns)
 	switch a.Action {
-	case api.PlanSendBack:
+	case api.PlanSendBack, api.PlanFeedback:
 		rd.run.Planning.Phase = api.PlanSent
-		rd.run.Did = append(rd.run.Did, fmt.Sprintf("Sent %d %s back to the agent", len(concerns), plural(len(concerns), "concern")))
+		rd.run.Did = append(rd.run.Did, "Sent feedback to the agent"+withConcerns(n))
 	case api.PlanAddress:
 		rd.closed, rd.run.Planning.Phase = true, api.PlanApproved
-		rd.run.Did = append(rd.run.Did, fmt.Sprintf("Approved; told the agent to address %d %s", len(concerns), plural(len(concerns), "concern")))
+		rd.run.Did = append(rd.run.Did, fmt.Sprintf("Approved; told the agent to address %d %s", n, plural(n, "concern")))
+	case api.PlanSend:
+		rd.closed, rd.run.Planning.Phase = true, api.PlanApproved
+		rd.run.Did = append(rd.run.Did, fmt.Sprintf("Sent %d %s to the agent after the plan was approved", n, plural(n, "concern")))
+	case api.PlanDismiss:
+		rd.closed, rd.run.Planning.Phase, rd.run.Planning.Note = true, api.PlanEnded, "dismissed"
+	case api.PlanStartAuto:
+		rd.closed, rd.run.Planning.Phase = true, api.PlanApproved
+		rd.run.Did = append(rd.run.Did, "Approved in auto mode")
 	default:
 		rd.closed, rd.run.Planning.Phase = true, api.PlanApproved
 		rd.run.Did = append(rd.run.Did, "Approved as it is")
 	}
-	rd.run.State, rd.run.Updated = api.RunDone, time.Now().Unix()
-	run := rd.run
+	if !anyRunning(rd.run.Planning) {
+		rd.run.State = api.RunDone
+	}
+	rd.run.Updated = time.Now().Unix()
+	run := rd.snap()
 	p.mu.Unlock()
 	s.savePlanRun(run)
 	return run, nil
+}
+
+func withConcerns(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" with %d %s", n, plural(n, "concern"))
+}
+
+// startHeld is Start on a held plan: the agent is told to present it
+// again, which the guard lets through, and Lasagna answers the dialog.
+func (s *Server) startHeld(w api.Work, auto bool) (api.WorkflowRun, error) {
+	mode := api.StartManual
+	did := "Started"
+	if auto {
+		mode, did = api.StartAuto, "Started in auto mode"
+	}
+	p := s.ps()
+	p.mu.Lock()
+	type was struct {
+		rd    *planRound
+		phase string
+	}
+	var rounds []was
+	var latest *planRound
+	for _, rd := range p.workRounds(w.ID) {
+		pr := rd.run.Planning
+		if !pr.Held {
+			continue
+		}
+		rounds = append(rounds, was{rd, pr.Phase})
+		pr.Held, pr.Phase, pr.Start = false, api.PlanStarting, mode
+		rd.run.Error, rd.run.Updated = "", time.Now().Unix()
+		rd.run.Did = append(rd.run.Did, did)
+		if latest == nil || rd.started.After(latest.started) {
+			latest = rd
+		}
+	}
+	if latest == nil {
+		p.mu.Unlock()
+		return api.WorkflowRun{}, errNoPlanRound
+	}
+	var runs []api.WorkflowRun
+	for _, r := range rounds {
+		runs = append(runs, r.rd.snap())
+	}
+	p.mu.Unlock()
+	for _, run := range runs {
+		s.savePlanRun(run)
+	}
+	_ = s.setStatus(w.ID, api.StatusWorking, "")
+	if err := s.typeInto(w, workflows.PlanStartMessage); err != nil {
+		p.mu.Lock()
+		runs = runs[:0]
+		for _, r := range rounds {
+			pr := r.rd.run.Planning
+			pr.Held, pr.Phase, pr.Start = true, r.phase, ""
+			r.rd.run.Did = r.rd.run.Did[:len(r.rd.run.Did)-1]
+			runs = append(runs, r.rd.snap())
+		}
+		p.mu.Unlock()
+		for _, run := range runs {
+			s.savePlanRun(run)
+		}
+		_ = s.setStatus(w.ID, api.StatusNeedsInput, api.PlanReadyDetail)
+		return api.WorkflowRun{}, fmt.Errorf("couldn't tell the agent to start: %w", err)
+	}
+	p.mu.Lock()
+	run := latest.snap()
+	p.mu.Unlock()
+	return run, nil
+}
+
+// answerStart answers the plan dialog the agent shows after Start. A
+// dialog that never comes, or won't take the answer, shows on the card.
+func (s *Server) answerStart(w api.Work, auto bool) {
+	p := s.ps()
+	p.mu.Lock()
+	respond := p.respond
+	p.mu.Unlock()
+	err := respond(w, planAnswer{Approve: true, Auto: auto, Wait: startWait})
+	if err == nil {
+		return
+	}
+	p.mu.Lock()
+	var runs []api.WorkflowRun
+	for _, rd := range p.workRounds(w.ID) {
+		if rd.run.Planning.Phase == api.PlanStarting {
+			rd.run.Error = "Lasagna couldn't approve the plan in Claude Code: " + err.Error() + ". Answer it in the terminal."
+			rd.run.Updated = time.Now().Unix()
+			runs = append(runs, rd.snap())
+		}
+	}
+	p.mu.Unlock()
+	for _, run := range runs {
+		s.savePlanRun(run)
+	}
+	s.notice(api.Notice{Work: w.ID, Title: "The plan didn't start", Body: err.Error()})
+}
+
+// feedbackHeld is Send feedback on a held plan: typed into the agent,
+// still in plan mode, which revises the plan and presents it again.
+func (s *Server) feedbackHeld(w api.Work, rd *planRound, text string, concerns []workflows.PlanConcern, sent map[int][]string) (api.WorkflowRun, error) {
+	if err := s.typeInto(w, workflows.FeedbackMessage(text, concerns)); err != nil {
+		return api.WorkflowRun{}, fmt.Errorf("couldn't tell the agent: %w", err)
+	}
+	p := s.ps()
+	p.mu.Lock()
+	var runs []api.WorkflowRun
+	var out api.WorkflowRun
+	for _, r := range p.workRounds(w.ID) {
+		pr := r.run.Planning
+		if !pr.Held {
+			continue
+		}
+		pr.Held, pr.Phase = false, api.PlanSent
+		if r == rd {
+			for i, ids := range sent {
+				pr.Takes[i].Sent = appendNew(pr.Takes[i].Sent, ids...)
+			}
+			r.run.Did = append(r.run.Did, "Sent feedback to the agent"+withConcerns(len(concerns)))
+		}
+		r.run.Updated = time.Now().Unix()
+		runs = append(runs, r.snap())
+		if r == rd || out.ID == "" {
+			out = r.snap()
+		}
+	}
+	p.mu.Unlock()
+	for _, run := range runs {
+		s.savePlanRun(run)
+	}
+	_ = s.setStatus(w.ID, api.StatusWorking, "")
+	return out, nil
 }
 
 // PlanTakeNow is "Get another take": one more teammate's take on the plan
@@ -590,7 +1048,7 @@ func (s *Server) PlanTakeNow(workID, login string) (api.WorkflowRun, error) {
 		from := len(rd.run.Planning.Takes)
 		rd.run.Planning.Takes = append(rd.run.Planning.Takes, s.newPlanTake(t.Login))
 		rd.run.Updated = time.Now().Unix()
-		run := rd.run
+		run := rd.snap()
 		p.mu.Unlock()
 		s.savePlanRun(run)
 		go s.runPlanTakes(rd, w, from)
@@ -622,32 +1080,59 @@ func (s *Server) PlanTakeNow(workID, login string) (api.WorkflowRun, error) {
 
 // respondPlan answers the plan dialog on the work's screen: approve (the
 // "manually approve edits" way when there is one, so approving never
-// turns on a looser mode), or keep planning with feedback.
-func (s *Server) respondPlan(w api.Work, seen string, approve bool, feedback string) error {
-	d, _, err := s.readPrompt(w)
-	if err != nil {
-		return err
+// turns on a looser mode, unless auto mode is asked for), or keep
+// planning with feedback. With a.Wait it waits that long for the dialog
+// to come up.
+func (s *Server) respondPlan(w api.Work, a planAnswer) error {
+	deadline := time.Now().Add(a.Wait)
+	var d *chat.Dialog
+	for {
+		var err error
+		d, _, err = s.readPrompt(w)
+		if err != nil {
+			return err
+		}
+		if d != nil && d.Prompt.Kind == api.PromptPlan {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			return errors.New("the plan isn't waiting for approval any more")
+		}
+		time.Sleep(4 * screenPoll)
 	}
-	if d == nil || d.Prompt.Kind != api.PromptPlan {
-		return errors.New("the plan isn't waiting for approval any more")
-	}
+	seen := a.Seen
 	if seen == "" {
 		seen = d.Prompt.Seen
 	}
-	if !approve {
-		return s.Answer(w, api.Answer{Seen: seen, Text: feedback})
+	if !a.Approve {
+		return s.Answer(w, api.Answer{Seen: seen, Text: a.Feedback})
 	}
-	if err := s.Answer(w, api.Answer{Seen: seen, Choose: ApproveKey(d.Prompt)}); err != nil {
+	key := ApproveKey(d.Prompt)
+	if a.Auto {
+		key = AutoKey(d.Prompt)
+	}
+	if err := s.Answer(w, api.Answer{Seen: seen, Choose: key}); err != nil {
 		return err
 	}
-	deadline := time.Now().Add(screenWait)
-	for time.Now().Before(deadline) {
+	until := time.Now().Add(screenWait)
+	for time.Now().Before(until) {
 		if now, _, _ := s.readPrompt(w); now == nil || now.Prompt.Kind != api.PromptPlan {
 			return nil
 		}
 		time.Sleep(screenPoll)
 	}
 	return errors.New("the plan dialog stayed up after approving")
+}
+
+// AutoKey is the plan dialog's option that approves it in auto mode, else
+// ApproveKey's.
+func AutoKey(p api.Prompt) string {
+	for _, o := range p.Options {
+		if strings.Contains(strings.ToLower(o.Label), "auto mode") {
+			return o.Key
+		}
+	}
+	return ApproveKey(p)
 }
 
 // ApproveKey is the plan dialog's option that approves it keeping edits
@@ -738,7 +1223,7 @@ func planReply(w http.ResponseWriter, run api.WorkflowRun, err error) {
 	switch {
 	case errors.Is(err, errStale), errors.Is(err, errNoPlanRound):
 		http.Error(w, err.Error(), http.StatusConflict)
-	case errors.As(err, &bad), errors.Is(err, errNoConcerns), errors.Is(err, errRemotePlan), errors.Is(err, errNoProfile):
+	case errors.As(err, &bad), errors.Is(err, errNoConcerns), errors.Is(err, errNoFeedback), errors.Is(err, errRemotePlan), errors.Is(err, errNoProfile):
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, teammates.ErrNoTeammate):
 		http.Error(w, err.Error(), http.StatusNotFound)
