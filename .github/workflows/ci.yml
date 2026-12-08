@@ -86,4 +86,9 @@ jobs:
         run: swift build
 
       - name: Test
+        # GitHub's macOS runners are about 3x slower than a Mac: the
+        # benchmarks get twice the usual slack there (scripts/release.sh
+        # runs them at the usual 3x).
+        env:
+          LASAGNA_PERF_SLACK: "6"
         run: swift test

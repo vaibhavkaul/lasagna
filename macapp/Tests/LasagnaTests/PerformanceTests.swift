@@ -18,7 +18,10 @@ import XCTest
 final class PerformanceTests: XCTestCase {
     /// What each benchmark measured, for the table printed at the end.
     nonisolated(unsafe) static var results: [(String, Double, Double, String)] = []
-    static let slack = 3.0
+    /// How far past its budget a benchmark may go before it fails: 3x, or
+    /// LASAGNA_PERF_SLACK. CI sets more, as GitHub's macOS runners are
+    /// about three times slower than a developer's Mac.
+    static let slack = ProcessInfo.processInfo.environment["LASAGNA_PERF_SLACK"].flatMap(Double.init) ?? 3.0
 
     override class func tearDown() {
         let rows = results.map { name, ms, budget, note in

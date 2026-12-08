@@ -393,3 +393,17 @@ type Notice struct {
 	Title string `json:"title"`
 	Body  string `json:"body,omitempty"`
 }
+
+// Snapshot is a copy of the run that shares nothing a later change to the
+// run writes: its lists and its Before round. Take one under the lock that
+// guards the run before handing it to another goroutine.
+func (r WorkflowRun) Snapshot() WorkflowRun {
+	r.Plan = append([]string(nil), r.Plan...)
+	r.Did = append([]string(nil), r.Did...)
+	if r.Before != nil {
+		b := *r.Before
+		b.Takes = append([]BeforeTake(nil), b.Takes...)
+		r.Before = &b
+	}
+	return r
+}

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
@@ -31,7 +32,13 @@ import (
 
 // beforeTimeout bounds a round's takes. Past it the call goes through and
 // the card says so: a round never deadlocks the agent.
-var beforeTimeout = 3 * time.Minute
+var beforeTimeoutNS atomic.Int64
+
+func init() { beforeTimeoutNS.Store(int64(3 * time.Minute)) }
+
+// beforeTimeout is the current bound; tests change it while an earlier
+// test's rounds may still be finishing.
+func beforeTimeout() time.Duration { return time.Duration(beforeTimeoutNS.Load()) }
 
 // substantial is how many lines (added plus removed) a work's diff grows
 // after a round before the same rule holds again.
@@ -289,7 +296,7 @@ func (s *Server) runRound(rd *round, r api.Workflow, w api.Work, kind string, ho
 	}
 	if len(hold) == 0 {
 		b.mu.Lock()
-		run := rd.run
+		run := rd.run.Snapshot()
 		b.mu.Unlock()
 		_ = s.Store.UpdateRun(run)
 		return
@@ -319,7 +326,7 @@ func (s *Server) runRound(rd *round, r api.Workflow, w api.Work, kind string, ho
 				results[i], pres[i], finished[i] = res, p, true
 				rd.run.Before.Takes[i] = take
 			}
-			run := rd.run
+			run := rd.run.Snapshot()
 			b.mu.Unlock()
 			if !late {
 				_ = s.Store.UpdateRun(run)
@@ -328,7 +335,8 @@ func (s *Server) runRound(rd *round, r api.Workflow, w api.Work, kind string, ho
 			done <- struct{}{}
 		}(i, login)
 	}
-	timer := time.NewTimer(beforeTimeout)
+	timeout := beforeTimeout()
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 wait:
 	for n := 0; n < len(hold); n++ {
@@ -351,7 +359,7 @@ wait:
 			finished[i] = false
 		}
 		if !finished[i] {
-			why := fmt.Sprintf("it ran past %s", beforeTimeout.Round(time.Second))
+			why := fmt.Sprintf("it ran past %s", timeout.Round(time.Second))
 			results[i] = workflows.TakeResult{Teammate: s.teammateOr(hold[i]), Failed: why}
 			take.State, take.Error = api.PreReviewFailed, why
 		}
@@ -384,7 +392,7 @@ wait:
 		why := "the takes failed"
 		for _, f := range finished {
 			if !f {
-				why = "the takes ran past " + beforeTimeout.Round(time.Second).String()
+				why = "the takes ran past " + timeout.Round(time.Second).String()
 			}
 		}
 		rd.run.Error = "The takes didn't finish (" + why + "), so Lasagna let it through."
@@ -392,7 +400,7 @@ wait:
 	}
 	rd.run.State, rd.run.Updated = api.RunDone, time.Now().Unix()
 	rd.flagged, rd.phase = flagged, roundReady
-	run := rd.run
+	run := rd.run.Snapshot()
 	b.mu.Unlock()
 
 	for _, p := range sendPres {
