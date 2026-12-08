@@ -1,0 +1,25 @@
+{
+  "kind": "permission",
+  "tool": "Bash",
+  "input": "cksum greet.js",
+  "prompt": "Do you want to proceed?",
+  "options": [
+    {
+      "key": "1",
+      "label": "Yes"
+    },
+    {
+      "key": "2",
+      "label": "Yes, and don’t ask again for: cksum *"
+    },
+    {
+      "key": "3",
+      "label": "Yes, and switch to auto mode · auto mode handles these prompts for you"
+    },
+    {
+      "key": "4",
+      "label": "No"
+    }
+  ],
+  "seen": "978d89f7c5162188"
+}

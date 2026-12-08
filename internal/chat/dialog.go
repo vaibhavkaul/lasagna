@@ -44,7 +44,10 @@ var (
 	askQuestion = regexp.MustCompile(`^\s*(?:Do you want to|Would you like to) .+\?\s*$`)
 	option      = regexp.MustCompile(`^\s*(❯\s*)?(\d+)\.\s+(.+?)\s*$`)
 	firstOption = regexp.MustCompile(`^\s*(?:❯\s*)?1\.\s`)
-	escFooter   = regexp.MustCompile(`^\s*Esc to cancel`)
+	// The permission footer: "Esc to cancel · Tab to amend" on older
+	// Claude Code, "Tab to amend · ctrl+x r to report unwanted prompt · Esc
+	// to cancel" from 2.1.339.
+	escFooter = regexp.MustCompile(`^\s*(?:[^·]+ · )*Esc to cancel(?: · |\s*$)`)
 	// The question footer. Older Claude Code starts it with "Enter to
 	// select · " (and "-- INSERT -- · " while the free-text row is open);
 	// 2.1.339 on puts the keys in another order: "↑/↓ to navigate · ←/→ to
