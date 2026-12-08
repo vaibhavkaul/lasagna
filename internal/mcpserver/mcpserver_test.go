@@ -187,11 +187,15 @@ func TestTools(t *testing.T) {
 		out := fmt.Sprint(got.Children, err)
 		t.Fatalf("work_get lacks the child: %s", out)
 	}
-	// The box tools are read-only and pass the agent's arguments through;
-	// a refusal is a tool error.
+	// Tools that touch only Lasagna's records or the box are read-only, so
+	// plan mode doesn't ask for them; ones that act elsewhere aren't. The
+	// box tools pass the agent's arguments through; a refusal is a tool
+	// error.
+	writes := map[string]bool{"work_create": true, "ticket_create": true, "pr_create": true}
 	for _, tl := range tools.Tools {
-		if strings.HasPrefix(tl.Name, "box_") && (tl.Annotations == nil || !tl.Annotations.ReadOnlyHint) {
-			t.Fatalf("%s isn't marked read-only", tl.Name)
+		ro := tl.Annotations != nil && tl.Annotations.ReadOnlyHint
+		if ro == writes[tl.Name] {
+			t.Fatalf("%s: read-only %v", tl.Name, ro)
 		}
 	}
 	if out := call(t, cs, "box_read", map[string]any{"path": "build/test-results/TEST-a.xml", "offset": 5}); !strings.Contains(out, "<testsuite/>") {

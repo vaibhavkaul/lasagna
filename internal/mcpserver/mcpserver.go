@@ -181,6 +181,10 @@ func boxResult(out api.BoxLooked, err error) (*mcp.CallToolResult, any, error) {
 // New builds the server for one work.
 func New(b Backend, workID string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "lasagna", Version: "0.1"}, nil)
+	// Read-only tools never touch the agent's code or anything outside
+	// Lasagna: the work's own records (summary, tickets, links, PRs) count.
+	// Claude Code runs them without asking, even in plan mode, where it
+	// otherwise asks before every other tool however it's allowed.
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
 
 	mcp.AddTool(s, &mcp.Tool{Name: "work_get", Annotations: readOnly,
@@ -219,7 +223,7 @@ func New(b Backend, workID string) *mcp.Server {
 			return result(view(w, nil).Attachments)
 		})
 
-	mcp.AddTool(s, &mcp.Tool{Name: "work_set_summary",
+	mcp.AddTool(s, &mcp.Tool{Name: "work_set_summary", Annotations: readOnly,
 		Description: "Replace this work's one-line summary, for when the work has become clearer. Existing branches keep their names."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in summaryIn) (*mcp.CallToolResult, any, error) {
 			w, err := b.SetSummary(workID, in.Summary)
@@ -229,7 +233,7 @@ func New(b Backend, workID string) *mcp.Server {
 			return result(map[string]string{"summary": w.Summary})
 		})
 
-	mcp.AddTool(s, &mcp.Tool{Name: "ticket_link",
+	mcp.AddTool(s, &mcp.Tool{Name: "ticket_link", Annotations: readOnly,
 		Description: "Link a Jira ticket to this work. Do it without being asked whenever you read a ticket to do this work, comment on it, transition or edit it, and pass its current title and status each time, so the user's view of it stays current. Calling it again for a ticket that's already linked updates those and adds nothing."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in keyIn) (*mcp.CallToolResult, any, error) {
 			w, err := b.LinkTicket(workID, api.LinkTicket{Key: in.Key, Title: in.Title, Status: in.Status, URL: in.URL})
@@ -239,7 +243,7 @@ func New(b Backend, workID string) *mcp.Server {
 			return result(w.Tickets)
 		})
 
-	mcp.AddTool(s, &mcp.Tool{Name: "link_add",
+	mcp.AddTool(s, &mcp.Tool{Name: "link_add", Annotations: readOnly,
 		Description: "Record a doc for this work so it shows with the work. Do it without being asked whenever you read or write a Confluence page, Google doc or Claude artifact for this work, or rely on any other page. Docs you publish are usually recorded automatically, and adding one that's already there does nothing. Skip pages you only glanced at or that belong to other work."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in linkIn) (*mcp.CallToolResult, any, error) {
 			w, err := b.AddLink(workID, api.AddLink{URL: in.URL, Title: in.Title, Kind: in.Kind, Source: api.SourceAgent})
@@ -260,7 +264,7 @@ func New(b Backend, workID string) *mcp.Server {
 			return result(map[string]string{"id": w.ID, "summary": w.Summary, "status": w.Status})
 		})
 
-	mcp.AddTool(s, &mcp.Tool{Name: "pr_link",
+	mcp.AddTool(s, &mcp.Tool{Name: "pr_link", Annotations: readOnly,
 		Description: "Link a GitHub pull request (any repo) to this work by its address, so it shows under the work's PRs with its state, checks and review. Do it without being asked whenever, for this work, you push to or sync a PR with main, resolve its conflicts, answer its review comments, change its title or description, or merge it. Linking one that's already linked does nothing; PRs from this work's own branches are found without it."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in urlIn) (*mcp.CallToolResult, any, error) {
 			w, err := b.LinkPR(workID, in.URL)

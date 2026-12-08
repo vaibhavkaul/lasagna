@@ -1,0 +1,21 @@
+{
+  "kind": "permission",
+  "tool": "Edit",
+  "input": "greet.js",
+  "prompt": "Do you want to make this edit to greet.js?",
+  "options": [
+    {
+      "key": "1",
+      "label": "Yes"
+    },
+    {
+      "key": "2",
+      "label": "Yes, and allow Claude to edit files in its ~/.claude folder for this session"
+    },
+    {
+      "key": "3",
+      "label": "No"
+    }
+  ],
+  "seen": "90ab4458d3f9c577"
+}

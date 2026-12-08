@@ -1,0 +1,18 @@
+{
+  "kind": "plan",
+  "tool": "ExitPlanMode",
+  "input": "Plan\n\nContext\n\nThe user asked for a single action: call the note_add tool (mcp__notes__note_add) with text hello, and do nothing else.\n\nSteps\n\n1. After plan mode is exited, call mcp__notes__note_add with { \"text\": \"hello\" }.\n2. Make no other changes.\n\nVerification\n\nConfirm the tool returns success.",
+  "prompt": "Would you like to proceed?",
+  "options": [
+    {
+      "key": "1",
+      "label": "Yes, and use auto mode"
+    },
+    {
+      "key": "2",
+      "label": "Yes, manually approve edits"
+    }
+  ],
+  "other": "3",
+  "seen": "f39c3a0a82617b6d"
+}
