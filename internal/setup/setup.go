@@ -79,11 +79,13 @@ func Run(o Options) (Config, error) {
 		}
 	}
 
-	cfg := Config{Workdir: dir, Repos: repos}
+	// A rerun refreshes the work dir and its repos and keeps every other
+	// setting: the joined main, helpers, theme, updates and the rest.
+	cfg := Config{}
 	if prev, err := Load(o.Home); err == nil {
-		// What setup doesn't learn survives a rerun.
-		cfg.Jira, cfg.Mouse, cfg.Web = prev.Jira, prev.Mouse, prev.Web
+		cfg = prev
 	}
+	cfg.Workdir, cfg.Repos = dir, repos
 	for _, c := range checks {
 		if c.Name == "Jira" {
 			cfg.Jira.Via, cfg.Jira.Checked = c.Value, time.Now().UTC().Format(time.RFC3339)

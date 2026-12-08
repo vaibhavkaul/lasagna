@@ -2,6 +2,7 @@ package setup
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -144,5 +145,30 @@ func TestMutagenCheck(t *testing.T) {
 	LookPath = func(string) (string, error) { return "/opt/homebrew/bin/mutagen", nil }
 	if c := MutagenCheck(); !c.OK {
 		t.Fatalf("installed: %+v", c)
+	}
+}
+
+// A rerun picks up a newly cloned repo and keeps every other setting.
+func TestRerunKeepsSettings(t *testing.T) {
+	w, home := t.TempDir(), t.TempDir()
+	mkrepo(t, filepath.Join(w, "api"))
+	off := false
+	prev := Config{Workdir: w, Repos: []Repo{{Name: "api", Path: filepath.Join(w, "api")}},
+		Remote:     Remote{Main: "http://main:7433", Name: "mini"},
+		Helpers:    Helpers{Enabled: &off},
+		Appearance: Appearance{Theme: "terminal"},
+		Updates:    Updates{AutoInstall: true}}
+	if err := Save(home, prev); err != nil {
+		t.Fatal(err)
+	}
+	mkrepo(t, filepath.Join(w, "web"))
+	run := func(string, string, ...string) (string, error) { return "", errors.New("not here") }
+	cfg, err := Run(Options{Workdir: w, Home: home, In: strings.NewReader(""), Out: io.Discard, Run: run})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Repos) != 2 || cfg.Remote.Main != prev.Remote.Main || cfg.HelpersOn() ||
+		cfg.Appearance.Theme != "terminal" || !cfg.Updates.AutoInstall {
+		t.Fatalf("config after rerun: %+v", cfg)
 	}
 }
