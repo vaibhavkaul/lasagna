@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -19,6 +20,11 @@ const teammateUsage = `lasagna teammate                         how the people y
                                            build a profile from their review comments and PRs in the
                                            repos (a config repo's name or owner/name; default: the
                                            config's repos), with your gh login, kept on this Mac
+  lasagna teammate add <login> --guest [--repo owner/name]... [--since 3m|6m|12m|24m]
+                                           add anyone on GitHub as a guest: a profile simulated
+                                           from their public reviews (default: the repos where
+                                           they review most). Lasagna never posts, mentions or
+                                           contacts a guest
   lasagna teammate refresh <login> [--since 3m|6m|12m|24m] [--repo r]... [--no-comments|--no-prs] [--no-wait]
                                            build a profile again; the flags change what it learns
                                            from (--repo replaces its repos), and without them it
@@ -101,6 +107,18 @@ func runTeammate(args []string) error {
 			f := false
 			req.PRs = &f
 		}
+		if _, ok := flags["guest"]; ok {
+			req.Guest = true
+			if len(req.Repos) == 0 {
+				l, err := c.LookUpGuest(login, req.Since, "")
+				if err != nil {
+					return err
+				}
+				if req.Repos, err = guestRepos(l); err != nil {
+					return err
+				}
+			}
+		}
 		if len(req.Repos) == 0 {
 			if hits, err := c.LookUpTeammate(login, req.Since); err == nil {
 				for _, h := range hits.Repos {
@@ -120,7 +138,11 @@ func runTeammate(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Building %s's profile from %s.\n", teammateName(t), strings.Join(t.Repos, ", "))
+		if guest(t) {
+			fmt.Printf("Building %s's guest profile from their public reviews in %s.\n", teammateName(t), strings.Join(t.Repos, ", "))
+		} else {
+			fmt.Printf("Building %s's profile from %s.\n", teammateName(t), strings.Join(t.Repos, ", "))
+		}
 		return waitBuild(c, t.Login, noWait)
 	case "refresh":
 		if err := need(); err != nil {
@@ -149,6 +171,41 @@ func runTeammate(args []string) error {
 	fmt.Print(teammateUsage)
 	return fmt.Errorf("unknown teammate command %q", sub)
 }
+
+// errInOrg means a login asked for as a guest already reviews in the
+// user's org.
+var errInOrg = errors.New("already in your org")
+
+// guestRepos are the public repos a guest's profile reads by default: the
+// ones the lookup ticks, or else the three where they review most. Someone
+// who reviews in the user's org is a teammate, not a guest.
+func guestRepos(l api.TeammateLookup) ([]string, error) {
+	if l.InOrg != "" {
+		fmt.Printf("%s reviews in %s, your org: add them as a teammate instead: lasagna teammate add %s\n", l.Login, l.InOrg, l.Login)
+		return nil, fmt.Errorf("%s is %w (%s); add them without --guest", l.Login, errInOrg, l.InOrg)
+	}
+	var out []string
+	for _, h := range l.Repos {
+		if h.Picked && h.Repo != "" {
+			out = append(out, h.Repo)
+		}
+	}
+	if len(out) == 0 {
+		hits := append([]api.TeammateRepoHit{}, l.Repos...)
+		sort.SliceStable(hits, func(i, j int) bool { return hits[i].Reviewed > hits[j].Reviewed })
+		for _, h := range hits {
+			if h.Repo != "" && h.Reviewed > 0 && len(out) < 3 {
+				out = append(out, h.Repo)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s has no public reviews on GitHub to learn from; name repos with --repo owner/name", l.Login)
+	}
+	return out, nil
+}
+
+func guest(t api.Teammate) bool { return t.Source == api.SourceGuest }
 
 // refreshRequest is what lasagna teammate refresh's flags change in what a
 // profile learns from; no flags keep what it has.
@@ -237,6 +294,12 @@ func teammateCounts(t api.Teammate) string {
 // teammateLine is one teammate on a line or two.
 func teammateLine(t api.Teammate) string {
 	head := fmt.Sprintf("%s (@%s) · %s", teammateName(t), t.Login, strings.Join(t.Repos, ", "))
+	if guest(t) {
+		head = fmt.Sprintf("%s (@%s) GUEST · simulated from public reviews in %s", teammateName(t), t.Login, strings.Join(t.Repos, ", "))
+		if t.Strength != "" {
+			head += " · " + t.Strength + " profile"
+		}
+	}
 	switch {
 	case t.Build != nil:
 		head += "\n    building: " + t.Build.Message
@@ -264,6 +327,18 @@ func printTeammate(t api.Teammate) {
 		first = f[0]
 	}
 	fmt.Printf("%s (@%s)\n", teammateName(t), t.Login)
+	if guest(t) {
+		fmt.Println("GUEST · simulated from public reviews. Lasagna never posts, mentions or contacts them.")
+		if t.Strength != "" {
+			fmt.Printf("Profile strength: %s.\n", t.Strength)
+		}
+		if t.Suggested != "" {
+			fmt.Println("Suggested: " + t.Suggested + ".")
+		}
+	}
+	if t.Filtered > 0 {
+		fmt.Printf("%d replies on their own PRs filtered out.\n", t.Filtered)
+	}
 	if t.Updated > 0 {
 		fmt.Printf("From %s in %s, updated %s.\n", teammateCounts(t), strings.Join(t.Repos, ", "), ago(time.Unix(t.Updated, 0)))
 	}
@@ -293,6 +368,29 @@ func printTeammate(t api.Teammate) {
 	section("What "+first+" asks for in reviews", t.Asks)
 	section("How "+first+" writes code", t.Style)
 	section("Has blocked a PR for", t.Blocks)
+	if !guest(t) {
+		return
+	}
+	if len(t.Reviews) > 0 {
+		section("What "+first+" reviews", t.Reviews)
+	}
+	if len(t.Expertise) > 0 {
+		var names []string
+		for _, e := range t.Expertise {
+			names = append(names, e.Name)
+		}
+		fmt.Println("\nExpertise\n  " + strings.Join(names, ", "))
+	}
+	if len(t.Fits) > 0 {
+		fmt.Println("\nWhere " + first + " fits your code")
+		for _, f := range t.Fits {
+			mark := "good fit"
+			if !f.Fit {
+				mark = "outside their expertise"
+			}
+			fmt.Printf("  - %s: %s (%s)\n", f.Repo, f.Why, mark)
+		}
+	}
 }
 
 // resolveWork finds a work by id, or by a word of its summary that matches

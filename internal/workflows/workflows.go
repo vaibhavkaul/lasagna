@@ -109,6 +109,8 @@ type Have struct {
 	// their names by login.
 	Teammates     []string
 	TeammateNames map[string]string
+	// Guests are the logins among Teammates who are guests.
+	Guests []string
 	// Here is this machine's name, and Joined says it joined a main:
 	// Before rules run only for works on the machine with the teammates.
 	Here   string
@@ -125,7 +127,7 @@ func Catalog(h Have) api.WorkflowCatalog {
 	}
 	return api.WorkflowCatalog{Triggers: Triggers, Scopes: Scopes, Actions: Actions,
 		Helpers: nz(h.Helpers), Repos: nz(h.Repos), Machines: nz(h.Machines), Boxes: append([]string{api.ThisMac}, h.Boxes...), Outcomes: Outcomes,
-		PlanOutcomes: PlanOutcomes, Teammates: nz(h.Teammates), TeammateNames: h.TeammateNames}
+		PlanOutcomes: PlanOutcomes, Teammates: nz(h.Teammates), TeammateNames: h.TeammateNames, Guests: h.Guests}
 }
 
 func has(list []string, v string) bool {

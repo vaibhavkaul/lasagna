@@ -59,11 +59,24 @@ export const settingsText = (t: any) => [SINCE_SHORT[t.since] || SINCE_SHORT['6m
   + (t.comments === false ? ' · PRs only' : t.prs === false ? ' · review comments only' : '');
 const built = (t: any) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0;
 
+// Guests: anyone on GitHub, their profile simulated from public reviews.
+// The logins of the guests in the last list read, for places that only
+// have a login (a take's card, a plan's takes).
+let guestLogins = new Set<string>();
+export const isGuest = (t: any) => t?.source === 'guest' || (!!t?.login && guestLogins.has(String(t.login).toLowerCase()));
+
+// The GUEST label beside a guest's name, everywhere teammates show.
+export function GuestBadge({ t }: { t: any }) {
+  if (!isGuest(t)) return null;
+  return <span class="tm-guest" title="Guest: simulated from public reviews. Lasagna never posts, mentions or contacts them.">GUEST</span>;
+}
+
 // The teammates' list, kept fresh from "teammates" events by the app.
 export function useTeammates(live: boolean, fromEvent: any) {
   const [list, setList] = useState<Teammate[] | null>(null);
   useEffect(() => { if (live) api('/teammates').then((l: any) => setList(l?.teammates || [])).catch(() => {}); }, [live]);
   useEffect(() => { if (fromEvent) setList(fromEvent.teammates || []); }, [fromEvent]);
+  if (list) guestLogins = new Set(list.filter((t) => t.source === 'guest').map((t) => t.login.toLowerCase()));
   return list;
 }
 
@@ -122,8 +135,9 @@ function Card({ t, onOpen, onRefresh }: { t: Teammate; onOpen: () => void; onRef
       <div class="tm-card-head">
         <Avatar t={t} />
         <div style="flex:1;min-width:0">
-          <div class="tm-name">{display(t)}</div>
+          <div class="tm-name">{display(t)}<GuestBadge t={t} /></div>
           <div class="small muted tm-sub">@{t.login}{(t.repos || []).length ? ' · ' + t.repos.map(repoShort).join(', ') : ''}</div>
+          {isGuest(t) && <div class="small faint">guest · simulated from public reviews{t.strength ? ` · ${t.strength} profile` : ''}</div>}
         </div>
         {!b && t.updated > 0 && <span class="small faint">{agoText(t.updated)}</span>}
       </div>
@@ -356,7 +370,8 @@ function Profile({ t, works, onBack, onClose, onRefresh }: { t: Teammate; works:
       <div class="tm-phead">
         <Avatar t={t} size={48} />
         <div style="flex:1;min-width:200px">
-          <h2 class="wf-h" style="margin:0">{display(t)}</h2>
+          <h2 class="wf-h" style="margin:0">{display(t)}<GuestBadge t={t} /></h2>
+          {isGuest(t) && <div class="small c-primary">guest · simulated from public reviews{t.strength ? ` · ${t.strength} profile` : ''}{t.filtered ? ` · ${plural(t.filtered, 'reply', 'replies')} on their own PRs filtered out` : ''}</div>}
           <div class="small muted">@{t.login}
             {t.updated > 0 && ` · from ${counts(t)} in ${(t.repos || []).map(repoShort).join(' and ')} · updated ${agoText(t.updated)}`}
             {t.capped && ` · read ${t.capped}`}</div>
@@ -407,6 +422,22 @@ function Profile({ t, works, onBack, onClose, onRefresh }: { t: Teammate; works:
           <p class="small muted" style="margin:0">Your edits stay when the profile refreshes. Lines link to the comments they came from.</p>
         </div>
       </div>
+      {isGuest(t) && (
+        <div class="tm-cols">
+          {(t.reviews || []).length > 0 && <Section t={t} section="reviews" title={`What ${first} reviews`} lines={t.reviews || []} counted />}
+          <div style="display:flex;flex-direction:column;gap:14px">
+            {(t.expertise || []).length > 0 && (
+              <div class="surface tm-sec"><b>Expertise</b>
+                <div class="tm-chips">{t.expertise.map((e: any) => <span key={e.kind + e.name}>{e.name}</span>)}</div></div>
+            )}
+            {(t.fits || []).length > 0 && (
+              <div class="surface tm-sec"><b>Where {first} fits your code</b>
+                {t.fits.map((f: any) => <div key={f.repo} class="small"><b>{f.repo}</b> <span class="muted">{f.why}</span> <span class={f.fit ? 'c-success' : 'faint'}>{f.fit ? 'good fit' : 'outside their expertise'}</span></div>)}</div>
+            )}
+            <p class="small muted" style="margin:0">{first}'s takes read as a lens from their own projects; they never claim to know your code. Lasagna never posts, mentions or contacts them.</p>
+          </div>
+        </div>
+      )}
     </Fragment>
   );
 }
@@ -518,7 +549,7 @@ export function TakeMenu({ w, tms }: { w: any; tms: Teammate[] | null }) {
   if (!tms || tms.filter(built).length === 0 || w.status === 'completed') return null;
   const go = (t: any, helper?: string) => { setOpen(false); startTake(w, t, helper ? { helper } : {}); };
   const first = got ? (got.likely[0] || got.rest[0]) : null;
-  const row = (t: any) => <button key={t.login} class="tm-pop-i" role="menuitem" onClick={() => go(t)}><Avatar t={t} size={20} />{display(t)}</button>;
+  const row = (t: any) => <button key={t.login} class="tm-pop-i" role="menuitem" onClick={() => go(t)}><Avatar t={t} size={20} />{display(t)}<GuestBadge t={t} /></button>;
   return (
     <span ref={ref} style="position:relative">
       <button class="btn quiet take-btn" onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} disabled={!!why}
@@ -559,7 +590,7 @@ export function MessageTake({ w, it, tms }: { w: any; it: any; tms: Teammate[] |
         <div class="pop tm-pop" style="left:0;top:24px;min-width:220px" onMouseLeave={() => setOpen(false)}>
           {!got ? <div style="padding:8px"><span class="spin" /></div> : got.map((t) => (
             <button key={t.login} class="tm-pop-i" onClick={() => { setOpen(false); startTake(w, t, { message: it.markdown || it.text || '', message_id: it.id }); }}>
-              <Avatar t={t} size={20} />Get {firstName(t)}'s take on this</button>
+              <Avatar t={t} size={20} />Get {firstName(t)}'s take on this<GuestBadge t={t} /></button>
           ))}
         </div>
       )}
@@ -594,7 +625,7 @@ export function TakeCard({ it, w }: { it: any; w: any }) {
     <div class="surface take-card">
       <div class="take-head">
         <Avatar t={who} size={24} />
-        <b>{name} would likely say</b>
+        <b>{name} would likely say</b><GuestBadge t={who} />
         <span class="small muted">{p.state === 'running' ? `reading ${stageText(p) ? stageText(p).replace(/^on /, 'the ') : 'the work'}…`
           : p.state === 'failed' ? '' : `${plural(findings.length, 'thing', 'things')} ${stageText(p)}${p.helper ? ', with ' + p.helper : ''}`}</span>
       </div>
@@ -663,7 +694,7 @@ export function WhoReviews({ w, tms }: { w: any; tms: Teammate[] | null }) {
         return (
           <div class="line" key={r.login}>
             <Avatar t={t} size={20} />
-            <a href="#" class="t" style="color:var(--text);font-weight:500" onClick={(e: any) => { e.preventDefault(); window.dispatchEvent(new CustomEvent('lasagna:open-teammate', { detail: r.login })); }}>{display(t)}</a>
+            <a href="#" class="t" style="color:var(--text);font-weight:500" onClick={(e: any) => { e.preventDefault(); window.dispatchEvent(new CustomEvent('lasagna:open-teammate', { detail: r.login })); }}>{display(t)}</a><GuestBadge t={t} />
             <span class="small faint grow">{r.why}</span>
             {!done && <button class="icon rm" style="width:20px;height:20px" aria-label={'Take ' + display(t) + ' off'} title="Take off this work" onClick={() => set(r.login, true)}>×</button>}
           </div>
@@ -672,7 +703,7 @@ export function WhoReviews({ w, tms }: { w: any; tms: Teammate[] | null }) {
       {!done && others.length > 0 && (adding ? (
         <select class="tm-in" autoFocus onChange={(e: any) => e.target.value && set(e.target.value, false)} onBlur={() => setAdding(false)}>
           <option value="">Choose a teammate</option>
-          {others.map((t) => <option key={t.login} value={t.login}>{display(t)} (@{t.login})</option>)}
+          {others.map((t) => <option key={t.login} value={t.login}>{display(t)} (@{t.login}){isGuest(t) ? ' · guest' : ''}</option>)}
         </select>
       ) : <button class="line" style="border:0;background:none;cursor:pointer;color:var(--muted);padding:0" onClick={() => setAdding(true)}><span style="width:12px">+</span>Add reviewer</button>)}
       <div class="small faint">Their preferences are in the agent's instructions, so it plans and writes with them in mind.</div>

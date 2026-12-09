@@ -134,11 +134,22 @@ struct WorkflowsPage: View {
                 .padding(.bottom, 32)
                 .frame(maxWidth: .infinity, alignment: .center)
             }
-            .onAppear { reveal(proxy) }
+            .onAppear { reveal(proxy); takeComposed() }
             .onChange(of: store.revealRule) { _, _ in reveal(proxy) }
+            .onChange(of: store.composeRule) { _, _ in takeComposed() }
         }
         .padding(.top, Theme.topBar - 20)
         .background(Palette.canvas)
+    }
+
+    /// A sentence written elsewhere (a guest's "Add to a workflow"),
+    /// ready to check and turn on.
+    private func takeComposed() {
+        guard let s = store.composeRule else { return }
+        store.composeRule = nil
+        sentence = s
+        draft = nil
+        composing = true
     }
 
     private func reveal(_ proxy: ScrollViewProxy) {

@@ -258,6 +258,10 @@ func (s *Server) AddTeammate(ctx context.Context, req api.AddTeammate) (api.Team
 	t := api.Teammate{Login: u.Login, Name: u.Name, AvatarURL: u.AvatarURL, Repos: repos,
 		Since: teammates.CleanSince(req.Since), Comments: req.Comments == nil || *req.Comments,
 		PRs: req.PRs == nil || *req.PRs, Created: time.Now().Unix()}
+	if req.Guest {
+		// A guest reads public GitHub; Lasagna never contacts them.
+		t.Source, t.Suggested = api.SourceGuest, strings.TrimSpace(req.Suggested)
+	}
 	if !t.Comments && !t.PRs {
 		return api.Teammate{}, errors.New("learn from their review comments, their own PRs, or both")
 	}
@@ -268,6 +272,10 @@ func (s *Server) AddTeammate(ctx context.Context, req api.AddTeammate) (api.Team
 	s.saveAvatar(ctx, t.Login, u.AvatarURL)
 	if err := s.startBuild(t.Login); err != nil {
 		return api.Teammate{}, err
+	}
+	if req.Guest {
+		// They leave the suggestions.
+		s.guestsChanged()
 	}
 	return s.teammate(t.Login)
 }
@@ -346,6 +354,7 @@ func (s *Server) RemoveTeammate(login string) error {
 	}
 	_ = s.Store.ForgetTeammate(login)
 	s.teammatesChanged()
+	s.guestsChanged()
 	go s.reviewerNotes()
 	return nil
 }
@@ -421,8 +430,9 @@ func (s *Server) build(ctx context.Context, login string, j *tmJob) {
 		fail(err)
 		return
 	}
+	guest := teammates.IsGuest(p)
 	c, err := teammates.Collect(ctx, teammates.Options{Login: p.Login, Repos: p.Repos,
-		Since: teammates.SinceTime(p.Since, time.Now()), Comments: p.Comments, PRs: p.PRs, Progress: progress})
+		Since: teammates.SinceTime(p.Since, time.Now()), Comments: p.Comments, PRs: p.PRs, Guest: guest, Progress: progress})
 	if err != nil {
 		fail(err)
 		return
@@ -433,15 +443,30 @@ func (s *Server) build(ctx context.Context, login string, j *tmJob) {
 	if name == "" {
 		name = p.Login
 	}
-	asks, style, blocks, err := teammates.Summarize(ctx, name, c)
-	if err != nil {
-		fail(err)
-		return
+	var change func(*teammates.File) error
+	if guest {
+		g, err := teammates.SummarizeGuest(ctx, name, c)
+		if err != nil {
+			fail(err)
+			return
+		}
+		change = func(f *teammates.File) error {
+			f.Profile = teammates.BuiltGuest(f.Profile, u, c, g, time.Now())
+			f.Profile.Fits = s.guestFits(f.Profile)
+			return nil
+		}
+	} else {
+		asks, style, blocks, err := teammates.Summarize(ctx, name, c)
+		if err != nil {
+			fail(err)
+			return
+		}
+		change = func(f *teammates.File) error {
+			f.Profile = teammates.Built(f.Profile, u, c, asks, style, blocks, time.Now())
+			return nil
+		}
 	}
-	if _, err := teammates.Update(s.tmDir(), login, func(f *teammates.File) error {
-		f.Profile = teammates.Built(f.Profile, u, c, asks, style, blocks, time.Now())
-		return nil
-	}); err != nil {
+	if _, err := teammates.Update(s.tmDir(), login, change); err != nil {
 		log.Printf("teammates: saving %s: %v", login, err)
 		return
 	}
@@ -595,10 +620,20 @@ func (s *Server) prReviewers(w api.Work, fresh bool) prAsked {
 func (s *Server) WorkReviewers(w api.Work, fresh bool) api.WorkReviewers {
 	tms := s.Teammates().Teammates
 	if len(tms) == 0 {
-		return api.WorkReviewers{Reviewers: []api.WorkReviewer{}}
+		r := api.WorkReviewers{Reviewers: []api.WorkReviewer{}}
+		if fresh {
+			r.Guest = s.guestHint(w, s.changedFor(w))
+		}
+		return r
 	}
 	how, _ := s.Store.WorkReviewers(w.ID)
-	return teammates.Reviewers(tms, teammates.Suggest(tms, s.changedFor(w)), s.prReviewers(w, fresh).logins, how)
+	changed := s.changedFor(w)
+	r := teammates.Reviewers(tms, teammates.Suggest(tms, changed), s.prReviewers(w, fresh).logins, how)
+	if fresh {
+		// Only for the details panel: the CLAUDE.md note doesn't show it.
+		r.Guest = s.guestHint(w, changed)
+	}
+	return r
 }
 
 // SetWorkReviewer adds a teammate to a work's reviewers, or takes one off.
@@ -798,7 +833,7 @@ func (s *Server) newTake(id string, req api.StartPreReview) (api.PreReview, api.
 			return api.PreReview{}, t, w, fmt.Errorf("there is no helper %q", req.Helper)
 		}
 	}
-	p := api.PreReview{Work: w.ID, Login: t.Login, Name: t.Name, Helper: req.Helper, State: api.PreReviewRunning,
+	p := api.PreReview{Work: w.ID, Login: t.Login, Name: t.Name, Source: t.Source, Helper: req.Helper, State: api.PreReviewRunning,
 		Created: time.Now().Unix()}
 	if strings.TrimSpace(req.Message) != "" {
 		p.Stage, p.Excerpt = api.TakeMessage, teammates.Excerpt(req.Message)
@@ -972,9 +1007,16 @@ func (s *Server) teammateRoutes(mux *http.ServeMux, guard func(http.HandlerFunc)
 		writeJSON(w, http.StatusOK, s.Teammates())
 	}))
 	mux.HandleFunc("GET /teammates/lookup", guard(func(w http.ResponseWriter, r *http.Request) {
-		l, err := s.LookUpTeammate(r.Context(), r.URL.Query().Get("login"), r.URL.Query().Get("since"))
+		q := r.URL.Query()
+		if q.Get("guest") == "1" || q.Get("guest") == "true" {
+			l, err := s.LookUpGuest(r.Context(), q.Get("login"), q.Get("since"), q.Get("repo"))
+			tmReply(w, http.StatusOK, l, err)
+			return
+		}
+		l, err := s.LookUpTeammate(r.Context(), q.Get("login"), q.Get("since"))
 		tmReply(w, http.StatusOK, l, err)
 	}))
+	s.guestRoutes(mux, guard)
 	mux.HandleFunc("GET /teammates/repos", guard(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, s.knownRepos())
 	}))

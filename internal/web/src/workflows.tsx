@@ -5,7 +5,7 @@
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { api, enc, wpath, fail, showToast, Sheet, Switch, HttpError } from './common';
-import { firstName } from './teammates';
+import { firstName, isGuest } from './teammates';
 
 type Rule = any;
 type Catalog = any;
@@ -60,7 +60,7 @@ function withLogins(a: any, logins: string[]) {
 }
 // A teammate's first name from the catalog, else the login.
 export function tmName(login: string, names?: Record<string, string>) {
-  return firstName({ login, name: names?.[login] || '' });
+  return firstName({ login, name: names?.[login] || '' }) + (isGuest({ login }) ? ' (guest)' : '');
 }
 const tmNames = (logins: string[], cat: Catalog) => logins.map((l) => tmName(l, cat?.teammate_names)).join(', ');
 

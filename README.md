@@ -279,6 +279,30 @@ Each item has **Send to agent**, **Ask why** (answered under it, with links from
 
 The pair is a simulation from their review history, labelled as one, and never posts anywhere as the person. Pairing runs on this Mac only for now: a joined machine's works can't have a pair yet.
 
+### Guest teammates
+
+<p align="center">
+  <img src="docs/images/teammates-guests-dark.png" alt="The Teammates page with Your team, a Guests section where Mira Kovacs and Tomas Reyes carry a GUEST badge and a strength bar, and Suggested guests in Security, Front end and Back end columns" width="100%">
+</p>
+
+A guest is a teammate whose profile comes from **public GitHub** instead of your org: a maintainer you learn from, a well-known reviewer, a friend's open source work. Guests have the same profile, takes, plan takes, pairing, `@mentions`, `ask_teammate` and workflow steps as teammates, with a **GUEST** badge and "simulated from public reviews" wherever they show.
+
+<table>
+  <tr>
+    <td width="45%"><img src="docs/images/guest-add-dark.png" alt="Add teammate, Anyone on GitHub: Mira Kovacs found, the public repos she reviews in with counts, a per-year review chart above the 3m 6m 1y 2y range, and a Strong profile strength"></td>
+    <td width="55%"><img src="docs/images/guest-profile-dark.png" alt="Mira's guest profile: what she asks for, what she reviews, what she has blocked, her expertise, where she fits your code and Use Mira"></td>
+  </tr>
+</table>
+
+- **Add one:** Teammates › **Add teammate** › **Anyone on GitHub**, or `lasagna teammate add <login> --guest`. The lookup finds the public repos they review in (`reviewed-by:` and `commenter:` search, grouped by repo), ticks the most active, and charts the PRs they reviewed each year, so the range picks which version of them you get. If they already review in your org, it offers **Add as teammate** instead.
+- **Profile strength** comes from *written* review comments on other people's PRs, about as many as a build will read: **strong** at 150 or more, **medium** from 40, **thin** under 40 (common for people who review on mailing lists, Gerrit or in issues). Approvals with no words never count toward it.
+- **The build** reads only review comments on other people's PRs. Their replies on their own PRs ("Rebased again on main") are left out, and the profile says how many. **What they review** (the PRs they approve, silent approvals included) is kept apart from **What they ask for** (their comments). **Expertise** (languages and topics) replaces Areas, and **Where they fit your code** matches it to your repos by language and dependencies.
+- **A lens, not a reviewer.** Guest takes and chime-ins speak from their own projects ("In quill-db, Mira has blocked…") and never claim to know your code. Lasagna never posts, mentions, requests or contacts anyone as a guest; a workflow's **Request a reviewer** refuses one.
+
+**Suggested guests** are worked out in the background once a week and kept in `~/.lasagna/guests-suggestions.json`, never live when the page opens. Lasagna reads your repos' manifests on disk (`package.json`, `pyproject.toml` and `requirements*.txt`, `gradle/libs.versions.toml` and `build.gradle(.kts)`, `go.mod`, `Cargo.toml`, and Terraform), resolves each direct dependency to its GitHub repo through its registry, reads the top reviewers of up to 30 of them (skipping bots and anyone in your org), and suggests them "Because web uses @tanstack/react-query". A short featured list fills in Security, Front end and Back end; replace it with `~/.lasagna/guests-featured.json`. Requests go about 2 seconds apart, back off when GitHub says to slow down, and a run that has to stop carries on an hour later. Thin candidates are listed apart, dismissed ones stay gone, and anyone you add leaves the list. A work's details panel names a suggested guest only when its diff touches their dependency or language.
+
+Guest profiles live on the main machine, like teammates'; works on joined machines use them the same way.
+
 ## More machines
 
 Got a Mac mini under the desk, a Studio, an old laptop? Add them as Lasagna machines and drive all their agents from one place.
