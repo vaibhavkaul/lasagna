@@ -37,6 +37,9 @@ struct WorkView: View {
                     ForEach(work.approvals ?? []) { a in
                         ApprovalCard(approval: a)
                     }
+                    if work.status == Status.queued {
+                        QueuedCard(work: work)
+                    }
                     Composer(work: work, blocked: store.prompt(work.id) != nil)
                 }
                 .frame(maxWidth: Theme.chatWidth)
@@ -64,12 +67,13 @@ struct WorkHeader: View, Equatable {
     @State private var draft = ""
     @FocusState private var editing: Bool
 
-    /// Of the work's status the header shows only whether it ended (Resume
-    /// in its menu): turns starting and ending don't redraw it.
+    /// Of the work's status the header shows only whether it ended or is
+    /// queued (Resume or Start in its menu): turns starting and ending don't
+    /// redraw it.
     static func == (a: WorkHeader, b: WorkHeader) -> Bool {
         func key(_ w: Work) -> Work {
             var w = w
-            w.status = w.status == Status.ended ? Status.ended : ""
+            w.status = [Status.ended, Status.queued].contains(w.status) ? w.status : ""
             w.statusDetail = nil
             return w
         }
@@ -170,8 +174,13 @@ struct WorkHeader: View, Equatable {
                 }
             }
             Menu {
-                Button("Resume") { store.resume(work.id) }
-                    .disabled(work.status != Status.ended || work.isOffline)
+                if work.status == Status.queued {
+                    Button("Start") { store.start(work.id) }
+                        .disabled(work.isOffline)
+                } else {
+                    Button("Resume") { store.resume(work.id) }
+                        .disabled(work.status != Status.ended || work.isOffline)
+                }
                 Button(work.isPinned ? "Unpin" : "Pin to Top") { store.pin(work.id, !work.isPinned) }
                     .disabled(work.isOffline)
                 Button("Show Diff") { store.sheet = .diff(work.id) }
@@ -504,5 +513,33 @@ struct ErrorBar: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(Palette.warning.opacity(0.1))
+    }
+}
+
+/// A queued work's way in: it has no agent yet, so no chat or terminal to
+/// show, only what it is and Start.
+struct QueuedCard: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "hourglass")
+                .foregroundStyle(Palette.text2)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Queued · not started")
+                    .font(.ui(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.text)
+                Text("Its agent starts when you press Start.")
+                    .font(.ui(size: 12))
+                    .foregroundStyle(Palette.text2)
+            }
+            Spacer()
+            Button("Start") { store.start(work.id) }
+                .buttonStyle(LasagnaButton(kind: .primary))
+                .disabled(work.isOffline)
+        }
+        .padding(12)
+        .surface(Palette.card, radius: 12)
     }
 }

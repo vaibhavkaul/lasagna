@@ -111,10 +111,13 @@ type keyIn struct {
 }
 
 type createIn struct {
-	Summary         string   `json:"summary" jsonschema:"one line saying what the new work is"`
-	Handoff         string   `json:"handoff,omitempty" jsonschema:"everything its agent needs to start without this conversation: what's known, files, links, open questions"`
-	JiraSpace       string   `json:"jira_space,omitempty" jsonschema:"a Jira space to create its ticket in; empty: none (a key in the summary is linked)"`
-	Start           bool     `json:"start,omitempty" jsonschema:"start its agent now; default false leaves it queued for the user"`
+	Summary   string `json:"summary" jsonschema:"one line saying what the new work is"`
+	Handoff   string `json:"handoff,omitempty" jsonschema:"everything its agent needs to start without this conversation: what's known, files, links, open questions"`
+	JiraSpace string `json:"jira_space,omitempty" jsonschema:"a Jira space to create its ticket in; empty: none (a key in the summary is linked)"`
+	Queue     bool   `json:"queue,omitempty" jsonschema:"leave it queued, not started, for the user to start later; only when they asked to queue it or start it later"`
+	// Start is the old way to ask for a started work, from before works
+	// started by default; it still wins over Queue.
+	Start           bool     `json:"start,omitempty" jsonschema:"deprecated: works start by default"`
 	CopyAttachments []string `json:"copy_attachments,omitempty" jsonschema:"names of this work's images to copy into it"`
 	Node            string   `json:"node,omitempty" jsonschema:"the name of another machine joined to this one to run it on, when the user asks for that; empty: this machine. On another machine it isn't linked as this work's child and images aren't copied"`
 }
@@ -254,10 +257,10 @@ func New(b Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "work_create",
-		Description: "Spin off a separate piece of work from this one: it shows on the user's rail as its own work, with this work as its parent. Use it when the user asks to split off, queue or hand off something. Give a clear summary and a self-contained handoff (what's known, files, links, open questions), since its agent starts without this conversation. It is queued, not started, unless the user asked to start it now (start: true). copy_attachments names this work's images to copy into it."},
+		Description: "Spin off a separate piece of work from this one: it shows on the user's rail as its own work, with this work as its parent. Use it when the user asks to split off, queue or hand off something. Give a clear summary and a self-contained handoff (what's known, files, links, open questions), since its agent starts without this conversation. Its agent starts at once; pass queue: true only when the user asked to queue it or start it later. copy_attachments names this work's images to copy into it."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in createIn) (*mcp.CallToolResult, any, error) {
 			w, err := b.Create(api.CreateWork{Summary: in.Summary, Handoff: in.Handoff, JiraSpace: in.JiraSpace,
-				ParentID: workID, Queue: !in.Start, CopyAttachments: in.CopyAttachments, Node: in.Node})
+				ParentID: workID, Queue: in.Queue && !in.Start, CopyAttachments: in.CopyAttachments, Node: in.Node})
 			if err != nil {
 				return nil, nil, err
 			}
