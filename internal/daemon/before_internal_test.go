@@ -87,6 +87,7 @@ func TestBeforePRHoldsThenPasses(t *testing.T) {
 	if run.Before.Takes[0].Findings != 2 || run.Before.Takes[1].Findings != 0 || run.State != api.RunDone {
 		t.Fatalf("round = %+v", run.Before)
 	}
+	waitFor(t, "the agent told", func() bool { return len(ws.told()) > 0 })
 	told := ws.told()
 	if len(told) != 1 || !strings.Contains(told[0], "api/export.go:40: Cap the retries") ||
 		!strings.Contains(told[0], "Priya Shah (@pshah): no concerns") || !strings.Contains(told[0], "Fix these, then open the PR again") ||
@@ -112,10 +113,10 @@ func TestBeforePRHoldsThenPasses(t *testing.T) {
 // Takes that don't come back never hold the agent: past the timeout the
 // commit goes through and the card says so. A wrapped commit is seen.
 func TestBeforeTimeoutLetsItThrough(t *testing.T) {
-	old := beforeTimeout
-	beforeTimeout = 50 * time.Millisecond
+	old := beforeTimeout()
+	beforeTimeoutNS.Store(int64(50 * time.Millisecond))
 	block := make(chan struct{})
-	t.Cleanup(func() { beforeTimeout = old; close(block) })
+	t.Cleanup(func() { beforeTimeoutNS.Store(int64(old)); close(block) })
 	ws, w := beforeSetup(t, nil, block)
 	w.Repos[0].Worktree = t.TempDir()
 	if err := ws.Store.AddRepo(w.ID, w.Repos[0]); err != nil {
