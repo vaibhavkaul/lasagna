@@ -243,6 +243,17 @@ type DepTarget struct {
 var ecoLangs = map[string][]string{EcoNPM: {"TypeScript", "JavaScript"}, EcoPyPI: {"Python"}, EcoMaven: {"Kotlin", "Java", "Scala"},
 	EcoGo: {"Go"}, EcoCargo: {"Rust"}, EcoTerraform: {"Terraform"}}
 
+// betterDep says whether dependency d (in a repo with langs) names a
+// dependency repo better in a reason than the one so far: in a repo whose
+// language fits, then the shorter name (@tanstack/react-query over
+// @tanstack/query-async-storage-persister, from the same repo).
+func betterDep(d Dep, langs []string, was Dep, wasLangs []string) bool {
+	if a, b := ecoFits(d.Eco, langs), ecoFits(was.Eco, wasLangs); a != b {
+		return a
+	}
+	return len(d.Name) < len(was.Name)
+}
+
 // ecoFits reports whether a repo's main language is its ecosystem's.
 func ecoFits(eco string, langs []string) bool {
 	if len(langs) == 0 {
@@ -482,7 +493,7 @@ func plan(ctx context.Context, env SuggestEnv, p *Pacer, cache map[string]string
 			// The reason names the repo whose language fits the
 			// dependency best: a Python package in a Kotlin repo's
 			// scripts reads oddly.
-			if byRepo[k] == nil || (!ecoFits(d.Eco, byRepo[k].langs) && ecoFits(d.Eco, o.Languages)) {
+			if byRepo[k] == nil || betterDep(d, o.Languages, byRepo[k].Dep, byRepo[k].langs) {
 				g := api.GuestGroupBackEnd
 				if d.Eco == EcoNPM {
 					g = api.GuestGroupFrontEnd
@@ -779,7 +790,7 @@ func featuredDep(f Featured, repos []OwnerRepo, resolved map[string]string) (Dep
 			if !d.Direct || gh == "" || !theirs[strings.ToLower(gh)] {
 				continue
 			}
-			if !found || (!ecoFits(d.Eco, best.langs) && ecoFits(d.Eco, o.Languages)) {
+			if !found || betterDep(d, o.Languages, best.Dep, best.langs) {
 				best, found = DepTarget{Repo: gh, ForRepo: o.Name, Dep: d, langs: o.Languages}, true
 			}
 		}
