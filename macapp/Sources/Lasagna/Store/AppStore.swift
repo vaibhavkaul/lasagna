@@ -1367,6 +1367,11 @@ final class AppStore {
         run { _ = try await self.client.resume(id) }
     }
 
+    /// Starts a queued work's agent.
+    func start(_ id: String) {
+        run { _ = try await self.client.start(id) }
+    }
+
     func create(summary: String, jiraSpace: String, node: String?, images: [(String, Data)],
                 helpers: Bool? = nil, buildBox: BuildBox? = nil, planMode: Bool = false, pair: String? = nil) async throws {
         let req = CreateWork(summary: summary, jiraSpace: jiraSpace.isEmpty ? nil : jiraSpace,

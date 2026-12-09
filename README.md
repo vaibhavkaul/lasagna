@@ -160,7 +160,7 @@ A *work* is one piece of work: a summary you can edit, a folder with one Claude 
 - **Links itself.** PRs the agent opens, pushes to or reviews, tickets it edits, and artifacts, wiki pages and Google Docs it publishes appear in the work on their own.
 - **Screenshots.** Paste or drop them when you start a work, and Claude looks at them first.
 - **You approve what leaves.** Creating a ticket or opening a PR waits for your yes, whatever permission mode Claude runs in. A sneaky `gh pr create` gets bounced to the approved path.
-- **Hand-offs.** Tell Claude "make a new lasagna work for the flaky test" and it spins off a queued work with a hand-off note.
+- **Hand-offs.** Tell Claude "make a new lasagna work for the flaky test" and it spins off a new work with a hand-off note and starts it. Say "queue it" or "for later" to leave it waiting for you.
 - **Finishing.** Complete a work and its agent stops, its worktrees and local branches go, and its summary, tickets, PRs and docs stay in History. If a branch holds work that isn't pushed anywhere, Lasagna says so and doesn't complete it.
 - **Nothing lost.** Quit the UI and the agents keep going. After a reboot, open a work and its Claude picks up the same conversation.
 
@@ -386,7 +386,7 @@ The rail has a card per work, the agent sits in the middle, and the work pane sh
 | `? asked you something` | It finished with a question or choices for you |
 | `? approval: Bash` | It's waiting at a permission prompt |
 | `? approval: create ticket in AP` | Lasagna wants your y/n before a ticket or PR is made |
-| `▷ queued` | A spun-off work, waiting for you to start it |
+| `▷ queued` | A work waiting for you to start it (one you asked to queue) |
 | `✓ ready to complete` | All its PRs are merged or closed |
 | `✕ ended` | Its Claude has exited; Enter brings it back |
 

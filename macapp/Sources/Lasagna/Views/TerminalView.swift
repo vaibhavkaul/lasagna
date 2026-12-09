@@ -44,6 +44,14 @@ struct TerminalPane: View {
                 EmptyNote(symbol: "wifi.slash", title: "\(work.node ?? "That machine") is offline",
                           detail: "Its terminal comes back when it reconnects.")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if work.status == Status.queued {
+                VStack(spacing: 12) {
+                    EmptyNote(symbol: "hourglass", title: "Queued · not started",
+                              detail: "There's no agent yet, so no terminal. It starts when you press Start.")
+                    Button("Start") { store.start(work.id) }
+                        .buttonStyle(LasagnaButton(kind: .primary))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 TerminalRepresentable(client: store.client, workID: work.id, ended: $ended,
                                       look: Palette.terminal, dark: scheme == .dark)
