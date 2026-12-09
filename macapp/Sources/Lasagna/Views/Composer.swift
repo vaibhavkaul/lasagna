@@ -43,7 +43,7 @@ struct Composer: View {
         if blocked { return "Waiting for your answer above" }
         if work.isOffline { return "\(work.node ?? "That machine") is offline" }
         if work.status == Status.ended { return "The agent ended. Resume it from the ⋯ menu." }
-        if work.status == Status.queued { return "Queued: start it from the TUI's rail" }
+        if work.status == Status.queued { return "Queued: press Start above to begin" }
         if let p = work.pair, !work.isRemote { return "Ask anything. @\(p.firstName) to ask your pair." }
         return "Ask anything. Paste or drop a screenshot to attach it."
     }

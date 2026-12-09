@@ -178,7 +178,7 @@ func TestTools(t *testing.T) {
 
 	// work_create spins off a queued child of this work.
 	call(t, cs, "work_create", map[string]any{"summary": "Audit the other roles", "handoff": "Start with infra/iam.tf", "copy_attachments": []string{"shot.png"}})
-	if len(f.spun) != 1 || f.spun[0].ParentID != "w-1" || !f.spun[0].Queue || f.spun[0].Handoff != "Start with infra/iam.tf" || f.spun[0].CopyAttachments[0] != "shot.png" {
+	if len(f.spun) != 1 || f.spun[0].ParentID != "w-1" || f.spun[0].Queue || f.spun[0].Handoff != "Start with infra/iam.tf" || f.spun[0].CopyAttachments[0] != "shot.png" {
 		t.Fatalf("work_create sent %+v", f.spun)
 	}
 	var got View
@@ -186,6 +186,11 @@ func TestTools(t *testing.T) {
 		got.Children[0] != (Related{ID: "w-2", Summary: "Audit the other roles", Status: api.StatusQueued}) {
 		out := fmt.Sprint(got.Children, err)
 		t.Fatalf("work_get lacks the child: %s", out)
+	}
+	// A spun-off work starts unless the agent says to queue it.
+	call(t, cs, "work_create", map[string]any{"summary": "Later: audit the rest", "queue": true})
+	if !f.spun[1].Queue {
+		t.Fatalf("queue: true started it: %+v", f.spun[1])
 	}
 	// Tools that touch only Lasagna's records or the box are read-only, so
 	// plan mode doesn't ask for them; ones that act elsewhere aren't. The
