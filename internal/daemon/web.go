@@ -290,6 +290,7 @@ func (s *Server) keysHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
+	s.leaveMode(pane)
 	if _, err := s.Tmux.Run(append([]string{"send-keys", "-t", pane}, req.Keys...)...); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -310,15 +311,21 @@ type Screen struct {
 	Cursor bool `json:"cursor"`
 	// Fitted says the window was resized to this browser's screen.
 	Fitted bool `json:"fitted"`
+	// Scrolled says the pane is scrolled back (in tmux's copy mode), and
+	// Back how many lines: the frame shows that part of its history.
+	Scrolled bool `json:"scrolled,omitempty"`
+	Back     int  `json:"back,omitempty"`
 }
 
-// screenMsg is what the browser sends on the screen stream: typed input, or
-// a request to resize the work's window to its screen and back.
+// screenMsg is what the browser sends on the screen stream: typed input,
+// a request to resize the work's window to its screen and back, a wheel's
+// scroll (Lines, negative for up), or "live" to stop looking back.
 type screenMsg struct {
-	T    string `json:"t"` // input, fit, unfit
-	Data string `json:"data,omitempty"`
-	Cols int    `json:"cols,omitempty"`
-	Rows int    `json:"rows,omitempty"`
+	T     string `json:"t"` // input, fit, unfit, scroll, live
+	Data  string `json:"data,omitempty"`
+	Cols  int    `json:"cols,omitempty"`
+	Rows  int    `json:"rows,omitempty"`
+	Lines int    `json:"lines,omitempty"`
 }
 
 // screenInterval is how often the screen stream looks at an idle pane.
@@ -338,7 +345,11 @@ type paneView struct {
 	pane    string
 	mu      sync.Mutex
 	fitted  bool
-	// keys types what the viewer typed, in order, one tmux call at a time.
+	// scrolled is whether the pane was in a mode (scrolled back) when last
+	// looked at or scrolled, so typing leaves it first.
+	scrolled bool
+	// keys types what the viewer typed and scrolls what it scrolled, in
+	// order, one tmux call at a time.
 	keys *keyQueue
 	// wake tells the frame loop that keys went in. It holds one wake at
 	// most, so keys typed while the loop is busy make one look, not many.
@@ -355,8 +366,8 @@ func (s *Server) paneView(wk api.Work) (*paneView, error) {
 
 func newPaneView(s *Server, session, pane string) *paneView {
 	v := &paneView{s: s, session: session, pane: pane, wake: make(chan struct{}, 1)}
-	v.keys = &keyQueue{send: func(b []byte) {
-		_ = s.typeRaw(pane, string(b))
+	v.keys = &keyQueue{send: func(op paneOp) {
+		v.apply(op)
 		select {
 		case v.wake <- struct{}{}:
 		default:
@@ -369,24 +380,99 @@ func newPaneView(s *Server, session, pane string) *paneView {
 // keys that come while earlier ones are being typed go in together.
 func (v *paneView) input(data string) { v.keys.add(data) }
 
-// keyQueue hands typed input to send in the order it came, one call at a
-// time. What is typed while a call runs waits and goes in the next call
-// along with anything else typed meanwhile, so fast typing makes few
-// calls, and at most one goroutine sends.
+// scroll scrolls the pane lines back (negative) or forward, as a wheel
+// does in tmux; scroll events that come while one is applied add up.
+func (v *paneView) scroll(lines int) { v.keys.scroll(lines) }
+
+// live stops looking back: the pane shows what the agent shows now.
+func (v *paneView) live() { v.keys.live() }
+
+// apply does one queued thing to the pane. Typing leaves copy mode first,
+// so keys never land in it.
+func (v *paneView) apply(op paneOp) {
+	switch {
+	case op.live:
+		v.s.leaveMode(v.pane)
+		v.setScrolled(false)
+	case op.lines != 0:
+		if v.s.scrollPane(v.pane, op.lines) && op.lines < 0 {
+			v.setScrolled(true)
+		}
+	default:
+		v.mu.Lock()
+		was := v.scrolled
+		v.scrolled = false
+		v.mu.Unlock()
+		if was {
+			_, _ = v.s.Tmux.Run("send-keys", "-t", v.pane, "-X", "cancel")
+		}
+		_ = v.s.typeRaw(v.pane, string(op.data))
+	}
+}
+
+func (v *paneView) setScrolled(on bool) {
+	v.mu.Lock()
+	v.scrolled = on
+	v.mu.Unlock()
+}
+
+// paneOp is one thing a viewer does to a pane: keys typed (data), a scroll
+// (lines), or going back to live.
+type paneOp struct {
+	data  []byte
+	lines int
+	live  bool
+}
+
+// keyQueue hands what a viewer does to send in the order it came, one call
+// at a time. What comes while a call runs waits and goes in the next call
+// along with anything like it that came meanwhile (keys joined, scrolls
+// added up), so fast typing or a fast wheel makes few calls, and at most
+// one goroutine sends.
 type keyQueue struct {
 	mu     sync.Mutex
-	queued []byte
+	queued []paneOp
 	busy   bool
-	send   func([]byte)
+	send   func(paneOp)
 }
 
 func (q *keyQueue) add(data string) {
 	if data == "" {
 		return
 	}
+	q.push(paneOp{data: []byte(data)})
+}
+
+func (q *keyQueue) scroll(lines int) {
+	if lines != 0 {
+		q.push(paneOp{lines: lines})
+	}
+}
+
+func (q *keyQueue) live() { q.push(paneOp{live: true}) }
+
+func (q *keyQueue) push(op paneOp) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.queued = append(q.queued, data...)
+	if n := len(q.queued); n > 0 {
+		last := &q.queued[n-1]
+		switch {
+		case op.data != nil && last.data != nil:
+			last.data = append(last.data, op.data...)
+			op = paneOp{}
+		case op.lines != 0 && last.lines != 0:
+			last.lines += op.lines
+			if last.lines == 0 {
+				q.queued = q.queued[:n-1]
+			}
+			op = paneOp{}
+		case op.live && last.live:
+			op = paneOp{}
+		}
+	}
+	if op.data != nil || op.lines != 0 || op.live {
+		q.queued = append(q.queued, op)
+	}
 	if !q.busy {
 		q.busy = true
 		go q.run()
@@ -396,15 +482,15 @@ func (q *keyQueue) add(data string) {
 func (q *keyQueue) run() {
 	for {
 		q.mu.Lock()
-		b := q.queued
-		q.queued = nil
-		if len(b) == 0 {
+		if len(q.queued) == 0 {
 			q.busy = false
 			q.mu.Unlock()
 			return
 		}
+		op := q.queued[0]
+		q.queued = q.queued[1:]
 		q.mu.Unlock()
-		q.send(b)
+		q.send(op)
 	}
 }
 
@@ -535,14 +621,16 @@ func (s *Server) fitWindowHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// frame is what the pane shows now.
+// frame is what the pane shows now: while it is scrolled back, the part
+// of its history it is scrolled to.
 func (v *paneView) frame() (Screen, error) {
-	f, err := v.s.capture(v.pane)
+	f, err := v.s.captureView(v.pane)
 	if err != nil {
 		return f, err
 	}
 	v.mu.Lock()
 	f.Fitted = v.fitted
+	v.scrolled = f.Scrolled
 	v.mu.Unlock()
 	return f, nil
 }
@@ -639,6 +727,10 @@ func (s *Server) screenHandler(w http.ResponseWriter, r *http.Request) {
 				v.fit(m.Cols, m.Rows)
 			case "unfit":
 				v.unfit()
+			case "scroll":
+				v.scroll(m.Lines)
+			case "live":
+				v.live()
 			}
 		}
 	}()
@@ -683,20 +775,29 @@ func keepAlive(ctx context.Context, cancel context.CancelFunc, c *websocket.Conn
 func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
 
 // capture reads a pane's size, cursor and lines with their colours, in one
-// tmux call: the geometry's line, then the pane's.
+// tmux call: the geometry's line, then the pane's. The lines are the live
+// screen even while the pane is scrolled back, which Scrolled and Back
+// say, so reading the agent's dialogs never reads its history instead.
 func (s *Server) capture(pane string) (Screen, error) {
-	out, err := s.Tmux.Run("display-message", "-p", "-t", pane, "#{pane_width} #{pane_height} #{cursor_x} #{cursor_y} #{cursor_flag}",
+	out, err := s.Tmux.Run("display-message", "-p", "-t", pane, "#{pane_width} #{pane_height} #{cursor_x} #{cursor_y} #{cursor_flag} #{pane_in_mode} #{scroll_position}",
 		";", "capture-pane", "-p", "-e", "-t", pane)
 	if err != nil {
 		return Screen{}, err
 	}
 	geo, text, _ := strings.Cut(out, "\n")
 	f := strings.Fields(geo)
-	if len(f) != 5 {
+	if len(f) < 5 {
 		return Screen{}, fmt.Errorf("unexpected pane geometry %q", geo)
 	}
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
-	return Screen{T: "screen", Cols: atoi(f[0]), Rows: atoi(f[1]), CX: atoi(f[2]), CY: atoi(f[3]), Cursor: f[4] == "1", Text: lines}, nil
+	sc := Screen{T: "screen", Cols: atoi(f[0]), Rows: atoi(f[1]), CX: atoi(f[2]), CY: atoi(f[3]), Cursor: f[4] == "1", Text: lines}
+	if len(f) > 5 && f[5] == "1" {
+		sc.Scrolled = true
+		if len(f) > 6 {
+			sc.Back = atoi(f[6])
+		}
+	}
+	return sc, nil
 }
 
 // typeRaw sends what a browser terminal produced (letters, Enter, escape

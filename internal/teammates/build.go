@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/claudebin"
 )
 
 // Model is the model the profile and pre-review passes ask for.
@@ -43,7 +44,7 @@ var Claude = func(ctx context.Context, args []string, stdin []byte) ([]byte, err
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	cmd := exec.CommandContext(ctx, "claude", args...)
+	cmd := exec.CommandContext(ctx, claudebin.Path(), args...)
 	cmd.Dir = dir
 	cmd.Stdin = bytes.NewReader(stdin)
 	var out, errOut bytes.Buffer

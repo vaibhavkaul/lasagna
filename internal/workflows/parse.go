@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/claudebin"
 )
 
 // ParseModel is the model the free-form parser asks for: small and fast.
@@ -28,7 +29,7 @@ var Claude = func(ctx context.Context, args []string) ([]byte, error) {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	cmd := exec.CommandContext(ctx, "claude", args...)
+	cmd := exec.CommandContext(ctx, claudebin.Path(), args...)
 	// An empty folder: no project settings, CLAUDE.md or MCP servers.
 	cmd.Dir = dir
 	var out, errOut bytes.Buffer

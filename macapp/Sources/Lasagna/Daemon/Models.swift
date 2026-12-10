@@ -797,6 +797,23 @@ struct MachineStats: Codable, Hashable {
     var agentMem: UInt64?
     var room: Int
     var roomReason: String?
+    /// The Claude Code its agents launch, and what's wrong with its
+    /// install. An older daemon leaves it out.
+    var claude: ClaudeInstall?
+}
+
+/// A machine's Claude Code: the absolute path its daemon launches, its
+/// version, and each problem found (a second install with another version,
+/// macOS's quarantine flag) with the command that fixes it.
+struct ClaudeInstall: Codable, Hashable {
+    var path: String?
+    var version: String?
+    var issues: [ClaudeIssue]?
+}
+
+struct ClaudeIssue: Codable, Hashable {
+    var problem: String
+    var fix: String
 }
 
 struct Battery: Codable, Hashable {

@@ -107,6 +107,9 @@ struct MachinesSettings: View {
                     CloudMachineCard(machine: m, box: box)
                 } else {
                     MachineCard(machine: m, mainVersion: store.machines.first(where: \.isThis)?.version)
+                    if let claude = m.stats?.claude {
+                        ClaudeInstallSection(install: claude)
+                    }
                     if m.isThis {
                         inviteSection
                     } else {
@@ -438,5 +441,41 @@ struct MachineSidebarRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+    }
+}
+
+/// Settings > Machines: the Claude Code a machine's agents launch, and how
+/// to fix what's wrong with its install. A frozen agent at start is often a
+/// quarantined or duplicate claude.
+struct ClaudeInstallSection: View {
+    let install: ClaudeInstall
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Claude Code").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+            if let path = install.path {
+                Text([path, install.version].compactMap { $0 }.joined(separator: " · "))
+                    .font(Theme.mono).foregroundStyle(Palette.muted).textSelection(.enabled)
+            }
+            ForEach(install.issues ?? [], id: \.self) { issue in
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(issue.problem, systemImage: "exclamationmark.triangle.fill")
+                        .font(.ui(size: 12)).foregroundStyle(Palette.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        Text(issue.fix).font(Theme.mono).textSelection(.enabled).lineLimit(3)
+                        Spacer()
+                        Button("Copy") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(issue.fix, forType: .string)
+                        }
+                        .buttonStyle(LasagnaButton())
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surface(Palette.canvas, radius: 12)
     }
 }

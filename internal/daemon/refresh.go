@@ -144,6 +144,9 @@ func (s *Server) refresh() {
 	}
 
 	for _, w := range works {
+		if p := s.startProblem(w.ID); p != "" {
+			problems[w.ID] = append([]string{p}, problems[w.ID]...)
+		}
 		if c, _ := s.Store.SetError(w.ID, strings.Join(problems[w.ID], "; ")); c {
 			changed[w.ID] = true
 		}
