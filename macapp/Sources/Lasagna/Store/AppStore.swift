@@ -387,6 +387,9 @@ final class WorkSlot {
     var pairSeen: Int64?
     /// Text for the composer to take, such as "@Dana " from Reply.
     var composerFill: String?
+    /// Bumped to put the cursor in the composer, as a click on the chat's
+    /// empty space does.
+    var composerFocus = 0
     /// When the work last did something the app heard of.
     var lastActive: Date?
     /// Bumped when the sidebar's age label for the work would read

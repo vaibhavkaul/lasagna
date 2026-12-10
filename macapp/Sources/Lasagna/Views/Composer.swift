@@ -62,6 +62,9 @@ struct Composer: View {
             }
             card
         }
+        .onChange(of: store.slot(work.id).composerFocus) {
+            if !disabled { focused = true }
+        }
         .onChange(of: fill) {
             guard let f = fill else { return }
             text = f

@@ -104,12 +104,14 @@ struct TerminalRepresentable: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> SwiftTerm.TerminalView {
-        let view = SwiftTerm.TerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
+        let view = FocusingTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
         view.terminalDelegate = context.coordinator
         view.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         // The theme's colours, so it reads in light and dark mode.
         apply(to: view, coordinator: context.coordinator)
         context.coordinator.attach(view)
+        // Showing the terminal puts the keyboard in it.
+        DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
         return view
     }
 
@@ -253,4 +255,14 @@ final class ScreenStream: NSObject, TerminalViewDelegate, @unchecked Sendable {
     func bell(source: SwiftTerm.TerminalView) {}
     func iTermContent(source: SwiftTerm.TerminalView, content: ArraySlice<UInt8>) {}
     func rangeChanged(source: SwiftTerm.TerminalView, startY: Int, endY: Int) {}
+}
+
+/// SwiftTerm's view, taking the keyboard when clicked: SwiftTerm's own
+/// mouseDown hands the click to the program (tmux) without making the view
+/// first responder, so typing after a click went elsewhere.
+final class FocusingTerminalView: SwiftTerm.TerminalView {
+    override func mouseDown(with event: NSEvent) {
+        if window?.firstResponder !== self { window?.makeFirstResponder(self) }
+        super.mouseDown(with: event)
+    }
 }
