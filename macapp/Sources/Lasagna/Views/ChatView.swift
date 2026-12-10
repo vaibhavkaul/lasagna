@@ -306,7 +306,12 @@ struct ChatView: View {
                     .padding(.top, 8)
                     .padding(.bottom, 12)
                     .frame(maxWidth: .infinity)
+                    // A click on the chat's empty space (between and beside
+                    // its messages) puts the cursor in the composer; text,
+                    // buttons and links keep their own clicks.
+                    .background { FocusComposerTarget(work: work.id) }
                 }
+                .background { FocusComposerTarget(work: work.id) }
                 .scrollIndicators(.automatic)
                 .defaultScrollAnchor(.bottom)
                 .overlay {
@@ -541,5 +546,17 @@ struct QueuedCard: View {
         }
         .padding(12)
         .surface(Palette.card, radius: 12)
+    }
+}
+
+/// Empty space that, when clicked, moves the cursor to the work's composer.
+struct FocusComposerTarget: View {
+    @Environment(AppStore.self) private var store
+    let work: String
+
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture { store.slot(work).composerFocus &+= 1 }
     }
 }
