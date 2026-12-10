@@ -27,3 +27,6 @@ func UseNodeFeatures(f []string) (restore func()) {
 	nodeFeatures = f
 	return func() { nodeFeatures = old }
 }
+
+// WatchStartsAfter runs the start watchdog as if d had passed.
+func (s *Server) WatchStartsAfter(d time.Duration) { s.watchStarts(time.Now().Add(d)) }

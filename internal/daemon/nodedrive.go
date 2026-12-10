@@ -338,8 +338,17 @@ func (s *Server) remoteScreen(w http.ResponseWriter, r *http.Request) {
 
 	// Keys go on without the reader waiting for each one's round trip;
 	// what is typed meanwhile goes over in one call, still in order.
-	keys := &keyQueue{send: func(b []byte) {
-		if err := call("term.input", api.TermMsg{Data: string(b)}); errors.Is(err, ErrNodeOffline) {
+	keys := &keyQueue{send: func(op paneOp) {
+		var err error
+		switch {
+		case op.live:
+			err = call("term.live", api.TermMsg{})
+		case op.lines != 0:
+			err = call("term.scroll", api.TermMsg{Lines: op.lines})
+		default:
+			err = call("term.input", api.TermMsg{Data: string(op.data)})
+		}
+		if errors.Is(err, ErrNodeOffline) {
 			cancel()
 		}
 	}}
@@ -353,6 +362,10 @@ func (s *Server) remoteScreen(w http.ResponseWriter, r *http.Request) {
 			switch m.T {
 			case "input":
 				keys.add(m.Data)
+			case "scroll":
+				keys.scroll(m.Lines)
+			case "live":
+				keys.live()
 			case "fit":
 				err = call("term.fit", api.TermMsg{Cols: m.Cols, Rows: m.Rows})
 			case "unfit":
@@ -531,6 +544,10 @@ func (t *terms) serve(method string, body json.RawMessage) error {
 		st.v.fit(m.Cols, m.Rows)
 	case "term.unfit":
 		st.v.unfit()
+	case "term.scroll":
+		st.v.scroll(m.Lines)
+	case "term.live":
+		st.v.live()
 	case "term.close":
 		t.close(m.Stream)
 	default:

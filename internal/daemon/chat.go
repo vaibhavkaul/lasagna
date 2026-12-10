@@ -415,6 +415,7 @@ func (s *Server) Answer(wk api.Work, a api.Answer) error {
 	if d == nil || d.Prompt.Seen != a.Seen {
 		return errStale
 	}
+	s.leaveMode(pane)
 	keys := func(k ...string) error {
 		_, err := s.Tmux.Run(append([]string{"send-keys", "-t", pane}, k...)...)
 		return err
@@ -576,6 +577,7 @@ func ticked(d *chat.Dialog) string {
 // It's never pressed again otherwise: on an empty box or a dialog, Enter
 // would answer something.
 func (s *Server) paste(pane, text string, enter bool) error {
+	s.leaveMode(pane)
 	if text != "" {
 		buf := "lasagna-web-" + randomHex(4)
 		if _, err := s.Tmux.Run("set-buffer", "-b", buf, "--", text); err != nil {

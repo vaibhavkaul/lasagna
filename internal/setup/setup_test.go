@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
 )
 
 func mkrepo(t *testing.T, path string) {
@@ -51,6 +53,9 @@ func TestChecks(t *testing.T) {
 
 	LookPath = func(string) (string, error) { return "/bin/true", nil }
 	t.Cleanup(func() { LookPath = exec.LookPath })
+	oldInstall := ClaudeInstall
+	ClaudeInstall = func() api.ClaudeInstall { return api.ClaudeInstall{Path: "/bin/true"} }
+	t.Cleanup(func() { ClaudeInstall = oldInstall })
 	run := func(dir, name string, args ...string) (string, error) {
 		switch name + " " + strings.Join(args, " ") {
 		case "tmux -V":

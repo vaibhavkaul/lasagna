@@ -18,6 +18,7 @@ import (
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/bench"
+	"github.com/vaibhavkaul/lasagna/internal/claudebin"
 	"github.com/vaibhavkaul/lasagna/internal/client"
 	"github.com/vaibhavkaul/lasagna/internal/config"
 	"github.com/vaibhavkaul/lasagna/internal/daemon"
@@ -246,6 +247,12 @@ func runDaemon(args []string) error {
 		// unless a test points it elsewhere.
 		ClaudeConfig: os.Getenv("LASAGNA_CLAUDE_CONFIG"),
 	}
+	// Agents launch Claude Code by its absolute path, found now (quickly)
+	// and checked fully in the background, then every so often.
+	finder := claudebin.New()
+	claudebin.Set(finder.Resolve())
+	srv.ClaudeCheck = finder.Check
+	go srv.KeepClaude(context.Background())
 	// A daemon that stopped while a web viewer fitted a window left it
 	// sized by hand.
 	srv.ResetWindowSizes()

@@ -1394,6 +1394,10 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
   const term = useRef<any>(null);
   const size = useRef({ cols: 0, rows: 0 });
   const live = hasAgent(w);
+  // Scrolled back through the pane's history (tmux copy mode), as the
+  // last frame said.
+  const [back, setBack] = useState(false);
+  const backRef = useRef(false);
 
   const sendFit = useCallback(() => {
     const el = box.current; const s = ws.current;
@@ -1423,6 +1427,19 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
     term.current = t;
     t.open(box.current);
     t.onData((d: string) => ws.current?.readyState === 1 && ws.current.send(JSON.stringify({ t: 'input', data: d })));
+    // The wheel scrolls the pane's history as tmux does, instead of
+    // reaching the agent as mouse keys; one message per frame at most.
+    const wheel = new WheelScroll((lines) => ws.current?.readyState === 1 && ws.current.send(JSON.stringify({ t: 'scroll', lines })));
+    t.attachCustomWheelEventHandler((e: WheelEvent) => {
+      wheel.add(e, (t.options.fontSize || FIT_FONT) * LINE_H, size.current.rows);
+      return false;
+    });
+    // Esc while scrolled back goes back to live and isn't typed.
+    t.attachCustomKeyEventHandler((e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !backRef.current) return true;
+      if (e.type === 'keydown' && ws.current?.readyState === 1) ws.current.send(JSON.stringify({ t: 'live' }));
+      return false;
+    });
     let stop = false; let timer: any; let tries = 0;
     const connect = () => {
       setState('connecting');
@@ -1431,6 +1448,7 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
       s.onopen = () => { setState('live'); tries = 0; sendFit(); };
       s.onmessage = (m) => {
         const f = JSON.parse(m.data);
+        if (!!f.scrolled !== backRef.current) { backRef.current = !!f.scrolled; setBack(!!f.scrolled); }
         if (f.cols !== size.current.cols || f.rows !== size.current.rows) {
           size.current = { cols: f.cols, rows: f.rows };
           t.resize(f.cols, f.rows);
@@ -1438,7 +1456,7 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
         }
         let out = '\x1b[?25l';
         (f.lines || []).forEach((l: string, i: number) => { out += `\x1b[${i + 1};1H\x1b[0m\x1b[2K` + l; });
-        out += `\x1b[0m\x1b[${f.cy + 1};${f.cx + 1}H\x1b[?25h`;
+        out += `\x1b[0m\x1b[${f.cy + 1};${f.cx + 1}H` + (f.scrolled ? '' : '\x1b[?25h');
         t.write(out);
       };
       s.onclose = () => {
@@ -1465,6 +1483,7 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
       </div>}
       <div class="surface term-card">
         {live ? <div ref={box} class="box" aria-label="Agent terminal" /> : null}
+        {live && back && <div class="term-back small">Scrolled back · type or press Esc to return</div>}
         {(!live || state === 'gone') && (
           <div class="term-empty">
             {w.status === 'queued' && <Fragment><p>Queued. Its agent starts when you start it.</p><button class="btn primary" onClick={() => api(wpath(w.id) + '/start', { method: 'POST' }).catch(fail)}>Start</button></Fragment>}
@@ -1476,6 +1495,32 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
       </div>
     </Fragment>
   );
+}
+
+// WheelScroll turns wheel and trackpad events into whole lines to scroll
+// (negative is back), keeping the fraction a trackpad's small deltas leave,
+// and hands them on at most once per animation frame.
+class WheelScroll {
+  private rest = 0;
+  private pending = 0;
+  private queued = false;
+  constructor(private send: (lines: number) => void) {}
+  add(e: WheelEvent, lineHeight: number, rows: number) {
+    const unit = e.deltaMode === 1 ? 1 : e.deltaMode === 2 ? Math.max(rows, 1) : 1 / Math.max(lineHeight, 1);
+    this.rest += e.deltaY * unit;
+    const whole = Math.trunc(this.rest);
+    if (!whole) return;
+    this.rest -= whole;
+    this.pending += whole;
+    if (this.queued) return;
+    this.queued = true;
+    requestAnimationFrame(() => {
+      this.queued = false;
+      const n = this.pending;
+      this.pending = 0;
+      if (n) this.send(n);
+    });
+  }
 }
 
 const QUICK: [string, string][] = [['Esc', 'Escape'], ['Ctrl-C', 'C-c'], ['↑', 'Up'], ['↓', 'Down'], ['Tab', 'Tab'], ['⇧Tab', 'BTab'], ['Enter', 'Enter'], ['1', '1'], ['2', '2'], ['3', '3'], ['y', 'y'], ['n', 'n']];

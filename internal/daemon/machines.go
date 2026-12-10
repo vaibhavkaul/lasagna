@@ -76,6 +76,7 @@ func (s *Server) Machine() api.MachineStats {
 		}
 	}
 	st = machine.WithRoom(st)
+	st.Claude = s.claudeInstall()
 	c.mu.Lock()
 	c.stats, c.at = st, time.Now()
 	c.mu.Unlock()

@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/claudebin"
 )
 
 // A joined machine's agents use its own Claude, gh and Jira logins, so the
@@ -24,6 +25,9 @@ type LoginRunner func(name string, args ...string) (string, error)
 const loginTimeout = 15 * time.Second
 
 func runLogin(name string, args ...string) (string, error) {
+	if name == claudebin.Name {
+		name = claudebin.Path()
+	}
 	if _, err := exec.LookPath(name); err != nil {
 		return "", errNotInstalled
 	}

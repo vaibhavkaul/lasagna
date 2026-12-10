@@ -121,6 +121,12 @@ type Server struct {
 	// TypeInto types text and Enter into a work's agent pane. Nil means
 	// tmux send-keys; tests replace it.
 	TypeInto func(w api.Work, text string) error
+	// ClaudeCheck finds the Claude Code agents launch and checks its
+	// install (claudebin). Nil (tests) launches plain claude.
+	ClaudeCheck func() api.ClaudeInstall
+	// StartStalled reports whether a starting agent's pane is stuck; nil
+	// means blank and using no CPU. Tests replace it.
+	StartStalled func(pane string) bool
 }
 
 // Handler returns the daemon's HTTP routes behind the bearer token.
@@ -255,6 +261,7 @@ func (s *Server) Watch(ctx context.Context) {
 	defer t.Stop()
 	for {
 		s.reap()
+		s.watchStarts(time.Now())
 		select {
 		case <-ctx.Done():
 			return
@@ -733,6 +740,7 @@ func (s *Server) typeInto(w api.Work, text string) error {
 	if err != nil || target == "" {
 		target = "=" + w.Session + ":"
 	}
+	s.leaveMode(target)
 	if _, err := s.Tmux.Run("send-keys", "-t", target, "-l", text); err != nil {
 		return err
 	}
@@ -752,6 +760,9 @@ func repoRefs(cfg setup.Config) []work.RepoRef {
 // and work panes beside it. Claude is given prompt as its first message.
 func (s *Server) start(w api.Work, command, prompt string) error {
 	var env []string
+	if isClaude(command) && s.HookSocket != "" {
+		s.watchStart(w.ID, command, prompt)
+	}
 	if isClaude(command) {
 		workdir := s.config().Workdir
 		flags, err := s.claudeFlags(w, workdir)
@@ -786,6 +797,9 @@ func (s *Server) start(w api.Work, command, prompt string) error {
 		if err := work.PreTrust(path, w.Folder); err != nil {
 			return fmt.Errorf("pre-trusting %s for Claude: %w", w.Folder, err)
 		}
+		// By its absolute path: whichever claude the tmux server's PATH
+		// finds first may be another, older or quarantined one.
+		command = claudeCommand(command)
 	}
 	env = append(env, "LASAGNA_WORK="+w.ID)
 	if s.HookSocket != "" {
@@ -1180,6 +1194,7 @@ func looksLikeList(p string) bool {
 // Hook applies one hook event. An agent that has become idle is given what
 // was queued for it.
 func (s *Server) Hook(h api.Hook) error {
+	s.started(h.Work)
 	s.hookChat(h)
 	s.pairHook(h)
 	if h.Event == "PostToolUse" {
@@ -1351,8 +1366,29 @@ func (s *Server) reap() {
 	for _, n := range strings.Split(out, "\n") {
 		alive[n] = true
 	}
+	// A session outlives its agent's pane (the rail and work pane stay),
+	// so an agent that died, even before any hook, or whose pane was
+	// killed, is found by its pane.
+	panes := map[string]bool{}
+	agents := map[string]string{}
+	if out, err := s.Tmux.Run("list-panes", "-a", "-F", "#{session_name}\t#{pane_id}\t#{@lasagna_agent}"); err == nil {
+		for _, l := range strings.Split(out, "\n") {
+			f := strings.Split(l, "\t")
+			if len(f) != 3 {
+				continue
+			}
+			panes[f[1]] = true
+			if f[2] != "" {
+				agents[f[0]] = f[2]
+			}
+		}
+	}
 	for _, w := range works {
-		if !alive[w.Session] && w.Status != api.StatusEnded && w.Status != api.StatusQueued {
+		if w.Status == api.StatusEnded || w.Status == api.StatusQueued {
+			continue
+		}
+		agent, known := agents[w.Session]
+		if !alive[w.Session] || (known && !panes[agent]) {
 			_ = s.setStatus(w.ID, api.StatusEnded, "")
 		}
 	}

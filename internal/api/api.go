@@ -1145,14 +1145,18 @@ type NodeHTTPRes struct {
 
 // TermMsg is a request about a terminal stream on a node's connection:
 // term.open (ID is the node's work id), term.input (Data), term.fit (Cols,
-// Rows), term.unfit and term.close. The node sends the frames back as
+// Rows), term.unfit, term.scroll (Lines, negative for back), term.live
+// (stop looking back) and term.close. The node sends the frames back as
 // "term.frame" events with Stream and Frame, and "term.end" with Reason.
+// A node from before term.scroll answers "unknown method", and its
+// terminal doesn't scroll.
 type TermMsg struct {
 	Stream string          `json:"stream"`
 	ID     string          `json:"id,omitempty"`
 	Data   string          `json:"data,omitempty"`
 	Cols   int             `json:"cols,omitempty"`
 	Rows   int             `json:"rows,omitempty"`
+	Lines  int             `json:"lines,omitempty"`
 	Frame  json.RawMessage `json:"frame,omitempty"`
 	Reason string          `json:"reason,omitempty"`
 }
@@ -1235,6 +1239,25 @@ type MachineStats struct {
 	// it when it is low.
 	Room       int    `json:"room"`
 	RoomReason string `json:"room_reason,omitempty"`
+	// Claude is the Claude Code its agents run, and what's wrong with how
+	// it's installed. A daemon from before it leaves it out.
+	Claude *ClaudeInstall `json:"claude,omitempty"`
+}
+
+// ClaudeInstall is the Claude Code a machine's daemon launches: its
+// absolute path and version, and the problems found with it (a second
+// install with another version, macOS's quarantine flag), each with how to
+// fix it.
+type ClaudeInstall struct {
+	Path    string        `json:"path,omitempty"`
+	Version string        `json:"version,omitempty"`
+	Issues  []ClaudeIssue `json:"issues,omitempty"`
+}
+
+// ClaudeIssue is one problem with a machine's Claude Code, and its fix.
+type ClaudeIssue struct {
+	Problem string `json:"problem"`
+	Fix     string `json:"fix"`
 }
 
 // Battery is a machine's battery, when it has one.

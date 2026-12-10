@@ -12,6 +12,10 @@ struct ScreenFrame: Codable, Equatable {
     var cy: Int
     var cursor: Bool
     var fitted: Bool?
+    /// Scrolled back through the pane's history (tmux copy mode), and by
+    /// how many lines.
+    var scrolled: Bool?
+    var back: Int?
 
     /// The escape sequences that draw the frame over the whole terminal,
     /// without scrolling: each line from the top, the rest cleared, then
@@ -36,6 +40,7 @@ struct TerminalPane: View {
     @Environment(AppStore.self) private var store
     let work: Work
     @State private var ended: String?
+    @State private var scrolledBack = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -53,10 +58,14 @@ struct TerminalPane: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                TerminalRepresentable(client: store.client, workID: work.id, ended: $ended,
+                TerminalRepresentable(client: store.client, workID: work.id, ended: $ended, scrolledBack: $scrolledBack,
                                       look: Palette.terminal, dark: scheme == .dark)
                     .id(work.id)
                     .padding(10)
+            }
+            if scrolledBack, ended == nil {
+                ScrolledBackChip()
+                    .padding(14)
             }
             if let ended {
                 Text(ended)
@@ -88,24 +97,48 @@ extension TerminalLook {
     }
 }
 
+/// Shown while the terminal is scrolled back through the agent's history.
+struct ScrolledBackChip: View {
+    var body: some View {
+        Text("Scrolled back · type or press Esc to return")
+            .font(.ui(size: 12))
+            .foregroundStyle(Palette.text2)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .surface(Palette.raised, radius: 13)
+            .allowsHitTesting(false)
+    }
+}
+
 struct TerminalRepresentable: NSViewRepresentable {
     let client: DaemonClient
     let workID: String
     @Binding var ended: String?
+    @Binding var scrolledBack: Bool
     /// The theme's terminal colours, and whether they're drawn dark: the
     /// 16 ANSI colours are fixed values, picked again when either changes.
     var look: TerminalLook = .lasagna
     var dark = false
 
     func makeCoordinator() -> ScreenStream {
-        ScreenStream(client: client, workID: workID) { why in
+        let stream = ScreenStream(client: client, workID: workID) { why in
             DispatchQueue.main.async { ended = why }
         }
+        stream.onScrolled = { back in
+            DispatchQueue.main.async { if scrolledBack != back { scrolledBack = back } }
+        }
+        return stream
     }
 
     func makeNSView(context: Context) -> SwiftTerm.TerminalView {
         let view = FocusingTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
         view.terminalDelegate = context.coordinator
+        let stream = context.coordinator
+        view.onWheel = { [weak view] event in
+            let cell = view.map { $0.font.boundingRectForFont.height } ?? 14
+            stream.wheel(deltaY: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas, cellHeight: cell)
+        }
+        view.onKey = { event in stream.key(event) }
         view.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         // The theme's colours, so it reads in light and dark mode.
         apply(to: view, coordinator: context.coordinator)
@@ -160,11 +193,53 @@ final class ScreenStream: NSObject, TerminalViewDelegate, @unchecked Sendable {
     private var closed = false
     /// The theme and mode the view was last coloured for.
     var lookKey: String?
+    /// Told whether the pane is scrolled back, when that changes.
+    var onScrolled: ((Bool) -> Void)?
+    /// Scrolled back, as the last frame said (or Esc assumed since).
+    private(set) var scrolledBack = false
+    /// What the stream sends; tests catch it here instead of a socket.
+    var sink: (([String: Any]) -> Void)?
+    private lazy var wheelLines = WheelCoalescer { [weak self] lines in
+        self?.write(["t": "scroll", "lines": lines])
+    }
 
     init(client: DaemonClient, workID: String, onEnd: @escaping (String?) -> Void) {
         self.client = client
         self.workID = workID
         self.onEnd = onEnd
+    }
+
+    /// A wheel or trackpad scroll over the terminal: the agent's pane
+    /// scrolls its history, as tmux's own wheel does, and the agent doesn't
+    /// get mouse keys for it.
+    func wheel(deltaY: CGFloat, precise: Bool, cellHeight: CGFloat) {
+        wheelLines.add(deltaY: deltaY, precise: precise, cellHeight: cellHeight)
+    }
+
+    /// A key typed into the terminal. Esc while scrolled back goes back to
+    /// live and isn't typed; it returns true when it took the key.
+    func key(_ event: NSEvent) -> Bool {
+        escape(keyCode: event.keyCode, modifiers: event.modifierFlags)
+    }
+
+    func escape(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
+        let esc: UInt16 = 53
+        guard scrolledBack, keyCode == esc,
+              modifiers.intersection([.command, .control, .option, .shift]).isEmpty else { return false }
+        write(["t": "live"])
+        setScrolled(false)
+        return true
+    }
+
+    /// What a frame says about scrolling back.
+    func saw(_ frame: ScreenFrame) {
+        setScrolled(frame.scrolled ?? false)
+    }
+
+    private func setScrolled(_ on: Bool) {
+        guard on != scrolledBack else { return }
+        scrolledBack = on
+        onScrolled?(on)
     }
 
     func attach(_ view: SwiftTerm.TerminalView) {
@@ -190,7 +265,10 @@ final class ScreenStream: NSObject, TerminalViewDelegate, @unchecked Sendable {
                 @unknown default: break
                 }
                 if let data, let frame = try? JSONDecoder().decode(ScreenFrame.self, from: data) {
-                    DispatchQueue.main.async { self.view?.feed(text: frame.drawing) }
+                    DispatchQueue.main.async {
+                        self.saw(frame)
+                        self.view?.feed(text: frame.drawing)
+                    }
                 }
                 self.receive()
             case .failure:
@@ -203,6 +281,10 @@ final class ScreenStream: NSObject, TerminalViewDelegate, @unchecked Sendable {
     }
 
     private func write(_ obj: [String: Any]) {
+        if let sink {
+            sink(obj)
+            return
+        }
         guard let task, let data = try? JSONSerialization.data(withJSONObject: obj),
               let s = String(data: data, encoding: .utf8) else { return }
         task.send(.string(s)) { _ in }
@@ -260,9 +342,88 @@ final class ScreenStream: NSObject, TerminalViewDelegate, @unchecked Sendable {
 /// SwiftTerm's view, taking the keyboard when clicked: SwiftTerm's own
 /// mouseDown hands the click to the program (tmux) without making the view
 /// first responder, so typing after a click went elsewhere.
+///
+/// It also hands the wheel to onWheel instead of SwiftTerm, which would
+/// turn it into mouse keys for the agent, and lets onKey take a key first.
+/// SwiftTerm's scrollWheel and keyDown aren't open, so a local event
+/// monitor catches them while the view is in a window.
 final class FocusingTerminalView: SwiftTerm.TerminalView {
+    var onWheel: ((NSEvent) -> Void)?
+    var onKey: ((NSEvent) -> Bool)?
+    private var monitor: Any?
+
     override func mouseDown(with event: NSEvent) {
         if window?.firstResponder !== self { window?.makeFirstResponder(self) }
         super.mouseDown(with: event)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        guard window != nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .keyDown]) { [weak self] event in
+            guard let self, let window = self.window, event.window === window else { return event }
+            switch event.type {
+            case .scrollWheel:
+                let at = self.convert(event.locationInWindow, from: nil)
+                guard self.bounds.contains(at), let onWheel = self.onWheel else { return event }
+                onWheel(event)
+                return nil
+            case .keyDown:
+                guard window.firstResponder === self, self.onKey?(event) == true else { return event }
+                return nil
+            default:
+                return event
+            }
+        }
+    }
+
+    deinit {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+    }
+}
+
+/// Turns wheel and trackpad deltas into whole lines to scroll the agent's
+/// pane by (negative is back through its history), and sends them at most
+/// once per tick: a fast flick makes one scroll message, not dozens. A
+/// trackpad's pixel deltas add up across events, so slow scrolling still
+/// moves; a mouse wheel's notches move three lines each, as in Terminal.
+final class WheelCoalescer {
+    private let send: (Int) -> Void
+    private let schedule: (@escaping () -> Void) -> Void
+    private var rest: CGFloat = 0
+    private(set) var pending = 0
+    private var scheduled = false
+
+    init(schedule: @escaping (@escaping () -> Void) -> Void = { f in
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(16), execute: f)
+    }, send: @escaping (Int) -> Void) {
+        self.schedule = schedule
+        self.send = send
+    }
+
+    /// deltaY is NSEvent's scrollingDeltaY: positive scrolls up (back).
+    func add(deltaY: CGFloat, precise: Bool, cellHeight: CGFloat) {
+        guard deltaY != 0 else { return }
+        if precise {
+            rest += deltaY / max(cellHeight, 1)
+        } else {
+            rest += deltaY.sign == .minus ? min(deltaY * 3, -1) : max(deltaY * 3, 1)
+        }
+        let whole = Int(rest.rounded(.towardZero))
+        guard whole != 0 else { return }
+        rest -= CGFloat(whole)
+        pending -= whole
+        guard !scheduled else { return }
+        scheduled = true
+        schedule { [weak self] in self?.flush() }
+    }
+
+    func flush() {
+        scheduled = false
+        let n = pending
+        pending = 0
+        if n != 0 { send(n) }
     }
 }

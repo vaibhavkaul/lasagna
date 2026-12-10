@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/claudebin"
 	"github.com/vaibhavkaul/lasagna/internal/worktree"
 )
 
@@ -93,6 +95,10 @@ func DetectJira(run Runner) (via string, acliInstalled bool) {
 // LookPath is swapped in tests.
 var LookPath = exec.LookPath
 
+// ClaudeInstall checks the Claude Code agents launch: a second copy with
+// another version, or macOS's quarantine flag on it. Swapped in tests.
+var ClaudeInstall = func() api.ClaudeInstall { return claudebin.New().Check() }
+
 var tmuxVersion = regexp.MustCompile(`(\d+)\.(\d+)`)
 
 // MinTmux is the oldest tmux whose popups and options the UI relies on.
@@ -137,6 +143,13 @@ func Checks(run Runner, repos []Repo) []Check {
 		}
 		ok := err == nil && json.Unmarshal([]byte(out), &st) == nil && st.LoggedIn
 		checks = append(checks, Check{Name: "claude login", OK: ok, Detail: "Claude Code is not logged in", Fix: "claude auth login", Run: []string{"claude", "auth", "login"}})
+		in := ClaudeInstall()
+		for _, is := range in.Issues {
+			checks = append(checks, Check{Name: "claude install", Detail: is.Problem, Fix: is.Fix})
+		}
+		if len(in.Issues) == 0 && in.Path != "" {
+			checks = append(checks, Check{Name: "claude install", OK: true, Detail: in.Path + " " + in.Version})
+		}
 	}
 	if tool("gh", "brew install gh") {
 		_, err := run("", "gh", "auth", "status")
