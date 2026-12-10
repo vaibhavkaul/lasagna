@@ -53,32 +53,52 @@ struct TeammateAvatar: View {
 /// code, as cards; one opens as a profile.
 struct TeammatesPage: View {
     @Environment(AppStore.self) private var store
-    @State private var adding = false
+    /// The first-visit banner: kept up for this visit once seen.
+    @State private var banner = false
 
     static let privacy = "Built only from what your GitHub login can already see, and kept on this Mac. Profiles describe how someone reviews and writes code; they don't rate anyone."
 
     var body: some View {
-        ScrollView {
-            Group {
-                if let login = store.openTeammate, let t = store.teammate(login) {
-                    TeammateProfile(teammate: t)
-                } else {
-                    list
+        ScrollViewReader { proxy in
+            ScrollView {
+                Group {
+                    if let login = store.openTeammate, let t = store.teammate(login) {
+                        if t.isGuest { GuestProfile(teammate: t) } else { TeammateProfile(teammate: t) }
+                    } else {
+                        list(proxy)
+                    }
                 }
+                .frame(maxWidth: 900, alignment: .leading)
+                .padding(.horizontal, 24)
+                .padding(.top, 20)
+                .padding(.bottom, 32)
+                .frame(maxWidth: .infinity, alignment: .center)
             }
-            .frame(maxWidth: 840, alignment: .leading)
-            .padding(.horizontal, 24)
-            .padding(.top, 20)
-            .padding(.bottom, 32)
-            .frame(maxWidth: .infinity, alignment: .center)
         }
         .padding(.top, Theme.topBar - 20)
         .background(Palette.canvas)
-        .sheet(isPresented: $adding) { AddTeammateSheet() }
+        .task {
+            // The sidebar's pill clears once the page opens; the banner
+            // stays for this visit.
+            if store.suggestions.new == true {
+                banner = true
+                await store.seeSuggestions()
+            }
+        }
     }
 
-    private var list: some View {
-        VStack(alignment: .leading, spacing: 18) {
+    private var showBanner: Bool {
+        (banner || store.suggestions.new == true) && store.suggestions.hidden != true && !store.openSuggestions.isEmpty
+            && store.openTeammate == nil
+    }
+
+    private var columns: [GridItem] {
+        [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top),
+         GridItem(.flexible(), spacing: 12, alignment: .top)]
+    }
+
+    private func list(_ proxy: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: 22) {
             HStack(alignment: .top, spacing: Theme.large) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Teammates").font(.ui(size: 22, weight: .semibold)).foregroundStyle(Palette.text)
@@ -87,24 +107,66 @@ struct TeammatesPage: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                Button { adding = true } label: { Label("Add teammate", systemImage: "plus") }
+                Button { store.addSheet = AddSheetRequest(guest: false) } label: { Label("Add teammate", systemImage: "plus") }
                     .buttonStyle(LasagnaButton(kind: .primary))
-                    .help("Build a profile from someone's GitHub reviews and PRs")
+                    .help("Build a profile from someone's GitHub reviews and PRs: from your org, or anyone on GitHub as a guest")
             }
-            if store.teammates.isEmpty {
-                EmptyNote(symbol: TeammateSymbol.name, title: "No teammates yet",
-                          detail: "Add the people who review your PRs. Lasagna reads how they review and write code and keeps it as a profile you can edit.")
-                    .frame(maxWidth: .infinity)
-                    .surface(Palette.card, radius: 12)
+            if showBanner {
+                SuggestionsBanner(see: {
+                    banner = false
+                    Task { await store.seeSuggestions() }
+                    withAnimation { proxy.scrollTo("suggested", anchor: .top) }
+                }, notNow: {
+                    banner = false
+                    Task { await store.seeSuggestions() }
+                })
             }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)],
-                      alignment: .leading, spacing: 12) {
-                ForEach(store.teammates) { t in
-                    TeammateCard(teammate: t)
+            if let ready = store.readyGuest() { GuestReadyCard(teammate: ready) }
+            section("Your team", detail: store.team.isEmpty ? nil : "from your org · \(store.team.count)") {
+                if store.team.isEmpty {
+                    EmptyNote(symbol: TeammateSymbol.name, title: "No teammates yet",
+                              detail: "Add the people who review your PRs. Lasagna reads how they review and write code and keeps it as a profile you can edit.")
+                        .frame(maxWidth: .infinity)
+                        .surface(Palette.card, radius: 12)
+                } else {
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+                        ForEach(store.team) { t in TeammateCard(teammate: t) }
+                    }
                 }
             }
-            Text(Self.privacy).font(.ui(size: 12)).foregroundStyle(Palette.muted)
+            section("Guests", detail: "from public GitHub · simulated from their public reviews · \(store.guests.count)") {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+                    ForEach(store.guests) { t in TeammateCard(teammate: t) }
+                    AddGuestTile()
+                }
+            }
+            suggestions.id("suggested")
+            Text(Self.privacy + " Guests are read only from public GitHub, and Lasagna never posts, mentions or contacts them.")
+                .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private var suggestions: some View {
+        if store.suggestions.hidden == true {
+            Button("Show suggested guests") { store.hideSuggestions(false) }
+                .buttonStyle(LasagnaButton(kind: .quiet)).controlSize(.small)
+        } else if !store.openSuggestions.isEmpty {
+            if store.guests.contains(where: \.isBuilding) {
+                SuggestionChips()
+            } else {
+                SuggestedGuests()
+            }
+        }
+    }
+
+    private func section(_ title: String, detail: String?, @ViewBuilder _ content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title).font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
+                if let detail { Text(detail).font(.ui(size: 12)).foregroundStyle(Palette.muted) }
+            }
+            content()
         }
     }
 }
@@ -123,18 +185,24 @@ struct TeammateCard: View {
             HStack(spacing: 10) {
                 TeammateAvatar(login: t.login, name: t.name, has: t.hasAvatar, url: t.avatarUrl)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(t.display).font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)
-                    Text("@\(t.login)" + (t.repoNames.isEmpty ? "" : " · " + t.repoNames))
+                    HStack(spacing: 6) {
+                        Text(t.display).font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)
+                        if t.isGuest { GuestBadge() }
+                    }
+                    Text(Self.subtitle(t))
                         .font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1)
                 }
                 Spacer(minLength: 6)
-                if !t.isBuilding, let d = t.updatedDate {
+                if !t.isBuilding, !t.isGuest, let d = t.updatedDate {
                     Text(RuleText.ago(d)).font(.ui(size: 12)).foregroundStyle(Palette.faint)
                 }
             }
             if let b = t.build {
                 Text("Building profile: " + b.message).font(.ui(size: 12)).foregroundStyle(Palette.warning).lineLimit(2)
                 ProgressBar(fraction: b.fraction)
+                if t.isGuest {
+                    Text("You can leave this page; it keeps going.").font(.ui(size: 11)).foregroundStyle(Palette.muted)
+                }
                 Button("Stop") { store.stopTeammate(t.login) }
                     .buttonStyle(LasagnaButton(kind: .secondary))
                     .controlSize(.small)
@@ -163,6 +231,9 @@ struct TeammateCard: View {
                 } else if t.isBuilt && (t.error ?? "").isEmpty {
                     Text("Nothing to sum up yet in what was read.").font(.ui(size: 12)).foregroundStyle(Palette.faint)
                 }
+                if t.isGuest && t.isBuilt {
+                    StrengthBar(strength: t.strength, detail: t.expertiseLine)
+                }
             }
         }
         .padding(Theme.large)
@@ -183,6 +254,16 @@ struct TeammateCard: View {
 
     private func refresh(_ t: Teammate) {
         if NSEvent.modifierFlags.contains(.option) { store.refreshTeammate(t.login) } else { refreshing = true }
+    }
+
+    /// "@dortiz · billing-service, api"; a guest's "@mkovacs · quill-db/quill
+    /// · 382 comments".
+    static func subtitle(_ t: Teammate) -> String {
+        guard t.isGuest else { return "@\(t.login)" + (t.repoNames.isEmpty ? "" : " · " + t.repoNames) }
+        var s = "@" + t.login
+        if let r = t.repos?.first { s += " · " + r }
+        if t.isBuilt { s += " · \(t.readComments ?? 0) comments" } else if t.isBuilding { s += " · building" }
+        return s
     }
 }
 
@@ -625,6 +706,7 @@ struct AddTeammateSheet: View {
         .padding(24)
         .frame(width: 560)
         .background(Palette.card)
+        .onAppear { if live && !login.isEmpty && lookup == nil { look(login, now: true) } }
     }
 
     private var canSave: Bool { lookup != nil && !picked.isEmpty && (comments || prs) && !saving }
@@ -892,7 +974,8 @@ struct RefreshTeammateSheet: View {
     private func look() async {
         guard live else { return }
         do {
-            let l = try await store.client.lookUpTeammate(teammate.login, since: since)
+            let l = teammate.isGuest ? try await store.client.lookUpGuest(teammate.login, since: since)
+                : try await store.client.lookUpTeammate(teammate.login, since: since)
             if !Task.isCancelled { hits = l.repos }
         } catch {
             if !Task.isCancelled && hits == nil { hits = [] }

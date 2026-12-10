@@ -1,0 +1,14 @@
+{
+  "about": "Featured guests Lasagna suggests for topics a user's dependencies don't cover. Override with ~/.lasagna/guests-featured.json in the same shape. repos are where each reviews: a pick whose repo one of the user's dependencies resolves to is suggested for that dependency. Each pick is checked against public GitHub like any suggestion; a thin one is left out.",
+  "featured": [
+    {"login": "woodruffw", "group": "security", "blurb": "supply chain, Python packaging", "reason": "Featured pick for supply chain security reviews", "languages": ["Python", "Rust"], "repos": ["astral-sh/uv", "pypa/gh-action-pypi-publish"]},
+    {"login": "di", "group": "security", "blurb": "PyPI security", "reason": "Featured pick for package security reviews", "languages": ["Python"], "repos": ["pypi/warehouse"]},
+    {"login": "sigmavirus24", "group": "security", "blurb": "HTTP, TLS", "reason": "Featured pick for security reviews", "languages": ["Python"], "repos": ["psf/requests", "PyCQA/flake8"]},
+    {"login": "TkDodo", "group": "frontend", "blurb": "TanStack Query", "reason": "Featured pick for data fetching in React", "languages": ["TypeScript"], "repos": ["TanStack/query"]},
+    {"login": "JoshuaKGoldberg", "group": "frontend", "blurb": "TypeScript lint", "reason": "Featured pick for TypeScript reviews", "languages": ["TypeScript"], "repos": ["typescript-eslint/typescript-eslint"]},
+    {"login": "poteto", "group": "frontend", "blurb": "React Compiler", "reason": "Featured pick: reviews in React and on agent workflows", "languages": ["TypeScript", "JavaScript"], "repos": ["facebook/react"]},
+    {"login": "JakeWharton", "group": "backend", "blurb": "Kotlin, OkHttp, okio", "reason": "Featured pick for Kotlin and JVM reviews", "languages": ["Kotlin", "Java"], "repos": ["square/okhttp", "square/retrofit", "square/okio"]},
+    {"login": "apparentlymart", "group": "backend", "blurb": "Terraform, OpenTofu", "reason": "Featured pick for infrastructure as code", "languages": ["Go", "Terraform"], "repos": ["hashicorp/terraform", "opentofu/opentofu"]},
+    {"login": "tiangolo", "group": "backend", "blurb": "FastAPI", "reason": "Featured pick for Python web APIs", "languages": ["Python"], "repos": ["fastapi/fastapi", "fastapi/typer", "fastapi/sqlmodel"]}
+  ]
+}

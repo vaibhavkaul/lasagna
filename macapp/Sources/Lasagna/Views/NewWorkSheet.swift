@@ -144,7 +144,8 @@ struct NewWorkSheet: View {
             space = store.client.config.lastJiraSpace
             summaryFocused = true
             planMode = previewPlanMode ?? planMemory.on(for: planRepo)
-            if let p = previewPair { pair = p }
+            if let p = previewPair ?? store.newWorkPair { pair = p }
+            store.newWorkPair = nil
         }
         .onChange(of: summary) {
             if !planTouched && previewPlanMode == nil { planMode = planMemory.on(for: planRepo) }

@@ -53,10 +53,13 @@ func triggerLine(trigger string) string {
 
 // ChimePrompt is a chime-in's instructions.
 func ChimePrompt(t api.Teammate, trigger string) string {
-	name := Display(t)
-	return "You are simulating " + name + " (@" + t.Login + ") pairing with a coding agent, from their review profile below. " +
+	lens := ""
+	if l := LensRule(t); l != "" {
+		lens = l + " In the first person: \"In " + projectName(t) + " I'd...\"\n\n"
+	}
+	return "You are simulating " + who(t) + " pairing with a coding agent, from their review profile below. " +
 		triggerLine(trigger) + " Say what " + FirstName(t) + " would say right now, if anything: briefly, concretely, in the first person, in their spirit. " +
-		"Silence is the usual answer; speak only when the profile gives a reason.\n\n" + profileText(t) + `
+		"Silence is the usual answer; speak only when the profile gives a reason.\n\n" + lens + profileText(t) + `
 Rules:
 - 0 to 3 items. kind is "concern" (something they'd want changed), "question" (something they'd ask) or "nice" (something they'd call out as good).
 - important is true only for a concern they would block a PR for. nit is true for a small or style point.
@@ -193,10 +196,15 @@ type AskInput struct {
 
 // AskPrompt is an answer's instructions.
 func AskPrompt(t api.Teammate) string {
-	name := Display(t)
-	return "You are simulating " + name + " (@" + t.Login + "), a teammate pairing on a piece of coding work, from their review profile below. " +
+	role := "a teammate"
+	lens := ""
+	if l := LensRule(t); l != "" {
+		role = "a guest"
+		lens = l + "\n\n"
+	}
+	return "You are simulating " + who(t) + ", " + role + " pairing on a piece of coding work, from their review profile below. " +
 		"Answer the question the way " + FirstName(t) + " would: in the first person, briefly (one to four sentences), concretely, in their spirit. " +
-		"If the profile says nothing about it, say what they'd most likely think and that you're less sure.\n\n" + profileText(t) + `
+		"If the profile says nothing about it, say what they'd most likely think and that you're less sure.\n\n" + lens + profileText(t) + `
 Rules:
 - from lists the ids (in brackets) of the profile lines the answer leans on; empty when none does.
 - Don't claim to be the real person, and don't invent PR numbers or links.
@@ -341,6 +349,9 @@ func ChatText(items []api.ChatItem, n int) string {
 // pair item: a chime-in, or an answer.
 func PairMessage(t api.Teammate, it api.PairItem) string {
 	who := fmt.Sprintf("%s (@%s, simulated from their review history)", Display(t), t.Login)
+	if IsGuest(t) {
+		who = fmt.Sprintf("%s (a guest, simulated from their public reviews in %s; a lens from their projects, not this code)", Display(t), Projects(t))
+	}
 	if it.Kind == api.PairAnswer {
 		return fmt.Sprintf("%s was asked: %q. Their answer: %s Take it into account where it holds up, and tell me briefly what you changed.", who, it.Question, it.Say)
 	}
@@ -370,6 +381,14 @@ func PairMessage(t api.Teammate, it api.PairItem) string {
 // PairNote is the work's CLAUDE.md section while a teammate pairs on it.
 func PairNote(t api.Teammate) string {
 	first := FirstName(t)
+	if IsGuest(t) {
+		return fmt.Sprintf(`## Pairing
+
+%s is pairing on this work as a guest: a simulation from their public reviews in %s that Lasagna runs, not the person, and not someone who knows this code. Their points are a lens from their own projects. %s may chime in as you go; the user decides what reaches you.
+
+When you're unsure about a choice %s would have a view on, call the lasagna `+"`ask_teammate`"+` tool with a short question and weigh the answer. Never name, @-mention or contact %s (@%s) in code, commits, PRs or comments.
+`, Display(t), Projects(t), first, first, first, t.Login)
+	}
 	return fmt.Sprintf(`## Pairing
 
 %s (@%s) is pairing on this work: a simulation from their review history that Lasagna runs, not the person. %s may chime in with concerns as you go; the user decides what reaches you.

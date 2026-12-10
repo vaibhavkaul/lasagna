@@ -210,6 +210,8 @@ struct Event: Codable {
     var run: WorkflowRun?
     /// The teammates' new list, on a "teammates" event.
     var teammates: TeammateList?
+    /// The suggested guests, on a "guests" event.
+    var guests: GuestSuggestions?
     /// A work's pairing, new or changed, on a "pair" event.
     var pair: Pairing?
 }

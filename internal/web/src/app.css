@@ -599,6 +599,7 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
 .tm-card-head { display: flex; align-items: center; gap: 10px; }
 .tm-name { font-size: 15px; font-weight: 600; }
 .tm-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tm-guest { display: inline-block; vertical-align: middle; margin-left: 6px; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; color: var(--primary); background: color-mix(in srgb, var(--primary) 16%, transparent); padding: 1px 6px; border-radius: 6px; }
 .tm-chips { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; }
 .tm-chips span { padding: 3px 8px; border-radius: 7px; background: var(--raised); color: var(--text2); }
 .tm-bar { height: 4px; border-radius: 2px; background: var(--raised); overflow: hidden; }

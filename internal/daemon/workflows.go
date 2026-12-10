@@ -18,6 +18,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/links"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/store"
+	"github.com/vaibhavkaul/lasagna/internal/teammates"
 	"github.com/vaibhavkaul/lasagna/internal/workflows"
 )
 
@@ -120,6 +121,9 @@ func (s *Server) have(ctx context.Context) workflows.Have {
 	for _, t := range s.Teammates().Teammates {
 		if len(t.Asks)+len(t.Style)+len(t.Blocks) > 0 {
 			h.Teammates = append(h.Teammates, t.Login)
+			if teammates.IsGuest(t) {
+				h.Guests = append(h.Guests, t.Login)
+			}
 			if t.Name != "" {
 				if h.TeammateNames == nil {
 					h.TeammateNames = map[string]string{}
@@ -623,6 +627,10 @@ func (s *Server) act(w api.Work, a api.WorkflowAction, ev workflows.Event, r api
 	case api.ActionRequestReviewer:
 		if v.PRURL == "" {
 			return "", errors.New("the work has no open pull request")
+		}
+		if t, err := s.teammate(a.Reviewer); err == nil && teammates.IsGuest(t) {
+			// A guest is a simulation: Lasagna never contacts them.
+			return "", fmt.Errorf("%s is a guest, simulated from public reviews; Lasagna never requests a review from a guest", teammates.Display(t))
 		}
 		if err := links.RequestReviewer(v.PRURL, a.Reviewer); err != nil {
 			return "", err

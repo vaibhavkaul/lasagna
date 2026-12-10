@@ -1,8 +1,11 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
 )
 
 // lasagna teammate refresh's flags: none keep the saved settings; --since
@@ -42,5 +45,24 @@ func TestRefreshFlags(t *testing.T) {
 	}
 	if _, _, _, _, err = parse("dortiz", "--no-prs", "--no-comments"); err == nil {
 		t.Fatal("both --no-* were taken")
+	}
+}
+
+// --guest without --repo reads the lookup's ticked repos, else the three
+// where they review most; someone in the user's org isn't added as a guest.
+func TestGuestRepos(t *testing.T) {
+	l := api.TeammateLookup{Login: "mkovacs", Guest: true, Repos: []api.TeammateRepoHit{
+		{Repo: "quill-db/quill", Reviewed: 41}, {Repo: "quill-db/quill-go", Reviewed: 9, Picked: true},
+		{Repo: "mkovacs/bench-notes"}, {Repo: "ripple/ripplefs", Reviewed: 3}, {Repo: "a/b", Reviewed: 1}}}
+	if got, err := guestRepos(l); err != nil || strings.Join(got, ",") != "quill-db/quill-go" {
+		t.Fatalf("picked: %v %v", got, err)
+	}
+	l.Repos[1].Picked = false
+	if got, err := guestRepos(l); err != nil || strings.Join(got, ",") != "quill-db/quill,quill-db/quill-go,ripple/ripplefs" {
+		t.Fatalf("top three: %v %v", got, err)
+	}
+	l.InOrg = "acme"
+	if _, err := guestRepos(l); !errors.Is(err, errInOrg) {
+		t.Fatalf("in org: %v", err)
 	}
 }

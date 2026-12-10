@@ -563,6 +563,18 @@ final class AppStore {
     var teammates: [Teammate] = []
     var showTeammates = false
     var openTeammate: String?
+    /// Suggested guests, as the daemon last worked them out.
+    var suggestions = GuestSuggestions.empty
+    /// The add sheet, open from anywhere: on a tab, pre-filled from a
+    /// suggestion or a login.
+    var addSheet: AddSheetRequest?
+    /// Guests the user has opened since they were built: their "ready"
+    /// card goes away.
+    var seenReady: Set<String> = []
+    /// New work's Pair with, set before opening the sheet.
+    var newWorkPair: String?
+    /// A sentence for the Workflows page to start composing with.
+    var composeRule: String?
     /// Avatars as loaded, by login.
     var avatars: [String: NSImage] = [:]
     @ObservationIgnored var avatarLoads: Set<String> = []
@@ -907,6 +919,7 @@ final class AppStore {
         if ev.type == "update" || ev.type == "snapshot" { Task { await updates.refresh() } }
         if ev.type == "workflows", let l = ev.workflows { applyWorkflows(l) }
         if ev.type == "teammates", let l = ev.teammates { applyTeammates(l) }
+        if ev.type == "guests", let g = ev.guests { suggestions = g }
         if ev.type == "pair", let id = ev.id, let p = ev.pair { applyPair(id, p) }
         if ev.type == "snapshot" { Task { await loadTeammates() } }
         if ev.type == "notify", let n = ev.notice {

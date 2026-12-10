@@ -44,6 +44,7 @@ struct PairTabBar: View {
                 HStack(spacing: 6) {
                     TeammateAvatar(login: pair.login, name: pair.name, has: pair.avatar ?? false, size: 16)
                     Text(pair.firstName)
+                    GuestTag(login: pair.login)
                     if unread > 0 {
                         Text("\(unread)")
                             .font(.ui(size: 10, weight: .bold))
@@ -163,7 +164,7 @@ struct PairTab: View {
     }
 
     private var headerLabel: some View {
-        Text("Pairing · simulated from \(pair.firstName)'s reviews")
+        Text(store.isGuest(pair.login) ? "Pairing · " + TeammateSource.simulated : "Pairing · simulated from \(pair.firstName)'s reviews")
             .font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1).fixedSize()
             .help("\(pair.firstName) is simulated from their review history. Nothing is posted anywhere as them.")
     }
@@ -641,6 +642,7 @@ struct MentionList: View {
                 HStack(spacing: 8) {
                     TeammateAvatar(login: t.login, name: t.name, has: t.hasAvatar, size: 18)
                     Text(t.display).font(.ui(size: 13, weight: .medium)).foregroundStyle(i == selected ? Palette.onPrimary : Palette.text)
+                    if t.isGuest { GuestBadge(small: true) }
                     Spacer(minLength: 8)
                     Text(isPair ? "pairing" : "one question").font(.ui(size: 11))
                         .foregroundStyle(i == selected ? Palette.onPrimary.opacity(0.85) : Palette.muted)
@@ -677,7 +679,8 @@ struct PairPicker: View {
                 Section("Pair with") {
                     Button("No one") { login = "" }
                     ForEach(people, id: \.teammate.login) { p in
-                        Button(p.hint.map { "\(p.teammate.display) · \($0)" } ?? p.teammate.display) { login = p.teammate.login }
+                        let name = store.menuName(p.teammate)
+                        Button(p.hint.map { "\(name) · \($0)" } ?? name) { login = p.teammate.login }
                     }
                 }
             } label: {

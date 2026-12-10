@@ -8,6 +8,8 @@ extension AppStore {
     func applyTeammates(_ l: TeammateList) {
         let before = Dictionary(uniqueKeysWithValues: teammates.map { ($0.login, $0.updated ?? 0) })
         teammates = l.teammates
+        let g = l.teammates.filter(\.isGuest).map(\.login)
+        if (catalog.guests ?? []) != g { catalog.guests = g }
         // A rebuilt profile may have a new avatar.
         for t in l.teammates where before[t.login] != nil && before[t.login] != (t.updated ?? 0) {
             avatars[t.login] = nil
@@ -18,6 +20,8 @@ extension AppStore {
     /// Reads the teammates. A daemon from before teammates has none.
     func loadTeammates() async {
         if let l = try? await client.teammates() { applyTeammates(l) }
+        // A daemon from before guests has no suggestions.
+        if let g = try? await client.guestSuggestions() { suggestions = g }
         // The take menus offer the helpers the catalog lists.
         if catalog.helpers.isEmpty, let c = try? await client.workflowCatalog() { catalog = c }
     }
@@ -30,7 +34,69 @@ extension AppStore {
         showWorkflows = false
         showTeammates = true
         openTeammate = login
-        Task { await loadTeammates() }
+        if let login { seenReady.insert(login.lowercased()) }
+        Task {
+            await loadTeammates()
+            // Opening the page clears the sidebar's pill; the banner stays
+            // until the user answers it.
+            if suggestions.new == true, login != nil { await seeSuggestions() }
+        }
+    }
+
+    // MARK: guests
+
+    var guests: [Teammate] { teammates.filter(\.isGuest) }
+    var team: [Teammate] { teammates.filter { !$0.isGuest } }
+
+    /// Suggestions still worth showing: not added already.
+    var openSuggestions: [GuestSuggestion] {
+        suggestions.suggestions.filter { s in teammate(s.login) == nil }
+    }
+
+    /// The sidebar's pill: "9 suggested", until the page is seen.
+    var suggestedPill: Int? {
+        guard suggestions.new == true, suggestions.hidden != true else { return nil }
+        let n = openSuggestions.count
+        return n > 0 ? n : nil
+    }
+
+    func seeSuggestions() async {
+        if let g = try? await client.seeSuggestions() { suggestions = g } else { suggestions.new = false }
+    }
+
+    func hideSuggestions(_ hidden: Bool) {
+        suggestions.hidden = hidden
+        run { self.suggestions = try await self.client.hideSuggestions(hidden) }
+    }
+
+    func dismissSuggestion(_ login: String, repo: String? = nil) {
+        if repo == nil { suggestions.suggestions.removeAll { $0.login == login } }
+        run {
+            self.suggestions = try await self.client.dismissSuggestion(login, repo: repo)
+            for (id, r) in self.reviewers where r.guest?.login == login { self.reviewers[id]?.guest = nil }
+        }
+    }
+
+    func addGuest(from s: GuestSuggestion) { addSheet = AddSheetRequest(guest: true, suggestion: s) }
+
+    /// A guest whose profile is built and not opened yet: the page's
+    /// "ready" card, for ten minutes after it's built.
+    func readyGuest(now: Date = Date()) -> Teammate? {
+        guests.filter { t in
+            guard t.hasProfile, !t.isBuilding, let d = t.updatedDate else { return false }
+            return now.timeIntervalSince(d) < 600 && !seenReady.contains(t.login.lowercased())
+        }
+        .max { ($0.updated ?? 0) < ($1.updated ?? 0) }
+    }
+
+    /// An open work a guest fits, to try them on: in a repo where they're
+    /// a good fit, or the repo the suggestion came from.
+    func tryWork(for t: Teammate) -> Work? {
+        let fit = Set((t.fits ?? []).filter(\.fit).map { $0.repo.lowercased() })
+        let from = suggestions.suggestions.first { $0.login.caseInsensitiveCompare(t.login) == .orderedSame }?.forRepo?.lowercased()
+        func short(_ r: String) -> String { r.split(separator: "/").last.map(String.init)?.lowercased() ?? r.lowercased() }
+        let want = fit.union(from.map { [short($0)] } ?? []).map(short)
+        return works.first { w in w.status != "completed" && w.repoNames.contains { want.contains($0.lowercased()) } }
     }
 
     /// The avatar for a login, loaded once from the daemon.

@@ -108,10 +108,9 @@ func codeStage(stage string) bool { return stage == api.TakeChanges || stage == 
 
 // TakePrompt is a take's instructions.
 func TakePrompt(t api.Teammate, in TakeInput) string {
-	name := Display(t)
 	var what, rules string
 	if codeStage(in.Stage) {
-		what = "You pre-review a pull request the way " + name + " (@" + t.Login + ") would, from their review profile below. Find the places in the diff where they would likely comment, and say what they'd say, briefly and concretely, in their spirit."
+		what = "You pre-review a pull request the way " + who(t) + " would, from their review profile below. Find the places in the diff where they would likely comment, and say what they'd say, briefly and concretely, in their spirit."
 		rules = `- Only comment on lines the diff adds or changes. file is the path as the diff shows it after "===", line the number at the start of the line.
 - Each finding cites the profile line it comes from, by the id in brackets (from). No finding without one.
 - At most 10 findings, the most likely first. None is a fine answer when nothing applies.`
@@ -120,10 +119,14 @@ func TakePrompt(t api.Teammate, in TakeInput) string {
 - They already commented on this PR (listed after the diff). For each of those comments, add an explains entry with its url copied exactly and a short "what they mean" (one or two sentences), read with their profile.`
 		}
 	} else {
-		what = "You read a plan for a piece of coding work the way " + name + " (@" + t.Login + ") would, from their review profile below. Say which concerns and questions they would raise before any code is written, briefly and concretely, in their spirit."
+		what = "You read a plan for a piece of coding work the way " + who(t) + " would, from their review profile below. Say which concerns and questions they would raise before any code is written, briefly and concretely, in their spirit."
 		rules = `- Each finding is one concern or question; leave file empty and line 0.
 - Each finding cites the profile line it comes from, by the id in brackets (from). No finding without one.
 - At most 10 findings, the most likely first. None is a fine answer when nothing applies.`
+	}
+	if lens := LensRule(t); lens != "" {
+		what += "\n\n" + lens
+		rules += "\n- Every say is phrased from their own projects, never as if they know this code or this team."
 	}
 	return what + "\n\n" + profileText(t) + "\nRules:\n" + rules + `
 - Answer with the JSON object only: {"findings": [{"file", "line", "say", "from"}], "explains": [{"url", "means"}]}.`
@@ -301,7 +304,9 @@ func TakeWith(ctx context.Context, helper, dir string, t api.Teammate, in TakeIn
 // the agent".
 func FixMessage(t api.Teammate, stage string, findings []api.PreReviewFinding) string {
 	var b strings.Builder
-	if codeStage(stage) {
+	if IsGuest(t) {
+		fmt.Fprintf(&b, "%s, a guest simulated from their public reviews in %s, would likely raise these, from their own projects; they don't know this code. Weigh them, act on the ones that hold up here, and tell me briefly what you changed and what you left and why.\n", Display(t), Projects(t))
+	} else if codeStage(stage) {
 		fmt.Fprintf(&b, "%s (@%s) would likely say these about this work's changes. Fix the ones that hold up, then tell me briefly what you changed and what you left and why.\n", Display(t), t.Login)
 	} else {
 		fmt.Fprintf(&b, "%s (@%s) would likely raise these about the plan. Answer the questions and change the plan where they hold up, before writing code, and tell me what changed.\n", Display(t), t.Login)

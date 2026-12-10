@@ -184,8 +184,14 @@ func ClaudeSection(tms []api.Teammate, r api.WorkReviewers) string {
 	var b strings.Builder
 	b.WriteString("## Who will review this\n\n")
 	b.WriteString("These teammates will likely review this work. Plan and write it the way they'd want. Don't name them in code, commits or PRs.\n\n")
+	guests := false
 	for _, t := range people {
-		fmt.Fprintf(&b, "- %s (@%s)\n", Display(t), t.Login)
+		if IsGuest(t) {
+			guests = true
+			fmt.Fprintf(&b, "- %s, a guest (simulated from public reviews in %s: a lens from their projects, not a reviewer of this repo)\n", Display(t), Projects(t))
+		} else {
+			fmt.Fprintf(&b, "- %s (@%s)\n", Display(t), t.Login)
+		}
 		if s := join(t.Asks, mdAsks); s != "" {
 			b.WriteString("  - Asks for: " + s + ".\n")
 		}
@@ -195,6 +201,9 @@ func ClaudeSection(tms []api.Teammate, r api.WorkReviewers) string {
 		if s := join(t.Blocks, mdBlocks); s != "" {
 			b.WriteString("  - Has blocked PRs for: " + s + ".\n")
 		}
+	}
+	if guests {
+		b.WriteString("\nGuests never see this work: never @-mention, request or contact them.\n")
 	}
 	return b.String()
 }
