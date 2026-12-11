@@ -19,7 +19,19 @@ struct WorkView: View {
             if pane.showTerminal {
                 TerminalPane(work: work)
                     .padding(.horizontal, 12)
+                    .padding(.bottom, (work.approvals ?? []).isEmpty ? 12 : 8)
+                // Lasagna's own approvals (open a PR, create a ticket) aren't
+                // in the terminal: Claude only shows its tool call running
+                // while Lasagna holds it. So they show under it here too.
+                if let approvals = work.approvals, !approvals.isEmpty {
+                    VStack(spacing: 8) {
+                        ForEach(approvals) { a in
+                            ApprovalCard(approval: a)
+                        }
+                    }
+                    .padding(.horizontal, 12)
                     .padding(.bottom, 12)
+                }
             } else {
                 ChatView(work: work)
                     .environment(\.buildBoxName, work.buildBox?.title)
