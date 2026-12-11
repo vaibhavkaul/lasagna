@@ -334,6 +334,8 @@ enum SheetKind: Identifiable, Equatable {
     case history
     case addLink(String)
     case diff(String)
+    /// A work's plan, big.
+    case plan(String)
     case ship(String)
     /// Moving a work to the named machine.
     case move(String, String)
@@ -345,6 +347,7 @@ enum SheetKind: Identifiable, Equatable {
         case .history: return "history"
         case .addLink(let id): return "link-" + id
         case .diff(let id): return "diff-" + id
+        case .plan(let id): return "plan-" + id
         case .ship(let id): return "ship-" + id
         case .move(let id, let machine): return "move-" + id + "-" + machine
         }

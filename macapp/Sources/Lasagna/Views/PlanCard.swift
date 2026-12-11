@@ -24,6 +24,12 @@ struct PlanCard: View {
     /// Set by the snapshot test, in place of the work's chat.
     var previewRound: WorkflowRun?
     var previewError: String?
+    /// In the big sheet: the plan takes all the height there is.
+    var expanded = false
+    /// The plan's height in the chat, set by dragging its bottom edge and
+    /// kept for every plan.
+    @AppStorage("planCardHeight") private var planHeight: Double = 240
+    @State private var dragFrom: Double?
     @State private var unchecked: Set<String> = []
     @State private var feedback = ""
 
@@ -82,6 +88,11 @@ struct PlanCard: View {
                 .buttonStyle(.plain)
                 .font(.ui(size: 12))
                 .foregroundStyle(Palette.faint)
+            if !expanded && !after {
+                IconButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Open the plan big") {
+                    store.sheet = .plan(work.id)
+                }
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -123,9 +134,35 @@ struct PlanCard: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
         }
-        .frame(maxHeight: 240)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxHeight: expanded ? .infinity : planHeight)
+        .fixedSize(horizontal: false, vertical: !expanded)
         .opacity(phase == PlanPhase.sent && prompt == nil ? 0.6 : 1)
+        .overlay(alignment: .bottom) {
+            if !expanded { resizeHandle }
+        }
+    }
+
+    /// The plan area's bottom edge: drag it to make every plan taller or
+    /// shorter in the chat; double-click goes back to the default.
+    private var resizeHandle: some View {
+        Capsule()
+            .fill(Palette.border)
+            .frame(width: 36, height: 4)
+            .frame(maxWidth: .infinity)
+            .frame(height: 10)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+            }
+            .gesture(DragGesture(minimumDistance: 1)
+                .onChanged { g in
+                    let from = dragFrom ?? planHeight
+                    dragFrom = from
+                    planHeight = min(max(from + g.translation.height, 120), 900)
+                }
+                .onEnded { _ in dragFrom = nil })
+            .onTapGesture(count: 2) { planHeight = 240 }
+            .help("Drag to resize the plan; double-click for the default height")
     }
 
     // MARK: takes
@@ -430,5 +467,42 @@ struct PlanModePill: View {
                 .background(Palette.primary.opacity(0.15), in: Pill())
                 .help("The agent plans before it writes code: it shows you a plan to approve")
         }
+    }
+}
+
+/// A work's plan in a big, resizable sheet: the same card, with the plan
+/// taking all the height. It closes itself once the plan is no longer
+/// waiting (started, or the dialog answered).
+struct PlanSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let workID: String
+
+    var body: some View {
+        let prompt = store.prompt(workID)
+        let showing = (prompt?.isPlan == true) || store.planCardRound(workID) != nil
+        VStack(spacing: 0) {
+            HStack {
+                Text("Plan").font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
+                Spacer()
+                Button("Done") { dismiss() }
+                    .buttonStyle(LasagnaButton(kind: .secondary))
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 52)
+            Rectangle().fill(Palette.border).frame(height: 1)
+            if let work = store.work(workID), showing {
+                PlanCard(work: work, prompt: prompt?.isPlan == true ? prompt : nil, expanded: true)
+                    .padding(16)
+                    .frame(maxHeight: .infinity, alignment: .top)
+            } else {
+                EmptyNote(symbol: "checkmark.circle", title: "No plan waiting", detail: "It was started or answered.")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(minWidth: 760, idealWidth: 1000, minHeight: 560, idealHeight: 820)
+        .background(Palette.canvas)
+        .onChange(of: showing) { if !showing { dismiss() } }
     }
 }
