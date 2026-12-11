@@ -142,7 +142,19 @@ func doUpdate(o updateOpts, r *reporter) error {
 			return err
 		}
 		newer, ok := release.Newer(rel.Tag, version)
+		older, _ := release.Newer(version, rel.Tag)
 		switch {
+		case ok && older:
+			// GitHub can answer with the previous release for a while after
+			// a new one is out, and a test build is labelled ahead of the
+			// release. Never go backwards, even with --force: --revert is
+			// the way back.
+			if r.json {
+				r.event(selfupdate.Event{Stage: selfupdate.StageUpToDate, Version: version})
+			} else {
+				fmt.Fprintf(r.out, "lasagna %s is newer than the latest release GitHub reports (%s); nothing to install. If a release just came out, try again in a few minutes.\n", version, rel.Tag)
+			}
+			return nil
 		case !ok && !o.force:
 			return fmt.Errorf("this lasagna is a %q build, which can't be compared with %s; run `lasagna update --force` to install %s", version, rel.Tag, rel.Tag)
 		case ok && !newer && !o.force:

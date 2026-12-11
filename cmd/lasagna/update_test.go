@@ -71,3 +71,34 @@ func TestUpdateJSONEvents(t *testing.T) {
 		t.Fatal("v1.1.0 isn't ready to install")
 	}
 }
+
+// A test build labelled ahead of the latest release, or a release GitHub
+// doesn't report yet, is never replaced by an older one, even with --force.
+func TestUpdateNeverGoesBack(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/releases" {
+			_, _ = w.Write([]byte(`[{"tag_name":"v1.1.0"}]`))
+			return
+		}
+		t.Errorf("fetched %s: nothing should download", r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("LASAGNA_HOME", filepath.Join(home, ".lasagna"))
+	t.Setenv("LASAGNA_NO_APP", "1")
+	t.Setenv("LASAGNA_RELEASE_LIST_API", srv.URL+"/releases")
+	t.Setenv("LASAGNA_RELEASES_URL", srv.URL)
+	old := version
+	version = "v1.2.0-dev.1"
+	t.Cleanup(func() { version = old })
+
+	var out bytes.Buffer
+	if err := doUpdate(updateOpts{force: true, downloadOnly: true}, &reporter{out: &out}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "newer than the latest release") {
+		t.Fatalf("out = %q", out.String())
+	}
+}
