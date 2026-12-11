@@ -229,15 +229,9 @@ struct PlanCard: View {
             HStack(alignment: .top, spacing: 10) {
                 TeammateAvatar(login: t.login, name: t.name, has: t.avatar ?? false, size: 24)
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        (Text(t.fullName).font(.ui(size: 13, weight: .semibold)).foregroundColor(Palette.text)
-                            + Text(" · \(cs.count) \(cs.count == 1 ? "concern" : "concerns")")
-                            .font(.ui(size: 13)).foregroundColor(Palette.warning))
-                        if store.isGuest(t.login) {
-                            GuestBadge(small: true)
-                            Text("simulated from public reviews").font(.ui(size: 11)).foregroundStyle(Palette.faint)
-                        }
-                    }
+                    (Text(t.fullName).font(.ui(size: 13, weight: .semibold)).foregroundColor(Palette.text)
+                        + Text(" · \(cs.count) \(cs.count == 1 ? "concern" : "concerns")")
+                        .font(.ui(size: 13)).foregroundColor(Palette.warning))
                     ForEach(cs) { c in concern(c, of: t, open: r.phase != PlanPhase.sent && r.phase != PlanPhase.starting) }
                 }
             }

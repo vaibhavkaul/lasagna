@@ -373,9 +373,6 @@ struct WorkflowCatalog: Codable, Hashable {
     var teammates: [String]?
     /// Their names by login ("dortiz": "Dana Ortiz").
     var teammateNames: [String: String]?
-    /// The teammates who are guests, by login: filled in by the app from
-    /// the teammates list, so pills say "(guest)".
-    var guests: [String]?
 
     /// A teammate's first name, or their login when the name isn't known.
     func firstName(_ login: String) -> String {
@@ -385,12 +382,7 @@ struct WorkflowCatalog: Codable, Hashable {
     /// A teammate's full name, or their login.
     func fullName(_ login: String) -> String {
         let n = teammateNames?[login] ?? ""
-        return (n.isEmpty ? login : n) + guestMark(login)
-    }
-
-    /// " (guest)" for a guest, else nothing.
-    func guestMark(_ login: String) -> String {
-        (guests ?? []).contains { $0.caseInsensitiveCompare(login) == .orderedSame } ? " (guest)" : ""
+        return n.isEmpty ? login : n
     }
 
     var reviewOutcomes: [CatalogItem] { (outcomes?.isEmpty == false ? outcomes : nil) ?? ReviewOutcome.standard }
@@ -540,7 +532,7 @@ enum RuleText {
     /// named yet.
     static func takeFrom(_ a: WorkflowAction, _ cat: WorkflowCatalog) -> String {
         let t = a.takers
-        return t.isEmpty ? "Get a take from…" : "Get a take from " + t.map { cat.firstName($0) + cat.guestMark($0) }.joined(separator: ", ")
+        return t.isEmpty ? "Get a take from…" : "Get a take from " + t.map(cat.firstName).joined(separator: ", ")
     }
 
     static func action(_ a: WorkflowAction, _ cat: WorkflowCatalog, room: Int = 40, trigger: String = "") -> String {

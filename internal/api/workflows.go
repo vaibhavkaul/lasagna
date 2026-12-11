@@ -335,8 +335,6 @@ type WorkflowCatalog struct {
 	// TeammateNames their names by login ("dortiz": "Dana Ortiz").
 	Teammates     []string          `json:"teammates"`
 	TeammateNames map[string]string `json:"teammate_names,omitempty"`
-	// Guests are the logins among Teammates who are guests.
-	Guests []string `json:"guests,omitempty"`
 }
 
 // CatalogItem is one trigger, scope or action: its id, how the UI names it,

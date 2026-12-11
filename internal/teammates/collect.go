@@ -34,9 +34,8 @@ const (
 	workers = 4
 )
 
-// GH runs gh with args and returns what it printed, also when it fails
-// (gh api graphql prints the data it has and exits 1 on any error). Tests
-// replace it; the real one is never run by them.
+// GH runs gh with args and returns what it printed. Tests replace it; the
+// real one is never run by them.
 var GH = func(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "gh", args...)
 	var out, errOut bytes.Buffer
@@ -52,7 +51,7 @@ var GH = func(ctx context.Context, args ...string) ([]byte, error) {
 		if i := strings.IndexByte(msg, '\n'); i > 0 {
 			msg = msg[:i]
 		}
-		return out.Bytes(), fmt.Errorf("gh: %s", msg)
+		return nil, fmt.Errorf("gh: %s", msg)
 	}
 	return out.Bytes(), nil
 }
@@ -96,39 +95,11 @@ func LookUp(ctx context.Context, login string) (User, error) {
 	return u, nil
 }
 
-// searchItem is one PR a search found. Author and Theirs are read only
-// for a guest's searches (gqlSearch.Detail): who opened it, and the
-// reviews the person left on it.
+// searchItem is one PR a search found.
 type searchItem struct {
 	Number  int
 	HTMLURL string
 	Repo    string
-	Author  string
-	Title   string
-	Labels  []string
-	Lang    string
-	Theirs  []reviewSummary
-}
-
-// reviewSummary is one review someone left on a PR: its state, its body
-// and how many line comments it holds.
-type reviewSummary struct {
-	State    string
-	Body     string
-	Comments int
-}
-
-// written counts the written review comments in someone's reviews: line
-// comments, and review bodies with words in them.
-func written(rs []reviewSummary) int {
-	n := 0
-	for _, r := range rs {
-		n += r.Comments
-		if strings.TrimSpace(r.Body) != "" {
-			n++
-		}
-	}
-	return n
 }
 
 func (it searchItem) repo() string { return it.Repo }
@@ -150,65 +121,12 @@ func authoredQuery(login string, repos []string, since time.Time) string {
 }
 
 // gqlSearch is one aliased search in a GraphQL request: its query, how
-// many nodes to fetch (0 counts only) and where to start. Detail, a login,
-// also reads each PR's author, title, labels, language and that login's
-// reviews on it (for guests).
+// many nodes to fetch (0 counts only) and where to start.
 type gqlSearch struct {
-	Alias  string
-	Query  string
-	First  int
-	After  string
-	Detail string
-}
-
-type gqlNode struct {
-	Number     int    `json:"number"`
-	URL        string `json:"url"`
-	Title      string `json:"title"`
-	Repository struct {
-		NameWithOwner   string `json:"nameWithOwner"`
-		PrimaryLanguage *struct {
-			Name string `json:"name"`
-		} `json:"primaryLanguage"`
-	} `json:"repository"`
-	Author *struct {
-		Login string `json:"login"`
-	} `json:"author"`
-	Labels *struct {
-		Nodes []struct {
-			Name string `json:"name"`
-		} `json:"nodes"`
-	} `json:"labels"`
-	Reviews *struct {
-		Nodes []struct {
-			State    string `json:"state"`
-			Body     string `json:"body"`
-			Comments struct {
-				TotalCount int `json:"totalCount"`
-			} `json:"comments"`
-		} `json:"nodes"`
-	} `json:"reviews"`
-}
-
-func (n gqlNode) item() searchItem {
-	it := searchItem{Number: n.Number, HTMLURL: n.URL, Repo: n.Repository.NameWithOwner, Title: n.Title}
-	if n.Author != nil {
-		it.Author = n.Author.Login
-	}
-	if l := n.Repository.PrimaryLanguage; l != nil {
-		it.Lang = l.Name
-	}
-	if n.Labels != nil {
-		for _, l := range n.Labels.Nodes {
-			it.Labels = append(it.Labels, l.Name)
-		}
-	}
-	if n.Reviews != nil {
-		for _, r := range n.Reviews.Nodes {
-			it.Theirs = append(it.Theirs, reviewSummary{State: r.State, Body: r.Body, Comments: r.Comments.TotalCount})
-		}
-	}
-	return it
+	Alias string
+	Query string
+	First int
+	After string
 }
 
 type gqlResult struct {
@@ -217,33 +135,36 @@ type gqlResult struct {
 		HasNextPage bool   `json:"hasNextPage"`
 		EndCursor   string `json:"endCursor"`
 	} `json:"pageInfo"`
-	Nodes []gqlNode `json:"nodes"`
+	Nodes []struct {
+		Number     int    `json:"number"`
+		URL        string `json:"url"`
+		Repository struct {
+			NameWithOwner string `json:"nameWithOwner"`
+		} `json:"repository"`
+	} `json:"nodes"`
 }
 
-// searchField is one aliased search, as GraphQL.
-func searchField(q gqlSearch) string {
+// graphQL runs several searches in ONE GraphQL request, with aliases.
+// GraphQL has its own budget, apart from the 30-a-minute search API.
+func graphQL(ctx context.Context, searches []gqlSearch) (map[string]gqlResult, error) {
 	var b strings.Builder
-	after := ""
-	if q.After != "" {
-		after = ", after: " + strconv.Quote(q.After)
+	b.WriteString("query {")
+	for _, q := range searches {
+		after := ""
+		if q.After != "" {
+			after = ", after: " + strconv.Quote(q.After)
+		}
+		fmt.Fprintf(&b, " %s: search(type: ISSUE, query: %s, first: %d%s) { issueCount", q.Alias, strconv.Quote(q.Query), q.First, after)
+		if q.First > 0 {
+			b.WriteString(" pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { number url repository { nameWithOwner } } }")
+		}
+		b.WriteString(" }")
 	}
-	fmt.Fprintf(&b, " %s: search(type: ISSUE, query: %s, first: %d%s) { issueCount", q.Alias, strconv.Quote(q.Query), q.First, after)
-	if q.First > 0 && q.Detail != "" {
-		fmt.Fprintf(&b, " pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { number url title repository { nameWithOwner primaryLanguage { name } } author { login } labels(first: 5) { nodes { name } } reviews(first: 20, author: %s) { nodes { state body comments { totalCount } } } } }", strconv.Quote(q.Detail))
-	} else if q.First > 0 {
-		b.WriteString(" pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { number url repository { nameWithOwner } } }")
+	b.WriteString(" rateLimit { remaining resetAt } }")
+	out, err := call(ctx, "api", "graphql", "-f", "query="+b.String())
+	if err != nil {
+		return nil, err
 	}
-	b.WriteString(" }")
-	return b.String()
-}
-
-// runner runs gh: call (which waits out rate limits), or a Pacer's GH.
-type runner func(ctx context.Context, args ...string) ([]byte, error)
-
-// gqlRaw runs one GraphQL query and returns its data by alias. Errors
-// with some data (a repo that's gone) leave that alias out.
-func gqlRaw(ctx context.Context, run runner, query string) (map[string]json.RawMessage, error) {
-	out, runErr := run(ctx, "api", "graphql", "-f", "query="+query)
 	var r struct {
 		Data   map[string]json.RawMessage `json:"data"`
 		Errors []struct {
@@ -251,58 +172,21 @@ func gqlRaw(ctx context.Context, run runner, query string) (map[string]json.RawM
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
-	if runErr != nil {
-		// Something GitHub couldn't find (a repo that moved, a login that
-		// is an app) fails gh but leaves the rest of the data: keep it.
-		if json.Unmarshal(out, &r) != nil || len(r.Data) == 0 || IsRateLimit(runErr) {
-			return nil, runErr
-		}
-		for _, e := range r.Errors {
-			if e.Type != "NOT_FOUND" {
-				return nil, runErr
-			}
-		}
-		return r.Data, nil
-	}
 	if err := json.Unmarshal(out, &r); err != nil {
 		return nil, fmt.Errorf("reading gh's answer: %w", err)
 	}
 	if len(r.Errors) > 0 && len(r.Data) == 0 {
 		return nil, fmt.Errorf("gh: %s %s", r.Errors[0].Type, r.Errors[0].Message)
 	}
-	return r.Data, nil
-}
-
-// graphQL runs several searches in ONE GraphQL request, with aliases.
-// GraphQL has its own budget, apart from the 30-a-minute search API.
-func graphQL(ctx context.Context, searches []gqlSearch) (map[string]gqlResult, error) {
-	res, _, err := graphQLWith(ctx, call, searches, "")
-	return res, err
-}
-
-// graphQLWith is graphQL through run, with extra fields in the same
-// request, whose data comes back raw by alias.
-func graphQLWith(ctx context.Context, run runner, searches []gqlSearch, extra string) (map[string]gqlResult, map[string]json.RawMessage, error) {
-	var b strings.Builder
-	b.WriteString("query {")
-	for _, q := range searches {
-		b.WriteString(searchField(q))
-	}
-	b.WriteString(extra)
-	b.WriteString(" rateLimit { remaining resetAt } }")
-	data, err := gqlRaw(ctx, run, b.String())
-	if err != nil {
-		return nil, nil, err
-	}
 	res := map[string]gqlResult{}
 	for _, q := range searches {
 		var g gqlResult
-		if raw, ok := data[q.Alias]; ok {
+		if raw, ok := r.Data[q.Alias]; ok {
 			_ = json.Unmarshal(raw, &g)
 		}
 		res[q.Alias] = g
 	}
-	return res, data, nil
+	return res, nil
 }
 
 // countsPerRequest is how many searches (two per repo) one counting
@@ -345,10 +229,8 @@ func RepoCounts(ctx context.Context, login string, repos []string, since time.Ti
 
 // findPRs runs the reviewed and authored searches across all the repos
 // together, a page of each per GraphQL request, only as far as the caps
-// need. total is what each search found in all. detail (a guest's login)
-// reads each PR's author and their reviews; the reviewed PRs they opened
-// themselves then go to own, apart, and don't count against the cap.
-func findPRs(ctx context.Context, queries map[string]string, caps map[string]int, detail string) (map[string][]searchItem, map[string]int, error) {
+// need. total is what each search found in all.
+func findPRs(ctx context.Context, queries map[string]string, caps map[string]int) (map[string][]searchItem, map[string]int, error) {
 	items := map[string][]searchItem{}
 	total := map[string]int{}
 	after := map[string]string{}
@@ -360,7 +242,7 @@ func findPRs(ctx context.Context, queries map[string]string, caps map[string]int
 		var qs []gqlSearch
 		for _, a := range []string{"reviewed", "authored"} {
 			if open[a] {
-				qs = append(qs, gqlSearch{Alias: a, Query: queries[a], First: min(perPage, caps[a]-len(items[a])), After: after[a], Detail: detail})
+				qs = append(qs, gqlSearch{Alias: a, Query: queries[a], First: min(perPage, caps[a]-len(items[a])), After: after[a]})
 			}
 		}
 		res, err := graphQL(ctx, qs)
@@ -371,15 +253,9 @@ func findPRs(ctx context.Context, queries map[string]string, caps map[string]int
 			g := res[q.Alias]
 			total[q.Alias] = g.IssueCount
 			for _, n := range g.Nodes {
-				if n.Number <= 0 {
-					continue
+				if n.Number > 0 {
+					items[q.Alias] = append(items[q.Alias], searchItem{Number: n.Number, HTMLURL: n.URL, Repo: n.Repository.NameWithOwner})
 				}
-				it := n.item()
-				if q.Alias == "reviewed" && detail != "" && strings.EqualFold(it.Author, detail) {
-					items["own"] = append(items["own"], it)
-					continue
-				}
-				items[q.Alias] = append(items[q.Alias], it)
 			}
 			after[q.Alias] = g.PageInfo.EndCursor
 			if !g.PageInfo.HasNextPage || len(items[q.Alias]) >= caps[q.Alias] || len(g.Nodes) == 0 {
@@ -431,52 +307,9 @@ type OwnPR struct {
 type Collected struct {
 	Comments []Comment
 	PRs      []OwnPR
-	// Reviewed are the PRs of other people a guest reviewed, approvals
-	// with no words included: what they review, apart from what they say.
-	Reviewed []ReviewedPR
-	// Filtered counts the comments left out as noise: their own replies
-	// on their own PRs ("Rebased again on main", "Applied in a69d6ad").
-	Filtered int
 	// CappedComments and CappedPRs say more was there than was kept.
 	CappedComments bool
 	CappedPRs      bool
-}
-
-// ReviewedPR is one PR of someone else's a guest reviewed: what it was,
-// and how they reviewed it.
-type ReviewedPR struct {
-	Repo   string   `json:"repo"`
-	URL    string   `json:"url"`
-	Title  string   `json:"title"`
-	Labels []string `json:"labels,omitempty"`
-	Lang   string   `json:"language,omitempty"`
-	// Approved says they approved it; Silent that they approved it
-	// without a word.
-	Approved bool `json:"approved"`
-	Silent   bool `json:"silent"`
-	// Written counts their written comments on it.
-	Written int `json:"written"`
-}
-
-func reviewedPR(it searchItem) ReviewedPR {
-	r := ReviewedPR{Repo: it.Repo, URL: it.HTMLURL, Title: it.Title, Labels: it.Labels, Lang: it.Lang, Written: written(it.Theirs)}
-	for _, rv := range it.Theirs {
-		if rv.State == "APPROVED" {
-			r.Approved = true
-		}
-	}
-	r.Silent = r.Approved && r.Written == 0
-	return r
-}
-
-// ReviewedURLs is every reviewed PR's link: what "What they review" may
-// point at.
-func (c Collected) ReviewedURLs() map[string]bool {
-	out := map[string]bool{}
-	for _, r := range c.Reviewed {
-		out[normURL(r.URL)] = true
-	}
-	return out
 }
 
 // URLs is every link the collection holds: what evidence may point at.
@@ -500,10 +333,6 @@ type Options struct {
 	Since    time.Time
 	Comments bool
 	PRs      bool
-	// Guest reads a guest's public reviews: each PR's author, so their own
-	// replies on their own PRs are left out (and counted), and the PRs
-	// they reviewed, for what they review.
-	Guest bool
 	// Progress hears how far it got; nil is fine.
 	Progress func(api.TeammateBuild)
 }
@@ -554,29 +383,12 @@ func Collect(ctx context.Context, o Options) (Collected, error) {
 	if o.PRs {
 		queries["authored"], caps["authored"] = authoredQuery(o.Login, o.Repos, o.Since), MaxPRs
 	}
-	detail := ""
-	if o.Guest {
-		// Their own PRs come back too: GitHub counts their replies in a
-		// review thread on their own PR as reviewing it.
-		detail = o.Login
-		if q, ok := queries["reviewed"]; ok {
-			queries["reviewed"] = strings.Replace(q, " -author:"+o.Login, "", 1)
-		}
-	}
-	found, total, err := findPRs(ctx, queries, caps, detail)
+	found, total, err := findPRs(ctx, queries, caps)
 	if err != nil {
 		return c, err
 	}
-	for _, it := range found["own"] {
-		c.Filtered += written(it.Theirs)
-	}
-	for _, it := range found["reviewed"] {
-		if o.Guest {
-			c.Reviewed = append(c.Reviewed, reviewedPR(it))
-		}
-	}
 	if o.Comments {
-		c.CappedComments = total["reviewed"] > len(found["reviewed"])+len(found["own"])
+		c.CappedComments = total["reviewed"] > len(found["reviewed"])
 		if err := readComments(ctx, o, found["reviewed"], &c); err != nil {
 			return c, err
 		}
@@ -718,9 +530,6 @@ func readComments(ctx context.Context, o Options, items []searchItem, c *Collect
 	}
 	report(0)
 	return parallel(ctx, items, func(it searchItem) ([]Comment, error) {
-		if it.Author != "" && strings.EqualFold(it.Author, o.Login) {
-			return nil, nil
-		}
 		return prComments(ctx, o.Login, it.repo(), it.Number, o.Since)
 	}, func(i int, got []Comment) bool {
 		c.Comments = append(c.Comments, got...)

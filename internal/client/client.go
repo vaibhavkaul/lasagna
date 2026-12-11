@@ -776,29 +776,6 @@ func (c *Client) LookUpTeammate(login, since string) (api.TeammateLookup, error)
 	return l, err
 }
 
-// LookUpGuest says who a GitHub login is and where on public GitHub they
-// review, for adding them as a guest. repo, when given, is ticked first.
-func (c *Client) LookUpGuest(login, since, repo string) (api.TeammateLookup, error) {
-	var l api.TeammateLookup
-	q := url.Values{"login": {login}, "guest": {"1"}}
-	if since != "" {
-		q.Set("since", since)
-	}
-	if repo != "" {
-		q.Set("repo", repo)
-	}
-	err := c.do("GET", "/teammates/lookup?"+q.Encode(), nil, &l)
-	return l, err
-}
-
-// Suggestions are the suggested guests, as the last background run left
-// them.
-func (c *Client) Suggestions() (api.GuestSuggestions, error) {
-	var g api.GuestSuggestions
-	err := c.do("GET", "/teammates/suggestions", nil, &g)
-	return g, err
-}
-
 // AddTeammate saves a new teammate and starts building their profile.
 func (c *Client) AddTeammate(req api.AddTeammate) (api.Teammate, error) {
 	var t api.Teammate

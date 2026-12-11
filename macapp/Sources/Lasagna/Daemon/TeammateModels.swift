@@ -22,36 +22,8 @@ struct Teammate: Codable, Hashable, Identifiable {
     var areas: [ProfileArea]?
     var build: TeammateBuild?
     var error: String?
-    /// org (or nil, from before guests) or guest: from public GitHub.
-    var source: String?
-    /// A guest's "What they review": PR topics they approve, apart from
-    /// the asks their comments make.
-    var reviews: [ProfileLine]?
-    /// A guest's languages and topics, in place of areas.
-    var expertise: [Expertise]?
-    /// Where a guest fits the user's repos.
-    var fits: [GuestFit]?
-    /// strong, medium or thin: how much written review it rests on.
-    var strength: String?
-    /// Their own replies on their own PRs, left out as noise.
-    var filtered: Int?
-    /// Why Lasagna suggested them, when added from a suggestion.
-    var suggested: String?
 
     var id: String { login }
-
-    var isGuest: Bool { source == TeammateSource.guest }
-
-    /// "Go, Rust, storage": the first few languages then topics.
-    var expertiseLine: String {
-        let e = expertise ?? []
-        let langs = e.filter { $0.kind == ExpertiseKind.language }.map(\.name)
-        let topics = e.filter { $0.kind != ExpertiseKind.language }.map { $0.name.lowercased() }
-        return Array((langs + topics).prefix(3)).joined(separator: ", ")
-    }
-
-    /// "quill-db/quill, quill-db/quill-go" for a guest's repos.
-    var repoList: String { (repos ?? []).joined(separator: ", ") }
 
     var display: String {
         let n = (name ?? "").trimmingCharacters(in: .whitespaces)
@@ -90,7 +62,6 @@ struct Teammate: Codable, Hashable, Identifiable {
         switch section {
         case ProfileSection.asks: return asks ?? []
         case ProfileSection.style: return style ?? []
-        case ProfileSection.reviews: return reviews ?? []
         default: return blocks ?? []
         }
     }
@@ -106,48 +77,6 @@ enum ProfileSection {
     static let asks = "asks"
     static let style = "style"
     static let blocks = "blocks"
-    /// A guest's "What they review".
-    static let reviews = "reviews"
-}
-
-enum TeammateSource {
-    static let org = "org"
-    static let guest = "guest"
-    /// Said on every surface a guest shows on.
-    static let simulated = "guest · simulated from public reviews"
-}
-
-enum ExpertiseKind {
-    static let language = "language"
-    static let topic = "topic"
-}
-
-struct Expertise: Codable, Hashable {
-    var name: String
-    var kind: String
-    var count: Int?
-}
-
-struct GuestFit: Codable, Hashable {
-    var repo: String
-    var why: String
-    var fit: Bool
-}
-
-/// How much written review a guest rests on.
-enum GuestStrength {
-    static let strong = "strong"
-    static let medium = "medium"
-    static let thin = "thin"
-
-    static func label(_ s: String?) -> String {
-        switch s {
-        case strong: return "Strong"
-        case medium: return "Medium"
-        case thin: return "Thin"
-        default: return "Unknown"
-        }
-    }
 }
 
 struct ProfileLine: Codable, Hashable, Identifiable {
@@ -196,10 +125,6 @@ struct AddTeammate: Codable {
     var since: String
     var comments: Bool
     var prs: Bool
-    /// Build from public reviews: a guest. Suggested is the suggestion's
-    /// reason, when added from one.
-    var guest: Bool? = nil
-    var suggested: String? = nil
 }
 
 /// POST /teammates/{login}/refresh: what to learn from from now on. Left
@@ -234,19 +159,6 @@ struct TeammateLookup: Codable, Hashable {
     var repos: [TeammateRepoHit]
     var reviewed: Int
     var authored: Int
-    /// A lookup of public GitHub, for a guest.
-    var guest: Bool? = nil
-    /// PRs reviewed per calendar year, oldest first.
-    var years: [YearCount]? = nil
-    var written: Int? = nil
-    var strength: String? = nil
-    /// The user's org they already review in: a teammate, not a guest.
-    var inOrg: String? = nil
-}
-
-struct YearCount: Codable, Hashable {
-    var year: Int
-    var reviewed: Int
 }
 
 struct TeammateRepoHit: Codable, Hashable, Identifiable {
@@ -255,10 +167,6 @@ struct TeammateRepoHit: Codable, Hashable, Identifiable {
     var reviewed: Int?
     var authored: Int?
     var error: String?
-    var written: Int? = nil
-    /// Tick it at first; why says so: "the library you use".
-    var picked: Bool? = nil
-    var why: String? = nil
 
     var id: String { name }
     var active: Bool { (reviewed ?? 0) + (authored ?? 0) > 0 }
@@ -284,87 +192,10 @@ struct WorkReviewer: Codable, Hashable, Identifiable {
 struct WorkReviewers: Codable, Hashable {
     var reviewers: [WorkReviewer]
     var removed: [String]?
-    /// A suggested guest whose area the work's diff touches.
-    var guest: GuestHint? = nil
     /// Why there are none to show for now: a joined machine's work that is
     /// offline, or on a machine to update first.
     var note: String?
 }
-
-/// The Details panel's dashed "Suggested: ..." line.
-struct GuestHint: Codable, Hashable {
-    var login: String
-    var name: String?
-    var avatarUrl: String?
-    var why: String
-    var repo: String
-
-    var display: String { (name ?? "").isEmpty ? login : name! }
-}
-
-/// Someone worth adding as a guest.
-struct GuestSuggestion: Codable, Hashable, Identifiable {
-    var login: String
-    var name: String?
-    var avatarUrl: String?
-    var group: String
-    var blurb: String?
-    var reason: String
-    var repo: String?
-    var forRepo: String?
-    var dep: String?
-    var languages: [String]?
-    var featured: Bool?
-    var reviewed: Int
-    var thisYear: Int?
-    var strength: String
-    var thin: String?
-
-    var id: String { login }
-    var display: String { (name ?? "").isEmpty ? login : name! }
-    var firstName: String { display.split(separator: " ").first.map(String.init) ?? login }
-
-    /// "Strong · 6,732 reviewed · 2,093 this year"; a medium one says
-    /// takes will be lighter.
-    var strengthLine: String {
-        var parts = [GuestStrength.label(strength), Self.number(reviewed) + " reviewed"]
-        if strength == GuestStrength.medium {
-            parts[1] += ": takes will be lighter"
-        } else if let y = thisYear, y > 0 {
-            parts.append(Self.number(y) + " this year")
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    static func number(_ n: Int) -> String {
-        let f = NumberFormatter()
-        f.numberStyle = .decimal
-        return f.string(from: NSNumber(value: n)) ?? "\(n)"
-    }
-}
-
-enum GuestGroup {
-    static let security = "security"
-    static let frontend = "frontend"
-    static let backend = "backend"
-    static let all: [(tag: String, label: String)] = [(security, "Security"), (frontend, "Front end"), (backend, "Back end")]
-}
-
-struct GuestSuggestions: Codable, Hashable {
-    var suggestions: [GuestSuggestion]
-    var thin: [GuestSuggestion]?
-    var updated: Int64?
-    var running: Bool?
-    var note: String?
-    var hidden: Bool?
-    /// Ready and not shown yet: the sidebar pill and the first-visit banner.
-    var new: Bool?
-
-    static let empty = GuestSuggestions(suggestions: [])
-}
-
-struct HideSuggestions: Codable { var hidden: Bool }
-struct DismissSuggestion: Codable { var repo: String? }
 
 struct SetReviewer: Codable {
     var login: String
@@ -402,8 +233,6 @@ struct PreReview: Codable, Hashable, Identifiable {
     var helper: String?
     var state: String
     var findings: [PreReviewFinding]?
-    /// "guest" for a guest's take.
-    var source: String? = nil
     var explains: [TakeExplain]?
     var fixed: [String]?
     var error: String?
@@ -433,8 +262,6 @@ struct PreReview: Codable, Hashable, Identifiable {
     }
 
     var primaryLabel: String { isCode ? "Fix the checked ones" : "Send to the agent" }
-
-    var isGuest: Bool { source == TeammateSource.guest }
 }
 
 struct PreReviewFinding: Codable, Hashable, Identifiable {
@@ -496,20 +323,6 @@ extension DaemonClient {
     }
     func editTeammate(_ login: String, _ e: ProfileEdit) async throws -> Teammate {
         try await call("POST", teammatePath(login) + "/edits", e)
-    }
-    func lookUpGuest(_ login: String, since: String, repo: String? = nil) async throws -> TeammateLookup {
-        var q = [URLQueryItem(name: "login", value: login), URLQueryItem(name: "since", value: since), URLQueryItem(name: "guest", value: "1")]
-        if let repo, !repo.isEmpty { q.append(URLQueryItem(name: "repo", value: repo)) }
-        return try await get("/teammates/lookup", query: q)
-    }
-    func guestSuggestions() async throws -> GuestSuggestions { try await get("/teammates/suggestions") }
-    func seeSuggestions() async throws -> GuestSuggestions { try await call("POST", "/teammates/suggestions/seen", [String: String]()) }
-    func hideSuggestions(_ hidden: Bool) async throws -> GuestSuggestions {
-        try await call("POST", "/teammates/suggestions/hide", HideSuggestions(hidden: hidden))
-    }
-    func refreshSuggestions() async throws -> GuestSuggestions { try await call("POST", "/teammates/suggestions/refresh", [String: String]()) }
-    func dismissSuggestion(_ login: String, repo: String? = nil) async throws -> GuestSuggestions {
-        try await call("POST", "/teammates/suggestions/" + Self.escape(login) + "/dismiss", DismissSuggestion(repo: repo))
     }
     func avatar(_ login: String) async throws -> Data { try await send(request("GET", teammatePath(login) + "/avatar")) }
     func reviewers(_ id: String) async throws -> WorkReviewers { try await get(work(id) + "/reviewers") }
