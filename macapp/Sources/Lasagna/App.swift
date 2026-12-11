@@ -198,7 +198,6 @@ struct RootView: View {
         @Bindable var store = store
         VStack(spacing: 0) {
             content
-                .sheet(item: $store.addSheet) { req in AddPeopleSheet(request: req).environment(store) }
         }
         .overlay {
             if store.showSwitcher && !store.daemonDown {

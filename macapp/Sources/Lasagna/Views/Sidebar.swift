@@ -85,15 +85,7 @@ struct Sidebar: View {
                 } action: { store.openWorkflows() }
                 FootRow(symbol: TeammateSymbol.name, title: "Teammates",
                         help: "Teammates · how the people you work with review", active: store.showTeammates) {
-                    if let n = store.suggestedPill {
-                        Text("\(n) suggested")
-                            .font(.ui(size: 11, weight: .semibold))
-                            .foregroundStyle(Palette.primary)
-                            .padding(.horizontal, 6).frame(height: 17)
-                            .background(Palette.primary.opacity(0.16), in: Capsule())
-                    } else {
-                        Text(store.teammates.isEmpty ? "" : "\(store.teammates.count)").foregroundStyle(Palette.faint)
-                    }
+                    Text(store.teammates.isEmpty ? "" : "\(store.teammates.count)").foregroundStyle(Palette.faint)
                 } action: { store.openTeammates() }
                 MachinesButton()
                 SettingsLink {

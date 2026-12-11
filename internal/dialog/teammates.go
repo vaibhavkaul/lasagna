@@ -170,9 +170,6 @@ func tmAgo(unix int64) string {
 // asks.
 func TeammateLines(t api.Teammate) (head string, detail []string) {
 	head = fmt.Sprintf("%s @%s", tmName(t), t.Login)
-	if t.Source == api.SourceGuest {
-		head += " GUEST"
-	}
 	if len(t.Repos) > 0 {
 		head += " · " + strings.Join(t.Repos, ", ")
 	}
@@ -181,12 +178,6 @@ func TeammateLines(t api.Teammate) (head string, detail []string) {
 		detail = append(detail, "building: "+t.Build.Message)
 	case t.Error != "":
 		detail = append(detail, t.Error)
-	case t.Updated > 0 && t.Source == api.SourceGuest:
-		d := fmt.Sprintf("guest · simulated from %d public review comments · updated %s", t.ReadComments, tmAgo(t.Updated))
-		if t.Strength != "" {
-			d += " · " + t.Strength + " profile"
-		}
-		detail = append(detail, d)
 	case t.Updated > 0:
 		detail = append(detail, fmt.Sprintf("from %d review comments and %d PRs · updated %s", t.ReadComments, t.ReadPRs, tmAgo(t.Updated)))
 	}
@@ -239,34 +230,6 @@ func (m teammatesModel) View() string {
 		section("What "+tmFirst(t)+" asks for in reviews", t.Asks)
 		section("How "+tmFirst(t)+" writes code", t.Style)
 		section("Has blocked a PR for", t.Blocks)
-		if t.Source == api.SourceGuest {
-			if len(t.Reviews) > 0 {
-				section("What "+tmFirst(t)+" reviews", t.Reviews)
-			}
-			if len(t.Expertise) > 0 {
-				var names []string
-				for _, e := range t.Expertise {
-					names = append(names, e.Name)
-				}
-				lines = append(lines, "", "Expertise")
-				for _, w := range wrap(strings.Join(names, " · "), inner-4) {
-					lines = append(lines, "  "+w)
-				}
-			}
-			if len(t.Fits) > 0 {
-				lines = append(lines, "", "Where "+tmFirst(t)+" fits your code")
-				for _, fit := range t.Fits {
-					mark := "good fit"
-					if !fit.Fit {
-						mark = "outside their expertise"
-					}
-					for _, w := range wrap(fit.Repo+": "+fit.Why+" ("+mark+")", inner-4) {
-						lines = append(lines, "  "+w)
-					}
-				}
-			}
-			lines = append(lines, "", dimStyle.Render("Guest: simulated from public reviews. Lasagna never posts, mentions or contacts them."))
-		}
 		lines = append(lines, "", dimStyle.Render("edit lines in the app or the web UI · r refresh · esc back"))
 		f.Help = strings.Join(lines, "\n")
 		return f.View()

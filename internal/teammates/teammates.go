@@ -29,16 +29,6 @@ import (
 // RefreshEvery is how old a profile gets before it is built again.
 const RefreshEvery = 14 * 24 * time.Hour
 
-// GuestRefreshEvery is the same for a guest: public reviews change slowly.
-const GuestRefreshEvery = 30 * 24 * time.Hour
-
-// IsGuest reports whether a profile is a guest's, built from public
-// GitHub.
-func IsGuest(t api.Teammate) bool { return t.Source == api.SourceGuest }
-
-// GuestLabel is what every guest surface says.
-const GuestLabel = "guest · simulated from public reviews"
-
 // Ranges a profile can read back over.
 const (
 	Since3m = "3m"
@@ -164,14 +154,12 @@ func sectionLines(t *api.Teammate, section string) *[]api.ProfileLine {
 		return &t.Style
 	case api.SectionBlocks:
 		return &t.Blocks
-	case api.SectionReviews:
-		return &t.Reviews
 	}
 	return nil
 }
 
 // Sections are the editable sections, in page order.
-var Sections = []string{api.SectionAsks, api.SectionStyle, api.SectionBlocks, api.SectionReviews}
+var Sections = []string{api.SectionAsks, api.SectionStyle, api.SectionBlocks}
 
 func newEditID() string {
 	b := make([]byte, 4)
@@ -223,7 +211,7 @@ func Merged(f File) api.Teammate {
 				}
 			}
 		}
-		if lines == nil && sec != api.SectionReviews {
+		if lines == nil {
 			lines = []api.ProfileLine{}
 		}
 		*p = lines
@@ -244,7 +232,7 @@ var ErrNoLine = errors.New("no such line")
 // replaces the earlier change; deleting a line the user added forgets it.
 func ApplyEdit(f *File, e api.ProfileEdit, now time.Time) (string, error) {
 	if sectionLines(&f.Profile, e.Section) == nil {
-		return "", fmt.Errorf("%q isn't a section (asks, style, blocks or reviews)", e.Section)
+		return "", fmt.Errorf("%q isn't a section (asks, style or blocks)", e.Section)
 	}
 	text := oneLine(e.Text, 200)
 	merged := Merged(*f)
@@ -467,8 +455,6 @@ func Find(list []api.Teammate, login string) (api.Teammate, bool) {
 type frontMatter struct {
 	Login        string   `yaml:"login"`
 	Name         string   `yaml:"name,omitempty"`
-	Source       string   `yaml:"source,omitempty"`
-	Strength     string   `yaml:"strength,omitempty"`
 	Repos        []string `yaml:"repos"`
 	Since        string   `yaml:"since"`
 	ReadComments int      `yaml:"read_comments"`
@@ -481,7 +467,7 @@ type frontMatter struct {
 // Markdown is the profile as a person reads it: front matter, then each
 // section. Lines the user wrote say so.
 func Markdown(t api.Teammate) string {
-	fm := frontMatter{Login: t.Login, Name: t.Name, Source: t.Source, Strength: t.Strength, Repos: t.Repos, Since: t.Since,
+	fm := frontMatter{Login: t.Login, Name: t.Name, Repos: t.Repos, Since: t.Since,
 		ReadComments: t.ReadComments, ReadPRs: t.ReadPRs, Capped: t.Capped, Avatar: t.AvatarURL}
 	if fm.Repos == nil {
 		fm.Repos = []string{}
@@ -496,14 +482,8 @@ func Markdown(t api.Teammate) string {
 	b.Write(head)
 	b.WriteString("---\n\n")
 	fmt.Fprintf(&b, "# %s (@%s)\n\n", Display(t), t.Login)
-	if IsGuest(t) {
-		b.WriteString("A guest, " + GuestLabel + " on GitHub: a lens from their own projects, never your code. Lasagna never posts, mentions or contacts them.\n\n")
-	}
 	if t.Updated > 0 {
 		fmt.Fprintf(&b, "Built from %s in %s, over %s. ", Counts(t), strings.Join(t.Repos, ", "), SinceLabel(t.Since))
-		if t.Filtered > 0 {
-			fmt.Fprintf(&b, "%d of their replies on their own PRs were left out. ", t.Filtered)
-		}
 	}
 	b.WriteString("It describes how they review and write code; it doesn't rate anyone. Lines marked (your edit) are yours and stay when the profile refreshes. Edit it in Lasagna, not here: this file is rewritten.\n")
 	section := func(title string, lines []api.ProfileLine) {
@@ -530,28 +510,6 @@ func Markdown(t api.Teammate) string {
 	section("What "+first+" asks for in reviews", t.Asks)
 	section("How "+first+" writes code", t.Style)
 	section("Has blocked a PR for", t.Blocks)
-	if IsGuest(t) {
-		section("What "+first+" reviews", t.Reviews)
-		b.WriteString("\n## Expertise\n\n")
-		if len(t.Expertise) == 0 {
-			b.WriteString("Nothing yet.\n")
-		}
-		for _, e := range t.Expertise {
-			fmt.Fprintf(&b, "- %s (%s)\n", e.Name, e.Kind)
-		}
-		b.WriteString("\n## Where " + first + " fits your code\n\n")
-		if len(t.Fits) == 0 {
-			b.WriteString("Nothing yet.\n")
-		}
-		for _, f := range t.Fits {
-			fit := "outside their expertise"
-			if f.Fit {
-				fit = "good fit"
-			}
-			fmt.Fprintf(&b, "- %s: %s (%s)\n", f.Repo, f.Why, fit)
-		}
-		return b.String()
-	}
 	b.WriteString("\n## Areas they review or touch most\n\n")
 	if len(t.Areas) == 0 {
 		b.WriteString("Nothing yet.\n")
@@ -575,9 +533,5 @@ func Counts(t api.Teammate) string {
 
 // Stale reports whether a built profile is due its automatic refresh.
 func Stale(t api.Teammate, now time.Time) bool {
-	every := RefreshEvery
-	if IsGuest(t) {
-		every = GuestRefreshEvery
-	}
-	return t.Updated > 0 && now.Sub(time.Unix(t.Updated, 0)) >= every
+	return t.Updated > 0 && now.Sub(time.Unix(t.Updated, 0)) >= RefreshEvery
 }

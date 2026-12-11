@@ -409,8 +409,6 @@ type Event struct {
 	Run *WorkflowRun `json:"run,omitempty"`
 	// Teammates is the teammates' new list, on a "teammates" event.
 	Teammates *TeammateList `json:"teammates,omitempty"`
-	// Guests is the suggested guests, on a "guests" event.
-	Guests *GuestSuggestions `json:"guests,omitempty"`
 	// Pair is a work's pairing, new or changed, on a "pair" event.
 	Pair *Pairing `json:"pair,omitempty"`
 }

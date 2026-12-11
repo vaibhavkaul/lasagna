@@ -11,7 +11,7 @@ import {
 } from './common';
 import { Settings } from './settings';
 import { WorkflowsSheet, WorkflowCard } from './workflows';
-import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, firstName, takeBlocker, Avatar, GuestBadge } from './teammates';
+import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, firstName, takeBlocker, Avatar } from './teammates';
 const builtTm = (t: any) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0;
 import * as Look from './theme';
 import { workFromHash, workHash } from './route';
@@ -1080,7 +1080,7 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload }: any) {
               <div key={t.login} class="plan-take">
                 <Avatar t={t} size={24} />
                 <div class="grow" style="display:flex;flex-direction:column;gap:6px">
-                  <div class="small" style="font-weight:600">{t.name || t.login}<GuestBadge t={t} /> <span class="c-warning" style="font-weight:400">· {cs.length} {cs.length === 1 ? 'concern' : 'concerns'}</span></div>
+                  <div class="small" style="font-weight:600">{t.name || t.login} <span class="c-warning" style="font-weight:400">· {cs.length} {cs.length === 1 ? 'concern' : 'concerns'}</span></div>
                   {cs.map((c: any) => {
                     const k = t.login + '/' + c.id;
                     return (

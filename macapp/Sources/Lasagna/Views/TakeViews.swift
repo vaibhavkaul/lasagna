@@ -27,10 +27,6 @@ struct TakeCard: View {
             HStack(spacing: 8) {
                 TeammateAvatar(login: take.login, name: take.name, has: take.avatar ?? false, size: 24)
                 Text("\(take.firstName) would likely say").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
-                if take.isGuest || store.isGuest(take.login) {
-                    GuestBadge(small: true)
-                    Text("simulated from public reviews").font(.ui(size: 11)).foregroundStyle(Palette.faint).lineLimit(1)
-                }
                 Text(headline).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1)
                 Spacer(minLength: 6)
                 Text(RuleText.ago(Date(timeIntervalSince1970: TimeInterval(take.created)))).font(.ui(size: 11)).foregroundStyle(Palette.faint)
@@ -201,7 +197,7 @@ struct TakePersonButton: View {
     var body: some View {
         let _ = RenderCount.hit("TakePersonButton")
         let why = store.takeBlocker(work, teammate)
-        let title = label ?? store.menuName(teammate)
+        let title = label ?? teammate.display
         Button(why == nil ? title : "\(title) (\(why!))") {
             store.take(work.id, request ?? StartPreReview(login: teammate.login, helper: helper))
         }
@@ -282,14 +278,13 @@ struct ReviewersSection: View {
                         .font(.ui(size: 12)).foregroundStyle(Palette.faint).fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(list) { r in ReviewerRow(work: work, reviewer: r) }
-                if let g = store.reviewers[work.id]?.guest, store.teammate(g.login) == nil { GuestHintRow(hint: g) }
                 HStack {
                     if store.teammates.isEmpty {
                         Button("Add a teammate…") { store.openTeammates() }
                             .buttonStyle(LasagnaButton(kind: .quiet)).controlSize(.small)
                     } else {
                         Menu {
-                            ForEach(others) { t in Button(store.menuName(t)) { store.setReviewer(work.id, t.login, remove: false) } }
+                            ForEach(others) { t in Button(t.display) { store.setReviewer(work.id, t.login, remove: false) } }
                         } label: {
                             Label("Add reviewer", systemImage: "plus").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
                         }
@@ -328,7 +323,6 @@ struct ReviewerRow: View {
             Button((reviewer.name?.isEmpty == false ? reviewer.name! : reviewer.login)) { store.openTeammates(login: reviewer.login) }
                 .buttonStyle(.plain)
                 .lineLimit(1)
-            GuestTag(login: reviewer.login)
             Text(reviewer.why).font(.ui(size: 11)).foregroundStyle(Palette.muted).lineLimit(1)
             Spacer(minLength: 0)
             Button { store.setReviewer(work.id, reviewer.login, remove: true) } label: {
