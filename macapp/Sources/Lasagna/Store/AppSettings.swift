@@ -13,11 +13,15 @@ final class AppSettings {
             Key.reopenWorkWindows: true,
             Key.hotKeyCode: HotKey.Combo.default.keyCode,
             Key.hotKeyModifiers: HotKey.Combo.default.modifiers,
+            Key.newWorkHotKeyCode: HotKey.Combo.newWork.keyCode,
+            Key.newWorkHotKeyModifiers: HotKey.Combo.newWork.modifiers,
         ] + Dictionary(uniqueKeysWithValues: NoteKind.allCases.map { (Key.notify($0), true) }))
         startDaemon = defaults.bool(forKey: Key.startDaemon)
         reopenWorkWindows = defaults.bool(forKey: Key.reopenWorkWindows)
         hotKey = HotKey.Combo(keyCode: UInt32(defaults.integer(forKey: Key.hotKeyCode)),
                               modifiers: UInt32(defaults.integer(forKey: Key.hotKeyModifiers)))
+        newWorkHotKey = HotKey.Combo(keyCode: UInt32(defaults.integer(forKey: Key.newWorkHotKeyCode)),
+                                     modifiers: UInt32(defaults.integer(forKey: Key.newWorkHotKeyModifiers)))
         notify = Dictionary(uniqueKeysWithValues: NoteKind.allCases.map { ($0, defaults.bool(forKey: Key.notify($0))) })
     }
 
@@ -26,6 +30,8 @@ final class AppSettings {
         static let reopenWorkWindows = "reopenWorkWindows"
         static let hotKeyCode = "hotKeyCode"
         static let hotKeyModifiers = "hotKeyModifiers"
+        static let newWorkHotKeyCode = "newWorkHotKeyCode"
+        static let newWorkHotKeyModifiers = "newWorkHotKeyModifiers"
         static func notify(_ k: NoteKind) -> String { "notify." + k.rawValue }
     }
 
@@ -45,6 +51,14 @@ final class AppSettings {
         didSet {
             defaults.set(Int(hotKey.keyCode), forKey: Key.hotKeyCode)
             defaults.set(Int(hotKey.modifiers), forKey: Key.hotKeyModifiers)
+        }
+    }
+
+    /// The system-wide shortcut that opens New work from any app.
+    var newWorkHotKey: HotKey.Combo {
+        didSet {
+            defaults.set(Int(newWorkHotKey.keyCode), forKey: Key.newWorkHotKeyCode)
+            defaults.set(Int(newWorkHotKey.modifiers), forKey: Key.newWorkHotKeyModifiers)
         }
     }
 

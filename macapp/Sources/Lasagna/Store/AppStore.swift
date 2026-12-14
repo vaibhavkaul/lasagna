@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import OSLog
 
 /// One work's chat as far as it was loaded: the newest page first, older
 /// pages as the user scrolls up, and live items from events.
@@ -598,6 +599,7 @@ final class AppStore {
     @ObservationIgnored private var reconcileTask: Task<Void, Never>?
     @ObservationIgnored private var notifier: Notifier?
     @ObservationIgnored private var hotKey: HotKey?
+    @ObservationIgnored private var newWorkHotKey: HotKey?
     @ObservationIgnored private var launched = false
     /// Opens the main window again after it was closed; set by the window.
     @ObservationIgnored var openMainWindow: (() -> Void)?
@@ -730,7 +732,9 @@ final class AppStore {
         notifier = Notifier { [weak self] action in self?.perform(action) }
         notifier?.requestPermission()
         hotKey = HotKey { [weak self] in self?.bringForward() }
+        newWorkHotKey = HotKey { [weak self] in self?.newWorkFromAnywhere() }
         registerHotKey()
+        registerNewWorkHotKey()
         Task {
             if settings.startDaemon, (try? await client.health()) == nil {
                 try? DaemonLauncher.start(home: client.config.home)
@@ -744,7 +748,28 @@ final class AppStore {
     }
 
     @discardableResult
-    func registerHotKey() -> Bool { hotKey?.register(settings.hotKey) ?? false }
+    func registerHotKey() -> Bool {
+        let ok = hotKey?.register(settings.hotKey) ?? false
+        Self.log.notice("hotkey \(self.settings.hotKey.display, privacy: .public) (bring forward) registered: \(ok)")
+        return ok
+    }
+
+    @discardableResult
+    func registerNewWorkHotKey() -> Bool {
+        let ok = newWorkHotKey?.register(settings.newWorkHotKey) ?? false
+        Self.log.notice("hotkey \(self.settings.newWorkHotKey.display, privacy: .public) (new work) registered: \(ok)")
+        return ok
+    }
+
+    /// The New work shortcut, from any app: Lasagna forward with New work
+    /// open.
+    func newWorkFromAnywhere() {
+        Self.log.notice("hotkey: new work")
+        bringForward()
+        sheet = .newWork
+    }
+
+    static let log = Logger(subsystem: "dev.lasagna.app", category: "app")
 
     /// Brings the main window to the front, opening it again if it was
     /// closed.
