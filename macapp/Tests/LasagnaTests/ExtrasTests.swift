@@ -56,6 +56,36 @@ final class NoteTests: XCTestCase {
         XCTAssertEqual(NoteDiff.between(state([withApproval]), state([w]), oldNodes: [], newNodes: [], front: nil).remove, ["approval-a-1"])
     }
 
+    /// Every new approval gets a notification naming the repo and PR title
+    /// (or the Jira space and summary), except the one whose work is shown
+    /// in Lasagna's frontmost window; and that window is only a front one
+    /// while Lasagna is active.
+    func testApprovalNotesLeaveOutOnlyTheVisibleWork() {
+        let a = Work(id: "w-d4f0", summary: "Require 2FA", status: Status.working)
+        let b = Work(id: "w-77ab", summary: "Tidy logs", status: Status.working)
+        var a2 = a, b2 = b
+        a2.approvals = [Approval(id: "a-1", work: a.id, kind: ApprovalKind.pr, summary: "Open a PR",
+                                 repo: "appian-server", title: "[B2B-3910] Require 2FA")]
+        b2.approvals = [Approval(id: "a-2", work: b.id, kind: ApprovalKind.ticket, summary: "Create a ticket",
+                                 space: "B2B", title: "Rotate the logs")]
+        let front = AppStore.frontWork(active: true, keyPopout: nil, keyIsMain: true, mainShowsWork: true, selected: a.id)
+        let d = NoteDiff.between(state([a, b]), state([a2, b2]), oldNodes: [], newNodes: [], front: front)
+        XCTAssertEqual(d.post.map(\.id), ["approval-a-2"])
+        XCTAssertEqual(d.post[0].title, "w-77ab wants to create a ticket in Jira B2B")
+        XCTAssertEqual(d.post[0].body, "Rotate the logs")
+        XCTAssertEqual(d.post[0].category, NoteCategory.approval)
+
+        let none = AppStore.frontWork(active: false, keyPopout: nil, keyIsMain: true, mainShowsWork: true, selected: a.id)
+        let all = NoteDiff.between(state([a, b]), state([a2, b2]), oldNodes: [], newNodes: [], front: none)
+        XCTAssertEqual(Set(all.post.map(\.id)), ["approval-a-1", "approval-a-2"])
+        XCTAssertEqual(all.post.first { $0.id == "approval-a-1" }?.title, "w-d4f0 wants to open a PR in appian-server")
+
+        // A pop-out in front shows its own work; Settings or a page in front shows none.
+        XCTAssertEqual(AppStore.frontWork(active: true, keyPopout: b.id, keyIsMain: false, mainShowsWork: true, selected: a.id), b.id)
+        XCTAssertNil(AppStore.frontWork(active: true, keyPopout: nil, keyIsMain: false, mainShowsWork: true, selected: a.id))
+        XCTAssertNil(AppStore.frontWork(active: true, keyPopout: nil, keyIsMain: true, mainShowsWork: false, selected: a.id))
+    }
+
     func testDoneErrorAndNodeNotes() {
         let working = Work(id: "a", summary: "Build", status: Status.working)
         var idle = working

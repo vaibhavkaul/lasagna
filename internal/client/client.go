@@ -439,6 +439,25 @@ func (c *Client) OpenPR(id string, req api.NewPR) (api.OpenedPR, error) {
 	return pr, err
 }
 
+// ApprovalSettings reads Settings > Approvals.
+func (c *Client) ApprovalSettings() (api.ApprovalSettings, error) {
+	var a api.ApprovalSettings
+	return a, c.do("GET", "/settings/approvals", nil, &a)
+}
+
+// SetApprovalSettings saves Settings > Approvals.
+func (c *Client) SetApprovalSettings(a api.ApprovalSettings) (api.ApprovalSettings, error) {
+	var out api.ApprovalSettings
+	return out, c.do("PUT", "/settings/approvals", a, &out)
+}
+
+// SetAutoApprove sets a work's own Approvals setting: api.AutoOn, AutoOff,
+// or "" for the settings.
+func (c *Client) SetAutoApprove(id, v string) (api.Work, error) {
+	var w api.Work
+	return w, c.do("PATCH", "/works/"+url.PathEscape(id), api.Patch{AutoApprove: &v}, &w)
+}
+
 // Decide answers a waiting approval.
 func (c *Client) Decide(approvalID string, approve bool) error {
 	return c.do("POST", "/approvals/"+url.PathEscape(approvalID), api.Decision{Approve: approve}, nil)

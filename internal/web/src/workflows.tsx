@@ -4,7 +4,7 @@
 // step by step, and deletes them. The chat shows each firing as a card.
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, showToast, Sheet, Switch, HttpError } from './common';
+import { api, enc, wpath, fail, showToast, Sheet, Switch, HttpError, SentLine } from './common';
 import { firstName } from './teammates';
 
 type Rule = any;
@@ -575,8 +575,8 @@ function beforeStatus(b: any, error: string) {
 }
 
 // The round of a Before rule: each take and where it stands.
-function BeforeRound({ b, error }: { b: any; error?: string }) {
-  const sent = b.phase === 'sent' || b.phase === 'fixed';
+function BeforeRound({ b, error, d }: { b: any; error?: string; d?: any }) {
+  const sent = (b.phase === 'sent' || b.phase === 'fixed') && (!d || d.state === 'delivered');
   const takes = b.takes || [];
   return (
     <Fragment>
@@ -584,9 +584,11 @@ function BeforeRound({ b, error }: { b: any; error?: string }) {
         <span class="muted">{b.kind === 'commit' ? 'Before commit:' : 'Before PR:'}</span>{' '}
         {takes.map((t: any, i: number) => <Fragment key={t.login}>{i > 0 && ', '}<span class={t.state === 'failed' ? 'c-danger' : ''}>{takeText(t, sent)}</span></Fragment>)}
       </div>
-      <div class={'small wf-before-state ' + b.phase}>
-        {b.phase === 'holding' && <span class="spin" />} {beforeStatus(b, b.phase === 'timed_out' ? error || '' : '')}
-      </div>
+      {!(b.phase === 'sent' && d && d.state !== 'delivered') && (
+        <div class={'small wf-before-state ' + b.phase}>
+          {b.phase === 'holding' && <span class="spin" />} {beforeStatus(b, b.phase === 'timed_out' ? error || '' : '')}
+        </div>
+      )}
     </Fragment>
   );
 }
@@ -629,6 +631,8 @@ export function WorkflowCard({ it, workId, ro }: { it: any; workId: string; ro?:
         <span class="muted">: takes from {who}{pl.phase !== 'taking' && <Fragment> · {n} {n === 1 ? 'concern' : 'concerns'}</Fragment>} · {planPhaseText(pl.phase)}</span>
         {pl.phase === 'taking' && <span class="spin" />}
         <span class="grow" />{r.rule && edit}
+        {(r.delivery || (pl.mode === 'revise' && pl.phase === 'sent')) &&
+          <div style="flex-basis:100%"><SentLine workId={workId} card={r.id} d={r.delivery} ro={ro} fallback={r.delivery ? undefined : ''} /></div>}
       </div>
     );
   }
@@ -637,7 +641,9 @@ export function WorkflowCard({ it, workId, ro }: { it: any; workId: string; ro?:
       <div class="surface wf-ran">
         <div class="wf-ran-head"><b>{r.rule_name}</b>
           <span class="grow" /><span class="faint small">{r.created ? agoText(r.created) : ''}</span></div>
-        <BeforeRound b={r.before} error={r.error} />
+        <BeforeRound b={r.before} error={r.error} d={r.delivery} />
+        {r.before.phase !== 'holding' && (r.delivery || r.before.phase === 'sent') &&
+          <SentLine workId={workId} card={r.id} d={r.delivery} ro={ro} fallback={r.delivery ? undefined : ''} />}
         {r.error && r.before.phase !== 'timed_out' && <div class="small c-danger wf-err">✗ {r.error}</div>}
         <div class="wf-foot"><span class="grow" />{edit}</div>
       </div>
@@ -653,6 +659,8 @@ export function WorkflowCard({ it, workId, ro }: { it: any; workId: string; ro?:
       {r.state !== 'skipped' && (r.did || []).map((d: string, i: number) => <div key={i} class="small">✓ {d}</div>)}
       {r.state === 'skipped' && (r.plan || []).map((p: string, i: number) => <div key={i} class="small faint">Would have: {p.charAt(0).toLowerCase() + p.slice(1)}</div>)}
       {r.error && <div class="small c-danger wf-err">✗ {r.error}</div>}
+      {(r.delivery || (r.did || []).some((x: string) => /^(Told|Asked) the agent/.test(x))) &&
+        <SentLine workId={workId} card={r.id} d={r.delivery} ro={ro} fallback={r.delivery ? undefined : ''} />}
       <div class="wf-foot"><span class="grow" />{edit}</div>
     </div>
   );

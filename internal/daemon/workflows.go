@@ -462,6 +462,7 @@ func orThe(v, the string) string {
 // as a "workflow" event (which a joined machine passes to its main), and
 // in the work's waiting firings and the rules' last runs.
 func (s *Server) runChanged(run api.WorkflowRun) {
+	run.Delivery = s.deliveryOf(run.ID)
 	item := runItem(run)
 	list := s.Workflows()
 	s.mu.Lock()
@@ -495,6 +496,9 @@ func (s *Server) withRuns(id string, items []api.ChatItem) []api.ChatItem {
 	}
 	out := make([]api.ChatItem, 0, len(items)+len(runs))
 	k := 0
+	for i := range runs {
+		runs[i].Delivery = s.deliveryOf(runs[i].ID)
+	}
 	for _, it := range items {
 		for k < len(runs) && it.At != "" && runItem(runs[k]).At < it.At {
 			out = append(out, runItem(runs[k]))
@@ -579,7 +583,7 @@ func (s *Server) execute(run api.WorkflowRun, r api.Workflow, ev workflows.Event
 			run.State, run.Error = api.RunFailed, "the work is gone"
 			break
 		}
-		did, err := s.act(w, a, ev, r)
+		did, err := s.act(w, a, ev, r, run.ID)
 		if did != "" {
 			run.Did = append(run.Did, did)
 		}
@@ -594,20 +598,20 @@ func (s *Server) execute(run api.WorkflowRun, r api.Workflow, ev workflows.Event
 	s.runChanged(run)
 }
 
-// act runs one action on a work and says what it did.
-func (s *Server) act(w api.Work, a api.WorkflowAction, ev workflows.Event, r api.Workflow) (string, error) {
+// act runs one action on a work for the firing ref and says what it did.
+func (s *Server) act(w api.Work, a api.WorkflowAction, ev workflows.Event, r api.Workflow, ref string) (string, error) {
 	v := workflows.ValuesFor(w, ev)
 	switch a.Kind {
 	case api.ActionTellAgent:
 		text := workflows.Fill(a.Text, v)
-		return s.tellFor(w, text, fmt.Sprintf("Told the agent: %q", text)), nil
+		return s.tellFor(w, text, fmt.Sprintf("Told the agent: %q", text), ref), nil
 	case api.ActionReviewHelper:
 		target := "this work's pull request"
 		if v.PRURL != "" {
 			target = v.PRURL
 		}
 		msg := workflows.ReviewMessage(a.Helper, target, a.Outcome)
-		return s.tellFor(w, msg, "Asked the agent to have "+a.Helper+" review "+orThe(v.PR, "the PR")+" → "+workflows.OutcomeLabel(a.Outcome)), nil
+		return s.tellFor(w, msg, "Asked the agent to have "+a.Helper+" review "+orThe(v.PR, "the PR")+" → "+workflows.OutcomeLabel(a.Outcome), ref), nil
 	case api.ActionPreReview:
 		var dids []string
 		for _, login := range workflows.TeammatesOf(a) {
@@ -639,7 +643,7 @@ func (s *Server) act(w api.Work, a api.WorkflowAction, ev workflows.Event, r api
 		if s.config().JiraVia() != setup.JiraACLI {
 			// Only the agent reaches Jira here, through its connector.
 			msg := fmt.Sprintf("Move %s to %s with your Jira tools.", v.Ticket, a.Status)
-			return s.tellFor(w, msg, "Asked the agent to move "+v.Ticket+" to "+a.Status), nil
+			return s.tellFor(w, msg, "Asked the agent to move "+v.Ticket+" to "+a.Status, ref), nil
 		}
 		if err := links.MoveTicket(v.Ticket, a.Status); err != nil {
 			return "", err
@@ -714,11 +718,12 @@ func (s *Server) takeAction(w api.Work, login, outcome string) (string, error) {
 	return did + ", in the chat", nil
 }
 
-// tellFor tells a work's agent something now or once it is free, and says
-// which.
-func (s *Server) tellFor(w api.Work, text, did string) string {
+// tellFor sends a work's agent something for the firing ref, and says
+// whether it goes now or once the agent is free. The card shows whether it
+// reached the agent.
+func (s *Server) tellFor(w api.Work, text, did, ref string) string {
 	free := w.Status == api.StatusIdle || w.Status == api.StatusRunning
-	s.tell(w.ID, text)
+	s.tell(w.ID, text, api.DeliveryWorkflow, ref)
 	if !free {
 		return did + " (once it's free)"
 	}

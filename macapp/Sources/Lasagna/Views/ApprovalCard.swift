@@ -11,13 +11,18 @@ struct ApprovalCard: View {
                 .font(.ui(size: 11, weight: .semibold))
                 .kerning(0.6)
                 .foregroundStyle(Palette.warning)
-            Text(approval.kind == "pr_create" ? "Open a pull request" : "Create a ticket")
+            Text(approval.isPR ? "Open a pull request" : "Create a ticket")
                 .font(.ui(size: 15, weight: .semibold))
                 .foregroundStyle(Palette.text)
             Text(approval.summary)
                 .font(.ui(size: 13))
                 .foregroundStyle(Palette.text2)
                 .textSelection(.enabled)
+            if approval.later == true {
+                Text("The agent moved on. Approve and Lasagna does it, then tells the agent.")
+                    .font(.ui(size: 12))
+                    .foregroundStyle(Palette.muted)
+            }
             HStack(spacing: 8) {
                 Button("Approve") { store.decide(approval, approve: true) }
                     .buttonStyle(LasagnaButton(kind: .primary))

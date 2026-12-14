@@ -232,6 +232,8 @@ type PreReview struct {
 	Error   string   `json:"error,omitempty"`
 	Created int64    `json:"created"`
 	Updated int64    `json:"updated,omitempty"`
+	// Delivery is how the latest message with its findings went.
+	Delivery *DeliveryStatus `json:"delivery,omitempty"`
 }
 
 // TakeExplain is one comment the teammate left on the PR and a short

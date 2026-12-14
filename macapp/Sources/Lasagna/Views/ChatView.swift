@@ -195,6 +195,7 @@ struct WorkHeader: View, Equatable {
                 }
                 Button(work.isPinned ? "Unpin" : "Pin to Top") { store.pin(work.id, !work.isPinned) }
                     .disabled(work.isOffline)
+                AutoApproveMenu(work: work)
                 Button("Show Diff") { store.sheet = .diff(work.id) }
                     .disabled(work.isOffline)
                 Menu("Get a teammate's take") { TakeMenuItems(work: work) }

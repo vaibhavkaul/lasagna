@@ -145,6 +145,9 @@ func (s *Server) beforeHold(w api.Work, kind, repo string, consume bool) string 
 	if len(rules) == 0 {
 		return ""
 	}
+	// Saved runs are read before taking the lock: the store is never
+	// waited on while holding it.
+	saved, _ := s.Store.Runs(w.ID)
 	b := s.bf()
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -159,6 +162,13 @@ func (s *Server) beforeHold(w api.Work, kind, repo string, consume bool) string 
 	for _, r := range rules {
 		k := beforeKey{r.ID, w.ID, kind}
 		rd := b.rounds[k]
+		if rd == nil {
+			// Rounds live in memory: after a daemon restart, pick up where the
+			// last saved one left off instead of holding the agent again.
+			if rd = savedRound(saved, r, kind); rd != nil {
+				b.rounds[k] = rd
+			}
+		}
 		switch {
 		case rd != nil && rd.phase == roundHolding:
 			waiting = appendNew(waiting, rd.names...)
@@ -281,9 +291,12 @@ func (s *Server) startRound(b *beforeState, r api.Workflow, w api.Work, kind, re
 // beforeTimeout. Then it tells the agent and lets its next try through.
 func (s *Server) runRound(rd *round, r api.Workflow, w api.Work, kind string, hold, report []string, others []api.WorkflowAction) {
 	b := s.bf()
+	b.mu.Lock()
 	ev := workflows.Event{Trigger: r.Trigger.Kind, Why: rd.run.Why}
+	runID := rd.run.ID
+	b.mu.Unlock()
 	for _, a := range others {
-		if did, err := s.act(w, a, ev, r); err != nil {
+		if did, err := s.act(w, a, ev, r, runID); err != nil {
 			s.notice(api.Notice{Work: w.ID, Title: r.Name + " couldn't finish", Body: err.Error()})
 		} else if did != "" {
 			b.mu.Lock()
@@ -418,7 +431,11 @@ wait:
 	if run.Before.Phase == api.BeforeTimedOut {
 		s.notice(api.Notice{Work: w.ID, Title: r.Name + ": takes didn't finish", Body: run.Error})
 	}
-	s.tell(w.ID, msg)
+	refs := []string{run.ID}
+	for _, p := range sendPres {
+		refs = append(refs, p.ID)
+	}
+	s.tell(w.ID, msg, api.DeliveryBefore, refs...)
 }
 
 func plural(n int, word string) string {
@@ -566,4 +583,37 @@ func commitFailed(resp any) bool {
 		}
 	}
 	return false
+}
+
+// savedRoundAge is how far back a saved round still counts after a restart.
+const savedRoundAge = 24 * 60 * 60
+
+// savedRound rebuilds a rule's last round on a work from the store, when
+// the daemon restarted since: one whose findings went out (or that let the
+// call through) is ready, so the agent's next try goes through. Any other
+// round, or none, starts afresh, as it would have without the restart.
+func savedRound(runs []api.WorkflowRun, r api.Workflow, kind string) *round {
+	var last *api.WorkflowRun
+	for i := range runs {
+		run := runs[i]
+		if run.Rule != r.ID || run.Before == nil || run.Before.Kind != kind {
+			continue
+		}
+		if last == nil || run.Created > last.Created {
+			last = &runs[i]
+		}
+	}
+	if last == nil || time.Now().Unix()-last.Created > savedRoundAge {
+		return nil
+	}
+	rd := &round{run: *last}
+	switch last.Before.Phase {
+	case api.BeforeSent, api.BeforeClear, api.BeforeTimedOut:
+		rd.phase = roundReady
+	default:
+		// Still taking takes when the daemon stopped (it starts again), or
+		// done: a PR that opened ends its round, and the next one is new.
+		return nil
+	}
+	return rd
 }

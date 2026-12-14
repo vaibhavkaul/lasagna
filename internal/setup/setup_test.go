@@ -162,7 +162,8 @@ func TestRerunKeepsSettings(t *testing.T) {
 		Remote:     Remote{Main: "http://main:7433", Name: "mini"},
 		Helpers:    Helpers{Enabled: &off},
 		Appearance: Appearance{Theme: "terminal"},
-		Updates:    Updates{AutoInstall: true}}
+		Updates:    Updates{AutoInstall: true},
+		Approvals:  Approvals{PRs: "drafts", Repos: []string{"api"}}}
 	if err := Save(home, prev); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +174,8 @@ func TestRerunKeepsSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(cfg.Repos) != 2 || cfg.Remote.Main != prev.Remote.Main || cfg.HelpersOn() ||
-		cfg.Appearance.Theme != "terminal" || !cfg.Updates.AutoInstall {
+		cfg.Appearance.Theme != "terminal" || !cfg.Updates.AutoInstall ||
+		cfg.Approvals.PRs != "drafts" || len(cfg.Approvals.Repos) != 1 {
 		t.Fatalf("config after rerun: %+v", cfg)
 	}
 }

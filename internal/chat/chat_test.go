@@ -301,3 +301,13 @@ func TestOldReminderHidden(t *testing.T) {
 		t.Fatalf("items = %+v", items)
 	}
 }
+
+// Claude Code 2.1.346 keeps a long paste wrapped in <pasted_content>: it's
+// still the user's message, not system output.
+func TestPastedContentIsTheUsersTurn(t *testing.T) {
+	line := `{"type":"user","uuid":"u1","timestamp":"2026-12-14T20:45:17Z","message":{"role":"user","content":"\n\n<pasted_content id=\"4014\">\nBefore this PR opens, here is what your teammates would likely flag.\n\n1. Cap the retries.\n</pasted_content>"}}`
+	items := chat.Parse(strings.NewReader(line + "\n"))
+	if len(items) != 1 || items[0].Kind != api.ChatUser || !strings.HasPrefix(items[0].Text, "Before this PR opens") || strings.Contains(items[0].Text, "pasted_content") {
+		t.Fatalf("items = %+v", items)
+	}
+}

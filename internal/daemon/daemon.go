@@ -66,9 +66,10 @@ type Server struct {
 	// ClaudeConfig is Claude Code's ~/.claude.json, where work folders are
 	// pre-trusted. Empty means the real one.
 	ClaudeConfig string
-	// ApprovalTimeout is how long an agent's request waits for the user's
-	// yes or no. Zero means ten minutes.
-	ApprovalTimeout time.Duration
+	// ApprovalWait is how long an agent's request waits for the user's yes
+	// or no before its call returns, saying Lasagna does it once they
+	// approve. Zero means three minutes. The approval itself never expires.
+	ApprovalWait time.Duration
 	// Addr is the daemon's own listener (host:port), for the web UI's
 	// local link and the default port of its network listener.
 	Addr string
@@ -102,7 +103,9 @@ type Server struct {
 	// approvals are the requests waiting for the user, by id.
 	amu       sync.Mutex
 	approvals map[string]*pendingApproval
-	aseq      int
+	// later counts approvals being carried out after the agent's call
+	// stopped waiting.
+	later sync.WaitGroup
 	// grants are approved Jira creates a work's agent may still make with
 	// its own tools, by work id, as expiry times.
 	grants map[string][]time.Time
@@ -115,12 +118,14 @@ type Server struct {
 	// changing serializes changes to works, so two add-repos can't race.
 	changing sync.Mutex
 	// held is the agent command of each work made with Hold and not started
-	// yet; queued is what to type into each agent once it is idle.
-	held   map[string]string
-	queued map[string][]string
-	// TypeInto types text and Enter into a work's agent pane. Nil means
-	// tmux send-keys; tests replace it.
+	// yet.
+	held map[string]string
+	// TypeInto types a delivery's text into a work's agent and submits it.
+	// Nil means a paste into its tmux pane; tests replace it.
 	TypeInto func(w api.Work, text string) error
+	// Screen captures a work's agent pane, for whether it shows its empty
+	// prompt. Nil means tmux; tests replace it.
+	Screen func(w api.Work) ([]string, error)
 	// ClaudeCheck finds the Claude Code agents launch and checks its
 	// install (claudebin). Nil (tests) launches plain claude.
 	ClaudeCheck func() api.ClaudeInstall
@@ -145,6 +150,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	s.teammateRoutes(mux, guard)
 	s.pairRoutes(mux, guard)
 	s.planRoutes(mux, guard)
+	s.deliveryRoutes(mux, guard)
 	s.updateRoutes(mux, guard)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "socket": s.Tmux.Socket,
@@ -211,6 +217,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("DELETE /providers/{name}", guard(s.removeProviderHandler))
 	mux.HandleFunc("GET /appearance", guard(s.appearanceHandler))
 	mux.HandleFunc("PUT /appearance", guard(s.setAppearanceHandler))
+	mux.HandleFunc("GET /settings/approvals", guard(s.approvalSettingsHandler))
+	mux.HandleFunc("PUT /settings/approvals", guard(s.setApprovalSettingsHandler))
 	mux.HandleFunc("GET /helpers", guard(s.helpersHandler))
 	mux.HandleFunc("POST /helpers", guard(s.setHelpersHandler))
 	s.brigadeRoutes(mux, guard)
@@ -690,63 +698,9 @@ func (s *Server) AddAttachment(id, name string, data []byte) (api.Attachment, er
 	held = held || w.Status == api.StatusQueued
 	s.mu.Unlock()
 	if !held {
-		s.tell(id, work.AttachedMessage(a))
+		s.tell(id, work.AttachedMessage(a), api.DeliveryAttachment)
 	}
 	return a, nil
-}
-
-// tell types msg into a work's agent now if it is waiting for a prompt, or
-// queues it for the next time it is. An agent asking for permission is not
-// idle: typing then would answer its question.
-func (s *Server) tell(id, msg string) {
-	w, err := s.Store.Get(id)
-	if err != nil {
-		return
-	}
-	if w.Status == api.StatusIdle || w.Status == api.StatusRunning {
-		if s.typeInto(w, msg) == nil {
-			return
-		}
-	}
-	s.mu.Lock()
-	if s.queued == nil {
-		s.queued = map[string][]string{}
-	}
-	s.queued[id] = append(s.queued[id], msg)
-	s.mu.Unlock()
-}
-
-// flush types what was queued for a work that has just become idle.
-func (s *Server) flush(id string) {
-	s.mu.Lock()
-	msgs := s.queued[id]
-	delete(s.queued, id)
-	s.mu.Unlock()
-	if len(msgs) == 0 {
-		return
-	}
-	w, err := s.Store.Get(id)
-	if err != nil {
-		return
-	}
-	_ = s.typeInto(w, strings.Join(msgs, "\n"))
-}
-
-func (s *Server) typeInto(w api.Work, text string) error {
-	if s.TypeInto != nil {
-		return s.TypeInto(w, text)
-	}
-	target, err := s.Tmux.Run("show-options", "-v", "-t", "="+w.Session+":", "@lasagna_agent")
-	target = strings.TrimSpace(target)
-	if err != nil || target == "" {
-		target = "=" + w.Session + ":"
-	}
-	s.leaveMode(target)
-	if _, err := s.Tmux.Run("send-keys", "-t", target, "-l", text); err != nil {
-		return err
-	}
-	_, err = s.Tmux.Run("send-keys", "-t", target, "Enter")
-	return err
 }
 
 func repoRefs(cfg setup.Config) []work.RepoRef {
@@ -1192,9 +1146,11 @@ func looksLikeList(p string) bool {
 	return strings.HasPrefix(first, "1.") || strings.HasPrefix(first, "- ") || strings.HasPrefix(first, "* ")
 }
 
-// Hook applies one hook event. An agent that has become idle is given what
-// was queued for it.
+// Hook applies one hook event.
 func (s *Server) Hook(h api.Hook) error {
+	// What waits to be sent goes in once this handler is done: Claude
+	// Code takes no input while its hook runs.
+	defer s.heardHook(h)
 	s.started(h.Work)
 	s.hookChat(h)
 	s.pairHook(h)
@@ -1233,11 +1189,6 @@ func (s *Server) Hook(h api.Hook) error {
 	// A work already working when the daemon started is followed from its
 	// next hook.
 	s.followChat(h.Work, status)
-	// Claude is at its prompt after a Stop, whether or not it asked
-	// something, so what was queued for it can go in.
-	if status == api.StatusIdle || h.Event == "Stop" {
-		s.flush(h.Work)
-	}
 	return nil
 }
 
@@ -1346,7 +1297,6 @@ func (s *Server) Delete(id string, remove bool) error {
 	}
 	s.mu.Lock()
 	delete(s.held, id)
-	delete(s.queued, id)
 	s.broadcast(api.Event{Type: "removed", ID: id})
 	s.mu.Unlock()
 	s.forgetChat(id)
@@ -1447,13 +1397,20 @@ func (s *Server) patchHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.BuildBox != nil {
 		wk, err := s.SetBuildBox(r.PathValue("id"), req.BuildBox)
-		if err != nil || (req.Pinned == nil && strings.TrimSpace(req.Summary) == "") {
+		if err != nil || (req.Pinned == nil && req.AutoApprove == nil && strings.TrimSpace(req.Summary) == "") {
 			reply(w, http.StatusOK, wk, err)
 			return
 		}
 	}
 	if req.Pinned != nil {
 		wk, err := s.SetPinned(r.PathValue("id"), *req.Pinned)
+		if err != nil || (req.AutoApprove == nil && strings.TrimSpace(req.Summary) == "") {
+			reply(w, http.StatusOK, wk, err)
+			return
+		}
+	}
+	if req.AutoApprove != nil {
+		wk, err := s.SetAutoApprove(r.PathValue("id"), *req.AutoApprove)
 		if err != nil || strings.TrimSpace(req.Summary) == "" {
 			reply(w, http.StatusOK, wk, err)
 			return

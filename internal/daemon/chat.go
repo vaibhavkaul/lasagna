@@ -165,7 +165,10 @@ func (s *Server) readChat(w api.Work) (changed, all []api.ChatItem, fresh bool, 
 		l.p.SetAgent(call, run)
 	}
 	l.model = l.p.Model()
-	return l.p.Changed(), l.p.Items(), fresh, nil
+	changed = l.p.Changed()
+	// A delivery counts once its user turn is read, by whichever read.
+	s.sawTurns(w.ID, changed)
+	return changed, l.p.Items(), fresh, nil
 }
 
 // freshTail is how many of a transcript's last items a first read tells the
@@ -287,7 +290,7 @@ func (s *Server) chatHandler(w http.ResponseWriter, r *http.Request) {
 		s.broadcast(api.Event{Type: "chat", ID: wk.ID, Items: s.markRoutes(wk.ID, changed)})
 		s.mu.Unlock()
 	}
-	writeJSON(w, http.StatusOK, chat.Page(s.withPairItems(wk.ID, s.withPreReviews(wk.ID, s.withRuns(wk.ID, s.markRoutes(wk.ID, all)))), r.URL.Query().Get("after"), limit))
+	writeJSON(w, http.StatusOK, chat.Page(s.withApprovals(wk.ID, s.withPairItems(wk.ID, s.withPreReviews(wk.ID, s.withRuns(wk.ID, s.markRoutes(wk.ID, all))))), r.URL.Query().Get("after"), limit))
 }
 
 // modeHandler is GET /works/{id}/mode: the model the agent last answered

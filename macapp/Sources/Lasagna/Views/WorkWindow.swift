@@ -49,13 +49,20 @@ struct WorkWindowContent: View {
             }
         }
         .overlay(alignment: .top) {
-            if store.reconnecting {
-                ConnectionBanner()
-                    .padding(.top, Theme.topBar + 6)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+            if !store.daemonDown {
+                VStack(spacing: 8) {
+                    if store.reconnecting {
+                        ConnectionBanner()
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                    ApprovalBar()
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+                .padding(.top, Theme.topBar + 6)
             }
         }
         .animation(.easeOut(duration: 0.2), value: store.reconnecting)
+        .animation(.easeOut(duration: 0.2), value: store.pendingApprovals.count)
         .frame(minWidth: 560, minHeight: 420)
         .background(Palette.canvas)
         .ignoresSafeArea(.container, edges: .top)

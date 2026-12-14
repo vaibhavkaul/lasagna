@@ -58,14 +58,20 @@ func TestAttachToRunningWork(t *testing.T) {
 	c, _, srv := startServer(t)
 	var mu sync.Mutex
 	var typed []string
+	transcript := filepath.Join(t.TempDir(), "t.jsonl")
 	srv.TypeInto = func(w api.Work, text string) error {
 		mu.Lock()
 		defer mu.Unlock()
 		typed = append(typed, text)
-		return nil
+		// The agent takes it: its turn shows in the transcript.
+		return appendTurn(transcript, text)
 	}
+	srv.Screen = func(api.Work) ([]string, error) { return idleScreen(t), nil }
 	w, err := c.Create(api.CreateWork{Summary: "Fix PIN OTP", Command: "claude"})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.Store.SetTranscript(w.ID, transcript); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.AttachImage(w.ID, "notes.txt", []byte("just text")); err == nil {
@@ -86,6 +92,7 @@ func TestAttachToRunningWork(t *testing.T) {
 	if err := srv.Hook(api.Hook{Work: w.ID, Event: "Stop"}); err != nil {
 		t.Fatal(err)
 	}
+	waitDelivered(t, srv, w.ID)
 	mu.Lock()
 	defer mu.Unlock()
 	if len(typed) != 1 || typed[0] != "New screenshot attached: "+a.Path {

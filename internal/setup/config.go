@@ -45,6 +45,18 @@ type Config struct {
 	Appearance Appearance `yaml:"appearance,omitempty"`
 	// Updates is how this machine looks for and installs new versions.
 	Updates Updates `yaml:"updates,omitempty"`
+	// Approvals is what Lasagna approves without asking: PRs, tickets,
+	// and the repos and Jira spaces that applies to.
+	Approvals Approvals `yaml:"approvals,omitempty"`
+}
+
+// Approvals is the Approvals setting. PRs is ask (unset), drafts or all;
+// Tickets is ask (unset) or all. Empty Repos and Spaces mean every one.
+type Approvals struct {
+	PRs     string   `yaml:"prs,omitempty"`
+	Tickets string   `yaml:"tickets,omitempty"`
+	Repos   []string `yaml:"repos,omitempty"`
+	Spaces  []string `yaml:"spaces,omitempty"`
 }
 
 // Updates is the update settings every UI on the machine shares, and the

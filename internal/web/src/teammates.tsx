@@ -5,7 +5,7 @@
 // take" menu, the take's chat card, and "Who will review this".
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, showToast, Sheet } from './common';
+import { api, enc, wpath, fail, showToast, Sheet, SentLine } from './common';
 
 type Teammate = any;
 
@@ -623,7 +623,8 @@ export function TakeCard({ it, w }: { it: any; w: any }) {
           ))}
         </div>
       )}
-      {p.state === 'fixing' && <div class="small c-success">Sent {plural((p.fixed || []).length, 'finding', 'findings')} to the agent</div>}
+      {p.state === 'fixing' && <SentLine workId={w.id} card={p.id} d={p.delivery} ro={ro}
+        fallback={'Sent ' + plural((p.fixed || []).length, 'finding', 'findings') + ' to the agent'} />}
       {(p.state === 'done' || p.state === 'failed') && (
         <div class="wf-foot">
           {p.state === 'done' && findings.length > 0 && (

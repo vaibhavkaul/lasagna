@@ -1,0 +1,271 @@
+package daemon
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/store"
+	"github.com/vaibhavkaul/lasagna/internal/teammates"
+	"github.com/vaibhavkaul/lasagna/internal/workflows"
+)
+
+// The daemon's tests send at test speed.
+func init() {
+	deliverSettle = 30 * time.Millisecond
+	deliverPrompt = 300 * time.Millisecond
+	deliverConfirm = 300 * time.Millisecond
+	deliverRead = 20 * time.Millisecond
+	deliverPoll = 10 * time.Millisecond
+	deliverRecheck = 50 * time.Millisecond
+	deliverBackoff = []time.Duration{20 * time.Millisecond}
+}
+
+// idleScreen is Claude Code at its empty prompt, and workingScreen the
+// same while it works.
+var idleScreen, workingScreen = screen("idle.txt"), screen("working.txt")
+
+func screen(name string) []string {
+	b, err := os.ReadFile("../chat/testdata/screens/" + name)
+	if err != nil {
+		panic(err)
+	}
+	return strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+}
+
+// dlServer is a daemon whose agent is a fake: Screen shows what screen
+// says, TypeInto records what is typed, and with take set the agent takes
+// it, writing its turn to a real transcript.
+type dlServer struct {
+	*Server
+	mu     sync.Mutex
+	typed  []string
+	screen []string
+	take   bool
+	path   string
+	dir    string
+}
+
+func newDLServer(t *testing.T, status string) (*dlServer, api.Work) {
+	t.Helper()
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	ds := &dlServer{screen: idleScreen, take: true, path: filepath.Join(dir, "t.jsonl"), dir: dir}
+	ds.Server = &Server{Store: db, StateDir: dir}
+	ds.wire()
+	w, err := db.Insert(api.Work{ID: "w-77", Summary: "BIL-77 rate limit the export", Folder: dir, Session: "w-77", Status: status})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetTranscript(w.ID, ds.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ds.path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return ds, w
+}
+
+func (ds *dlServer) wire() {
+	ds.Screen = func(api.Work) ([]string, error) {
+		ds.mu.Lock()
+		defer ds.mu.Unlock()
+		return ds.screen, nil
+	}
+	ds.TypeInto = func(_ api.Work, text string) error {
+		ds.mu.Lock()
+		ds.typed = append(ds.typed, text)
+		take := ds.take
+		ds.mu.Unlock()
+		if take {
+			return ds.turn(text)
+		}
+		return nil
+	}
+}
+
+// turn writes a user turn to the transcript, as Claude Code does when a
+// message is submitted.
+func (ds *dlServer) turn(text string) error {
+	f, err := os.OpenFile(ds.path, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	line, _ := json.Marshal(map[string]any{"type": "user", "uuid": fmt.Sprintf("u-%d", time.Now().UnixNano()),
+		"timestamp": time.Now().UTC().Format(time.RFC3339Nano), "message": map[string]any{"role": "user", "content": text}})
+	_, err = f.Write(append(line, '\n'))
+	return err
+}
+
+func (ds *dlServer) set(f func()) {
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	f()
+}
+
+func (ds *dlServer) told() []string {
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	return append([]string{}, ds.typed...)
+}
+
+func (ds *dlServer) state(t *testing.T, id string) api.Delivery {
+	t.Helper()
+	d, err := ds.Store.Delivery(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// The incident: findings come back while the agent works, and its Stop
+// hook runs a moment later. Nothing is typed inside the hook; it goes in
+// once Claude Code shows its empty prompt, and is delivered only when the
+// transcript shows the turn.
+func TestDeliveryWaitsForThePromptAfterStop(t *testing.T) {
+	ds, w := newDLServer(t, api.StatusWorking)
+	ds.set(func() { ds.screen, ds.take = workingScreen, false })
+	d := ds.tell(w.ID, "Dana (@dortiz) would flag: cap the retries.", api.DeliveryBefore, "wr-1")
+	if err := ds.Hook(api.Hook{Work: w.ID, Event: "Stop"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ds.told(); len(got) != 0 {
+		t.Fatalf("typed during the Stop hook: %q", got)
+	}
+	time.Sleep(3 * deliverSettle)
+	if got := ds.told(); len(got) != 0 {
+		t.Fatalf("typed while the screen showed the agent working: %q", got)
+	}
+	ds.set(func() { ds.screen = idleScreen })
+	waitFor(t, "the message typed", func() bool { return len(ds.told()) == 1 })
+	if got := ds.state(t, d.ID); got.State != api.DeliverySending {
+		t.Fatalf("delivered before a turn showed it: %+v", got)
+	}
+	if err := ds.turn("Dana (@dortiz) would flag:\n  cap the retries."); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "delivered", func() bool { return ds.state(t, d.ID).State == api.DeliveryDelivered })
+	if got := ds.told(); len(got) != 1 {
+		t.Fatalf("typed %d times", len(got))
+	}
+}
+
+// A message no turn ever shows is typed three times, then fails with why;
+// Send again sends the same text as a new delivery for the same card.
+func TestDeliveryRetriesFailsAndSendsAgain(t *testing.T) {
+	ds, w := newDLServer(t, api.StatusIdle)
+	ds.set(func() { ds.take = false })
+	d := ds.tell(w.ID, "Look at #815 in api", api.DeliveryWorkflow, "wr-9")
+	waitFor(t, "failed", func() bool { return ds.state(t, d.ID).State == api.DeliveryFailed })
+	got := ds.state(t, d.ID)
+	if got.Attempts != deliverTries || len(ds.told()) != deliverTries || !strings.Contains(got.Error, "no turn") {
+		t.Fatalf("failed = %+v, typed %d times", got, len(ds.told()))
+	}
+
+	ds.set(func() { ds.take = true })
+	again, err := ds.Resend(w.ID, "wr-9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "sent again", func() bool { return ds.state(t, again.ID).State == api.DeliveryDelivered })
+	if again.ID == d.ID || again.Text != d.Text || strings.Join(again.Refs, ",") != "wr-9" {
+		t.Fatalf("sent again = %+v", again)
+	}
+	if latest := ds.deliveryOf("wr-9"); latest == nil || latest.ID != again.ID || latest.State != api.DeliveryDelivered {
+		t.Fatalf("the card shows %+v", latest)
+	}
+}
+
+// One work's messages go one at a time: the second waits until the first
+// is in. And what was still sending when the daemon stopped goes after a
+// restart.
+func TestDeliveriesSerialiseAndSurviveRestart(t *testing.T) {
+	ds, w := newDLServer(t, api.StatusIdle)
+	ds.set(func() { ds.take = false })
+	first := ds.tell(w.ID, "First: fix the retry cap.", api.DeliveryPair, "pi-1")
+	second := ds.tell(w.ID, "Second: add a test for it.", api.DeliveryPair, "pi-2")
+	waitFor(t, "the first typed", func() bool { return len(ds.told()) == 1 })
+	time.Sleep(deliverConfirm / 3)
+	if got := ds.told(); len(got) != 1 || got[0] != first.Text {
+		t.Fatalf("typed %q while the first waited for its turn", got)
+	}
+	if err := ds.turn(first.Text); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the second typed", func() bool { return len(ds.told()) == 2 })
+	if got := ds.told(); got[1] != second.Text || ds.state(t, first.ID).State != api.DeliveryDelivered {
+		t.Fatalf("typed %q", got)
+	}
+	if err := ds.turn(second.Text); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the second delivered", func() bool { return ds.state(t, second.ID).State == api.DeliveryDelivered })
+
+	// The daemon stops with a message waiting on a working agent.
+	if _, err := ds.Store.SetStatus(w.ID, api.StatusWorking, ""); err != nil {
+		t.Fatal(err)
+	}
+	third := ds.tell(w.ID, "Third: rerun the export.", api.DeliveryWorkflow)
+	path := filepath.Join(ds.dir, "test.db")
+	ds.Store.Close()
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	again := &dlServer{screen: idleScreen, take: true, path: ds.path, dir: ds.dir}
+	again.Server = &Server{Store: db, StateDir: ds.dir}
+	again.wire()
+	if _, err := db.SetStatus(w.ID, api.StatusIdle, ""); err != nil {
+		t.Fatal(err)
+	}
+	again.ResumeDeliveries()
+	waitFor(t, "the third delivered", func() bool { return again.state(t, third.ID).State == api.DeliveryDelivered })
+	if got := again.told(); len(got) != 1 || got[0] != third.Text {
+		t.Fatalf("after the restart typed %q", got)
+	}
+}
+
+// A Before round from before deliveries were kept sends again the message
+// it sent: made again from its takes' findings.
+func TestSendAgainRebuildsAnOldBeforeRound(t *testing.T) {
+	ds, w := newDLServer(t, api.StatusIdle)
+	if err := teammates.Save(teammates.Dir(ds.StateDir), teammates.File{Profile: api.Teammate{Login: "dortiz", Name: "Dana Ortiz"}}); err != nil {
+		t.Fatal(err)
+	}
+	finding := api.PreReviewFinding{ID: "f1", File: "api/export.go", Line: 40, Say: "Cap the retries", FromText: "Asks for a retry cap"}
+	p, err := ds.Store.AddPreReview(api.PreReview{Work: w.ID, Login: "dortiz", Name: "Dana Ortiz", Stage: api.TakeChanges,
+		State: api.PreReviewFixing, Findings: []api.PreReviewFinding{finding}, Fixed: []string{"f1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := ds.Store.AddRun(api.WorkflowRun{Rule: "wf-pre", RuleName: "Pre-review PRs", Work: w.ID, Trigger: api.TriggerBeforePR,
+		State: api.RunDone, Before: &api.BeforeRound{Kind: api.BeforePR, Phase: api.BeforeSent,
+			Takes: []api.BeforeTake{{Login: "dortiz", Name: "Dana Ortiz", State: api.PreReviewDone, Findings: 1, PreReview: p.ID}}}}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := ds.Resend(w.ID, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := workflows.FindingsMessage(api.BeforePR, []workflows.TakeResult{{Teammate: ds.teammateOr("dortiz"), Findings: []api.PreReviewFinding{finding}}})
+	if d.Text != want || d.Source != api.DeliveryBefore || strings.Join(d.Refs, ",") != run.ID+","+p.ID {
+		t.Fatalf("sent again %+v\nwant text %q", d, want)
+	}
+	waitFor(t, "delivered", func() bool { return ds.state(t, d.ID).State == api.DeliveryDelivered })
+	if pre := ds.decoratePre(p); pre.Delivery == nil || pre.Delivery.State != api.DeliveryDelivered {
+		t.Fatalf("the take card shows %+v", pre.Delivery)
+	}
+}

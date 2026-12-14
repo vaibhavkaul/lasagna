@@ -259,6 +259,10 @@ func runDaemon(args []string) error {
 	// Keep cloud build boxes' running-time meters current in the background.
 	go srv.MeterBoxes(context.Background())
 	go srv.Watch(context.Background())
+	// Messages for agents that were still on their way when the daemon
+	// stopped, and approvals still waiting for the user.
+	srv.ResumeDeliveries()
+	srv.ResumeApprovals()
 	go srv.CheckUpdates(context.Background())
 	go srv.WatchBrigade(context.Background())
 	go srv.Poll(context.Background())

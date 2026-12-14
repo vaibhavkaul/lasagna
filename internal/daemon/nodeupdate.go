@@ -26,7 +26,7 @@ import (
 // comes back on the new version with what the update said.
 
 // nodeFeatures are the requests this daemon knows beyond the first ones.
-var nodeFeatures = []string{api.FeatureUpdate, api.FeatureMove, FeatureWorkflows, api.FeatureTakes, api.FeatureMoveReplace}
+var nodeFeatures = []string{api.FeatureUpdate, api.FeatureMove, FeatureWorkflows, api.FeatureTakes, api.FeatureMoveReplace, FeatureApprovals}
 
 // Hooks for tests.
 var (

@@ -34,14 +34,15 @@ struct Note: Equatable {
     var title: String
     var body: String
     var workID: String?
+    var subtitle = ""
     /// For a permission: the dialog's seen and the keys Allow and Decline
     /// press. For an approval: its id.
     var info: [String: String] = [:]
 }
 
 /// What changed between two states, as notifications to post and ids to
-/// take away. front is the work in front of the user (the app is active
-/// and showing it), which gets no notification.
+/// take away. front is the work in front of the user (shown in Lasagna's
+/// frontmost window while the app is active), which gets no notification.
 struct NoteDiff: Equatable {
     var post: [Note] = []
     var remove: [String] = []
@@ -76,12 +77,14 @@ struct NoteDiff: Equatable {
             d.remove.append(promptID(id))
         }
 
-        // Lasagna's own approvals.
+        // Lasagna's own approvals: every new one, with what it opens or
+        // makes, unless its work is the one in front.
         let oldApprovals = Set(old.works.flatMap { $0.approvals ?? [] }.map(\.id))
         let newApprovals = new.works.flatMap { w in (w.approvals ?? []).map { (w, $0) } }
         for (w, a) in newApprovals where !oldApprovals.contains(a.id) && w.id != front {
             d.post.append(Note(id: approvalID(a.id), kind: .approval, category: NoteCategory.approval,
-                               title: w.summary, body: a.summary, workID: w.id, info: ["approval": a.id]))
+                               title: ApprovalText.headline(a), body: ApprovalText.title(a), workID: w.id,
+                               subtitle: w.summary, info: ["approval": a.id]))
         }
         let still = Set(newApprovals.map(\.1.id))
         for id in oldApprovals where !still.contains(id) {

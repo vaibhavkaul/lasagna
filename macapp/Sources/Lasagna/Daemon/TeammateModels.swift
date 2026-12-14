@@ -238,6 +238,8 @@ struct PreReview: Codable, Hashable, Identifiable {
     var error: String?
     var created: Int64
     var updated: Int64?
+    /// How the latest message with its findings went.
+    var delivery: DeliveryStatus?
 
     var display: String {
         let n = (name ?? "").trimmingCharacters(in: .whitespaces)

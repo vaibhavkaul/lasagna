@@ -230,6 +230,41 @@ func TestReadMode(t *testing.T) {
 	}
 }
 
+// A message goes in only at the empty prompt: not while the spinner
+// shows, a dialog is up, or the box holds text.
+func TestPromptState(t *testing.T) {
+	read := func(name string) []string {
+		b, err := os.ReadFile(filepath.Join("testdata", "screens", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	}
+	idle := read("idle.txt")
+	if got := chat.PromptState(idle); got != chat.ScreenPrompt {
+		t.Errorf("idle.txt: %q, want prompt", got)
+	}
+	if got := chat.PromptState(read("working.txt")); got != chat.ScreenBusy {
+		t.Errorf("working.txt: %q, want busy", got)
+	}
+	if got := chat.PromptState(read("permission-bash.txt")); got != chat.ScreenDialog {
+		t.Errorf("permission-bash.txt: %q, want dialog", got)
+	}
+	typed := append([]string{}, idle...)
+	for i := len(typed) - 1; i >= 0; i-- {
+		if strings.HasPrefix(typed[i], "❯") {
+			typed[i] = "❯ half a thought"
+			break
+		}
+	}
+	if got := chat.PromptState(typed); got != chat.ScreenTyped {
+		t.Errorf("text in the box: %q, want typed", got)
+	}
+	if got := chat.PromptState([]string{"$ ls", "README.md"}); got != chat.ScreenNone {
+		t.Errorf("a shell: %q, want none", got)
+	}
+}
+
 // Claude Code's plan approval reads as a plan prompt: the plan, the ways
 // to approve, and the row that takes feedback, with what's typed in it.
 func TestReadPlanDialog(t *testing.T) {
@@ -247,5 +282,19 @@ func TestReadPlanDialog(t *testing.T) {
 	}
 	if r := chat.ReadDialog(screen(t, "plan-revised")); r == nil || !strings.Contains(r.Prompt.Input, "test -s hello.txt") || r.Prompt.Seen == d.Prompt.Seen {
 		t.Fatalf("revised: %+v", r)
+	}
+}
+
+// Claude Code's suggested next prompt is dim ghost text in an empty box:
+// the box counts as empty. Typed text isn't dim.
+func TestInputBoxIgnoresSuggestedPrompt(t *testing.T) {
+	rule := strings.Repeat("─", 40)
+	ghost := []string{rule, "\x1b[39m❯ \x1b[2mcheck on the step 2 and step 3 PRs\x1b[0m", rule}
+	if got := chat.InputBox(ghost); got != "" {
+		t.Fatalf("a suggestion read as typed text: %q", got)
+	}
+	typed := []string{rule, "\x1b[39m❯ check on the step 2 PRs", rule}
+	if got := chat.InputBox(typed); got != "check on the step 2 PRs" {
+		t.Fatalf("typed text = %q", got)
 	}
 }

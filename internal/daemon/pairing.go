@@ -186,6 +186,7 @@ func (s *Server) Pairing(id string) (api.Pairing, error) {
 	}
 	for _, it := range items {
 		if strings.EqualFold(it.Login, login) && api.PairVisible(it, c) {
+			it.Delivery = s.deliveryOf(it.ID)
 			out.Items = append(out.Items, it)
 		}
 	}
@@ -571,6 +572,7 @@ func inChat(it api.PairItem) bool {
 // pairItemChanged tells the clients an item changed: in the tab, and in
 // the chat when it shows there.
 func (s *Server) pairItemChanged(it api.PairItem) {
+	it.Delivery = s.deliveryOf(it.ID)
 	if inChat(it) {
 		s.mu.Lock()
 		s.broadcast(api.Event{Type: "chat", ID: it.Work, Items: []api.ChatItem{pairChatItem(it)}})
@@ -591,6 +593,7 @@ func (s *Server) withPairItems(id string, items []api.ChatItem) []api.ChatItem {
 	var extra []api.ChatItem
 	for _, it := range all {
 		if inChat(it) {
+			it.Delivery = s.deliveryOf(it.ID)
 			extra = append(extra, pairChatItem(it))
 		}
 	}
@@ -715,7 +718,7 @@ func (s *Server) SendPairItem(id, iid string) (api.PairItem, error) {
 	if it.Say == "" {
 		return it, errors.New("there's nothing to send yet")
 	}
-	if err := s.tellWork(id, teammates.PairMessage(s.teammateOr(it.Login), it)); err != nil {
+	if err := s.tellWork(id, teammates.PairMessage(s.teammateOr(it.Login), it), api.DeliveryPair, it.ID); err != nil {
 		return it, err
 	}
 	it.Sent = true

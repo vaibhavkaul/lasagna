@@ -37,6 +37,8 @@ struct Work: Codable, Identifiable, Hashable {
     var node: String?
     var offline: Bool?
     var pinned: Bool?
+    /// The work's own Approvals setting: "on", "off", or nil for Settings.
+    var autoApprove: String?
     /// The build box its heavy commands run on; nil runs them on this Mac.
     var buildBox: BuildBox?
     /// How many workflows that are on watch this work, and its ask-first
@@ -142,6 +144,48 @@ struct Approval: Codable, Hashable, Identifiable {
     var summary: String
     var detail: String?
     var created: Int64?
+    /// A PR's repo and title (draft for a draft PR); a ticket's Jira space
+    /// and summary.
+    var repo: String?
+    var space: String?
+    var title: String?
+    var draft: Bool?
+    /// The agent's call stopped waiting: Lasagna does it on Approve.
+    var later: Bool?
+    /// Once answered: approved, declined, auto or failed, what happened,
+    /// and the PR's or ticket's link.
+    var state: String?
+    var outcome: String?
+    var url: String?
+    var decided: Int64?
+
+    var isPR: Bool { kind == ApprovalKind.pr }
+}
+
+enum ApprovalKind {
+    static let pr = "pr_create"
+    static let ticket = "ticket_create"
+}
+
+enum ApprovalState {
+    static let approved = "approved"
+    static let declined = "declined"
+    static let auto = "auto"
+    static let failed = "failed"
+}
+
+/// Settings > Approvals, as the daemon keeps them.
+struct ApprovalSettings: Codable, Hashable {
+    /// "ask", "drafts" or "all".
+    var prs: String
+    /// "ask" or "all".
+    var tickets: String
+    var repos: [String]
+    var spaces: [String]
+    /// A joined machine's: its main's settings, changed there.
+    var fromMain: Bool?
+
+    static let ask = ApprovalSettings(prs: "ask", tickets: "ask", repos: [], spaces: [])
 }
 
 struct Node: Codable, Hashable, Identifiable {
@@ -212,6 +256,9 @@ struct Event: Codable {
     var teammates: TeammateList?
     /// A work's pairing, new or changed, on a "pair" event.
     var pair: Pairing?
+    /// A message Lasagna sends an agent, on a "delivery" event. The cards
+    /// it was sent for come again on their own events.
+    var delivery: Delivery?
 }
 
 /// What a work's build box is doing for it now: commands running there,
@@ -235,6 +282,7 @@ enum ChatKind {
     static let workflow = "workflow"
     static let prereview = "prereview"
     static let pair = "pair"
+    static let approved = "approved"
 }
 
 struct ChatItem: Codable, Hashable, Identifiable {
@@ -261,6 +309,8 @@ struct ChatItem: Codable, Hashable, Identifiable {
     var prereview: PreReview?
     /// A question to a teammate and their answer, on a pair item.
     var pair: PairItem?
+    /// An answered approval, on an approved item.
+    var approved: Approval?
 }
 
 struct ChatCall: Codable, Hashable {
@@ -393,6 +443,8 @@ struct NewPR: Codable {
 struct OpenedPR: Codable {
     var repo: String
     var url: String
+    /// The user hasn't answered yet: Lasagna opens it once they approve.
+    var waiting: String?
 }
 
 struct ChatPage: Codable {

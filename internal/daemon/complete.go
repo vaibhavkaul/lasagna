@@ -57,9 +57,7 @@ func (s *Server) Complete(id string, discard bool) (api.Work, []api.Unsaved, err
 		return w, unsaved, ErrUnsaved
 	}
 	// Anything the agent still waits on is answered no.
-	for _, a := range s.pendingFor(id) {
-		_ = s.Decide(a.ID, false)
-	}
+	s.dropApprovals(id)
 	if _, err := s.Tmux.Run("kill-session", "-t", "="+w.Session); err != nil && !strings.Contains(err.Error(), "can't find") && !tmux.NoServer(err) {
 		return w, nil, err
 	}
@@ -88,7 +86,6 @@ func (s *Server) Complete(id string, discard bool) (api.Work, []api.Unsaved, err
 	}
 	s.mu.Lock()
 	delete(s.held, id)
-	delete(s.queued, id)
 	s.broadcast(api.Event{Type: "removed", ID: id})
 	s.mu.Unlock()
 	s.forgetChat(id)

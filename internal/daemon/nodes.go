@@ -294,6 +294,10 @@ func (s *Server) nodeEvent(n api.Node, nc *nodeConn, m api.NodeMsg) {
 		if (api.Node{Features: info.Features}).HasFeature(FeatureWorkflows) {
 			go s.pushRulesTo(n)
 		}
+		// And its Approvals settings, for the approvals it sends here.
+		if (api.Node{Features: info.Features}).HasFeature(FeatureApprovals) {
+			go s.pushApprovalsTo(n)
+		}
 	case "logins":
 		var info api.NodeInfo
 		if json.Unmarshal(m.Body, &info) != nil {

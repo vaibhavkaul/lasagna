@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The menu bar item: how many works wait on the user.
+/// The menu bar item: how many of Lasagna's approvals wait, else how many
+/// works wait on the user.
 struct MenuBarLabel: View {
     /// Read here rather than in the app's scene, so a change redraws the
     /// label and not every scene.
@@ -8,7 +9,12 @@ struct MenuBarLabel: View {
 
     var body: some View {
         let count = store.waitingIDs.count
-        if count > 0 {
+        let approvals = store.waiting.reduce(0) { $0 + ($1.approvals?.count ?? 0) }
+        if approvals > 0 {
+            Label("\(approvals)", systemImage: "checkmark.shield.fill")
+                .labelStyle(.titleAndIcon)
+                .accessibilityLabel(approvals == 1 ? "An approval is waiting" : "\(approvals) approvals waiting")
+        } else if count > 0 {
             Label("\(count)", systemImage: "square.stack.3d.up.fill")
                 .labelStyle(.titleAndIcon)
         } else {
@@ -23,6 +29,18 @@ struct MenuBarContent: View {
 
     var body: some View {
         let waiting = store.waiting
+        let approvals = store.pendingApprovals
+        if !approvals.isEmpty {
+            Text(approvals.count == 1 ? "1 approval waiting" : "\(approvals.count) approvals waiting")
+            ForEach(approvals) { p in
+                Menu(ApprovalText.headline(p.approval) + ": " + ApprovalText.title(p.approval)) {
+                    Button("Approve") { store.decide(p.approval, approve: true) }
+                    Button("Decline") { store.decide(p.approval, approve: false) }
+                    Button("View") { store.reveal(p.workID) }
+                }
+            }
+            Divider()
+        }
         if waiting.isEmpty {
             Text("Nothing waits on you")
         } else {

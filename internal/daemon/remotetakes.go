@@ -140,13 +140,13 @@ func (s *Server) workChat(ctx context.Context, w api.Work) ([]api.ChatItem, erro
 	return page.Items, nil
 }
 
-// tellWork gives a work's agent a message: here, as the workflows do
-// (queued until it's idle); on a joined machine, typed into its agent as
-// the composer does.
-func (s *Server) tellWork(id, msg string) error {
+// tellWork gives a work's agent a message: here, as a delivery for the
+// cards refs; on a joined machine, typed into its agent as the composer
+// does.
+func (s *Server) tellWork(id, msg, source string, refs ...string) error {
 	if !isRemote(id) {
-		s.tell(id, msg)
-		return nil
+		_, err := s.deliver(id, msg, source, refs...)
+		return err
 	}
 	_, err := s.nodeAPI(context.Background(), id, "POST", "/works/{id}/send", "", Send{Text: msg, Enter: true})
 	return err

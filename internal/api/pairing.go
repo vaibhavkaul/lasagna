@@ -109,6 +109,9 @@ type PairItem struct {
 	// away.
 	Sent    bool `json:"sent,omitempty"`
 	Ignored bool `json:"ignored,omitempty"`
+	// Delivery is how sending it went: not kept with the item, read from
+	// the deliveries.
+	Delivery *DeliveryStatus `json:"delivery,omitempty"`
 }
 
 // StartPair is POST /works/{id}/pair: whom, and how chatty (normal when

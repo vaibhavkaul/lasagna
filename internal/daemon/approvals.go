@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os/exec"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,14 +15,33 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 )
 
-// What an agent is told when the user says no, or doesn't answer.
+// What an agent is told when the user says no, or hasn't answered by the
+// time its call stops waiting.
 var (
 	ErrDeclined = errors.New("the user declined; don't try another way")
-	ErrNoAnswer = errors.New("the user didn't answer in time; ask them in the conversation before trying again")
+	ErrWaiting  = errors.New("This is waiting for the user's approval in Lasagna. Lasagna will do it itself once they approve, and tell you the result here. Don't retry it and don't work around it: carry on with anything else, or stop and wait.")
 )
 
+// defaultApprovalWait is how long an agent's call waits for the answer
+// before it returns with ErrWaiting: well inside MCP and Claude tool
+// timeouts.
+const defaultApprovalWait = 3 * time.Minute
+
+// approvalAction is what an approval does once approved after the agent's
+// call stopped waiting: the PR to open (with the files fixed when the user
+// was asked), or the ticket to make. It is kept in the store with the
+// approval.
+type approvalAction struct {
+	PR     *api.NewPR     `json:"pr,omitempty"`
+	Files  []string       `json:"files,omitempty"`
+	Ticket *api.NewTicket `json:"ticket,omitempty"`
+}
+
 type pendingApproval struct {
-	a    api.Approval
+	a   api.Approval
+	act approvalAction
+	// done takes the answer while the agent's call waits for it; nil once
+	// the call stopped waiting, and Lasagna does it itself.
 	done chan bool
 }
 
@@ -30,64 +50,145 @@ type pendingApproval struct {
 // will happen. It returns nil once approved. This is Lasagna's own check,
 // so it holds whatever permission mode Claude runs in.
 func (s *Server) Ask(workID, kind, summary, detail string) error {
+	return s.ask(api.Approval{Work: workID, Kind: kind, Summary: summary, Detail: detail}, approvalAction{})
+}
+
+// ask holds an approval for the user. Answered while the agent's call
+// waits, it returns nil or ErrDeclined. Unanswered when the wait runs out,
+// it returns ErrWaiting and stays pending (in the store, so a restart
+// keeps it): Approve then does act, and the agent is told how it went.
+func (s *Server) ask(a api.Approval, act approvalAction) error {
+	a.Created, a.State = time.Now().Unix(), api.ApprovalPending
+	req, _ := json.Marshal(act)
+	a, err := s.Store.AddApproval(a, string(req))
+	if err != nil {
+		return err
+	}
+	p := &pendingApproval{a: a, act: act, done: make(chan bool, 1)}
 	// amu is held across the status write and the approval going in, and
 	// readers (Get, Works) hold it across reading both, so no reader sees an
 	// approval on a work whose status doesn't say so. The detail is the
 	// oldest waiting approval's.
 	s.amu.Lock()
-	shown := detail
-	if pending := s.pendingLocked(workID); len(pending) > 0 {
+	shown := a.Detail
+	if pending := s.pendingLocked(a.Work); len(pending) > 0 {
 		shown = pending[0].Detail
 	}
-	_ = s.setStatus(workID, api.StatusNeedsInput, shown)
+	_ = s.setStatus(a.Work, api.StatusNeedsInput, shown)
 	if s.approvals == nil {
 		s.approvals = map[string]*pendingApproval{}
 	}
-	s.aseq++
-	p := &pendingApproval{
-		a:    api.Approval{ID: fmt.Sprintf("a-%d", s.aseq), Work: workID, Kind: kind, Summary: summary, Detail: detail, Created: time.Now().Unix()},
-		done: make(chan bool, 1),
-	}
-	s.approvals[p.a.ID] = p
+	s.approvals[a.ID] = p
 	s.amu.Unlock()
-	s.approvalsChanged(workID)
+	s.approvalsChanged(a.Work)
 
-	timeout := s.ApprovalTimeout
-	if timeout == 0 {
-		timeout = 10 * time.Minute
+	wait := s.ApprovalWait
+	if wait == 0 {
+		wait = defaultApprovalWait
 	}
 	var approved, answered bool
 	select {
 	case approved = <-p.done:
 		answered = true
-	case <-time.After(timeout):
+	case <-time.After(wait):
 	}
 	s.amu.Lock()
-	delete(s.approvals, p.a.ID)
-	if pending := s.pendingLocked(workID); len(pending) > 0 {
-		_ = s.setStatus(workID, api.StatusNeedsInput, pending[0].Detail)
-	} else {
-		// The agent's tool call carries on (or fails) either way.
-		_ = s.setStatus(workID, api.StatusWorking, "")
+	if !answered {
+		// Decide sends under amu, so an answer either came in just now or
+		// comes later to Lasagna.
+		select {
+		case approved = <-p.done:
+			answered = true
+		default:
+			p.done = nil
+			p.a.Later = true
+		}
+	}
+	if answered {
+		delete(s.approvals, a.ID)
+		s.settleLocked(a.Work, true)
 	}
 	s.amu.Unlock()
-	s.approvalsChanged(workID)
-	switch {
-	case !answered:
-		return ErrNoAnswer
-	case !approved:
+	s.approvalsChanged(a.Work)
+	if !answered {
+		return ErrWaiting
+	}
+	state := api.ApprovalApproved
+	if !approved {
+		state = api.ApprovalDeclined
+	}
+	_ = s.Store.FinishApproval(a.ID, state, "", "", time.Now().Unix())
+	if !approved {
 		return ErrDeclined
 	}
 	return nil
 }
 
-// DeclineAll answers every waiting approval with no, so the tool calls
-// waiting on them return now instead of when they time out. Tests call it
-// before shutting a server down.
+// settleLocked sets a work's status once one of its approvals is answered:
+// the next one's detail while any wait, else working when the agent's call
+// carries on, or what its last hook said when it doesn't. amu is held.
+func (s *Server) settleLocked(workID string, inCall bool) {
+	if pending := s.pendingLocked(workID); len(pending) > 0 {
+		_ = s.setStatus(workID, api.StatusNeedsInput, pending[0].Detail)
+		return
+	}
+	status := api.StatusWorking
+	if !inCall && s.lastHook(workID) == "Stop" {
+		status = api.StatusIdle
+	}
+	_ = s.setStatus(workID, status, "")
+}
+
+// lastHook is the event of the last hook heard from a work since the
+// daemon started, or "".
+func (s *Server) lastHook(workID string) string {
+	st := s.dls()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.hooks[workID].event
+}
+
+// ResumeApprovals takes back the approvals still waiting when the daemon
+// last stopped. No call waits on them: Approve does them.
+func (s *Server) ResumeApprovals() {
+	list, err := s.Store.PendingApprovals()
+	if err != nil || len(list) == 0 {
+		return
+	}
+	works := map[string]bool{}
+	s.amu.Lock()
+	if s.approvals == nil {
+		s.approvals = map[string]*pendingApproval{}
+	}
+	for _, st := range list {
+		if w, err := s.Store.Get(st.Work); err != nil || w.Status == api.StatusCompleted {
+			_ = s.Store.FinishApproval(st.ID, api.ApprovalDeclined, "", "", time.Now().Unix())
+			continue
+		}
+		p := &pendingApproval{a: st.Approval}
+		p.a.Later = true
+		_ = json.Unmarshal([]byte(st.Request), &p.act)
+		s.approvals[p.a.ID] = p
+		works[p.a.Work] = true
+	}
+	for id := range works {
+		_ = s.setStatus(id, api.StatusNeedsInput, s.pendingLocked(id)[0].Detail)
+	}
+	s.amu.Unlock()
+	for id := range works {
+		s.approvalsChanged(id)
+	}
+}
+
+// DeclineAll answers every approval a call waits on with no, so those
+// calls return now. Tests call it before shutting a server down.
 func (s *Server) DeclineAll() {
 	s.amu.Lock()
 	defer s.amu.Unlock()
 	for _, p := range s.approvals {
+		if p.done == nil {
+			continue
+		}
 		select {
 		case p.done <- false:
 		default: // answered already
@@ -95,19 +196,176 @@ func (s *Server) DeclineAll() {
 	}
 }
 
-// Decide answers a waiting approval.
+// dropApprovals answers a work's approvals no without telling its agent:
+// the work is being completed.
+func (s *Server) dropApprovals(workID string) {
+	s.amu.Lock()
+	var dropped []string
+	for id, p := range s.approvals {
+		if p.a.Work != workID {
+			continue
+		}
+		if p.done != nil {
+			select {
+			case p.done <- false:
+			default:
+			}
+			continue
+		}
+		delete(s.approvals, id)
+		dropped = append(dropped, id)
+	}
+	s.amu.Unlock()
+	for _, id := range dropped {
+		_ = s.Store.FinishApproval(id, api.ApprovalDeclined, "", "", time.Now().Unix())
+	}
+}
+
+// Decide answers a waiting approval. While the agent's call waits, the
+// answer goes to it, as before. After, Lasagna does it (or not) and tells
+// the agent, in the background: the answer returns at once.
 func (s *Server) Decide(id string, approve bool) error {
 	s.amu.Lock()
 	p, ok := s.approvals[id]
-	s.amu.Unlock()
 	if !ok {
+		s.amu.Unlock()
 		return fmt.Errorf("no approval %s is waiting", id)
 	}
-	select {
-	case p.done <- approve:
-	default: // answered already
+	if p.done != nil {
+		select {
+		case p.done <- approve:
+		default: // answered already
+		}
+		s.amu.Unlock()
+		return nil
 	}
+	// Out of the list first, so a second click can't do it twice.
+	delete(s.approvals, id)
+	s.settleLocked(p.a.Work, false)
+	s.amu.Unlock()
+	s.approvalsChanged(p.a.Work)
+	s.later.Add(1)
+	go func() {
+		defer s.later.Done()
+		s.carryOut(p.a, p.act, approve)
+	}()
 	return nil
+}
+
+// carryOut does an approval answered after the agent's call stopped
+// waiting, and tells the agent how it went through the delivery ledger.
+func (s *Server) carryOut(a api.Approval, act approvalAction, approve bool) {
+	now := time.Now().Unix()
+	if !approve {
+		a.State, a.Outcome, a.Decided = api.ApprovalDeclined, "declined", now
+		s.finished(a)
+		s.tell(a.Work, fmt.Sprintf("The user declined your earlier request: %s. Don't do it another way.", a.Summary), api.DeliveryApproval, a.ID)
+		return
+	}
+	outcome, url, msg, err := s.perform(a, act)
+	a.State, a.Outcome, a.URL, a.Decided = api.ApprovalApproved, outcome, url, time.Now().Unix()
+	if err != nil {
+		a.State = api.ApprovalFailed
+	}
+	s.finished(a)
+	s.tell(a.Work, msg, api.DeliveryApproval, a.ID)
+}
+
+// perform does what an approval asked for and says how it went: for the
+// chat card (outcome, url) and for the agent (msg).
+func (s *Server) perform(a api.Approval, act approvalAction) (outcome, url, msg string, err error) {
+	switch {
+	case act.PR != nil:
+		w, err := s.Store.Get(a.Work)
+		var pr api.OpenedPR
+		if err == nil {
+			var repo api.WorkRepo
+			repo, err = workRepo(w, act.PR.Repo)
+			if err == nil {
+				pr, err = s.pushAndOpen(w, repo, *act.PR, act.Files)
+			}
+		}
+		if err != nil {
+			return "couldn't open the PR: " + err.Error(), "", fmt.Sprintf(
+				"The user approved your pull request %q, but opening it failed: %v. Tell the user; fix what's wrong if you can, then call pr_create again.",
+				act.PR.Title, err), err
+		}
+		return prOutcome(pr, act.PR.Title), pr.URL, "The user approved your pull request, and Lasagna opened it: " + pr.URL, nil
+	case act.Ticket != nil:
+		res, outcome, url, err := s.makeTicket(a.Work, *act.Ticket, time.Hour)
+		if err != nil {
+			return "couldn't create the ticket: " + err.Error(), "", fmt.Sprintf(
+				"The user approved your ticket %q, but creating it failed: %v. Tell the user before trying again.", act.Ticket.Summary, err), err
+		}
+		if res.Do != "" {
+			return outcome, url, res.Do, nil
+		}
+		return outcome, url, fmt.Sprintf("The user approved your ticket, and Lasagna %s (%s). It's linked to this work.", outcome, url), nil
+	}
+	return "approved", "", fmt.Sprintf("The user approved your earlier request: %s. Go ahead.", a.Summary), nil
+}
+
+// finished records an answered approval and shows its card in the chat.
+func (s *Server) finished(a api.Approval) {
+	_ = s.Store.FinishApproval(a.ID, a.State, a.Outcome, a.URL, a.Decided)
+	s.approvalCard(a)
+}
+
+// autoApproved records an action the user's Approvals setting approved,
+// and leaves its card in the work's chat.
+func (s *Server) autoApproved(a api.Approval, outcome, url string) {
+	now := time.Now().Unix()
+	a.Created, a.Decided, a.State, a.Outcome, a.URL = now, now, api.ApprovalAuto, outcome, url
+	if stored, err := s.Store.AddApproval(a, ""); err == nil {
+		a = stored
+	}
+	s.approvalCard(a)
+}
+
+// approvalCard sends an answered approval's chat card to the clients.
+func (s *Server) approvalCard(a api.Approval) {
+	s.mu.Lock()
+	s.broadcast(api.Event{Type: "chat", ID: a.Work, Items: []api.ChatItem{approvalItem(a)}})
+	s.mu.Unlock()
+}
+
+func approvalItem(a api.Approval) api.ChatItem {
+	at := a.Decided
+	if at == 0 {
+		at = a.Created
+	}
+	return api.ChatItem{ID: "ap-" + a.ID, Kind: api.ChatApproved, At: time.Unix(at, 0).UTC().Format(time.RFC3339), Approved: &a}
+}
+
+// withApprovals merges a work's answered approvals' cards into its chat,
+// by time.
+func (s *Server) withApprovals(id string, items []api.ChatItem) []api.ChatItem {
+	list, err := s.Store.ApprovalCards(id)
+	if err != nil || len(list) == 0 {
+		return items
+	}
+	out := make([]api.ChatItem, 0, len(items)+len(list))
+	k := 0
+	for _, it := range items {
+		for k < len(list) && it.At != "" && approvalItem(list[k].Approval).At < it.At {
+			out = append(out, approvalItem(list[k].Approval))
+			k++
+		}
+		out = append(out, it)
+	}
+	for ; k < len(list); k++ {
+		out = append(out, approvalItem(list[k].Approval))
+	}
+	return out
+}
+
+// prOutcome is an opened PR for a chat card: "opened PR #12 in api: Title".
+func prOutcome(pr api.OpenedPR, title string) string {
+	what := "opened a PR"
+	if i := strings.LastIndex(pr.URL, "/pull/"); i >= 0 {
+		what = "opened PR #" + pr.URL[i+len("/pull/"):]
+	}
+	return fmt.Sprintf("%s in %s: %s", what, pr.Repo, title)
 }
 
 // pendingFor lists a work's waiting approvals, oldest first.
@@ -125,8 +383,14 @@ func (s *Server) pendingLocked(workID string) []api.Approval {
 			out = append(out, p.a)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	sort.Slice(out, func(i, j int) bool { return approvalSeq(out[i].ID) < approvalSeq(out[j].ID) })
 	return out
+}
+
+// approvalSeq is the number of an approval's id ("a-12").
+func approvalSeq(id string) int {
+	n, _ := strconv.Atoi(strings.TrimPrefix(id, "a-"))
+	return n
 }
 
 // decorate adds what lives only in the daemon's memory to a stored work.
@@ -146,32 +410,73 @@ func (s *Server) approvalsChanged(workID string) {
 }
 
 // AskedCreateTicket is ticket creation for a work's agent: the user says
-// yes first. With acli the daemon then makes the ticket. Through Claude's
-// Atlassian connector the agent makes it: the answer's Do says so, and the
-// work holds a grant that lets one Jira create call past the guard.
+// yes first, unless their Approvals setting does. With acli the daemon then
+// makes the ticket. Through Claude's Atlassian connector the agent makes
+// it: the answer's Do says so, and the work holds a grant that lets one
+// Jira create call past the guard.
 func (s *Server) AskedCreateTicket(id string, req api.NewTicket) (api.NewTicketResult, error) {
 	space := strings.ToUpper(strings.TrimSpace(req.Space))
-	via := s.config().JiraVia()
-	if via == setup.JiraNone {
+	if s.config().JiraVia() == setup.JiraNone {
 		return api.NewTicketResult{}, errNoJira
+	}
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return api.NewTicketResult{}, err
 	}
 	kind := strings.TrimSpace(req.Type)
 	if kind == "" {
 		kind = "ticket"
 	}
-	summary := fmt.Sprintf("Create a %s in %s: %q", kind, space, strings.TrimSpace(req.Summary))
-	if err := s.Ask(id, api.ApprovalTicket, summary, "needs your OK: create ticket in "+space); err != nil {
+	title := strings.TrimSpace(req.Summary)
+	a := api.Approval{Work: id, Kind: api.ApprovalTicket, Summary: fmt.Sprintf("Create a %s in %s: %q", kind, space, title),
+		Detail: "needs your OK: create ticket in " + space, Space: space, Title: title}
+	if s.autoApproves(w, api.ApprovalTicket, space, false) {
+		res, outcome, url, err := s.makeTicket(id, req, grantTTL)
+		if err != nil {
+			outcome = "couldn't create the ticket: " + err.Error()
+		}
+		s.autoApproved(a, outcome, url)
+		return res, err
+	}
+	if err := s.ask(a, approvalAction{Ticket: &req}); err != nil {
+		if errors.Is(err, ErrWaiting) {
+			return api.NewTicketResult{Work: s.decorate(w), Waiting: err.Error()}, nil
+		}
 		return api.NewTicketResult{}, err
 	}
-	if via == setup.JiraConnector {
-		s.grantTicket(id)
+	res, _, _, err := s.makeTicket(id, req, grantTTL)
+	return res, err
+}
+
+// makeTicket makes an approved ticket: with acli the daemon creates and
+// links it; through the connector the work gets a grant (lasting ttl) and
+// Do tells the agent to make it. outcome and url are for a chat card.
+func (s *Server) makeTicket(id string, req api.NewTicket, ttl time.Duration) (res api.NewTicketResult, outcome, url string, err error) {
+	space := strings.ToUpper(strings.TrimSpace(req.Space))
+	if s.config().JiraVia() == setup.JiraConnector {
+		s.grantTicketFor(id, ttl)
 		w, err := s.Get(id)
 		return api.NewTicketResult{Work: w, Do: fmt.Sprintf(
-			"Approved: create it now with your Atlassian tools (space %s, summary %q, and the description), then call ticket_link with the new key, its title and status.",
-			space, strings.TrimSpace(req.Summary))}, err
+				"Approved: create it now with your Atlassian tools (space %s, summary %q, and the description), then call ticket_link with the new key, its title and status.",
+				space, strings.TrimSpace(req.Summary))},
+			"let the agent create the ticket in " + space + " with its Atlassian tools", "", err
+	}
+	before, _ := s.Store.Get(id)
+	known := map[string]bool{}
+	for _, t := range before.Tickets {
+		known[t.Key] = true
 	}
 	w, err := s.CreateTicket(id, req)
-	return api.NewTicketResult{Work: w}, err
+	if err != nil {
+		return api.NewTicketResult{}, "", "", err
+	}
+	outcome = "created a ticket in " + space
+	for _, t := range w.Tickets {
+		if !known[t.Key] {
+			outcome, url = fmt.Sprintf("created %s: %s", t.Key, strings.TrimSpace(req.Summary)), t.URL
+		}
+	}
+	return api.NewTicketResult{Work: w}, outcome, url, nil
 }
 
 // errNoJira is a ticket asked for on a machine that can't reach Jira.
@@ -182,13 +487,17 @@ var errNoJira = errors.New("this machine can't reach Jira: connect the Atlassian
 const grantTTL = 10 * time.Minute
 
 // grantTicket lets a work's agent make one Jira ticket with its own tools.
-func (s *Server) grantTicket(workID string) {
+func (s *Server) grantTicket(workID string) { s.grantTicketFor(workID, grantTTL) }
+
+// grantTicketFor is grantTicket lasting ttl: longer for an approval the
+// agent hears of only once it is back at its prompt.
+func (s *Server) grantTicketFor(workID string, ttl time.Duration) {
 	s.amu.Lock()
 	defer s.amu.Unlock()
 	if s.grants == nil {
 		s.grants = map[string][]time.Time{}
 	}
-	s.grants[workID] = append(s.grants[workID], time.Now().Add(grantTTL))
+	s.grants[workID] = append(s.grants[workID], time.Now().Add(ttl))
 }
 
 // takeTicketGrant uses up one of a work's grants, and reports whether it
@@ -208,73 +517,102 @@ func (s *Server) takeTicketGrant(workID string) bool {
 }
 
 // OpenPR pushes the work's branch of a repo and opens a pull request from
-// it, once the user says yes.
+// it, once the user says yes (or their Approvals setting does).
 func (s *Server) OpenPR(id string, req api.NewPR) (api.OpenedPR, error) {
 	w, err := s.Store.Get(id)
 	if err != nil {
 		return api.OpenedPR{}, err
 	}
-	title := strings.TrimSpace(req.Title)
-	if title == "" {
+	req.Title = strings.TrimSpace(req.Title)
+	if req.Title == "" {
 		return api.OpenedPR{}, errors.New("a PR needs a title")
 	}
-	var repo api.WorkRepo
-	for _, r := range w.Repos {
-		if r.Name == req.Repo {
-			repo = r
-		}
-	}
-	if repo.Worktree == "" {
-		return api.OpenedPR{}, fmt.Errorf("this work has no worktree of %q: its first edit there makes one", req.Repo)
+	repo, err := workRepo(w, req.Repo)
+	if err != nil {
+		return api.OpenedPR{}, err
 	}
 	draft := ""
 	if req.Draft {
 		draft = " draft"
 	}
-	commit := strings.TrimSpace(req.Commit)
+	req.Commit = strings.TrimSpace(req.Commit)
 	// The files to commit are fixed when the user is asked, and named on
 	// the card: what the agent adds after that isn't committed.
 	var files []string
-	if commit != "" {
+	if req.Commit != "" {
 		files = uncommittedFiles(repo.Worktree)
 		if len(files) == 0 {
-			commit = ""
+			req.Commit = ""
 		}
 	}
 	// A Before-PR rule holds the PR here too, for an agent whose guard
-	// doesn't see pr_create (one started before Lasagna watched it).
+	// doesn't see pr_create (one started before Lasagna watched it). It
+	// runs before auto-approve, which only skips the yes or no.
 	if reason := s.beforeHold(w, api.BeforePR, repo.Name, true); reason != "" {
 		return api.OpenedPR{}, &heldError{reason}
 	}
-	summary := fmt.Sprintf("Open a%s PR in %s from %s: %q", draft, repo.Name, repo.Branch, title)
-	if commit != "" {
+	summary := fmt.Sprintf("Open a%s PR in %s from %s: %q", draft, repo.Name, repo.Branch, req.Title)
+	if req.Commit != "" {
 		summary = fmt.Sprintf("Commit %s in %s (%q), push %s and open a%s PR: %q",
-			fileList(files), repo.Name, commit, repo.Branch, draft, title)
+			fileList(files), repo.Name, req.Commit, repo.Branch, draft, req.Title)
 	}
-	if err := s.Ask(id, api.ApprovalPR, summary, "needs your OK: open PR in "+repo.Name); err != nil {
+	a := api.Approval{Work: id, Kind: api.ApprovalPR, Summary: summary, Detail: "needs your OK: open PR in " + repo.Name,
+		Repo: repo.Name, Title: req.Title, Draft: req.Draft}
+	if s.autoApproves(w, api.ApprovalPR, repo.Name, req.Draft) {
+		pr, err := s.pushAndOpen(w, repo, req, files)
+		outcome := prOutcome(pr, req.Title)
+		if err != nil {
+			outcome = "couldn't open the PR in " + repo.Name + ": " + err.Error()
+		}
+		s.autoApproved(a, outcome, pr.URL)
+		return pr, err
+	}
+	if err := s.ask(a, approvalAction{PR: &req, Files: files}); err != nil {
+		if errors.Is(err, ErrWaiting) {
+			return api.OpenedPR{Repo: repo.Name, Waiting: err.Error()}, nil
+		}
 		return api.OpenedPR{}, err
 	}
-	if commit != "" {
+	return s.pushAndOpen(w, repo, req, files)
+}
+
+// workRepo is a work's repo by name, with a worktree.
+func workRepo(w api.Work, name string) (api.WorkRepo, error) {
+	for _, r := range w.Repos {
+		if r.Name == name && r.Worktree != "" {
+			return r, nil
+		}
+	}
+	return api.WorkRepo{}, fmt.Errorf("this work has no worktree of %q: its first edit there makes one", name)
+}
+
+// pushAndOpen does an approved PR: commits the files the user saw (when
+// the request commits), pushes the branch and runs gh pr create.
+func (s *Server) pushAndOpen(w api.Work, repo api.WorkRepo, req api.NewPR, files []string) (api.OpenedPR, error) {
+	if req.Commit != "" && len(files) > 0 {
 		// Only the files the user saw on the card.
 		args := append([]string{"add", "-A", "--"}, files...)
 		if out, err := run(repo.Worktree, "git", args...); err != nil {
-			return api.OpenedPR{}, fmt.Errorf("git add: %w: %s", err, out)
+			return api.OpenedPR{Repo: repo.Name}, fmt.Errorf("git add: %w: %s", err, out)
 		}
-		if out, err := run(repo.Worktree, "git", "commit", "-q", "-m", commit); err != nil {
-			return api.OpenedPR{}, fmt.Errorf("git commit: %w: %s", err, out)
+		// Approved later, the agent may have committed them itself.
+		if _, err := run(repo.Worktree, "git", "diff", "--cached", "--quiet"); err != nil {
+			if out, err := run(repo.Worktree, "git", "commit", "-q", "-m", req.Commit); err != nil {
+				return api.OpenedPR{Repo: repo.Name}, fmt.Errorf("git commit: %w: %s", err, out)
+			}
 		}
 	}
 	if out, err := run(repo.Worktree, "git", "push", "-u", "origin", repo.Branch); err != nil {
-		return api.OpenedPR{}, fmt.Errorf("git push: %w: %s", err, out)
+		return api.OpenedPR{Repo: repo.Name}, fmt.Errorf("git push: %w: %s", err, out)
 	}
 	body := s.beforeNote(w.ID, req.Body)
-	args := []string{"pr", "create", "--head", repo.Branch, "--title", title, "--body", body}
+	args := []string{"pr", "create", "--head", repo.Branch, "--title", req.Title, "--body", body}
 	if req.Draft {
 		args = append(args, "--draft")
 	}
 	out, err := run(repo.Worktree, "gh", args...)
 	if err != nil {
-		return api.OpenedPR{}, fmt.Errorf("gh pr create: %w: %s", err, out)
+		return api.OpenedPR{Repo: repo.Name}, fmt.Errorf("gh pr create: %w: %s", err, out)
 	}
 	s.beforeOpened(w.ID, api.BeforePR)
 	s.Refresh() // the poller finds the PR by its branch
@@ -289,11 +627,11 @@ func run(dir, name string, args ...string) (string, error) {
 	return string(out), err
 }
 
-// askReply sends a declined or unanswered request back as 403, so the
+// askReply sends a declined or held request back as 403, so the
 // agent sees the reason rather than a server error.
 func askReply(w http.ResponseWriter, v any, err error) {
 	var held *heldError
-	if errors.Is(err, ErrDeclined) || errors.Is(err, ErrNoAnswer) || errors.As(err, &held) {
+	if errors.Is(err, ErrDeclined) || errors.As(err, &held) {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}

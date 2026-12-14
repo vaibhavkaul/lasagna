@@ -121,6 +121,13 @@ struct DetailsPanel: View, Equatable {
                     .buttonStyle(.plain)
                     .disabled(work.isOffline)
                 }
+                section("Approvals") {
+                    HStack(spacing: 7) {
+                        Image(systemName: work.autoApprove == "on" ? "checkmark.seal" : "checkmark.shield")
+                            .font(.ui(size: 11)).foregroundStyle(work.autoApprove == "on" ? Palette.success : Palette.muted).frame(width: 12)
+                        Text(AutoApproveMenu.describe(work))
+                    }
+                }
                 section("Run on") {
                     HStack(spacing: 7) {
                         Image(systemName: work.isRemote ? "desktopcomputer" : "laptopcomputer")
