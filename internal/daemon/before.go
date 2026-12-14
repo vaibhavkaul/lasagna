@@ -281,9 +281,12 @@ func (s *Server) startRound(b *beforeState, r api.Workflow, w api.Work, kind, re
 // beforeTimeout. Then it tells the agent and lets its next try through.
 func (s *Server) runRound(rd *round, r api.Workflow, w api.Work, kind string, hold, report []string, others []api.WorkflowAction) {
 	b := s.bf()
+	b.mu.Lock()
 	ev := workflows.Event{Trigger: r.Trigger.Kind, Why: rd.run.Why}
+	runID := rd.run.ID
+	b.mu.Unlock()
 	for _, a := range others {
-		if did, err := s.act(w, a, ev, r); err != nil {
+		if did, err := s.act(w, a, ev, r, runID); err != nil {
 			s.notice(api.Notice{Work: w.ID, Title: r.Name + " couldn't finish", Body: err.Error()})
 		} else if did != "" {
 			b.mu.Lock()
@@ -418,7 +421,11 @@ wait:
 	if run.Before.Phase == api.BeforeTimedOut {
 		s.notice(api.Notice{Work: w.ID, Title: r.Name + ": takes didn't finish", Body: run.Error})
 	}
-	s.tell(w.ID, msg)
+	refs := []string{run.ID}
+	for _, p := range sendPres {
+		refs = append(refs, p.ID)
+	}
+	s.tell(w.ID, msg, api.DeliveryBefore, refs...)
 }
 
 func plural(n int, word string) string {

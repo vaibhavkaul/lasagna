@@ -237,6 +237,7 @@ func TestPairItemActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	sent, err := ws.SendPairItem(id, it.ID)
+	waitFor(t, "the agent told", func() bool { return len(ws.told()) > 0 })
 	told := ws.told()
 	if err != nil || !sent.Sent || len(told) != 1 || !strings.Contains(told[0], "Dana Ortiz (@dortiz, simulated from their review history)") ||
 		!strings.Contains(told[0], "webhook/sender.go:2: That retry loop has no cap.") {

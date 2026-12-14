@@ -24,17 +24,29 @@ struct WorkflowChatCard: View {
     /// A plan round in the chat: one line saying how it went. The plan and
     /// its takes are on the plan's card while it waits.
     private func planning(_ p: PlanRound) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "list.bullet.clipboard").font(.ui(size: 12)).foregroundStyle(Palette.pasta)
-            Text(run.ruleName.isEmpty ? "Teammates' takes" : run.ruleName).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
-            Text(Self.planLine(p)).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
-            Spacer(minLength: 8)
-            Text(RuleText.ago(run.date)).font(.ui(size: 11)).foregroundStyle(Palette.faint)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "list.bullet.clipboard").font(.ui(size: 12)).foregroundStyle(Palette.pasta)
+                Text(run.ruleName.isEmpty ? "Teammates' takes" : run.ruleName).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+                Text(Self.planLine(p)).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
+                Spacer(minLength: 8)
+                Text(RuleText.ago(run.date)).font(.ui(size: 11)).foregroundStyle(Palette.faint)
+            }
+            if run.delivery != nil || Self.planSent(p) {
+                DeliveryLine(delivery: run.delivery, ref: run.id, work: work).padding(.leading, 20)
+            }
         }
         .padding(.horizontal, Theme.medium)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .surface(Palette.card, radius: 12, stroke: Palette.border)
+    }
+
+    /// Whether a plan round from before deliveries were kept typed its
+    /// concerns into the agent: a revise round's, or ones to address.
+    static func planSent(_ p: PlanRound) -> Bool {
+        let sent = p.takes.reduce(0) { $0 + ($1.sent ?? []).count }
+        return (p.isRevise && p.phase == PlanPhase.sent && !p.takes.isEmpty) || (!p.isRevise && p.phase == PlanPhase.approved && sent > 0)
     }
 
     /// "Takes from Dana, Priya on the plan · 2 concerns · approved".
@@ -56,7 +68,7 @@ struct WorkflowChatCard: View {
         case PlanPhase.sent where p.takes.isEmpty:
             return "Sent your feedback; the agent revises the plan"
         case PlanPhase.sent:
-            return p.isRevise ? "Sent \(concerns) from \(names) to the agent to revise the plan" : "Sent the plan back with \(concerns)"
+            return p.isRevise ? "\(concerns) from \(names) for the agent to revise the plan" : "Sent the plan back with \(concerns)"
         case PlanPhase.revised:
             return p.shapedLine + " · waiting for you"
         case PlanPhase.timedOut:
@@ -103,6 +115,9 @@ struct WorkflowChatCard: View {
                     Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if run.delivery != nil || (!skipped && (run.did ?? []).contains(where: Self.toldAgent)) {
+                    DeliveryLine(delivery: run.delivery, ref: run.id, work: work)
+                }
             }
         }
         .padding(.horizontal, Theme.medium)
@@ -126,8 +141,14 @@ struct WorkflowChatCard: View {
         switch run.state {
         case RunState.running: return (run.plan ?? []).map { "Doing: " + $0 }
         case RunState.skipped: return (run.plan ?? []).map { "Would have: " + lowerFirst($0) }
-        default: return (run.did ?? []).map { "✓ " + $0 }
+        default: return (run.did ?? []).map { (Self.toldAgent($0) ? "→ " : "✓ ") + $0 }
         }
+    }
+
+    /// A line saying the agent was told something: whether it got it shows
+    /// on the card's delivery line, not as a tick.
+    static func toldAgent(_ line: String) -> Bool {
+        line.hasPrefix("Told the agent") || line.hasPrefix("Asked the agent")
     }
 
     /// A Before round: who's looking at the held PR or commit, what each
@@ -147,7 +168,8 @@ struct WorkflowChatCard: View {
                 ForEach(Array(b.takes.enumerated()), id: \.offset) { _, t in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         takeMark(t)
-                        Text(BeforeText.entry(t, phase: b.phase)).font(.ui(size: 12)).foregroundStyle(Palette.text2)
+                        Text(BeforeText.entry(t, phase: b.phase, delivered: run.delivery?.isDelivered ?? true))
+                            .font(.ui(size: 12)).foregroundStyle(Palette.text2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -160,6 +182,9 @@ struct WorkflowChatCard: View {
                 .padding(.vertical, 3)
                 .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: Theme.r(6), style: .continuous))
                 .padding(.top, 2)
+                if run.delivery != nil || BeforeText.sends(b.phase) {
+                    DeliveryLine(delivery: run.delivery, ref: run.id, work: work)
+                }
                 if let e = run.error, !e.isEmpty {
                     Text(e).font(.ui(size: 12)).foregroundStyle(Palette.muted).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)

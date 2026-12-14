@@ -168,6 +168,8 @@ type WorkflowRun struct {
 	// Planning is the round of a plan rule (or of takes got from the plan
 	// card): the plan, each teammate's concerns, and what became of them.
 	Planning *PlanRound `json:"planning,omitempty"`
+	// Delivery is how the latest message it sent the agent went.
+	Delivery *DeliveryStatus `json:"delivery,omitempty"`
 }
 
 // PlanRound is one round of teammates' takes on a plan the agent

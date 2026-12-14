@@ -90,6 +90,8 @@ struct PairItem: Codable, Hashable, Identifiable {
     var evidence: [String]?
     var sent: Bool?
     var ignored: Bool?
+    /// How sending it to the agent went.
+    var delivery: DeliveryStatus?
 
     var display: String {
         let n = (name ?? "").trimmingCharacters(in: .whitespaces)

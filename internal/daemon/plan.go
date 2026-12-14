@@ -426,7 +426,7 @@ func (s *Server) startPlanRound(r api.Workflow, w api.Work, text, mode string) *
 	ev := workflows.Event{Trigger: r.Trigger.Kind, Why: run.Why}
 	go func() {
 		for _, a := range others {
-			if _, err := s.act(w, a, ev, r); err != nil {
+			if _, err := s.act(w, a, ev, r, run.ID); err != nil {
 				s.notice(api.Notice{Work: w.ID, Title: r.Name + " couldn't finish", Body: err.Error()})
 			}
 		}
@@ -598,7 +598,7 @@ wait:
 	p.mu.Unlock()
 	s.savePlanRun(run)
 	if pr.Mode == api.OutcomeRevise {
-		s.tell(w.ID, msg)
+		s.tell(w.ID, msg, api.DeliveryPlan, run.ID)
 	}
 }
 
@@ -763,6 +763,10 @@ func (s *Server) PlanAct(workID string, a api.PlanAction) (api.WorkflowRun, erro
 		concerns, sent = picked(s, rd.run.Planning, a.Concerns)
 	}
 	after := rd != nil && rd.run.Planning.Phase == api.PlanAfter
+	runID := ""
+	if rd != nil {
+		runID = rd.run.ID
+	}
 	respond := p.respond
 	p.mu.Unlock()
 	if a.Run != "" && rd == nil {
@@ -812,11 +816,7 @@ func (s *Server) PlanAct(workID string, a api.PlanAction) (api.WorkflowRun, erro
 			if len(concerns) == 0 {
 				return api.WorkflowRun{}, errNoConcerns
 			}
-			// Typed now, not queued for its next stop: Claude Code takes
-			// it in as it works.
-			if err := s.typeInto(w, workflows.AddressMessage(concerns)); err != nil {
-				return api.WorkflowRun{}, err
-			}
+			s.tell(w.ID, workflows.AddressMessage(concerns), api.DeliveryPlan, runID)
 		}
 	case api.PlanApprove:
 		if err := respond(w, planAnswer{Seen: a.Seen, Approve: true}); err != nil {
@@ -835,11 +835,9 @@ func (s *Server) PlanAct(workID string, a api.PlanAction) (api.WorkflowRun, erro
 		if err := respond(w, planAnswer{Seen: a.Seen, Approve: true}); err != nil {
 			return api.WorkflowRun{}, err
 		}
-		// Typed now, not queued for its next stop: Claude Code takes it in
-		// while it works on the plan.
-		if err := s.typeInto(w, workflows.AddressMessage(concerns)); err != nil {
-			return api.WorkflowRun{}, err
-		}
+		// It goes in once the agent is at its prompt again, as every
+		// message Lasagna sends does.
+		s.tell(w.ID, workflows.AddressMessage(concerns), api.DeliveryPlan, runID)
 	default:
 		return api.WorkflowRun{}, &badAnswer{fmt.Sprintf("%q isn't something the plan card does", a.Action)}
 	}
@@ -926,12 +924,15 @@ func (s *Server) startHeld(w api.Work, auto bool) (api.WorkflowRun, error) {
 	for _, r := range rounds {
 		runs = append(runs, r.rd.snap())
 	}
+	latestID := latest.run.ID
 	p.mu.Unlock()
 	for _, run := range runs {
 		s.savePlanRun(run)
 	}
 	_ = s.setStatus(w.ID, api.StatusWorking, "")
-	if err := s.typeInto(w, workflows.PlanStartMessage); err != nil {
+	// It goes in once the agent is at its prompt; if it never does,
+	// planStartFailed holds the plan again.
+	if _, err := s.deliver(w.ID, workflows.PlanStartMessage, api.DeliveryPlanStart, latestID); err != nil {
 		p.mu.Lock()
 		runs = runs[:0]
 		for _, r := range rounds {
@@ -951,6 +952,34 @@ func (s *Server) startHeld(w api.Work, auto bool) (api.WorkflowRun, error) {
 	run := latest.snap()
 	p.mu.Unlock()
 	return run, nil
+}
+
+// planStartFailed holds a work's plan again when Start's message never
+// reached the agent: the card shows Start again, with why.
+func (s *Server) planStartFailed(workID, why string) {
+	p := s.ps()
+	p.mu.Lock()
+	var runs []api.WorkflowRun
+	for _, rd := range p.workRounds(workID) {
+		pr := rd.run.Planning
+		if pr.Phase != api.PlanStarting {
+			continue
+		}
+		pr.Held, pr.Start, pr.Phase = true, "", api.PlanReady
+		if pr.Revised != "" {
+			pr.Phase = api.PlanRevised
+		}
+		rd.run.Error = "Start didn't reach the agent: " + why + "."
+		rd.run.Updated = time.Now().Unix()
+		runs = append(runs, rd.snap())
+	}
+	p.mu.Unlock()
+	for _, run := range runs {
+		s.savePlanRun(run)
+	}
+	if len(runs) > 0 {
+		_ = s.setStatus(workID, api.StatusNeedsInput, api.PlanReadyDetail)
+	}
 }
 
 // answerStart answers the plan dialog the agent shows after Start. A
@@ -983,10 +1012,13 @@ func (s *Server) answerStart(w api.Work, auto bool) {
 // feedbackHeld is Send feedback on a held plan: typed into the agent,
 // still in plan mode, which revises the plan and presents it again.
 func (s *Server) feedbackHeld(w api.Work, rd *planRound, text string, concerns []workflows.PlanConcern, sent map[int][]string) (api.WorkflowRun, error) {
-	if err := s.typeInto(w, workflows.FeedbackMessage(text, concerns)); err != nil {
+	p := s.ps()
+	p.mu.Lock()
+	runID := rd.run.ID
+	p.mu.Unlock()
+	if _, err := s.deliver(w.ID, workflows.FeedbackMessage(text, concerns), api.DeliveryPlanNotes, runID); err != nil {
 		return api.WorkflowRun{}, fmt.Errorf("couldn't tell the agent: %w", err)
 	}
-	p := s.ps()
 	p.mu.Lock()
 	var runs []api.WorkflowRun
 	var out api.WorkflowRun

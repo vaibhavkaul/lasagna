@@ -184,6 +184,8 @@ struct WorkflowRun: Codable, Hashable, Identifiable {
     var before: BeforeRound?
     /// The round of a plan rule (or of takes got from the plan card).
     var planning: PlanRound?
+    /// How the latest message it sent the agent went.
+    var delivery: DeliveryStatus?
 
     var isPending: Bool { state == RunState.pending }
     var date: Date { Date(timeIntervalSince1970: TimeInterval(created)) }
@@ -648,8 +650,9 @@ enum BeforeText {
         b.isCommit ? "Before commit:" : "Before PR:"
     }
 
-    /// "Dana (2 findings, sent to the agent)", "Priya (no concerns)".
-    static func entry(_ t: BeforeTake, phase: String) -> String {
+    /// "Dana (2 findings, sent to the agent)", "Priya (no concerns)". Not
+    /// "sent" until the agent has the findings.
+    static func entry(_ t: BeforeTake, phase: String, delivered: Bool = true) -> String {
         let name = t.firstName
         switch t.state {
         case RunState.running: return name + " (still looking…)"
@@ -658,7 +661,7 @@ enum BeforeText {
         }
         if t.findings == 0 { return name + " (no concerns)" }
         let count = t.findings == 1 ? "1 finding" : "\(t.findings) findings"
-        let sent = phase == BeforePhase.sent || phase == BeforePhase.fixed
+        let sent = (phase == BeforePhase.sent || phase == BeforePhase.fixed) && delivered
         return name + " (" + count + (sent ? ", sent to the agent" : "") + ")"
     }
 
@@ -667,7 +670,7 @@ enum BeforeText {
         let c = b.isCommit
         switch b.phase {
         case BeforePhase.holding: return c ? "Holding the commit while they look" : "Holding the PR while they look"
-        case BeforePhase.sent: return "Sent to the agent. Its next try goes through."
+        case BeforePhase.sent: return "Findings for the agent. Its next try goes through."
         case BeforePhase.clear: return "No concerns. Its next try goes through."
         case BeforePhase.timedOut:
             return c ? "The takes didn't finish in time, so the commit went through."
@@ -676,6 +679,13 @@ enum BeforeText {
         case BeforePhase.done: return c ? "Committed" : "PR opened"
         default: return b.phase
         }
+    }
+
+    /// Whether a round in this phase typed a message into the agent (the
+    /// findings, the all-clear, or that the takes didn't finish), so its
+    /// card shows how that went.
+    static func sends(_ phase: String) -> Bool {
+        phase == BeforePhase.sent || phase == BeforePhase.clear || phase == BeforePhase.timedOut
     }
 
     /// A round's phase as a word or two, for "Last run: … · Sent to the agent".

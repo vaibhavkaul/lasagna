@@ -136,6 +136,7 @@ func (s *Store) UpdatePairItem(it api.PairItem) error {
 	if err != nil {
 		return err
 	}
+	it.Delivery = nil // read from the deliveries, not kept here
 	_, err = s.db.Exec(`UPDATE pair_items SET data = ? WHERE id = ?`, jsonOf(it), n)
 	return err
 }

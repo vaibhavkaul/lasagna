@@ -2,13 +2,16 @@ package daemon_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/daemon"
 )
 
 // fakeHelpers puts a fake brigade (whose `agents --json` lists sol and
@@ -127,4 +130,44 @@ func TestHelpersThroughANode(t *testing.T) {
 	if h.Enabled || len(h.Roster) != 2 {
 		t.Fatalf("node's helpers %+v", h)
 	}
+}
+
+// appendTurn adds a user turn with text to a Claude Code transcript, as
+// Claude Code writes it when a message is submitted.
+func appendTurn(path, text string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	line, _ := json.Marshal(map[string]any{"type": "user", "uuid": fmt.Sprintf("u-%d", time.Now().UnixNano()),
+		"timestamp": time.Now().UTC().Format(time.RFC3339Nano), "message": map[string]any{"role": "user", "content": text}})
+	_, err = f.Write(append(line, '\n'))
+	return err
+}
+
+// idleScreen is Claude Code at its empty prompt.
+func idleScreen(t *testing.T) []string {
+	b, err := os.ReadFile("../chat/testdata/screens/idle.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+}
+
+// waitDelivered waits until a work has no delivery still sending.
+func waitDelivered(t *testing.T, srv *daemon.Server, id string) {
+	t.Helper()
+	for i := 0; i < 200; i++ {
+		list, _ := srv.Store.Deliveries(id, 50)
+		sending := false
+		for _, d := range list {
+			sending = sending || d.State == api.DeliverySending
+		}
+		if len(list) > 0 && !sending {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("a delivery is still sending")
 }

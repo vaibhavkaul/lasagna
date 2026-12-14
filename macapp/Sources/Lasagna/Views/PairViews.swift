@@ -353,7 +353,7 @@ struct PairWhy: View {
     }
 }
 
-/// Send to agent, or once sent, "Sent to the agent ✓".
+/// Send to agent, or once sent, how that went.
 struct SendToAgent: View {
     @Environment(AppStore.self) private var store
     let item: PairItem
@@ -361,9 +361,7 @@ struct SendToAgent: View {
 
     var body: some View {
         if item.isSent {
-            Label("Sent to the agent", systemImage: "checkmark")
-                .font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.success)
-                .lineLimit(1).fixedSize()
+            DeliveryLine(delivery: item.delivery, ref: item.id, work: work)
         } else {
             Button("Send to agent") { store.pairItem(item, "send") }
                 .buttonStyle(LasagnaButton(kind: .primary))

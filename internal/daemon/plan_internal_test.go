@@ -123,6 +123,7 @@ func TestPlanHeldUntilStart(t *testing.T) {
 	if _, err := ws.PlanAct(w.ID, api.PlanAction{Action: api.PlanFeedback, Run: run.ID, Text: "Use the job queue.", Concerns: []string{"dortiz/f1"}}); err != nil {
 		t.Fatal(err)
 	}
+	waitFor(t, "the agent told", func() bool { return len(ws.told()) == 1 })
 	if told := ws.told(); len(told) != 1 || !strings.Contains(told[0], "Use the job queue.") ||
 		!strings.Contains(told[0], "1. Dana Ortiz: Stop after 5 tries") || !strings.Contains(told[0], "don't start the work") {
 		t.Fatalf("told %q", told)
@@ -139,6 +140,7 @@ func TestPlanHeldUntilStart(t *testing.T) {
 	if _, err := ws.PlanAct(w.ID, api.PlanAction{Action: api.PlanStart}); err != nil {
 		t.Fatal(err)
 	}
+	waitFor(t, "the agent told to start", func() bool { return len(ws.told()) == 2 })
 	if told := ws.told(); len(told) != 2 || told[1] != workflows.PlanStartMessage {
 		t.Fatalf("told %q", told)
 	}
@@ -256,6 +258,9 @@ func TestPlanTakesAfterApprovalSendAsMessage(t *testing.T) {
 	if _, err := ws.PlanAct(w.ID, api.PlanAction{Action: api.PlanSend, Run: run.ID, Concerns: []string{"dortiz/f2"}}); err != nil {
 		t.Fatal(err)
 	}
+	// It goes in once the agent ends its turn, after Start's message.
+	_ = ws.Hook(api.Hook{Work: w.ID, Event: "Stop"})
+	waitFor(t, "the agent told", func() bool { return len(ws.told()) == 2 })
 	told := ws.told()
 	if last := told[len(told)-1]; !strings.Contains(last, "1. Dana Ortiz: Stop after 5 tries") || strings.Contains(last, "2.") {
 		t.Fatalf("told %q", told)

@@ -45,12 +45,15 @@ func newWFServer(t *testing.T) *wfServer {
 	}
 	ws := &wfServer{dir: dir}
 	ws.Server = &Server{Store: db, StateDir: dir}
-	ws.TypeInto = func(_ api.Work, text string) error {
+	ws.TypeInto = func(w api.Work, text string) error {
 		ws.mu.Lock()
 		ws.typed = append(ws.typed, text)
 		ws.mu.Unlock()
+		// The agent takes it: its turn is read as the transcript would be.
+		ws.sawTurns(w.ID, []api.ChatItem{{Kind: api.ChatUser, Text: text}})
 		return nil
 	}
+	ws.Screen = func(api.Work) ([]string, error) { return idleScreen, nil }
 	return ws
 }
 
@@ -129,6 +132,7 @@ func TestWorkflowFiresOncePerPRAndWaitsForIdle(t *testing.T) {
 	if err := ws.Hook(api.Hook{Work: w.ID, Event: "Stop"}); err != nil {
 		t.Fatal(err)
 	}
+	waitFor(t, "the agent told", func() bool { return len(ws.told()) > 0 })
 	if got := ws.told(); len(got) != 1 || got[0] != "Look at #815 in api" {
 		t.Fatalf("told %v", got)
 	}
@@ -170,6 +174,7 @@ func TestAskFirstRunsOrSkips(t *testing.T) {
 		t.Fatalf("pending = %+v", pending)
 	}
 	run, err := ws.RunNow(w.ID, pending[0].ID)
+	waitFor(t, "the agent told", func() bool { return len(ws.told()) > 0 })
 	if err != nil || run.State != api.RunDone || len(ws.told()) != 1 {
 		t.Fatalf("run = %+v, %v, told %v", run, err, ws.told())
 	}

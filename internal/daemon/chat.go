@@ -165,7 +165,10 @@ func (s *Server) readChat(w api.Work) (changed, all []api.ChatItem, fresh bool, 
 		l.p.SetAgent(call, run)
 	}
 	l.model = l.p.Model()
-	return l.p.Changed(), l.p.Items(), fresh, nil
+	changed = l.p.Changed()
+	// A delivery counts once its user turn is read, by whichever read.
+	s.sawTurns(w.ID, changed)
+	return changed, l.p.Items(), fresh, nil
 }
 
 // freshTail is how many of a transcript's last items a first read tells the

@@ -207,6 +207,10 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("creating pairing tables: %w", err)
 	}
+	if _, err := db.Exec(deliveriesSchema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("creating deliveries tables: %w", err)
+	}
 	if err := st.moveLinks(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("moving PR and ticket links: %w", err)

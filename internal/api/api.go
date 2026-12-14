@@ -411,6 +411,9 @@ type Event struct {
 	Teammates *TeammateList `json:"teammates,omitempty"`
 	// Pair is a work's pairing, new or changed, on a "pair" event.
 	Pair *Pairing `json:"pair,omitempty"`
+	// Delivery is a message Lasagna sends the agent, new or changed, on a
+	// "delivery" event.
+	Delivery *Delivery `json:"delivery,omitempty"`
 }
 
 // Kinds of chat item.

@@ -50,8 +50,8 @@ struct TakeCard: View {
                 ForEach(findings) { f in finding(f) }
                 if let ex = take.explains, !ex.isEmpty { explains(ex) }
                 if take.state == TakeState.fixing {
-                    Label("Sent \((take.fixed ?? []).count) to the agent", systemImage: "checkmark")
-                        .font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.success)
+                    DeliveryLine(delivery: take.delivery, ref: take.id, work: work,
+                                 sent: "Sent \((take.fixed ?? []).count) to the agent")
                 }
                 HStack(spacing: Theme.small) {
                     if !findings.isEmpty && take.state == TakeState.done {

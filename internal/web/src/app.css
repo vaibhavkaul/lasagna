@@ -682,3 +682,6 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
 .wf-plan-out .btn.on { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 14%, transparent); }
 .wf-plan-line { flex-direction: row; align-items: center; gap: 6px; flex-wrap: wrap; }
 .term-back { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); padding: 4px 10px; border-radius: 13px; background: var(--raised, var(--card)); color: var(--muted); box-shadow: 0 1px 4px rgba(0,0,0,.25); pointer-events: none; z-index: 2; white-space: nowrap; }
+.sent-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sent-line .btn { height: 22px; padding: 0 8px; font-size: 12px; }
+.sent-line .btn.sent-again { padding: 0 4px; font-weight: 400; }

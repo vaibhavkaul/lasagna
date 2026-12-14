@@ -556,3 +556,53 @@ func InputBox(screen []string) string {
 func PastePending(screen []string) bool {
 	return pastedText.MatchString(InputBox(screen))
 }
+
+// Where a captured agent pane is, for typing a message into it.
+const (
+	ScreenPrompt = "prompt" // Claude Code's input box, empty, and no spinner: it waits for a message
+	ScreenDialog = "dialog" // one of its dialogs is up
+	ScreenBusy   = "busy"   // its spinner shows: it is working
+	ScreenTyped  = "typed"  // the input box holds text
+	ScreenNone   = "none"   // no input box: still drawing, or not Claude Code
+)
+
+// spinner is the line Claude Code shows above its input box while it
+// works: "* Caramelizing… (5s · thinking)". Once done it says "Cogitated
+// for 17s", with no ellipsis.
+var spinner = regexp.MustCompile(`^\s*\S\s+\S+…\s*\(`)
+
+// placeholder is the hint Claude Code shows in an empty input box.
+var placeholder = regexp.MustCompile(`^Try "`)
+
+// PromptState says where a captured agent pane is (ScreenPrompt and the
+// others): only at ScreenPrompt does a message typed in start a turn.
+// Lines may hold escapes.
+func PromptState(screen []string) string {
+	if ReadDialog(screen) != nil {
+		return ScreenDialog
+	}
+	lines := make([]string, len(screen))
+	for i, l := range screen {
+		lines[i] = strings.TrimRight(Strip(l), " ")
+	}
+	end := lastIndex(lines, rule.MatchString)
+	if end < 1 {
+		return ScreenNone
+	}
+	start := lastIndex(lines[:end], rule.MatchString)
+	if start < 0 || start+1 >= end {
+		return ScreenNone
+	}
+	if first := lines[start+1]; !inputLine.MatchString(first) || option.MatchString(first) {
+		return ScreenNone
+	}
+	if box := InputBox(screen); box != "" && !placeholder.MatchString(box) {
+		return ScreenTyped
+	}
+	for _, l := range lines[max(start-4, 0):start] {
+		if spinner.MatchString(l) {
+			return ScreenBusy
+		}
+	}
+	return ScreenPrompt
+}

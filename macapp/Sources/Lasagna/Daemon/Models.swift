@@ -212,6 +212,9 @@ struct Event: Codable {
     var teammates: TeammateList?
     /// A work's pairing, new or changed, on a "pair" event.
     var pair: Pairing?
+    /// A message Lasagna sends an agent, on a "delivery" event. The cards
+    /// it was sent for come again on their own events.
+    var delivery: Delivery?
 }
 
 /// What a work's build box is doing for it now: commands running there,

@@ -577,6 +577,8 @@ final class AppStore {
     var reviewers: [String: WorkReviewers] = [:]
     /// Takes whose card buttons are busy.
     var busyTakes: Set<String> = []
+    /// Cards (or deliveries) whose Send again is on its way.
+    var resending: Set<String> = []
     /// The sidebar is folded away; its width is kept for when it opens.
     var sidebarCollapsed = UserDefaults.standard.bool(forKey: AppStore.sidebarKey) {
         didSet { if remembersSidebar { UserDefaults.standard.set(sidebarCollapsed, forKey: AppStore.sidebarKey) } }

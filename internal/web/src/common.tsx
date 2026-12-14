@@ -151,3 +151,33 @@ export function Switch({ on, disabled, label, onChange }: { on: boolean; disable
     </label>
   );
 }
+
+// SentLine says honestly how a card's message to the agent went: on its
+// way, in (the agent's transcript shows it), or not, with why on hover.
+// Send again sends the same text; a card from before deliveries were kept
+// (no d) sends again what it holds, rebuilt by the daemon.
+export function SentLine({ workId, card, d, fallback, ro }: { workId: string; card: string; d?: any; fallback?: string; ro?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const again = async () => {
+    setBusy(true);
+    try { await api(wpath(workId) + '/deliveries/' + enc(d?.id || card) + '/resend', { method: 'POST' }); }
+    catch (e) { fail(e); } finally { setBusy(false); }
+  };
+  if (d?.state === 'sending') return <div class="small muted sent-line"><span class="spin" /> Sending to the agent…</div>;
+  if (d?.state === 'failed') {
+    return (
+      <div class="small sent-line">
+        <span class="c-danger" title={d.error || undefined}>Didn't reach the agent</span>
+        <button class="btn" disabled={busy || ro} title={d.error || undefined} onClick={again}>{busy ? 'Sending…' : 'Send again'}</button>
+      </div>
+    );
+  }
+  const text = d?.state === 'delivered' ? '✓ Sent to the agent' : fallback;
+  if (text === undefined) return null;
+  return (
+    <div class="small sent-line">
+      {text && <span class="c-success">{text}</span>}
+      <button class="btn quiet sent-again" disabled={busy || ro} onClick={again}>{busy ? 'Sending…' : 'Send again'}</button>
+    </div>
+  );
+}

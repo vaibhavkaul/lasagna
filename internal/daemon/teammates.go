@@ -696,6 +696,7 @@ func (s *Server) maybeReviewerNotes() {
 func (s *Server) decoratePre(p api.PreReview) api.PreReview {
 	_, err := os.Stat(teammates.AvatarPath(s.tmDir(), p.Login))
 	p.Avatar = err == nil
+	p.Delivery = s.deliveryOf(p.ID)
 	return p
 }
 
@@ -922,7 +923,7 @@ func (s *Server) FixPreReview(id, pid string, ids []string) (api.PreReview, erro
 	if err != nil {
 		t = api.Teammate{Login: p.Login, Name: p.Name}
 	}
-	if err := s.tellWork(id, teammates.FixMessage(t, p.Stage, picked)); err != nil {
+	if err := s.tellWork(id, teammates.FixMessage(t, p.Stage, picked), api.DeliveryTake, p.ID); err != nil {
 		return p, err
 	}
 	p.State, p.Updated = api.PreReviewFixing, time.Now().Unix()

@@ -386,6 +386,40 @@ final class SnapshotTests: XCTestCase {
         }
     }
 
+    /// A card that sent the agent something, in each state: sending,
+    /// delivered (with the quiet Send again), didn't reach the agent (with
+    /// Send again), and an old round with no delivery kept.
+    func testRenderDeliveryStates() throws {
+        _ = NSApplication.shared
+        ThemeFixture.use("lasagna")
+        let work = SampleData.works.first { $0.id == "w-324c" }!
+        func before(_ id: String, _ d: DeliveryStatus?) -> WorkflowRun {
+            var r = SampleData.beforeRun(id, phase: "sent", ago: 120)
+            r.delivery = d
+            return r
+        }
+        let runs = [
+            before("wr-21", DeliveryStatus(id: "dl-1", state: DeliveryState.sending, attempts: 1)),
+            before("wr-22", DeliveryStatus(id: "dl-2", state: DeliveryState.delivered, attempts: 1)),
+            before("wr-23", DeliveryStatus(id: "dl-3", state: DeliveryState.failed,
+                                           error: "it was typed in, but no turn with it appeared", attempts: 3)),
+            before("wr-24", nil),
+        ]
+        let view = VStack(alignment: .leading, spacing: 14) {
+            ForEach(runs, id: \.id) { WorkflowChatCard(run: $0, work: work) }
+            Spacer()
+        }
+        .padding(24)
+        .frame(width: 760, alignment: .leading)
+        .background(Palette.canvas)
+        .environment(SampleData.store())
+        for dark in [true, false] {
+            let png = try render(view, size: CGSize(width: 760, height: 760), dark: dark)
+            XCTAssertGreaterThan(png.count, 10_000)
+            try keep(png, "delivery-states-\(dark ? "dark" : "light")")
+        }
+    }
+
     /// The README's pictures, at the sizes and in the modes the README uses.
     /// Regenerate them with
     /// `LASAGNA_SNAPSHOTS=../docs/images swift test --filter SnapshotTests/testRenderReadme`

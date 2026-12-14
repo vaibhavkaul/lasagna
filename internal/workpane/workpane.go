@@ -170,9 +170,21 @@ func takeLines(p api.PreReview) (title string, lines []string) {
 		lines = append(lines, where+f.Say)
 	}
 	if p.State == api.PreReviewFixing {
-		lines = append(lines, fmt.Sprintf("sent %d to the agent", len(p.Fixed)))
+		lines = append(lines, sentLine(len(p.Fixed), p.Delivery))
 	}
 	return title, lines
+}
+
+// sentLine says how sending n findings to the agent went: on their way,
+// in (its transcript shows them), or not, and why.
+func sentLine(n int, d *api.DeliveryStatus) string {
+	switch {
+	case d != nil && d.State == api.DeliverySending:
+		return fmt.Sprintf("sending %d to the agent...", n)
+	case d != nil && d.State == api.DeliveryFailed:
+		return "didn't reach the agent: " + d.Error
+	}
+	return fmt.Sprintf("sent %d to the agent", n)
 }
 
 // boxCmd is a heavy command the work's agent ran: on its box (box set),
