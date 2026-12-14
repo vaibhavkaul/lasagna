@@ -142,3 +142,21 @@ func TestBeforeTimeoutLetsItThrough(t *testing.T) {
 		t.Fatalf("held after the timeout: %+v", d)
 	}
 }
+
+// A daemon restart after the findings went out doesn't hold the agent's
+// next try again: the round is rebuilt from the store.
+func TestBeforeRoundSurvivesRestart(t *testing.T) {
+	ws, w := beforeSetup(t, map[string]int{"dortiz": 2}, nil)
+	if d := ws.guard(t, prCreate); d.Decision != "deny" {
+		t.Fatalf("first try: %+v", d)
+	}
+	ws.round(t, api.BeforeSent)
+	b := ws.bf()
+	b.mu.Lock()
+	b.rounds = map[beforeKey]*round{} // what a restart leaves
+	b.mu.Unlock()
+	if d := ws.guard(t, prCreate); d.Decision != "" {
+		t.Fatalf("held again after a restart: %+v", d)
+	}
+	_ = w
+}

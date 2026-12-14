@@ -145,6 +145,9 @@ func (s *Server) beforeHold(w api.Work, kind, repo string, consume bool) string 
 	if len(rules) == 0 {
 		return ""
 	}
+	// Saved runs are read before taking the lock: the store is never
+	// waited on while holding it.
+	saved, _ := s.Store.Runs(w.ID)
 	b := s.bf()
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -159,6 +162,13 @@ func (s *Server) beforeHold(w api.Work, kind, repo string, consume bool) string 
 	for _, r := range rules {
 		k := beforeKey{r.ID, w.ID, kind}
 		rd := b.rounds[k]
+		if rd == nil {
+			// Rounds live in memory: after a daemon restart, pick up where the
+			// last saved one left off instead of holding the agent again.
+			if rd = savedRound(saved, r, kind); rd != nil {
+				b.rounds[k] = rd
+			}
+		}
 		switch {
 		case rd != nil && rd.phase == roundHolding:
 			waiting = appendNew(waiting, rd.names...)
@@ -573,4 +583,37 @@ func commitFailed(resp any) bool {
 		}
 	}
 	return false
+}
+
+// savedRoundAge is how far back a saved round still counts after a restart.
+const savedRoundAge = 24 * 60 * 60
+
+// savedRound rebuilds a rule's last round on a work from the store, when
+// the daemon restarted since: one whose findings went out (or that let the
+// call through) is ready, so the agent's next try goes through. Any other
+// round, or none, starts afresh, as it would have without the restart.
+func savedRound(runs []api.WorkflowRun, r api.Workflow, kind string) *round {
+	var last *api.WorkflowRun
+	for i := range runs {
+		run := runs[i]
+		if run.Rule != r.ID || run.Before == nil || run.Before.Kind != kind {
+			continue
+		}
+		if last == nil || run.Created > last.Created {
+			last = &runs[i]
+		}
+	}
+	if last == nil || time.Now().Unix()-last.Created > savedRoundAge {
+		return nil
+	}
+	rd := &round{run: *last}
+	switch last.Before.Phase {
+	case api.BeforeSent, api.BeforeClear, api.BeforeTimedOut:
+		rd.phase = roundReady
+	default:
+		// Still taking takes when the daemon stopped (it starts again), or
+		// done: a PR that opened ends its round, and the next one is new.
+		return nil
+	}
+	return rd
 }

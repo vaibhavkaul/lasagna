@@ -262,6 +262,9 @@ func (p *Parser) question(l line, i int, blocks []block, b block, at time.Time) 
 
 // commandTag reads a slash command the user typed, as Claude Code writes
 // it: <command-name>/x</command-name> and its <command-args>.
+// pastedTag is the wrapper Claude Code puts around a long paste.
+var pastedTag = regexp.MustCompile(`</?pasted_content(?:\s+id="[^"]*")?>`)
+
 var commandTag = regexp.MustCompile(`(?s)<command-name>(.*?)</command-name>`)
 var argsTag = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)
 
@@ -303,7 +306,9 @@ func (p *Parser) user(l line, at time.Time) {
 	}
 	var said []string
 	for _, t := range text {
-		t = strings.TrimSpace(t)
+		// Claude Code 2.1.346 on keeps a long paste as
+		// <pasted_content id="N">…</pasted_content>: the user's own words.
+		t = strings.TrimSpace(pastedTag.ReplaceAllString(t, ""))
 		switch {
 		case t == "":
 		case strings.HasPrefix(t, "[Request interrupted by user"):
