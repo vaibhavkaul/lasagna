@@ -317,6 +317,8 @@ The user runs these on the real machines after release:
 
 **Global hotkey:** default ⌥⌘L, configurable. It brings the window to the front, using a Carbon `RegisterEventHotKey` wrapper with no extra permissions.
 
+**Quick new work:** a second hotkey, default ⌥⌘N, configurable. It opens a floating glass panel over whatever app is in front (on every Space and over full-screen apps) without bringing Lasagna's window forward. ↩ starts the work, ⇧↩ starts it in Plan mode, ⌘↩ starts it and shows it in the main window, ⌥↩ is a new line, esc or a click outside closes it and keeps the draft. After a start a small toast at the top right says so, with Open. It makes works through the same draft and request as the ⌘N sheet.
+
 **Login item:**
 - `SMAppService.mainApp` keeps the app running at login. Off by default, with a switch in Settings.
 - The app starts the daemon if it isn't running. Recheck how `lasagna daemon` is started today, and keep the pid file and `lasagna stop` working.

@@ -526,6 +526,34 @@ final class SnapshotTests: XCTestCase {
         XCTAssertGreaterThan(rgb & 0xff, 0x90)
     }
 
+    /// The Quick new work panel and the toast after a start, dark and light.
+    /// The system blur doesn't draw offscreen, so a soft fill over a
+    /// wallpaper stands in for it; the tint, edge and highlight are real.
+    func testRenderQuickNewWork() throws {
+        _ = NSApplication.shared
+        ThemeFixture.use("lasagna")
+        let store = SampleData.withTeammates(SampleData.store())
+        let d = UserDefaults(suiteName: "quick-new-work-snapshots")!
+        d.removePersistentDomain(forName: "quick-new-work-snapshots")
+        let model = QuickNewWork(store: store, draft: NewWorkDraft(planMemory: PlanModeMemory(defaults: d)))
+        model.draft.summary = "Add retries with backoff to the billing-service webhook client, and a test for the 503 case"
+        model.draft.setPlanMode(true)
+        model.draft.pair = "dortiz"
+        model.draft.images = [("screenshot.png", Data())]
+        let toast = WorkStartedToast(workID: "w-1", planning: true,
+                                     summary: "Add retries with backoff to the billing-service webhook client, and a test for the 503 case",
+                                     detail: "billing-service · This Mac")
+        for dark in [true, false] {
+            let panel = try render(GlassStandIn(dark: dark, radius: QuickMetrics.radius) { QuickNewWorkView(model: model) }
+                .environment(store), size: CGSize(width: 780, height: 300), dark: dark)
+            XCTAssertGreaterThan(panel.count, 10_000)
+            try keep(panel, "quick-new-work-\(dark ? "dark" : "light")")
+            let note = try render(GlassStandIn(dark: dark, radius: ToastMetrics.radius) { WorkStartedToastView(toast: toast) }
+                .environment(store), size: CGSize(width: 420, height: 140), dark: dark)
+            try keep(note, "quick-new-work-toast-\(dark ? "dark" : "light")")
+        }
+    }
+
     /// The sample store with an update in the given state.
     private func updateStore(_ phase: UpdatePhase, latest: String? = "v0.5.0", staged: Bool = false) -> AppStore {
         let s = SampleData.store()
@@ -564,5 +592,25 @@ final class SnapshotTests: XCTestCase {
         let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: rep)
         return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+    }
+}
+
+/// A wallpaper with a soft fill where the system blur would be, for
+/// drawing glass offscreen.
+private struct GlassStandIn<Content: View>: View {
+    let dark: Bool
+    let radius: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: dark ? [Color(red: 0.12, green: 0.16, blue: 0.30), Color(red: 0.35, green: 0.18, blue: 0.30)]
+                                        : [Color(red: 0.62, green: 0.76, blue: 0.95), Color(red: 0.95, green: 0.78, blue: 0.70)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            content()
+                .background(RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(dark ? Color(white: 0.13, opacity: 0.82) : Color(white: 0.96, opacity: 0.78)))
+                .shadow(color: .black.opacity(0.35), radius: 24, y: 12)
+        }
     }
 }

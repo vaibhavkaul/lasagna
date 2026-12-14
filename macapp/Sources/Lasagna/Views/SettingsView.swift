@@ -67,7 +67,7 @@ struct GeneralSettings: View {
                 if hotKeyTaken {
                     Text("Another app holds that shortcut; pick another.").font(Theme.meta).foregroundStyle(Palette.danger)
                 }
-                LabeledContent("New work") {
+                LabeledContent("Quick new work") {
                     HotKeyRecorder(combo: $settings.newWorkHotKey)
                         .onChange(of: settings.newWorkHotKey) { newWorkHotKeyTaken = !store.registerNewWorkHotKey() }
                 }

@@ -449,7 +449,7 @@ struct Answer: Codable {
     var text: String?
 }
 
-struct CreateWork: Codable {
+struct CreateWork: Codable, Equatable {
     var summary: String
     var jiraSpace: String?
     var hold: Bool?

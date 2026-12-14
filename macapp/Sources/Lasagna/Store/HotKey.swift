@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import SwiftUI
 
 /// A system-wide hotkey through Carbon's RegisterEventHotKey, which needs no
 /// accessibility permission.
@@ -39,6 +40,19 @@ final class HotKey {
             if modifiers & UInt32(shiftKey) != 0 { s += "⇧" }
             if modifiers & UInt32(cmdKey) != 0 { s += "⌘" }
             return s + Self.keyName(keyCode)
+        }
+
+        /// The combo as a menu item's shortcut, when its key is a letter,
+        /// digit or punctuation mark a menu can show.
+        var menuShortcut: KeyboardShortcut? {
+            let name = Self.keyName(keyCode)
+            guard name.count == 1, let c = name.lowercased().first else { return nil }
+            var m: SwiftUI.EventModifiers = []
+            if modifiers & UInt32(cmdKey) != 0 { m.insert(.command) }
+            if modifiers & UInt32(optionKey) != 0 { m.insert(.option) }
+            if modifiers & UInt32(controlKey) != 0 { m.insert(.control) }
+            if modifiers & UInt32(shiftKey) != 0 { m.insert(.shift) }
+            return KeyboardShortcut(KeyEquivalent(c), modifiers: m)
         }
 
         static func keyName(_ code: UInt32) -> String {
