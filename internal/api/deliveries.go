@@ -42,6 +42,7 @@ const (
 	DeliveryPair       = "pair"       // what a pair said
 	DeliveryWorkflow   = "workflow"   // a workflow rule's words
 	DeliveryAttachment = "attachment" // a new screenshot's note
+	DeliveryApproval   = "approval"   // how an approval the agent stopped waiting on went
 )
 
 // DeliveryStatus is how a card's latest delivery went: on workflow runs

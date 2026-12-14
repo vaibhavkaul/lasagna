@@ -150,6 +150,11 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("adding works.pinned: %w", err)
 	}
+	// A work's own Approvals setting: on, off, or '' for the settings.
+	if err := addColumn(db, "works", "auto_approve", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("adding works.auto_approve: %w", err)
+	}
 	if err := addColumn(db, "work_tickets", "checked_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("adding work_tickets.checked_at: %w", err)
@@ -210,6 +215,10 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(deliveriesSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("creating deliveries tables: %w", err)
+	}
+	if _, err := db.Exec(approvalsSchema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("creating approvals table: %w", err)
 	}
 	if err := st.moveLinks(); err != nil {
 		db.Close()
@@ -397,8 +406,8 @@ func (s *Store) Insert(w api.Work) (api.Work, error) {
 // Get returns one work with its tickets and repos.
 func (s *Store) Get(id string) (api.Work, error) {
 	var w api.Work
-	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, status_detail, error, created_at, completed_at, parent_id, handoff, ticket_space, pinned FROM works WHERE id = ?`, id).
-		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.StatusDetail, &w.Error, &w.Created, &w.Completed, &w.ParentID, &w.Handoff, &w.TicketSpace, &w.Pinned)
+	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, status_detail, error, created_at, completed_at, parent_id, handoff, ticket_space, pinned, auto_approve FROM works WHERE id = ?`, id).
+		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.StatusDetail, &w.Error, &w.Created, &w.Completed, &w.ParentID, &w.Handoff, &w.TicketSpace, &w.Pinned, &w.AutoApprove)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.Work{}, ErrNotFound
 	}

@@ -279,13 +279,22 @@ struct RootView: View {
             .background(Palette.canvas)
             .animation(.easeInOut(duration: 0.22), value: store.sidebarCollapsed)
             .overlay(alignment: .top) {
-                if store.reconnecting {
-                    ConnectionBanner()
-                        .padding(.top, Theme.topBar + 6)
+                VStack(spacing: 8) {
+                    if store.reconnecting {
+                        ConnectionBanner()
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                    // Over the work, clear of the sidebar.
+                    ApprovalBar()
+                        .padding(.leading, store.sidebarCollapsed ? 0 : store.sidebarWidth)
+                        .padding(.trailing, store.showDetails && store.selected != nil && !store.showWorkflows && !store.showTeammates
+                                 ? store.detailsWidth : 0)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
+                .padding(.top, Theme.topBar + 6)
             }
             .animation(.easeOut(duration: 0.2), value: store.reconnecting)
+            .animation(.easeOut(duration: 0.2), value: store.pendingApprovals.count)
         }
     }
 }

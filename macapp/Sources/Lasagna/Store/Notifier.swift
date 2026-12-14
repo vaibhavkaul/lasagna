@@ -13,12 +13,16 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
     }
 
     private let onAction: @MainActor (Action) -> Void
+    /// Whether a work is shown in Lasagna's frontmost window: a banner
+    /// about it is left out, one about any other work shows.
+    private let isFront: @MainActor (String) -> Bool
     /// The center, or nil when the app runs outside its bundle (swift run,
     /// tests), where macOS has no app to post for.
     private let center: UNUserNotificationCenter?
 
-    init(onAction: @escaping @MainActor (Action) -> Void) {
+    init(isFront: @escaping @MainActor (String) -> Bool = { _ in false }, onAction: @escaping @MainActor (Action) -> Void) {
         self.onAction = onAction
+        self.isFront = isFront
         center = Bundle.main.bundleIdentifier == nil ? nil : UNUserNotificationCenter.current()
         super.init()
         guard let center else { return }
@@ -48,6 +52,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
         for n in d.post where settings.notifies(n.kind) {
             let c = UNMutableNotificationContent()
             c.title = n.title
+            c.subtitle = n.subtitle
             c.body = n.body
             c.categoryIdentifier = n.category
             c.threadIdentifier = n.workID ?? n.id
@@ -75,11 +80,15 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
         center.add(UNNotificationRequest(identifier: "workflow-" + UUID().uuidString, content: c, trigger: nil))
     }
 
-    // Shown as a banner even while the app is active: the store already
-    // leaves out the work in front.
+    // Shown as a banner even while the app is active, on another work: only
+    // the work in Lasagna's frontmost window goes without.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
-        done([.banner, .sound, .list])
+        let work = (notification.request.content.userInfo["work"] as? String) ?? ""
+        let front = isFront
+        Task { @MainActor in
+            done(!work.isEmpty && front(work) ? [] : [.banner, .sound, .list])
+        }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,

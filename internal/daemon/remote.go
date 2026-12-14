@@ -360,6 +360,9 @@ func (s *Server) serveMain(method string, body json.RawMessage, name string) (an
 	case "workflows.set":
 		// The main's rules, fired here for this machine's works.
 		return nil, s.setMainRules(body)
+	case "approvals.set":
+		// The main's Approvals settings, for this machine's works.
+		return nil, s.setMainApprovals(body)
 	case "http":
 		var req api.NodeHTTP
 		if err := json.Unmarshal(body, &req); err != nil {

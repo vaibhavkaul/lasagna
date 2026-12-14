@@ -105,6 +105,7 @@ case "$*" in
   *"pr view https://github.com/acme/infra/pull/6948"*) echo '{"number":6948,"title":"Deny Parameter Store reads","state":"MERGED","isDraft":false,"url":"https://github.com/acme/infra/pull/6948","reviewDecision":"APPROVED","statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"}]}' ;;
   *"pr list --head B2B-7-login --state open"*) echo '[{"url":"https://github.com/acme/tb/pull/12"}]' ;;
   *"pr view 123 --json url"*) echo '{"url":"https://github.com/acme/tb/pull/123"}' ;;
+  "pr create "*) echo 'https://github.com/acme/tb/pull/42' ;;
   *"--repo acme/tb --head B2B-1-"*) echo '[{"number":7,"title":"Speed up","state":"OPEN","isDraft":false,"url":"https://github.com/acme/tb/pull/7","reviewDecision":"REVIEW_REQUIRED","statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"IN_PROGRESS","conclusion":""}]}]' ;;
   *) echo '[]' ;;
 esac

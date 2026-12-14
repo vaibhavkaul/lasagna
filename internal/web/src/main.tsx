@@ -832,6 +832,15 @@ function ChatItem({ it, now, bx, w, tms }: { it: Item; now: number; bx: BoxCtx; 
     case 'approval':
       return <div class={'small ' + (it.pending ? 'c-warning' : 'muted')}>⛉ {it.tool} <span class="mono">{it.input}</span></div>;
     case 'note': return <div class="note">✱ {it.text}</div>;
+    case 'approved': {
+      const a = it.approved;
+      if (!a) return null;
+      const head = a.state === 'auto' ? 'Auto-approved (your setting)' : a.state === 'declined' ? 'You declined' : a.state === 'failed' ? 'Approved, but it failed' : 'You approved';
+      return (
+        <div class={'small ' + (a.state === 'failed' ? 'c-danger' : 'muted')}>✓ {head}: {a.state === 'declined' ? a.summary : a.outcome}
+          {a.url && <> · <a href={a.url} target="_blank" rel="noopener">Open</a></>}</div>
+      );
+    }
   }
   return null;
 }
@@ -1876,8 +1885,8 @@ function ShipSheet({ w, onClose, onShipping }: any) {
     showToast('Waiting for your OK on the approval card');
     onShipping(true);
     api(wpath(w.id) + '/prs', { method: 'POST', body: { repo, title: title.trim(), body, draft, commit: unc ? commit.trim() : undefined } })
-      .then((r: any) => showToast('Opened ' + (r?.url || 'the PR')))
-      .catch((e: any) => { if (e instanceof HttpError && e.status === 403) showToast("No PR opened: you declined, or didn't answer in time."); else fail(e); })
+      .then((r: any) => showToast(r?.waiting ? 'Lasagna opens the PR once you approve it' : 'Opened ' + (r?.url || 'the PR')))
+      .catch((e: any) => { if (e instanceof HttpError && e.status === 403) showToast('No PR opened: you declined.'); else fail(e); })
       .finally(() => onShipping(false));
   };
   return (

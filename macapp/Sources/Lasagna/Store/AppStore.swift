@@ -732,7 +732,8 @@ final class AppStore {
         launched = true
         // The look cached from last time, until the daemon says.
         ThemeStore.applyMode(ThemeStore.shared.mode)
-        notifier = Notifier { [weak self] action in self?.perform(action) }
+        notifier = Notifier(isFront: { [weak self] id in self?.front == id },
+                            onAction: { [weak self] action in self?.perform(action) })
         notifier?.requestPermission()
         hotKey = HotKey { [weak self] in self?.bringForward() }
         newWorkHotKey = HotKey { [weak self] in self?.newWorkFromAnywhere() }
@@ -987,14 +988,26 @@ final class AppStore {
         }
     }
 
-    /// The work in front of the user while the app is active: the key
-    /// pop-out's, else the main window's. It gets no notification.
+    /// The work in front of the user: shown in Lasagna's frontmost window
+    /// while the app is active. It gets no notification; every other work
+    /// does.
     var front: String? {
-        guard let app = NSApp, app.isActive else { return nil }
-        if let key = app.keyWindow, let id = popoutWindows.first(where: { $0.value.window === key })?.key {
-            return id
-        }
-        return selectedID
+        guard let app = NSApp else { return nil }
+        let key = app.keyWindow ?? app.mainWindow
+        return Self.frontWork(active: app.isActive,
+                              keyPopout: key.flatMap { k in popoutWindows.first(where: { $0.value.window === k })?.key },
+                              keyIsMain: key?.identifier?.rawValue.hasPrefix("main") == true,
+                              mainShowsWork: !showWorkflows && !showTeammates, selected: selectedID)
+    }
+
+    /// The work Lasagna's frontmost window shows: a pop-out's, or the main
+    /// window's when it is in front showing a work (not a page). None while
+    /// another app, or another of Lasagna's windows (Settings), is in front.
+    nonisolated static func frontWork(active: Bool, keyPopout: String?, keyIsMain: Bool,
+                                      mainShowsWork: Bool, selected: String?) -> String? {
+        guard active else { return nil }
+        if let keyPopout { return keyPopout }
+        return keyIsMain && mainShowsWork ? selected : nil
     }
 
     /// The work is on screen somewhere: selected in the main window or in
@@ -1334,9 +1347,9 @@ final class AppStore {
             defer { shipping.remove(id) }
             do {
                 let opened = try await client.openPR(id, pr)
-                notice = "Opened " + opened.url
+                notice = opened.waiting != nil ? "Lasagna opens the PR once you approve it." : "Opened " + opened.url
             } catch let e as DaemonError where e.status == 403 {
-                notice = "No PR opened: you declined, or didn't answer in time."
+                notice = "No PR opened: you declined."
             } catch {
                 self.error = error.localizedDescription
             }

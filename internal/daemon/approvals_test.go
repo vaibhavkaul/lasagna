@@ -11,6 +11,7 @@ import (
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/client"
+	"github.com/vaibhavkaul/lasagna/internal/daemon"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 )
 
@@ -32,7 +33,7 @@ func waitApproval(t *testing.T, c *client.Client, id string) api.Work {
 }
 
 // An agent's ticket waits for the user: yes creates it, no creates nothing,
-// and no answer in time creates nothing either.
+// and no answer in time leaves it with the user.
 func TestTicketCreateWaitsForTheUser(t *testing.T) {
 	c, _, srv := startServer(t)
 	w, err := c.Create(api.CreateWork{Summary: "Tidy the logs", Command: "sh"})
@@ -83,15 +84,178 @@ func TestTicketCreateWaitsForTheUser(t *testing.T) {
 		t.Fatalf("declined: err = %v", err)
 	}
 
-	srv.ApprovalTimeout = 100 * time.Millisecond
-	if err := <-ask(); err == nil || !strings.Contains(err.Error(), "didn't answer in time") {
-		t.Fatalf("no answer: err = %v", err)
+	// Unanswered when the call stops waiting, it stays with the user, and
+	// a later no tells the agent through the delivery ledger.
+	srv.ApprovalWait = 100 * time.Millisecond
+	res, err := c.CreateTicket(w.ID, api.NewTicket{Space: "B2B", Summary: "Tidy the logs"})
+	if err != nil || !strings.Contains(res.Waiting, "Lasagna will do it itself once they approve") {
+		t.Fatalf("past the wait: %+v %v", res, err)
+	}
+	got = waitApproval(t, c, w.ID)
+	if !got.Approvals[0].Later || got.Status != api.StatusNeedsInput {
+		t.Fatalf("still waiting: %+v", got)
+	}
+	if err := c.Decide(got.Approvals[0].ID, false); err != nil {
+		t.Fatal(err)
+	}
+	told := waitTold(t, srv, w.ID, "declined")
+	if !strings.Contains(told, `Create a ticket in B2B: "Tidy the logs"`) {
+		t.Fatalf("told %q", told)
 	}
 	if n := strings.Count(calls(t, c), "workitem create"); n != before {
-		t.Fatalf("a declined or unanswered ticket was created (%d creates, want %d)", n, before)
+		t.Fatalf("a declined ticket was created (%d creates, want %d)", n, before)
 	}
 	if got, _ := c.Get(w.ID); len(got.Approvals) != 0 {
 		t.Fatalf("approvals left waiting: %+v", got.Approvals)
+	}
+}
+
+// waitTold waits for a delivery to the work's agent holding text, and
+// returns it.
+func waitTold(t *testing.T, srv *daemon.Server, id, text string) string {
+	t.Helper()
+	for i := 0; i < 250; i++ {
+		list, _ := srv.Store.Deliveries(id, 20)
+		for _, d := range list {
+			if d.Source == api.DeliveryApproval && strings.Contains(d.Text, text) {
+				return d.Text
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("the agent was never told %q", text)
+	return ""
+}
+
+// prWork is a work with a worktree of a repo tb, on a daemon whose PRs
+// stop waiting after wait.
+func prWork(t *testing.T, wait time.Duration) (*client.Client, *daemon.Server, api.Work) {
+	t.Helper()
+	c, _, srv := startServer(t)
+	srv.ApprovalWait = wait
+	dir := stateDir[c.Base]
+	repo := gitRepo(t, t.TempDir(), "tb")
+	if err := setup.Save(dir, setup.Config{Workdir: filepath.Dir(repo), Repos: []setup.Repo{{Name: "tb", Path: repo}}}); err != nil {
+		t.Fatal(err)
+	}
+	w, err := c.Create(api.CreateWork{Summary: "B2B-1 Speed up login", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w, err = c.AddRepo(w.ID, "tb"); err != nil {
+		t.Fatal(err)
+	}
+	return c, srv, w
+}
+
+// A PR nobody answered in time waits on, through a restart; Approve then
+// opens it the way pr_create does and tells the agent the link.
+func TestLatePRApprovalSurvivesRestartAndOpensIt(t *testing.T) {
+	c, srv, w := prWork(t, 50*time.Millisecond)
+	pr, err := c.OpenPR(w.ID, api.NewPR{Repo: "tb", Title: "B2B-1 Speed up login"})
+	if err != nil || pr.Waiting == "" || pr.URL != "" {
+		t.Fatalf("past the wait: %+v %v", pr, err)
+	}
+	if strings.Contains(calls(t, c), "pr create") {
+		t.Fatal("opened before the user said yes")
+	}
+
+	// The daemon restarts: a new server on the same store.
+	again := &daemon.Server{Tmux: srv.Tmux, Token: "test-token", Store: srv.Store, StateDir: srv.StateDir}
+	again.ResumeApprovals()
+	got, err := again.Get(w.ID)
+	if err != nil || len(got.Approvals) != 1 || !got.Approvals[0].Later || got.Approvals[0].Repo != "tb" ||
+		got.Approvals[0].Title != "B2B-1 Speed up login" || got.Status != api.StatusNeedsInput {
+		t.Fatalf("after the restart: %+v %v", got, err)
+	}
+	if err := again.Decide(got.Approvals[0].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	told := waitTold(t, again, w.ID, "Lasagna opened it: https://github.com/acme/tb/pull/42")
+	if !strings.Contains(calls(t, c), "gh pr create --head B2B-1-speed-up-login --title B2B-1 Speed up login") {
+		t.Fatalf("told %q, calls:\n%s", told, calls(t, c))
+	}
+	cards, _ := again.Store.ApprovalCards(w.ID)
+	if len(cards) != 1 || cards[0].State != api.ApprovalApproved || cards[0].URL != "https://github.com/acme/tb/pull/42" {
+		t.Fatalf("chat card: %+v", cards)
+	}
+	if got, _ := again.Get(w.ID); len(got.Approvals) != 0 || got.Status == api.StatusNeedsInput {
+		t.Fatalf("still waiting: %+v", got)
+	}
+}
+
+// Settings > Approvals skip the yes or no: drafts only, then only in the
+// listed repos, and a work's own setting wins either way. Each leaves a
+// card in the chat.
+func TestAutoApprove(t *testing.T) {
+	c, _, w := prWork(t, time.Minute)
+	open := func(draft bool) (api.OpenedPR, error) {
+		return c.OpenPR(w.ID, api.NewPR{Repo: "tb", Title: "B2B-1 Speed up login", Draft: draft})
+	}
+	asks := func(draft bool) {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() { _, err := open(draft); done <- err }()
+		got := waitApproval(t, c, w.ID)
+		_ = c.Decide(got.Approvals[0].ID, false)
+		<-done
+	}
+	auto := func(draft bool) {
+		t.Helper()
+		pr, err := open(draft)
+		if err != nil || pr.URL != "https://github.com/acme/tb/pull/42" {
+			t.Fatalf("auto-approved: %+v %v", pr, err)
+		}
+	}
+
+	if _, err := c.SetApprovalSettings(api.ApprovalSettings{PRs: api.AutoDrafts}); err != nil {
+		t.Fatal(err)
+	}
+	auto(true)
+	asks(false)
+	if _, err := c.SetApprovalSettings(api.ApprovalSettings{PRs: api.AutoAll, Repos: []string{"billing"}}); err != nil {
+		t.Fatal(err)
+	}
+	asks(true) // tb isn't listed
+	if _, err := c.SetAutoApprove(w.ID, api.AutoOn); err != nil {
+		t.Fatal(err)
+	}
+	auto(false)
+	if _, err := c.SetApprovalSettings(api.ApprovalSettings{PRs: api.AutoAll}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SetAutoApprove(w.ID, api.AutoOff); err != nil {
+		t.Fatal(err)
+	}
+	asks(true)
+
+	// Tickets: their own setting, limited by Jira space.
+	if _, err := c.SetAutoApprove(w.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SetApprovalSettings(api.ApprovalSettings{Tickets: api.AutoAll, Spaces: []string{"b2b"}}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := c.CreateTicket(w.ID, api.NewTicket{Space: "B2B", Summary: "Tidy the logs"}); err != nil || len(res.Work.Tickets) == 0 {
+		t.Fatalf("auto-approved ticket: %+v %v", res, err)
+	}
+	set, _ := c.ApprovalSettings()
+	if set.Spaces[0] != "B2B" || set.PRs != api.AutoAsk {
+		t.Fatalf("settings kept as %+v", set)
+	}
+
+	page, err := c.Chat(w.ID, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cards []string
+	for _, it := range page.Items {
+		if it.Kind == api.ChatApproved && it.Approved.State == api.ApprovalAuto {
+			cards = append(cards, it.Approved.Outcome)
+		}
+	}
+	if len(cards) != 3 || cards[0] != "opened PR #42 in tb: B2B-1 Speed up login" || cards[2] != "created NEW-9: Tidy the logs" {
+		t.Fatalf("chat cards: %q", cards)
 	}
 }
 

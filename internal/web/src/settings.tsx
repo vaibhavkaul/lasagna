@@ -115,7 +115,7 @@ function seen(at?: number, now = Date.now()) {
 
 // ---- the frame -------------------------------------------------------------
 
-const TABS: [string, string][] = [['machines', 'Machines'], ['models', 'Models'], ['web', 'Web'], ['appearance', 'Appearance']];
+const TABS: [string, string][] = [['machines', 'Machines'], ['models', 'Models'], ['approvals', 'Approvals'], ['web', 'Web'], ['appearance', 'Appearance']];
 
 export function Settings({ tab: asked, machines, nodes, works, host, onRefresh, onPick, onLogout, onClose }: any) {
   const [tab, setTab] = useState(asked || ls.get('settingsTab') || 'machines');
@@ -132,6 +132,7 @@ export function Settings({ tab: asked, machines, nodes, works, host, onRefresh, 
       </div>
       {tab === 'machines' && <MachinesSettings machines={machines} nodes={nodes} works={works} host={host} onRefresh={onRefresh} onPick={onPick} />}
       {tab === 'models' && <ModelsSettings />}
+      {tab === 'approvals' && <ApprovalsSettings />}
       {tab === 'web' && <WebSettings onLogout={onLogout} />}
       {tab === 'appearance' && <AppearanceSettings />}
     </Sheet>
@@ -1098,6 +1099,49 @@ function CopyLine({ cmd }: any) {
     <div class="row" style="flex-wrap:nowrap">
       <code class="mono grow" style="user-select:all;word-break:break-all">{cmd}</code>
       <button class="btn" style="height:26px;padding:0 10px" onClick={() => copyText(cmd)}>Copy</button>
+    </div>
+  );
+}
+
+// ---- Approvals -----------------------------------------------------------------
+
+// What Lasagna may approve without asking: opening PRs (drafts only, or
+// all) and creating Jira tickets, optionally only in some repos and Jira
+// spaces. Before-PR teammate rules still run first. A joined machine uses
+// its main's, which are changed there.
+function ApprovalsSettings() {
+  const [a, setA] = useState<any>(null);
+  const [error, setError] = useState('');
+  useEffect(() => { api('/settings/approvals').then(setA).catch((e: any) => setError(e.message || String(e))); }, []);
+  const save = async (next: any) => {
+    setA(next);
+    try { setA(await api('/settings/approvals', { method: 'PUT', body: next })); setError(''); } catch (e: any) { setError(e.message || String(e)); }
+  };
+  const list = (v: string) => v.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+  const seg = (label: string, value: string, opts: [string, string][], set: (v: string) => void) => (
+    <div class="set-sub">
+      <div class="set-sh">{label}</div>
+      <div class="seg" role="radiogroup" aria-label={label} style="align-self:flex-start">
+        {opts.map(([k, l]) => <button key={k} role="radio" aria-checked={value === k} disabled={a?.from_main} class={'tabb' + (value === k ? ' on' : '')} onClick={() => set(k)}>{l}</button>)}
+      </div>
+    </div>
+  );
+  if (!a) return <div class="set-pad">{error ? <div class="small c-danger">{error}</div> : <span class="spin" />}</div>;
+  return (
+    <div class="set-pad set-stack">
+      {a.from_main && <div class="small muted">This machine uses its main machine's Approvals settings. Change them there.</div>}
+      {seg('Open pull requests', a.prs, [['ask', 'Ask me'], ['drafts', 'Auto-approve drafts only'], ['all', 'Auto-approve all']], (v) => save({ ...a, prs: v }))}
+      {seg('Create Jira tickets', a.tickets, [['ask', 'Ask me'], ['all', 'Auto-approve']], (v) => save({ ...a, tickets: v }))}
+      <div class="set-sub">
+        <div class="set-sh">Only in these repos</div>
+        <input class="field" placeholder="Every repo" disabled={a.from_main} value={(a.repos || []).join(', ')}
+          onChange={(e: any) => save({ ...a, repos: list(e.target.value) })} />
+        <div class="set-sh">Only in these Jira spaces</div>
+        <input class="field" placeholder="Every space" disabled={a.from_main} value={(a.spaces || []).join(', ')}
+          onChange={(e: any) => save({ ...a, spaces: list(e.target.value) })} />
+        <div class="small muted">Auto-approve applies only to these; empty means all. Before-PR teammate rules still run first, and each auto-approved action leaves a card in the work's chat. A work's own setting (its ⋯ menu in the Mac app) wins.</div>
+      </div>
+      {error && <div class="small c-danger">{error}</div>}
     </div>
   );
 }

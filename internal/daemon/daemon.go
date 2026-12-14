@@ -66,9 +66,10 @@ type Server struct {
 	// ClaudeConfig is Claude Code's ~/.claude.json, where work folders are
 	// pre-trusted. Empty means the real one.
 	ClaudeConfig string
-	// ApprovalTimeout is how long an agent's request waits for the user's
-	// yes or no. Zero means ten minutes.
-	ApprovalTimeout time.Duration
+	// ApprovalWait is how long an agent's request waits for the user's yes
+	// or no before its call returns, saying Lasagna does it once they
+	// approve. Zero means three minutes. The approval itself never expires.
+	ApprovalWait time.Duration
 	// Addr is the daemon's own listener (host:port), for the web UI's
 	// local link and the default port of its network listener.
 	Addr string
@@ -102,7 +103,9 @@ type Server struct {
 	// approvals are the requests waiting for the user, by id.
 	amu       sync.Mutex
 	approvals map[string]*pendingApproval
-	aseq      int
+	// later counts approvals being carried out after the agent's call
+	// stopped waiting.
+	later sync.WaitGroup
 	// grants are approved Jira creates a work's agent may still make with
 	// its own tools, by work id, as expiry times.
 	grants map[string][]time.Time
@@ -214,6 +217,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("DELETE /providers/{name}", guard(s.removeProviderHandler))
 	mux.HandleFunc("GET /appearance", guard(s.appearanceHandler))
 	mux.HandleFunc("PUT /appearance", guard(s.setAppearanceHandler))
+	mux.HandleFunc("GET /settings/approvals", guard(s.approvalSettingsHandler))
+	mux.HandleFunc("PUT /settings/approvals", guard(s.setApprovalSettingsHandler))
 	mux.HandleFunc("GET /helpers", guard(s.helpersHandler))
 	mux.HandleFunc("POST /helpers", guard(s.setHelpersHandler))
 	s.brigadeRoutes(mux, guard)
@@ -1392,13 +1397,20 @@ func (s *Server) patchHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.BuildBox != nil {
 		wk, err := s.SetBuildBox(r.PathValue("id"), req.BuildBox)
-		if err != nil || (req.Pinned == nil && strings.TrimSpace(req.Summary) == "") {
+		if err != nil || (req.Pinned == nil && req.AutoApprove == nil && strings.TrimSpace(req.Summary) == "") {
 			reply(w, http.StatusOK, wk, err)
 			return
 		}
 	}
 	if req.Pinned != nil {
 		wk, err := s.SetPinned(r.PathValue("id"), *req.Pinned)
+		if err != nil || (req.AutoApprove == nil && strings.TrimSpace(req.Summary) == "") {
+			reply(w, http.StatusOK, wk, err)
+			return
+		}
+	}
+	if req.AutoApprove != nil {
+		wk, err := s.SetAutoApprove(r.PathValue("id"), *req.AutoApprove)
 		if err != nil || strings.TrimSpace(req.Summary) == "" {
 			reply(w, http.StatusOK, wk, err)
 			return

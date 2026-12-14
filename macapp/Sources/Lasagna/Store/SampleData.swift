@@ -509,6 +509,45 @@ enum SampleData {
     }
 }
 
+extension SampleData {
+    /// Lasagna approvals waiting on three works: a PR, a ticket the agent
+    /// stopped waiting on, and a draft PR on a joined machine.
+    static let approvals: [Approval] = [
+        Approval(id: "a-11", work: "w-324c", kind: ApprovalKind.pr,
+                 summary: "Open a PR in billing-service from BIL-77-release: \"[BIL-77] Release notes for the March billing run\"",
+                 detail: "needs your OK: open PR in billing-service", created: Int64(now - 300),
+                 repo: "billing-service", title: "[BIL-77] Release notes for the March billing run"),
+        Approval(id: "a-12", work: "w-cac8", kind: ApprovalKind.ticket,
+                 summary: "Create a ticket in WEB: \"Login takes four seconds on a cold cache\"",
+                 detail: "needs your OK: create ticket in WEB", created: Int64(now - 200),
+                 space: "WEB", title: "Login takes four seconds on a cold cache", later: true),
+        Approval(id: "mini:a-3", work: "mini:w-92fa", kind: ApprovalKind.pr,
+                 summary: "Open a draft PR in billing-service from BIL-81-retries: \"BIL-81 Retry invoices with backoff\"",
+                 detail: "needs your OK: open PR in billing-service", created: Int64(now - 100),
+                 repo: "billing-service", title: "BIL-81 Retry invoices with backoff", draft: true),
+    ]
+
+    /// The sample store with the first n of those approvals waiting.
+    @MainActor static func approvalStore(_ n: Int, selected: String = "w-1a2b") -> AppStore {
+        let s = store(selected: selected)
+        let waiting = Array(approvals.prefix(n))
+        s.state.works = works.map { w in
+            var w = w
+            let mine = waiting.filter { $0.work == w.id }
+            if let first = mine.first {
+                w.approvals = mine
+                w.status = Status.needsInput
+                w.statusDetail = first.detail
+            }
+            return w
+        }
+        return s
+    }
+
+    /// Settings > Approvals as someone who auto-approves drafts in two repos.
+    static let approvalSettings = ApprovalSettings(prs: "drafts", tickets: "ask", repos: ["billing-service", "web"], spaces: ["WEB"])
+}
+
 extension AppStore {
     /// The sample store with crispy-rigatoni being resized, for previews.
     func withResizing() -> AppStore {

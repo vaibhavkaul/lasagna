@@ -278,7 +278,7 @@ func New(b Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "ticket_create",
-		Description: "Create a Jira ticket in a space (project) and link it to this work. Lasagna asks the user first, in its work pane, and this call waits for the answer (up to ten minutes). If the user declines, don't try another way. Ask through this tool even when you make tickets with other tools: those are blocked until the user approves here, and the answer then says what to do."},
+		Description: "Create a Jira ticket in a space (project) and link it to this work. Lasagna asks the user first (unless their settings approve it), and this call waits a few minutes for the answer. If they haven't answered by then, the request stays with the user: Lasagna makes the ticket once they approve and tells you in this conversation, so don't call again or work around it. If the user declines, don't try another way. Ask through this tool even when you make tickets with other tools: those are blocked until the user approves here, and the answer then says what to do."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in newTicketIn) (*mcp.CallToolResult, any, error) {
 			before, err := b.Get(workID)
 			if err != nil {
@@ -287,6 +287,9 @@ func New(b Backend, workID string) *mcp.Server {
 			res, err := b.CreateTicket(workID, api.NewTicket{Space: in.Space, Summary: in.Summary, Description: in.Description, Type: in.Type})
 			if err != nil {
 				return nil, nil, err
+			}
+			if res.Waiting != "" {
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: res.Waiting}}}, nil, nil
 			}
 			if res.Do != "" {
 				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: res.Do}}}, nil, nil
@@ -304,11 +307,14 @@ func New(b Backend, workID string) *mcp.Server {
 			return result(w.Tickets)
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "pr_create",
-		Description: "Open a pull request from this work's branch of a repo: pushes the branch and runs gh pr create in the work's worktree. Lasagna asks the user first, in its work pane, and this call waits for the answer (up to ten minutes). Use this, not gh pr create, which is blocked. If the user declines, don't try another way."},
+		Description: "Open a pull request from this work's branch of a repo: pushes the branch and runs gh pr create in the work's worktree. Lasagna asks the user first (unless their settings approve it), and this call waits a few minutes for the answer. If they haven't answered by then, the request stays with the user: Lasagna opens the PR once they approve and tells you in this conversation, so don't call again or work around it. Use this, not gh pr create, which is blocked. If the user declines, don't try another way."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in newPRIn) (*mcp.CallToolResult, any, error) {
 			pr, err := b.OpenPR(workID, api.NewPR{Repo: in.Repo, Title: in.Title, Body: in.Body, Draft: in.Draft})
 			if err != nil {
 				return nil, nil, err
+			}
+			if pr.Waiting != "" {
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: pr.Waiting}}}, nil, nil
 			}
 			return result(pr)
 		})

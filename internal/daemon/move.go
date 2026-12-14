@@ -85,7 +85,7 @@ func (s *Server) MoveOut(id, from string) (api.MoveBundle, error) {
 		return api.MoveBundle{}, fmt.Errorf("%s still holds %s after pushing", left[0].Repo, left[0].Reason)
 	}
 	b := api.MoveBundle{ID: w.ID, From: from, Summary: w.Summary, Tickets: w.Tickets, Links: w.Links,
-		LinkedPRs: w.LinkedPRs, Pinned: w.Pinned, BuildBox: w.BuildBox, Folder: w.Folder, Queued: w.Status == api.StatusQueued}
+		LinkedPRs: w.LinkedPRs, Pinned: w.Pinned, AutoApprove: w.AutoApprove, BuildBox: w.BuildBox, Folder: w.Folder, Queued: w.Status == api.StatusQueued}
 	for _, r := range w.Repos {
 		b.Repos = append(b.Repos, api.MoveRepo{Name: r.Name, Branch: r.Branch, Worktree: r.Worktree})
 	}
@@ -191,6 +191,9 @@ func (s *Server) moveIn(b api.MoveBundle) (api.Work, []api.BranchBackup, error) 
 	}
 	if b.Pinned {
 		_ = s.Store.SetPinned(w.ID, true)
+	}
+	if b.AutoApprove != "" {
+		_ = s.Store.SetAutoApprove(w.ID, b.AutoApprove)
 	}
 	boxNote := ""
 	if b.BuildBox != nil && b.BuildBox.ID != "" {

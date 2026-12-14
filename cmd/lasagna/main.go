@@ -260,8 +260,9 @@ func runDaemon(args []string) error {
 	go srv.MeterBoxes(context.Background())
 	go srv.Watch(context.Background())
 	// Messages for agents that were still on their way when the daemon
-	// stopped.
+	// stopped, and approvals still waiting for the user.
 	srv.ResumeDeliveries()
+	srv.ResumeApprovals()
 	go srv.CheckUpdates(context.Background())
 	go srv.WatchBrigade(context.Background())
 	go srv.Poll(context.Background())

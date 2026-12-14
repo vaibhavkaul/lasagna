@@ -420,6 +420,37 @@ final class SnapshotTests: XCTestCase {
         }
     }
 
+    /// The approval bar: one waiting, in the main window over another work,
+    /// and three stacked and opened; then Settings > Approvals.
+    func testRenderApprovals() throws {
+        _ = NSApplication.shared
+        ThemeFixture.use("lasagna")
+        let one = SampleData.approvalStore(1)
+        let three = SampleData.approvalStore(3)
+        let cases: [(String, AnyView, CGSize)] = [
+            ("approval-bar-one", AnyView(RootView().environment(one)), CGSize(width: 1360, height: 700)),
+            ("approval-bar-stacked", AnyView(RootView().environment(three)), CGSize(width: 1360, height: 700)),
+            ("approval-bar-stacked-open", AnyView(VStack {
+                ApprovalBar(open: true)
+                Spacer()
+            }
+            .padding(.top, 16)
+            .background(Palette.canvas)
+            .environment(three)), CGSize(width: 900, height: 230)),
+            ("settings-approvals", AnyView(ApprovalsSettings(live: false, settings: SampleData.approvalSettings,
+                                                             repos: SampleData.repoNames.map(\.name))
+                .environment(one)), CGSize(width: 820, height: 600)),
+        ]
+        XCTAssertEqual(three.pendingApprovals.map(\.id), ["a-11", "a-12", "mini:a-3"])
+        for (name, view, size) in cases {
+            for dark in [true, false] {
+                let png = try render(view, size: size, dark: dark)
+                XCTAssertGreaterThan(png.count, 10_000, name)
+                try keep(png, "\(name)-\(dark ? "dark" : "light")")
+            }
+        }
+    }
+
     /// The README's pictures, at the sizes and in the modes the README uses.
     /// Regenerate them with
     /// `LASAGNA_SNAPSHOTS=../docs/images swift test --filter SnapshotTests/testRenderReadme`

@@ -152,6 +152,8 @@ struct StatusPill: View {
         switch Self.kind(work) {
         case .asked where work.planReady:
             label("Plan ready", symbol: "list.bullet.clipboard", Palette.warning)
+        case .asked where !(work.approvals ?? []).isEmpty:
+            ApproveBadge(count: work.approvals?.count ?? 1)
         case .asked:
             label(work.approvals?.isEmpty == false || work.statusDetail?.hasPrefix("asks permission") == true
                 ? "Approval" : "Asked",
