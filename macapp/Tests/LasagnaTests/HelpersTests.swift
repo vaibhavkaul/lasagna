@@ -103,3 +103,27 @@ final class ProvidersTests: XCTestCase {
         XCTAssertEqual(Providers.selection(stored: "gone", groups: groups, h), "agy")
     }
 }
+
+final class BrigadeUpdateTests: XCTestCase {
+    /// The brigade row: nothing extra with no release known, "up to date",
+    /// a newer release with its notes (brigade's own "Version" line left
+    /// out), then the Update button's progress, result or failure.
+    func testStates() {
+        var t = SampleData.oldBrigade
+        guard case let .available(latest, installed, notes, auto, command) = BrigadeUpdates.state(t, .idle) else {
+            return XCTFail("not available: \(BrigadeUpdates.state(t, .idle))")
+        }
+        XCTAssertEqual([latest, installed, command], ["0.20.0", "0.18.0", "mise use -g github:sddamico/brigade@0.20.0"])
+        XCTAssertTrue(auto)
+        XCTAssertEqual(notes, [BrigadeUpdates.Note(version: "0.20.0", lines: ["Split the orchestrate skill out of the brigade skill"]),
+                               BrigadeUpdates.Note(version: "0.19.1", lines: ["Move astra to a newer model"])])
+        XCTAssertEqual(BrigadeUpdates.sidebar(t), "0.18.0 → 0.20.0")
+        XCTAssertEqual(BrigadeUpdates.state(t, .updating), .updating("0.20.0"))
+        XCTAssertEqual(BrigadeUpdates.state(t, .updated("0.20.0")), .updated("0.20.0"))
+        XCTAssertEqual(BrigadeUpdates.state(t, .failed(error: "e", output: "o", command: "c")), .failed(error: "e", output: "o", command: "c"))
+        t.latest?.newer = false
+        XCTAssertEqual(BrigadeUpdates.state(t, .idle), .upToDate("0.20.0"))
+        t.latest = nil
+        XCTAssertEqual(BrigadeUpdates.state(t, .idle), .none)
+    }
+}

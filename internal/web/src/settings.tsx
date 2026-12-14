@@ -921,13 +921,31 @@ const Status = {
   cost: (a: any) => (a.cost_per_task > 0 ? '$' + a.cost_per_task.toFixed(2) + '/task' : '–'),
 };
 
+// The sidebar's note for brigade: its version, and the newer one when out.
+const brigadeHint = (t: any) => (t?.version && t.latest?.newer ? `${t.version} → ${t.latest.version}` : t?.version);
+
 function ModelsSettings() {
   const [hh, setHh] = useState<any>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [stored, setStored] = useState(ls.get('modelsProvider'));
   const [showMain, setShowMain] = useState(false);
+  const [phase, setPhase] = useState<any>(null);
   const load = () => api('/helpers').then((x: any) => { setHh(x); setError(''); }).catch((e: any) => setError(e.message || String(e)));
+  // Check again on brigade also looks up its newest release.
+  const checkBrigade = () => api('/helpers/brigade/check', { method: 'POST' }).then((x: any) => { setHh(x); setError(''); setPhase(null); })
+    .catch((e: any) => setError(e.message || String(e)));
+  const updateBrigade = async () => {
+    setPhase({ kind: 'updating' });
+    try {
+      const r: any = await api('/helpers/brigade/update', { method: 'POST' });
+      setHh(r.helpers);
+      setPhase(r.error ? { kind: 'failed', error: r.error, output: r.output || '', command: r.command || '' }
+        : r.ran ? { kind: 'updated', version: r.version } : null);
+    } catch (e: any) {
+      setPhase({ kind: 'failed', error: e.message || String(e), output: '', command: tool(hh, 'brigade')?.latest?.command || '' });
+    }
+  };
   useEffect(() => { load(); }, []);
   const save = async (enabled: boolean, allowed: string[]) => {
     setBusy(true);
@@ -954,10 +972,10 @@ function ModelsSettings() {
       <SideHeading text="Providers" />
       {gs.map((x) => <SideRow key={x.id} dot={groupDot(x, hh)} title={x.title} hint={onCount(x, hh.allowed)} selected={x.id === chosen} onClick={() => choose(x.id)} />)}
       <SideHeading text="Engine" />
-      <SideRow dot={brigadeDot(hh)} title="brigade" hint={tool(hh, 'brigade')?.version} selected={chosen === 'brigade'} onClick={() => choose('brigade')} />
+      <SideRow dot={brigadeDot(hh)} title="brigade" hint={brigadeHint(tool(hh, 'brigade'))} selected={chosen === 'brigade'} onClick={() => choose('brigade')} />
     </Fragment>
   );
-  const main = chosen === 'brigade' ? <BrigadeDetail t={tool(hh, 'brigade')} check={load} />
+  const main = chosen === 'brigade' ? <BrigadeDetail t={tool(hh, 'brigade')} check={checkBrigade} update={updateBrigade} phase={phase} />
     : g ? <ProviderDetail g={g} hh={hh} enabled={hh.enabled && brigadeOK && !busy} check={load} toggle={toggle} /> : null;
   return (
     <div class="models">
@@ -1027,7 +1045,39 @@ function ProviderDetail({ g, hh, enabled, check, toggle }: any) {
   );
 }
 
-function BrigadeDetail({ t, check }: any) {
+// brigade's release notes as lines: list markers dropped, and its own
+// "Version x" line left out.
+const noteLines = (body: string) => (body || '').split('\n').map((l) => l.trim().replace(/^[-*] /, ''))
+  .filter((l) => l && !l.startsWith('Version '));
+
+function BrigadeDetail({ t, check, update, phase }: any) {
+  const l = t?.latest;
+  const btn = 'height:26px;padding:0 10px';
+  const again = <button class="btn" style={btn} onClick={check} disabled={phase?.kind === 'updating'}>Check again</button>;
+  let box: any = null;
+  if (phase?.kind === 'updating') {
+    box = <div class="row"><span class="spin" /><span>Updating brigade{l ? ` to ${l.version}` : ''}</span></div>;
+  } else if (phase?.kind === 'updated') {
+    box = <Fragment><div class="row" style="flex-wrap:nowrap"><b class="grow">Updated to {phase.version}</b>{again}</div>
+      <div class="small muted">The models under Providers are brigade's new roster.</div></Fragment>;
+  } else if (phase?.kind === 'failed') {
+    box = <Fragment>
+      <div class="row" style="flex-wrap:nowrap"><b class="grow">Couldn't update brigade</b>{again}
+        <button class="btn" style={btn} onClick={update}>Try again</button></div>
+      <div class="small muted">{phase.error}</div>
+      {phase.output && <pre class="mono small muted" style="white-space:pre-wrap;margin:0">{phase.output}</pre>}
+      {phase.command && <CopyLine cmd={phase.command} />}
+    </Fragment>;
+  } else if (t && l?.newer) {
+    box = <Fragment>
+      <div class="row" style="flex-wrap:nowrap"><span class="grow"><b>brigade {l.version} is out</b> <span class="muted">· you have {t.version}</span></span>
+        {again}{l.auto && <button class="btn primary" style={btn} onClick={update}>Update</button>}</div>
+      {(l.notes || []).length > 0 && <details><summary class="small">What's new</summary>
+        {l.notes.map((n: any) => <div key={n.version} class="small" style="margin-top:6px"><b class="muted">{n.version}</b>
+          {noteLines(n.body).map((x) => <div key={x}>• {x}</div>)}</div>)}</details>}
+      {!l.auto && <Fragment><div class="small muted">Lasagna can't tell how this brigade was installed. To update it, run:</div><CopyLine cmd={l.command} /></Fragment>}
+    </Fragment>;
+  }
   return (
     <Fragment>
       <div>
@@ -1036,9 +1086,19 @@ function BrigadeDetail({ t, check }: any) {
         <div class="small muted">{GUIDES.brigade.what}</div>
       </div>
       {t && <SetupBox t={t} check={check} />}
-      {t && Helper.ok(t) && <div class="row"><span class="muted grow">Up to date and ready.</span><button class="btn" style="height:26px;padding:0 10px" onClick={check}>Check again</button></div>}
+      {box ? <div class="set-card" style="gap:8px">{box}</div>
+        : t && Helper.ok(t) && <div class="row"><span class={l ? 'faint grow' : 'muted grow'}>{l ? `Up to date (${l.version})` : 'Ready.'}</span>{again}</div>}
       <div class="small muted">Cost is brigade's rough estimate per task.</div>
     </Fragment>
+  );
+}
+
+function CopyLine({ cmd }: any) {
+  return (
+    <div class="row" style="flex-wrap:nowrap">
+      <code class="mono grow" style="user-select:all;word-break:break-all">{cmd}</code>
+      <button class="btn" style="height:26px;padding:0 10px" onClick={() => copyText(cmd)}>Copy</button>
+    </div>
   );
 }
 

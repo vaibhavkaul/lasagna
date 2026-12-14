@@ -290,6 +290,17 @@ final class DaemonClient: @unchecked Sendable {
     func helpers(node: String? = nil) async throws -> Helpers {
         try await get("/helpers", query: node.map { [URLQueryItem(name: "node", value: $0)] } ?? [])
     }
+    /// Looks up brigade's newest release now, then the helpers.
+    func checkBrigade() async throws -> Helpers {
+        try JSON.decoder.decode(Helpers.self, from: try await send(request("POST", "/helpers/brigade/check")))
+    }
+    /// Updates brigade to its newest release; cargo builds it from source,
+    /// so this can take minutes.
+    func updateBrigade() async throws -> HelperUpdate {
+        var req = request("POST", "/helpers/brigade/update")
+        req.timeoutInterval = 16 * 60
+        return try JSON.decoder.decode(HelperUpdate.self, from: try await send(req))
+    }
     func setHelpers(enabled: Bool, allowed: [String]) async throws -> Helpers {
         struct Set: Encodable { var enabled: Bool; var allowed: [String] }
         return try await call("POST", "/helpers", Set(enabled: enabled, allowed: allowed))

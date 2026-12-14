@@ -63,8 +63,10 @@ func (s *Server) roster(path string, cachedOnly bool) ([]api.HelperAgent, string
 // HelpersStatus is GET /helpers on this machine.
 func (s *Server) HelpersStatus() api.Helpers {
 	cfg := s.config()
-	h := api.Helpers{Tools: helperFinder().Tools(), Roster: []api.HelperAgent{}, Enabled: cfg.HelpersOn(),
+	f := helperFinder()
+	h := api.Helpers{Tools: f.Tools(), Roster: []api.HelperAgent{}, Enabled: cfg.HelpersOn(),
 		Allowed: append([]string{}, cfg.Helpers.Allowed...)}
+	s.withBrigadeLatest(f, h.Tools)
 	if path := brigadePath(h.Tools); path != "" {
 		h.Roster, h.Error = s.roster(path, false)
 		if h.Roster == nil {

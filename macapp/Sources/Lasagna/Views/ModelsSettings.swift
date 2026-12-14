@@ -83,6 +83,9 @@ struct ModelsSettings: View {
     @State private var helpers: Helpers?
     @State private var error: String?
     @State private var busy = false
+    @State private var brigadePhase: BrigadeUpdates.Phase = .idle
+    /// The update's progress to show in previews and the snapshot test.
+    var previewPhase: BrigadeUpdates.Phase?
     @AppStorage("modelsProvider") private var stored = ""
 
     var body: some View {
@@ -104,7 +107,7 @@ struct ModelsSettings: View {
                             }
                             SidebarHeading(text: "Engine").padding(.top, 10)
                             ProviderSidebarRow(title: "brigade", dot: Providers.brigadeDot(h),
-                                               count: h.tool("brigade")?.version, selected: chosen == Providers.brigadeID) {
+                                               count: BrigadeUpdates.sidebar(h.tool("brigade")), selected: chosen == Providers.brigadeID) {
                                 stored = Providers.brigadeID
                             }
                         }
@@ -116,7 +119,8 @@ struct ModelsSettings: View {
                     ScrollView {
                         Group {
                             if chosen == Providers.brigadeID {
-                                BrigadeDetail(tool: h.tool("brigade"), check: { Task { await load() } }, preview: preview != nil)
+                                BrigadeDetail(tool: h.tool("brigade"), check: { Task { await load(check: true) } },
+                                              update: updateBrigade, phase: previewPhase ?? brigadePhase, preview: preview != nil)
                             } else if let g = groups.first(where: { $0.id == chosen }) {
                                 ProviderDetail(group: g, helpers: h,
                                                enabled: h.enabled && h.tool("brigade")?.installed == true && !busy && preview == nil,
@@ -167,12 +171,35 @@ struct ModelsSettings: View {
         return set.count == h.roster.count ? [] : set.sorted()
     }
 
-    private func load() async {
+    /// Reads the helpers; check looks up brigade's newest release first.
+    private func load(check: Bool = false) async {
         do {
-            helpers = try await store.client.helpers()
+            helpers = try await check ? store.client.checkBrigade() : store.client.helpers()
+            if check, case .updated = brigadePhase { brigadePhase = .idle }
             error = nil
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    /// Runs brigade's update and shows the roster after it.
+    private func updateBrigade() {
+        brigadePhase = .updating
+        Task {
+            do {
+                let r = try await store.client.updateBrigade()
+                helpers = r.helpers
+                if let e = r.error {
+                    brigadePhase = .failed(error: e, output: r.output ?? "", command: r.command ?? "")
+                } else if !r.ran {
+                    brigadePhase = .idle
+                } else {
+                    brigadePhase = .updated(r.version ?? "")
+                }
+            } catch {
+                brigadePhase = .failed(error: error.localizedDescription, output: "",
+                                       command: helpers?.tool("brigade")?.latest?.command ?? "")
+            }
         }
     }
 
@@ -539,10 +566,13 @@ struct ProviderDetail: View {
     }
 }
 
-/// The right side for brigade, the engine that runs the other models.
+/// The right side for brigade, the engine that runs the other models:
+/// its setup, and a newer release with what changed and an Update button.
 struct BrigadeDetail: View {
     let tool: HelperTool?
     let check: () -> Void
+    var update: () -> Void = {}
+    var phase: BrigadeUpdates.Phase = .idle
     var preview = false
 
     var body: some View {
@@ -559,16 +589,188 @@ struct BrigadeDetail: View {
                 Text(HelperSetup.guide("brigade")?.what ?? "").font(Theme.meta).foregroundStyle(.secondary)
             }
             if let tool {
+                let state = BrigadeUpdates.state(tool, phase)
                 SetupBox(tool: tool, check: check, preview: preview)
-                if HelperSetup.ok(tool) {
-                    HStack {
-                        Text("Up to date and ready.").foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Check again", action: check).controlSize(.small).disabled(preview)
+                switch state {
+                case .none, .upToDate:
+                    if HelperSetup.ok(tool) {
+                        HStack {
+                            if case let .upToDate(v) = state {
+                                Text("Up to date (\(v))").foregroundStyle(Palette.faint)
+                            } else {
+                                Text("Ready.").foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("Check again", action: check).controlSize(.small).disabled(preview)
+                        }
                     }
+                default:
+                    BrigadeUpdateBox(state: state, check: check, update: update, preview: preview)
                 }
             }
             Text("Cost is brigade's rough estimate per task.").font(Theme.meta).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// brigade's update, worked out from what the daemon says and what the
+/// Update button is doing.
+enum BrigadeUpdates {
+    /// The Update button's progress.
+    enum Phase: Hashable {
+        case idle
+        case updating
+        case updated(String)
+        case failed(error: String, output: String, command: String)
+    }
+
+    enum State: Hashable {
+        /// No newer release known, or the version can't be read.
+        case none
+        case upToDate(String)
+        /// A newer release: the Update button when auto, else the command
+        /// to copy.
+        case available(latest: String, installed: String, notes: [Note], auto: Bool, command: String)
+        case updating(String)
+        case updated(String)
+        case failed(error: String, output: String, command: String)
+    }
+
+    struct Note: Hashable {
+        var version: String
+        var lines: [String]
+    }
+
+    /// The sidebar's note: the version, and the newer one when there is.
+    static func sidebar(_ t: HelperTool?) -> String? {
+        guard let t, let v = t.version else { return nil }
+        if let l = t.latest, l.newer { return "\(v) → \(l.version)" }
+        return v
+    }
+
+    static func state(_ t: HelperTool, _ phase: Phase) -> State {
+        switch phase {
+        case .updating: return .updating(t.latest?.version ?? "")
+        case let .updated(v): return .updated(v)
+        case let .failed(e, o, c): return .failed(error: e, output: o, command: c)
+        case .idle: break
+        }
+        guard t.installed, let l = t.latest, let installed = t.version else { return .none }
+        guard l.newer else { return .upToDate(l.version) }
+        return .available(latest: l.version, installed: installed, notes: notes(l.notes ?? []), auto: l.auto, command: l.command)
+    }
+
+    /// Each release's notes as lines: list markers dropped, and brigade's
+    /// own "Version x" line left out.
+    static func notes(_ rs: [HelperReleaseNote]) -> [Note] {
+        rs.map { r in
+            let lines = r.body.split(whereSeparator: \.isNewline).map { line -> String in
+                var l = line.trimmingCharacters(in: .whitespaces)
+                for marker in ["- ", "* "] where l.hasPrefix(marker) { l.removeFirst(marker.count) }
+                return l
+            }
+            return Note(version: r.version, lines: lines.filter { !$0.isEmpty && !$0.hasPrefix("Version ") })
+        }
+    }
+}
+
+/// A newer brigade: what's out, what changed, and Update; then its
+/// progress, the new version, or what went wrong with the command to run.
+struct BrigadeUpdateBox: View {
+    let state: BrigadeUpdates.State
+    let check: () -> Void
+    let update: () -> Void
+    var preview = false
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            switch state {
+            case let .available(latest, installed, notes, auto, command):
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.up.circle.fill").foregroundStyle(Palette.accent)
+                    Text("brigade \(latest) is out").fontWeight(.medium)
+                    Text("· you have \(installed)").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Check again", action: check).controlSize(.small).disabled(preview)
+                    if auto {
+                        Button("Update", action: update).buttonStyle(LasagnaButton(kind: .primary)).disabled(preview)
+                    }
+                }
+                if !notes.isEmpty {
+                    DisclosureGroup(isExpanded: $open) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(notes, id: \.self) { n in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(n.version).font(.ui(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                                    ForEach(n.lines, id: \.self) { Text("• " + $0).font(Theme.meta) }
+                                }
+                            }
+                        }
+                        .padding(.top, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } label: {
+                        Text("What's new").font(Theme.meta)
+                    }
+                }
+                if !auto {
+                    Text("Lasagna can't tell how this brigade was installed. To update it, run:").font(Theme.meta).foregroundStyle(.secondary)
+                    CopyableCommand(command: command)
+                }
+            case let .updating(v):
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(v.isEmpty ? "Updating brigade" : "Updating brigade to \(v)")
+                    Spacer()
+                }
+            case let .updated(v):
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.success)
+                    Text("Updated to \(v)").fontWeight(.medium)
+                    Spacer()
+                    Button("Check again", action: check).controlSize(.small).disabled(preview)
+                }
+                Text("The models below are brigade's new roster.").font(Theme.meta).foregroundStyle(.secondary)
+            case let .failed(error, output, command):
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.warning)
+                    Text("Couldn't update brigade").fontWeight(.medium)
+                    Spacer()
+                    Button("Check again", action: check).controlSize(.small).disabled(preview)
+                    Button("Try again", action: update).controlSize(.small).disabled(preview)
+                }
+                Text(error).font(Theme.meta).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if !output.isEmpty {
+                    Text(output).font(Theme.mono).foregroundStyle(.secondary).textSelection(.enabled)
+                        .lineLimit(12).padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                        .surface(Palette.pane, radius: 6)
+                }
+                if !command.isEmpty {
+                    Text("Or run it yourself:").font(Theme.meta).foregroundStyle(.secondary)
+                    CopyableCommand(command: command)
+                }
+            case .none, .upToDate:
+                EmptyView()
+            }
+        }
+        .padding(12)
+        .surface(Palette.card, radius: 10)
+    }
+}
+
+/// A command in mono with a Copy button.
+private struct CopyableCommand: View {
+    let command: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(command).font(Theme.mono).textSelection(.enabled).lineLimit(2)
+            Spacer()
+            Button("Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(command, forType: .string)
+            }
+            .controlSize(.small)
         }
     }
 }

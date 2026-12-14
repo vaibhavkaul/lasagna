@@ -81,8 +81,12 @@ func LatestOn(channel string) (Release, error) {
 }
 
 // List reads the published releases.
-func List() ([]Release, error) {
-	req, err := http.NewRequest("GET", ListURL(), nil)
+func List() ([]Release, error) { return ListFrom(ListURL()) }
+
+// ListFrom reads the releases GitHub's API lists at url: Lasagna's, or
+// another project's.
+func ListFrom(url string) ([]Release, error) {
+	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
 	}
