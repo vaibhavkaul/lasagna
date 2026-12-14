@@ -461,6 +461,8 @@ final class AppStore {
     private(set) var sidebarIDs: [String] = []
     /// The works waiting on the user, by id, in the sidebar's order.
     private(set) var waitingIDs: [String] = []
+    /// Every waiting approval of every work, oldest first (syncApprovals).
+    var pendingApprovals: [PendingApproval] = []
 
     /// The whole state. Reading it in a view redraws the view on any change
     /// at all; the narrower readers (work, thread, prompt, box) don't.
@@ -685,12 +687,21 @@ final class AppStore {
         if ids != sidebarIDs { sidebarIDs = ids }
         let wait = ordered.filter { $0.waitsOnUser && !$0.isOffline }.map(\.id)
         if wait != waitingIDs { waitingIDs = wait }
+        syncApprovals()
+    }
+
+    /// The approval bar's list, set only when an approval came, went or
+    /// changed: the windows that show the bar redraw for that alone.
+    private func syncApprovals() {
+        let list = Self.approvals(of: core.works)
+        if list != pendingApprovals { pendingApprovals = list }
     }
 
     /// Brings what an event changed into step: one work's slot for most
     /// events, everything for the rest.
     private func sync(after ev: Event) {
         revision &+= 1
+        syncApprovals()
         let id = ev.id ?? ev.work?.id
         guard let id else { return syncAll() }
         switch ev.type {

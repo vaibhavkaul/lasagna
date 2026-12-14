@@ -36,7 +36,7 @@ struct MenuBarContent: View {
                 Menu(ApprovalText.headline(p.approval) + ": " + ApprovalText.title(p.approval)) {
                     Button("Approve") { store.decide(p.approval, approve: true) }
                     Button("Decline") { store.decide(p.approval, approve: false) }
-                    Button("View") { store.reveal(p.work.id) }
+                    Button("View") { store.reveal(p.workID) }
                 }
             }
             Divider()

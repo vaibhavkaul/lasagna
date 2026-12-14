@@ -31,9 +31,10 @@ enum ApprovalText {
 }
 
 extension AppStore {
-    /// Every waiting approval of every work, oldest first, with its work.
-    var pendingApprovals: [PendingApproval] {
-        works.flatMap { w in (w.approvals ?? []).map { PendingApproval(work: w, approval: $0) } }
+    /// Every waiting approval of every work, oldest first: what the store
+    /// keeps in pendingApprovals, which changes only when one comes or goes.
+    static func approvals(of works: [Work]) -> [PendingApproval] {
+        works.flatMap { w in (w.approvals ?? []).map { PendingApproval(workID: w.id, offline: w.isOffline, approval: $0) } }
             .sorted { ($0.approval.created ?? 0, $0.approval.id) < ($1.approval.created ?? 0, $1.approval.id) }
     }
 
@@ -46,8 +47,11 @@ extension AppStore {
     }
 }
 
+/// One waiting approval and the little of its work the bar needs: not the
+/// whole work, so a chat line or status elsewhere doesn't change it.
 struct PendingApproval: Identifiable, Hashable {
-    var work: Work
+    var workID: String
+    var offline: Bool
     var approval: Approval
     var id: String { approval.id }
 }
@@ -131,11 +135,11 @@ struct ApprovalBarRow: View {
             }
             Button("Approve") { store.decide(a, approve: true) }
                 .buttonStyle(LasagnaButton(kind: .primary))
-                .disabled(item.work.isOffline)
+                .disabled(item.offline)
             Button("Decline") { store.decide(a, approve: false) }
                 .buttonStyle(LasagnaButton(kind: .quiet))
-                .disabled(item.work.isOffline)
-            Button("View") { store.reveal(item.work.id) }
+                .disabled(item.offline)
+            Button("View") { store.reveal(item.workID) }
                 .buttonStyle(LasagnaButton(kind: .quiet))
         }
         .padding(.leading, 14)
