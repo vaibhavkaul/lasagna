@@ -122,6 +122,10 @@ struct LasagnaCommands: Commands {
                 store.sheet = .newWork
             }
             .keyboardShortcut("n")
+            // The panel the New work hotkey opens; the hotkey itself is
+            // system-wide, so the menu only shows it.
+            Button("Quick New Work…") { store.quickNewWork() }
+                .keyboardShortcut(store.settings.newWorkHotKey.menuShortcut)
         }
         CommandMenu("Work") {
             Button(pane.showTerminal ? "Show Chat" : "Show Terminal") { pane.showTerminal.toggle() }

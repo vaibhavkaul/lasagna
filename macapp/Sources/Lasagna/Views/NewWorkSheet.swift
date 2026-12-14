@@ -3,63 +3,47 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// ⌘N: a new work. Ticket keys in the summary are linked; without one, a
-/// Jira space makes a ticket. Run on picks this Mac or a joined one.
+/// Jira space makes a ticket. Run on picks this Mac or a joined one. The
+/// Quick new work panel makes works through the same NewWorkDraft.
 struct NewWorkSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var summary = ""
-    @State private var space = ""
-    @State private var node = ""
-    /// The build box chosen for its builds, by id; "" is this Mac.
-    @State private var buildBox = ""
-    @State private var images: [(name: String, data: Data)] = []
-    @State private var busy = false
-    @State private var error: String?
-    /// The chosen machine's helpers, and whether this work uses them.
-    @State private var helpers: Helpers?
-    @State private var useHelpers = true
+    @State private var draft: NewWorkDraft
     /// Set by the snapshot test, in place of asking the daemon.
     var previewHelpers: Helpers?
-    /// Plan mode: the agent starts with a plan. It follows what was last
-    /// chosen for the repo the summary names, until switched here.
-    @State private var planMode = false
-    @State private var planTouched = false
-    var planMemory = PlanModeMemory()
     /// Set by the snapshot test, in place of what was last chosen.
     var previewPlanMode: Bool?
-    /// The teammate to pair with, by login; "" is no one.
-    @State private var pair = ""
     /// Set by the snapshot test.
     var previewPair: String?
     @FocusState private var summaryFocused: Bool
 
-    static let keyPattern = try! NSRegularExpression(pattern: #"\b[A-Z][A-Z0-9]+-[0-9]+\b"#)
-
-    /// The ticket keys in a summary, as the daemon finds them.
-    static func keys(_ s: String) -> [String] {
-        let r = NSRange(s.startIndex..., in: s)
-        var seen: [String] = []
-        for m in keyPattern.matches(in: s, range: r) {
-            if let range = Range(m.range, in: s), !seen.contains(String(s[range])) { seen.append(String(s[range])) }
-        }
-        return seen
+    init(previewHelpers: Helpers? = nil, previewPlanMode: Bool? = nil, previewPair: String? = nil,
+         planMemory: PlanModeMemory = PlanModeMemory()) {
+        _draft = State(initialValue: NewWorkDraft(planMemory: planMemory))
+        self.previewHelpers = previewHelpers
+        self.previewPlanMode = previewPlanMode
+        self.previewPair = previewPair
     }
 
+    /// The ticket keys in a summary, as the daemon finds them.
+    static func keys(_ s: String) -> [String] { NewWorkDraft.keys(s) }
+
     var body: some View {
-        let keys = Self.keys(summary)
+        @Bindable var draft = draft
+        let keys = draft.keys
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 8) {
                 LasagnaMark()
                 Text("New work").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
             }
             VStack(alignment: .leading, spacing: 8) {
-                TextField("", text: $summary, prompt: Text("What's the work? Ticket keys like B2B-123 are linked.").foregroundStyle(Palette.faint), axis: .vertical)
+                TextField("", text: $draft.summary, prompt: Text("What's the work? Ticket keys like B2B-123 are linked.").foregroundStyle(Palette.faint), axis: .vertical)
                     .lineLimit(3...8)
                     .lasagnaField()
                     .focused($summaryFocused)
                     .onKeyPress(characters: ["v"], phases: .down) { press in
                         guard press.modifiers.contains(.command), let img = Composer.pastedImage() else { return .ignored }
-                        images.append(img)
+                        draft.images.append(img)
                         return .handled
                     }
                 if !keys.isEmpty {
@@ -74,7 +58,7 @@ struct NewWorkSheet: View {
                         }
                     }
                 } else {
-                    TextField("", text: $space, prompt: Text("Jira space for a new ticket (optional)").foregroundStyle(Palette.faint))
+                    TextField("", text: $draft.space, prompt: Text("Jira space for a new ticket (optional)").foregroundStyle(Palette.faint))
                         .lasagnaField()
                 }
             }
@@ -83,34 +67,34 @@ struct NewWorkSheet: View {
                     SectionLabel(text: "Run on")
                     HStack(alignment: .top, spacing: 6) {
                         RoomChip(hint: store.roomHint(node: "")) {
-                            Chip(title: "This Mac", symbol: "laptopcomputer", on: node.isEmpty) { node = "" }
+                            Chip(title: "This Mac", symbol: "laptopcomputer", on: draft.node.isEmpty) { draft.node = "" }
                         }
                         ForEach(store.nodes) { n in
                             RoomChip(hint: n.connected ? store.roomHint(node: n.name) : RoomHint(nil)) {
                                 Chip(title: n.connected ? n.name : "\(n.name) (offline)", symbol: "desktopcomputer",
-                                     on: node == n.name) { node = n.name }
+                                     on: draft.node == n.name) { draft.node = n.name }
                                     .disabled(!n.connected)
                             }
                         }
                     }
                 }
             }
-            if node.isEmpty && !store.buildBoxes.isEmpty {
-                BuildsRunOnPicker(boxes: store.buildBoxes, chosen: $buildBox)
+            if draft.node.isEmpty && !store.buildBoxes.isEmpty {
+                BuildsRunOnPicker(boxes: store.buildBoxes, chosen: $draft.buildBox)
             }
-            if let h = helpers ?? previewHelpers, h.tool("brigade")?.installed == true {
-                HelpersToggle(helpers: h, on: $useHelpers)
+            if let h = draft.helpers ?? previewHelpers, h.tool("brigade")?.installed == true {
+                HelpersToggle(helpers: h, on: $draft.useHelpers)
             }
-            PlanModeToggle(on: Binding(get: { planMode }, set: { planMode = $0; planTouched = true }))
-            if node.isEmpty && store.hasTakePeople {
-                PairPicker(repo: planRepo, login: $pair)
+            PlanModeToggle(on: Binding(get: { draft.planMode }, set: { draft.setPlanMode($0) }))
+            if draft.node.isEmpty && store.hasTakePeople {
+                PairPicker(repo: planRepo, login: $draft.pair)
             }
             HStack(spacing: 8) {
                 Image(systemName: "photo.on.rectangle.angled").foregroundStyle(Palette.muted)
-                Text(images.isEmpty ? "Paste or drop screenshots" : "\(images.count) image\(images.count == 1 ? "" : "s") attached")
-                    .foregroundStyle(images.isEmpty ? Palette.muted : Palette.text2)
-                if !images.isEmpty {
-                    Button("Clear") { images = [] }.buttonStyle(.plain).foregroundStyle(Palette.primary)
+                Text(draft.images.isEmpty ? "Paste or drop screenshots" : "\(draft.images.count) image\(draft.images.count == 1 ? "" : "s") attached")
+                    .foregroundStyle(draft.images.isEmpty ? Palette.muted : Palette.text2)
+                if !draft.images.isEmpty {
+                    Button("Clear") { draft.images = [] }.buttonStyle(.plain).foregroundStyle(Palette.primary)
                 }
             }
             .font(.ui(size: 13))
@@ -119,35 +103,35 @@ struct NewWorkSheet: View {
                 .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(Palette.input))
             .dropDestination(for: URL.self) { urls, _ in
                 for u in urls {
-                    if let d = try? Data(contentsOf: u) { images.append((u.lastPathComponent, d)) }
+                    if let d = try? Data(contentsOf: u) { draft.images.append((u.lastPathComponent, d)) }
                 }
                 return true
             }
-            if let error { Text(error).foregroundStyle(Palette.danger).font(.ui(size: 12)) }
+            if let error = draft.error { Text(error).foregroundStyle(Palette.danger).font(.ui(size: 12)) }
             HStack(spacing: 8) {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .buttonStyle(LasagnaButton())
                     .keyboardShortcut(.cancelAction)
-                Button(busy ? "Creating…" : "Create") { create() }
+                Button(draft.busy ? "Creating…" : "Create") { create() }
                     .buttonStyle(LasagnaButton(kind: .primary))
                     .keyboardShortcut(.defaultAction)
-                    .disabled(busy || summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(!draft.canCreate)
             }
         }
         .padding(22)
         .frame(width: 520)
         .background(Palette.card)
         .task { await store.refreshMachines() }
-        .task(id: node) { await loadHelpers() }
+        .task(id: draft.node) { await loadHelpers() }
         .onAppear {
-            space = store.client.config.lastJiraSpace
+            draft.space = store.client.config.lastJiraSpace
             summaryFocused = true
-            planMode = previewPlanMode ?? planMemory.on(for: planRepo)
-            if let p = previewPair { pair = p }
+            if let p = previewPlanMode { draft.presetPlanMode(p) } else { draft.followPlanMemory(repos: store.catalog.repos) }
+            if let p = previewPair { draft.pair = p }
         }
-        .onChange(of: summary) {
-            if !planTouched && previewPlanMode == nil { planMode = planMemory.on(for: planRepo) }
+        .onChange(of: draft.summary) {
+            if previewPlanMode == nil { draft.followPlanMemory(repos: store.catalog.repos) }
         }
     }
 
@@ -155,37 +139,18 @@ struct NewWorkSheet: View {
     /// default.
     private func loadHelpers() async {
         guard previewHelpers == nil else {
-            useHelpers = previewHelpers?.ready ?? false
+            draft.useHelpers = previewHelpers?.ready ?? false
             return
         }
-        helpers = try? await store.client.helpers(node: node.isEmpty ? nil : node)
-        useHelpers = helpers?.ready ?? false
+        await draft.loadHelpers(store.client)
     }
 
     /// The repo the summary names, whose Plan mode choice it follows.
-    private var planRepo: String? { PlanModeMemory.repo(in: summary, repos: store.catalog.repos) }
+    private var planRepo: String? { draft.repo(in: store.catalog.repos) }
 
     private func create() {
-        planMemory.set(planMode, for: planRepo)
-        busy = true
-        error = nil
-        let keysFound = !Self.keys(summary).isEmpty
-        let box = node.isEmpty ? store.buildBoxes.first { $0.cloud?.id == buildBox } : nil
         Task {
-            do {
-                try await store.create(summary: summary.trimmingCharacters(in: .whitespacesAndNewlines),
-                                       jiraSpace: keysFound ? "" : space.trimmingCharacters(in: .whitespaces),
-                                       node: node.isEmpty ? nil : node,
-                                       images: images.map { ($0.name, $0.data) },
-                                       helpers: helpers?.tool("brigade")?.installed == true ? useHelpers : nil,
-                                       buildBox: box?.cloud.map { BuildBox(provider: $0.provider, id: $0.id, name: box?.name) },
-                                       planMode: planMode,
-                                       pair: node.isEmpty && !pair.isEmpty ? pair : nil)
-                dismiss()
-            } catch {
-                self.error = error.localizedDescription
-            }
-            busy = false
+            if await draft.create(in: store) != nil { dismiss() }
         }
     }
 }

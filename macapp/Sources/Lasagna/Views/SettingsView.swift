@@ -34,6 +34,7 @@ struct GeneralSettings: View {
     @State private var loginItem = LoginItem.isOn
     @State private var loginError: String?
     @State private var hotKeyTaken = false
+    @State private var newWorkHotKeyTaken = false
 
     var body: some View {
         @Bindable var settings = store.settings
@@ -64,6 +65,13 @@ struct GeneralSettings: View {
                         .onChange(of: settings.hotKey) { hotKeyTaken = !store.registerHotKey() }
                 }
                 if hotKeyTaken {
+                    Text("Another app holds that shortcut; pick another.").font(Theme.meta).foregroundStyle(Palette.danger)
+                }
+                LabeledContent("Quick new work") {
+                    HotKeyRecorder(combo: $settings.newWorkHotKey)
+                        .onChange(of: settings.newWorkHotKey) { newWorkHotKeyTaken = !store.registerNewWorkHotKey() }
+                }
+                if newWorkHotKeyTaken {
                     Text("Another app holds that shortcut; pick another.").font(Theme.meta).foregroundStyle(Palette.danger)
                 }
             }

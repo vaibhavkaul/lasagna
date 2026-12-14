@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import OSLog
 
 /// One work's chat as far as it was loaded: the newest page first, older
 /// pages as the user scrolls up, and live items from events.
@@ -598,6 +599,8 @@ final class AppStore {
     @ObservationIgnored private var reconcileTask: Task<Void, Never>?
     @ObservationIgnored private var notifier: Notifier?
     @ObservationIgnored private var hotKey: HotKey?
+    @ObservationIgnored private var newWorkHotKey: HotKey?
+    @ObservationIgnored private var quickPanel: QuickPanelController?
     @ObservationIgnored private var launched = false
     /// Opens the main window again after it was closed; set by the window.
     @ObservationIgnored var openMainWindow: (() -> Void)?
@@ -730,7 +733,9 @@ final class AppStore {
         notifier = Notifier { [weak self] action in self?.perform(action) }
         notifier?.requestPermission()
         hotKey = HotKey { [weak self] in self?.bringForward() }
+        newWorkHotKey = HotKey { [weak self] in self?.newWorkFromAnywhere() }
         registerHotKey()
+        registerNewWorkHotKey()
         Task {
             if settings.startDaemon, (try? await client.health()) == nil {
                 try? DaemonLauncher.start(home: client.config.home)
@@ -744,7 +749,34 @@ final class AppStore {
     }
 
     @discardableResult
-    func registerHotKey() -> Bool { hotKey?.register(settings.hotKey) ?? false }
+    func registerHotKey() -> Bool {
+        let ok = hotKey?.register(settings.hotKey) ?? false
+        Self.log.notice("hotkey \(self.settings.hotKey.display, privacy: .public) (bring forward) registered: \(ok)")
+        return ok
+    }
+
+    @discardableResult
+    func registerNewWorkHotKey() -> Bool {
+        let ok = newWorkHotKey?.register(settings.newWorkHotKey) ?? false
+        Self.log.notice("hotkey \(self.settings.newWorkHotKey.display, privacy: .public) (new work) registered: \(ok)")
+        return ok
+    }
+
+    /// The New work shortcut, from any app: the Quick new work panel over
+    /// whatever is in front, without bringing Lasagna's window forward.
+    /// Pressed again, it closes the panel (the draft stays).
+    func newWorkFromAnywhere() {
+        Self.log.notice("hotkey: quick new work")
+        quickNewWork()
+    }
+
+    /// Opens or closes the Quick new work panel.
+    func quickNewWork() {
+        if quickPanel == nil { quickPanel = QuickPanelController(store: self) }
+        quickPanel?.toggle()
+    }
+
+    static let log = Logger(subsystem: "dev.lasagna.app", category: "app")
 
     /// Brings the main window to the front, opening it again if it was
     /// closed.
@@ -1365,18 +1397,18 @@ final class AppStore {
         run { _ = try await self.client.start(id) }
     }
 
-    func create(summary: String, jiraSpace: String, node: String?, images: [(String, Data)],
-                helpers: Bool? = nil, buildBox: BuildBox? = nil, planMode: Bool = false, pair: String? = nil) async throws {
-        let req = CreateWork(summary: summary, jiraSpace: jiraSpace.isEmpty ? nil : jiraSpace,
-                             hold: images.isEmpty ? nil : true, node: node, helpers: helpers, buildBox: buildBox,
-                             planMode: planMode ? true : nil, pair: pair)
-        var w = try await client.create(req)
-        if !images.isEmpty {
-            for (name, data) in images { _ = try await client.attach(w.id, name: name, data: data) }
+    /// Makes a new work, attaches its images and starts it, and selects it
+    /// in the main window (which stays where it is).
+    @discardableResult
+    func create(_ r: NewWorkRequest) async throws -> Work {
+        var w = try await client.create(r.createWork)
+        if !r.images.isEmpty {
+            for (name, data) in r.images { _ = try await client.attach(w.id, name: name, data: data) }
             w = try await client.start(w.id)
         }
         mutate { $0.applyAnswer(w) }
         select(w.id)
+        return w
     }
 
     // MARK: workflows

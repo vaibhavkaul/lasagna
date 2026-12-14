@@ -40,6 +40,7 @@ struct MenuBarContent: View {
             store.bringForward()
             store.sheet = .newWork
         }
+        Button("Quick New Work…") { store.quickNewWork() }
         Divider()
         Button("Quit Lasagna") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
