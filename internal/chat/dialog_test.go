@@ -284,3 +284,17 @@ func TestReadPlanDialog(t *testing.T) {
 		t.Fatalf("revised: %+v", r)
 	}
 }
+
+// Claude Code's suggested next prompt is dim ghost text in an empty box:
+// the box counts as empty. Typed text isn't dim.
+func TestInputBoxIgnoresSuggestedPrompt(t *testing.T) {
+	rule := strings.Repeat("─", 40)
+	ghost := []string{rule, "\x1b[39m❯ \x1b[2mcheck on the step 2 and step 3 PRs\x1b[0m", rule}
+	if got := chat.InputBox(ghost); got != "" {
+		t.Fatalf("a suggestion read as typed text: %q", got)
+	}
+	typed := []string{rule, "\x1b[39m❯ check on the step 2 PRs", rule}
+	if got := chat.InputBox(typed); got != "check on the step 2 PRs" {
+		t.Fatalf("typed text = %q", got)
+	}
+}

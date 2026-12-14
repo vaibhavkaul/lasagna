@@ -529,7 +529,9 @@ var pastedText = regexp.MustCompile(`\[Pasted text #\d+`)
 func InputBox(screen []string) string {
 	lines := make([]string, len(screen))
 	for i, l := range screen {
-		lines[i] = strings.TrimRight(Strip(l), " ")
+		// Dim text in the box is Claude Code's suggested next prompt (ghost
+		// text), not anything typed: it counts as empty.
+		lines[i] = strings.TrimRight(Strip(dimText.ReplaceAllString(l, "")), " ")
 	}
 	end := lastIndex(lines, rule.MatchString)
 	if end < 1 {
@@ -573,6 +575,10 @@ var spinner = regexp.MustCompile(`^\s*\S\s+\S+…\s*\(`)
 
 // placeholder is the hint Claude Code shows in an empty input box.
 var placeholder = regexp.MustCompile(`^Try "`)
+
+// dimText is a run of dim (faint) text in a captured line, up to the
+// escape that ends it: how Claude Code draws a suggested prompt.
+var dimText = regexp.MustCompile(`\x1b\[2m[^\x1b]*(?:\x1b\[(?:0|22)?m)?`)
 
 // PromptState says where a captured agent pane is (ScreenPrompt and the
 // others): only at ScreenPrompt does a message typed in start a turn.
