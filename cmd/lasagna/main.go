@@ -260,6 +260,7 @@ func runDaemon(args []string) error {
 	go srv.MeterBoxes(context.Background())
 	go srv.Watch(context.Background())
 	go srv.CheckUpdates(context.Background())
+	go srv.WatchBrigade(context.Background())
 	go srv.Poll(context.Background())
 	go srv.KeepTeammates(context.Background())
 	// The web UI for other devices, when it was on before this start.

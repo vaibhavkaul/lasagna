@@ -5,6 +5,7 @@ import (
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/cloud"
+	"github.com/vaibhavkaul/lasagna/internal/helpers"
 )
 
 // UseProvider points every provider at f and makes a new machine's waits
@@ -30,3 +31,11 @@ func UseNodeFeatures(f []string) (restore func()) {
 
 // WatchStartsAfter runs the start watchdog as if d had passed.
 func (s *Server) WatchStartsAfter(d time.Duration) { s.watchStarts(time.Now().Add(d)) }
+
+// UseHelperFinder makes the daemon find brigade and the other CLIs with
+// f (tests); restore puts things back.
+func UseHelperFinder(f func() helpers.Finder) (restore func()) {
+	old := helperFinder
+	helperFinder = f
+	return func() { helperFinder = old }
+}

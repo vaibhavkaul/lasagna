@@ -523,6 +523,39 @@ struct HelperTool: Codable, Hashable {
     var path: String?
     var version: String?
     var outdated: Bool?
+    /// brigade's newest release, once the daemon has looked it up.
+    var latest: HelperLatest?
+}
+
+/// A CLI's newest release, the notes since the installed version (newest
+/// first), and how to update: auto when the daemon runs the command itself
+/// (mise or cargo), else a command to copy.
+struct HelperLatest: Codable, Hashable {
+    var version: String
+    var newer: Bool
+    var notes: [HelperReleaseNote]?
+    var url: String?
+    var method: String
+    var command: String
+    var auto: Bool
+    var checked: Int64?
+}
+
+struct HelperReleaseNote: Codable, Hashable {
+    var version: String
+    var body: String
+}
+
+/// POST /helpers/brigade/update: whether it ran, the version before and
+/// after, and on a failure the error and the end of the command's output.
+struct HelperUpdate: Codable, Hashable {
+    var ran: Bool
+    var from: String?
+    var version: String?
+    var command: String?
+    var error: String?
+    var output: String?
+    var helpers: Helpers
 }
 
 struct HelperAgent: Codable, Hashable, Identifiable {

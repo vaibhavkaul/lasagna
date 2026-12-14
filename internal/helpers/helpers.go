@@ -28,12 +28,17 @@ const (
 )
 
 // Finder finds the CLIs and asks brigade for its roster. Tests replace
-// LookPath, Run and Home.
+// LookPath, Run, Exec, Executable and Home.
 type Finder struct {
 	LookPath func(string) (string, error)
 	// Run runs a command and returns its standard output.
-	Run  func(ctx context.Context, name string, args ...string) ([]byte, error)
-	Home string
+	Run func(ctx context.Context, name string, args ...string) ([]byte, error)
+	// Exec runs a command in a folder and returns all it printed: an
+	// update.
+	Exec func(ctx context.Context, dir, name string, args ...string) ([]byte, error)
+	// Executable reports whether a file can be run; nil looks at the disk.
+	Executable func(string) bool
+	Home       string
 }
 
 // Default is the Finder for this machine.
@@ -44,6 +49,7 @@ func Default() Finder {
 		Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			return exec.CommandContext(ctx, name, args...).Output()
 		},
+		Exec: execIn,
 		Home: home,
 	}
 }
@@ -58,7 +64,10 @@ func (f Finder) Tools() []api.HelperTool {
 		}
 		return t
 	}
-	brigade := tool(Brigade, "brigade")
+	brigade := api.HelperTool{Name: Brigade, Title: "brigade"}
+	if p := f.BrigadePath(); p != "" {
+		brigade.Installed, brigade.Path = true, p
+	}
 	if brigade.Installed {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		out, err := f.Run(ctx, brigade.Path, "--version")

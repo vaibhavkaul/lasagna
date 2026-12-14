@@ -561,6 +561,50 @@ type HelperTool struct {
 	// Outdated says it is older than Lasagna needs.
 	Version  string `json:"version,omitempty"`
 	Outdated bool   `json:"outdated,omitempty"`
+	// Latest is brigade's newest release, when the daemon has looked it
+	// up and the installed version can be read.
+	Latest *HelperLatest `json:"latest,omitempty"`
+}
+
+// HelperLatest is a CLI's newest release and how to update to it.
+type HelperLatest struct {
+	// Version is the newest release, like "0.20.0".
+	Version string `json:"version"`
+	// Newer says it is newer than the installed version.
+	Newer bool `json:"newer"`
+	// Notes are the release notes of every release after the installed
+	// version up to Version, newest first.
+	Notes []HelperReleaseNote `json:"notes,omitempty"`
+	URL   string              `json:"url,omitempty"`
+	// Method is how the CLI was installed: mise, cargo or manual.
+	Method string `json:"method"`
+	// Command updates it; Auto says POST /helpers/brigade/update runs it.
+	// Without Auto the command is only shown, to copy.
+	Command string `json:"command"`
+	Auto    bool   `json:"auto"`
+	// Checked is when the daemon last looked, in Unix seconds.
+	Checked int64 `json:"checked,omitempty"`
+}
+
+// HelperReleaseNote is one release's notes.
+type HelperReleaseNote struct {
+	Version string `json:"version"`
+	Body    string `json:"body"`
+}
+
+// HelperUpdate is POST /helpers/brigade/update: what ran and how it went.
+// Ran is false when Lasagna doesn't know how brigade was installed; then
+// Command is the one to run by hand.
+type HelperUpdate struct {
+	Ran     bool   `json:"ran"`
+	From    string `json:"from,omitempty"`
+	Version string `json:"version,omitempty"`
+	Command string `json:"command,omitempty"`
+	// Error says why it failed, with Output the end of the command's
+	// output.
+	Error   string  `json:"error,omitempty"`
+	Output  string  `json:"output,omitempty"`
+	Helpers Helpers `json:"helpers"`
 }
 
 // HelperAgent is one agent of brigade's roster, as `brigade agents --json`

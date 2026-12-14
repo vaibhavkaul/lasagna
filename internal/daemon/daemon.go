@@ -213,6 +213,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("PUT /appearance", guard(s.setAppearanceHandler))
 	mux.HandleFunc("GET /helpers", guard(s.helpersHandler))
 	mux.HandleFunc("POST /helpers", guard(s.setHelpersHandler))
+	s.brigadeRoutes(mux, guard)
 	mux.HandleFunc("POST /nodes/invite", guard(s.inviteHandler))
 	mux.HandleFunc("DELETE /nodes/{id}", guard(s.removeNodeHandler))
 	mux.HandleFunc("POST /nodes/{id}/update", guard(s.updateNodeHandler))

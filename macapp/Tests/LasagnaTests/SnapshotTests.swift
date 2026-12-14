@@ -137,6 +137,23 @@ final class SnapshotTests: XCTestCase {
              CGSize(width: 780, height: 560)),
             ("models-settings-missing", AnyView(ModelsSettings(preview: SampleData.helpers, previewSelection: "agy").environment(SampleData.store())),
              CGSize(width: 780, height: 560)),
+            ("brigade-update-available", AnyView(BrigadeDetail(tool: SampleData.oldBrigade, check: {}, preview: true).padding(20)
+                .frame(maxHeight: .infinity, alignment: .top).background(Palette.canvas)), CGSize(width: 560, height: 260)),
+            ("brigade-updating", AnyView(BrigadeDetail(tool: SampleData.oldBrigade, check: {}, phase: .updating, preview: true).padding(20)
+                .frame(maxHeight: .infinity, alignment: .top).background(Palette.canvas)), CGSize(width: 560, height: 200)),
+            ("brigade-update-failed", AnyView(BrigadeDetail(tool: SampleData.oldBrigade, check: {},
+                                                            phase: .failed(error: "mise exited with status 1",
+                                                                           output: "mise ERROR failed to install github:sddamico/brigade@0.20.0\nmise ERROR HTTP 403 rate limit exceeded",
+                                                                           command: "mise use -g github:sddamico/brigade@0.20.0"),
+                                                            preview: true).padding(20)
+                .frame(maxHeight: .infinity, alignment: .top).background(Palette.canvas)), CGSize(width: 560, height: 320)),
+            ("brigade-up-to-date", AnyView(BrigadeDetail(tool: {
+                var t = SampleData.oldBrigade
+                t.version = "0.20.0"
+                t.latest?.newer = false
+                return t
+            }(), check: {}, preview: true).padding(20)
+                .frame(maxHeight: .infinity, alignment: .top).background(Palette.canvas)), CGSize(width: 560, height: 200)),
             ("helper-run", AnyView(VStack(alignment: .leading, spacing: 18) {
                 ToolGroup(item: SampleData.helperChat)
                 Spacer()

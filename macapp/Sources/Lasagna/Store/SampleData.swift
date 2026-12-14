@@ -285,6 +285,14 @@ enum SampleData {
                              status: "not_installed")],
         enabled: true, allowed: ["opus", "sol", "astra", "neon"], ready: true)
 
+    /// brigade installed with mise at 0.18.0 while 0.20.0 is out.
+    static let oldBrigade = HelperTool(
+        name: "brigade", title: "brigade", installed: true, path: "/Users/pat/.local/share/mise/shims/brigade", version: "0.18.0",
+        latest: HelperLatest(version: "0.20.0", newer: true,
+                             notes: [HelperReleaseNote(version: "0.20.0", body: "- Version 0.20.0\n- Split the orchestrate skill out of the brigade skill"),
+                                     HelperReleaseNote(version: "0.19.1", body: "- Version 0.19.1\n- Move astra to a newer model")],
+                             method: "mise", command: "mise use -g github:sddamico/brigade@0.20.0", auto: true))
+
     /// A tool group in which the agent asked two helpers: one done, one
     /// still running.
     static let helperChat = ChatItem(id: "h1", kind: ChatKind.tools, at: ago(300), tookMs: 130_000, calls: [
