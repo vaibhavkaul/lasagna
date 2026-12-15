@@ -343,7 +343,11 @@ struct ChatView: View {
                 .onChange(of: last) { old, new in
                     guard old != new else { return }
                     if atBottom {
-                        withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                        // No animation: in a burst each animated scroll was cut
+                        // short by the next row, the bottom marker kept leaving
+                        // and coming back into view, and the chat redrew in a
+                        // loop (minutes, in the burst benchmark).
+                        proxy.scrollTo("bottom", anchor: .bottom)
                     } else if old?.id != new?.id {
                         unseen = true
                     }
