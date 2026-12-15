@@ -292,7 +292,13 @@ func (r Repo) Remove(path string) error {
 func Unsaved(main, path, branch string) string {
 	if path != "" {
 		if _, err := os.Stat(path); err == nil {
-			if out, _ := git(path, "status", "--porcelain"); strings.TrimSpace(out) != "" {
+			out, err := git(path, "status", "--porcelain")
+			if err != nil {
+				// Not a checkout git can read (its link to the repo is
+				// broken): what's in it can't be checked, so it isn't clean.
+				return "isn't a git checkout Lasagna can check any more, so its files can't be checked"
+			}
+			if strings.TrimSpace(out) != "" {
 				return "uncommitted changes"
 			}
 		}

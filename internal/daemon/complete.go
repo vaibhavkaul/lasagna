@@ -66,8 +66,8 @@ func (s *Server) Complete(id string, discard bool) (api.Work, []api.Unsaved, err
 			if _, err := os.Stat(r.Worktree); err == nil {
 				// Checked above: nothing here is lost, or the user chose to
 				// discard it. --force also takes untracked files.
-				if out, err := exec.Command("git", "-C", r.Path, "worktree", "remove", "--force", r.Worktree).CombinedOutput(); err != nil {
-					return w, nil, fmt.Errorf("removing the %s worktree: %w: %s", r.Name, err, strings.TrimSpace(string(out)))
+				if err := removeWorktree(r.Path, r.Worktree); err != nil {
+					return w, nil, fmt.Errorf("removing the %s worktree: %w", r.Name, err)
 				}
 			}
 		}
@@ -91,6 +91,29 @@ func (s *Server) Complete(id string, discard bool) (api.Work, []api.Unsaved, err
 	s.forgetChat(id)
 	w, err = s.Store.Get(id)
 	return w, nil, err
+}
+
+// removeWorktree removes a work's checkout of a repo. One git no longer
+// knows as main's worktree is removed through the repo it does belong to
+// (the repo was moved or cloned again); one git can't read at all was
+// already reported as unsaved, so it is left for the work folder's removal.
+func removeWorktree(main, path string) error {
+	out, err := exec.Command("git", "-C", main, "worktree", "remove", "--force", path).CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	if !strings.Contains(string(out), "is not a working tree") {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+	common, cerr := exec.Command("git", "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	if cerr != nil {
+		return nil // not a checkout git can read: the folder goes with the work
+	}
+	repo := strings.TrimSuffix(strings.TrimSpace(string(common)), "/.git")
+	if out, err := exec.Command("git", "-C", repo, "worktree", "remove", "--force", path).CombinedOutput(); err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 func (s *Server) completeHandler(w http.ResponseWriter, r *http.Request) {
