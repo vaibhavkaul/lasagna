@@ -15,7 +15,8 @@ struct PhoneSheet: View {
     @State private var status: WebStatus?
     @State private var error: String?
     @State private var busy = false
-    @State private var picked: String?
+    /// The address last picked, kept for next time ("" for none).
+    @AppStorage("phoneAddress") private var picked = ""
     @State private var copied = false
 
     var body: some View {

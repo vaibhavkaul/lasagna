@@ -24,18 +24,25 @@ enum PhoneLink {
         return .ready(list)
     }
 
-    /// The addresses, the configured host first, then Wi-Fi (en0), then
-    /// the rest as the daemon listed them.
+    /// The addresses: the configured host first, then a VPN address (the
+    /// 100.64.0.0/10 range overlay VPNs hand out, which reach this Mac from
+    /// any network), then Wi-Fi (en0), then the rest as the daemon listed
+    /// them.
     static func addresses(_ st: WebStatus) -> [WebAddress] {
         let all = st.addresses ?? []
         func rank(_ a: WebAddress) -> Int {
-            switch a.interface {
-            case "web.host": return 0
-            case "en0": return 1
-            default: return 2
-            }
+            if a.interface == "web.host" { return 0 }
+            if isVPN(a.host) { return 1 }
+            if a.interface == "en0" { return 2 }
+            return 3
         }
         return all.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+    }
+
+    /// Whether host is in 100.64.0.0/10, the shared range overlay VPNs use.
+    static func isVPN(_ host: String) -> Bool {
+        let p = host.split(separator: ".").compactMap { Int($0) }
+        return p.count == 4 && p[0] == 100 && (64...127).contains(p[1])
     }
 
     /// The link for an address, opening the work when one is given.
@@ -52,6 +59,7 @@ enum PhoneLink {
         switch a.interface {
         case "web.host": return "web.host · \(a.host)"
         case "en0": return "Wi-Fi (en0) · \(a.host)"
+        case _ where isVPN(a.host): return "VPN (\(a.interface)) · \(a.host)"
         default: return "\(a.interface) · \(a.host)"
         }
     }

@@ -68,9 +68,22 @@ func NetworkAddresses() ([]api.WebAddress, error) {
 			}
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return (out[i].Interface == "en0") && out[j].Interface != "en0" })
+	// A VPN address (100.64.0.0/10, the range overlay VPNs hand out)
+	// reaches this machine from any network, so it comes first; then Wi-Fi.
+	rank := func(a api.WebAddress) int {
+		switch {
+		case vpnRange.Contains(net.ParseIP(a.Host)):
+			return 0
+		case a.Interface == "en0":
+			return 1
+		}
+		return 2
+	}
+	sort.SliceStable(out, func(i, j int) bool { return rank(out[i]) < rank(out[j]) })
 	return out, nil
 }
+
+var vpnRange = func() *net.IPNet { _, n, _ := net.ParseCIDR("100.64.0.0/10"); return n }()
 
 func usable(ip net.IP) bool {
 	return ip.To4() != nil && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified()
