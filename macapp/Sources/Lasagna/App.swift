@@ -183,6 +183,9 @@ struct LasagnaCommands: Commands {
             Divider()
             Button("Arrange Work Windows") { store.arrangeWorkWindows() }
                 .disabled(store.popouts.isEmpty)
+            Divider()
+            // The work in front opens on the phone; without one, Lasagna.
+            Button("Open on Phone…") { store.sheet = .phone(current?.id) }
         }
     }
 }

@@ -7,14 +7,20 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'preact/hooks'
 import { Terminal } from '@xterm/xterm';
 import {
   ls, setSignedOut, HttpError, api, enc, wpath, wsURL, isPhone, isWide, when, ago, took, since, useNow,
-  showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText,
+  showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText, tapFocus,
 } from './common';
 import { Settings } from './settings';
 import { WorkflowsSheet, WorkflowCard } from './workflows';
 import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, firstName, takeBlocker, Avatar } from './teammates';
 const builtTm = (t: any) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0;
 import * as Look from './theme';
-import { workFromHash, workHash } from './route';
+import { workFromHash, workFromLocation, workHash, keepWork } from './route';
+import { ApprovalBar, ApprovalCard, ApproveBadge, autoApproveItems } from './approvals';
+import {
+  PairTabs, PairTab, PairChatCard, MentionList, PairPicker, PairFace, mentionsFor, pairBlocker, pairPeople, startPair, endPair,
+  askPair, unreadFor, type Pairing,
+} from './pairing';
+import { viewportFrame, mentionQuery, mentionRoute, autoApproveText, mergePairItem } from './logic';
 
 type Work = any;
 type Item = any;
@@ -240,8 +246,15 @@ function Login({ onDone }: { onDone: () => void }) {
   } as Record<string, string>)[new URLSearchParams(location.search).get('login') || ''] || '');
   const submit = async (e: Event) => {
     e.preventDefault();
-    const r = await fetch('/session', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token.trim() }) });
-    if (r.ok) { history.replaceState(null, '', '/'); onDone(); } else setErr('That token is not right.');
+    setErr('');
+    try {
+      const r = await fetch('/session', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token.trim() }) });
+      // Keep the work a link named, so it opens once signed in.
+      if (r.ok) { history.replaceState(null, '', keepWork(location.search, location.hash)); onDone(); }
+      else setErr(r.status === 401 ? 'That token is not right.' : `Couldn't sign in (${r.status}).`);
+    } catch {
+      setErr("Couldn't reach Lasagna. Check this device can reach the machine, then try again.");
+    }
   };
   return (
     <div class="login">
@@ -278,6 +291,8 @@ function useLive(enabled: boolean) {
   const [wfList, setWfList] = useState<any>(null);
   // The teammates' list as the last "teammates" event gave it.
   const [tmEvent, setTmEvent] = useState<any>(null);
+  // Each work's pairing, from "pair" events and GET /works/{id}/pair.
+  const [pairs, setPairs] = useState<Record<string, Pairing>>({});
   // Set once the stream has been live; reconnects counts the times it came
   // back after that, so what was missed loads again.
   const [everLive, setEverLive] = useState(false);
@@ -292,14 +307,17 @@ function useLive(enabled: boolean) {
       ws.onopen = () => {
         setLive(true); setEverLive(true); delay = 500; Look.load();
         if (opened) {
-          // Chats missed events while away: each loads again when opened.
+          // Chats and pairings missed events while away: each loads again
+          // when opened.
           setChats({});
+          setPairs({});
           setReconnects((n) => n + 1);
         }
         opened = true;
       };
       ws.onmessage = (m) => {
-        const ev = JSON.parse(m.data);
+        let ev: any;
+        try { ev = JSON.parse(m.data); } catch { return; }
         if (ev.type === 'appearance') { Look.onEvent(ev.appearance); return; }
         if (ev.type === 'chat') {
           touch(ev.id);
@@ -333,6 +351,10 @@ function useLive(enabled: boolean) {
         if (ev.type === 'update') { setUpdateTick((n) => n + 1); return; }
         if (ev.type === 'workflows') { setWfList(ev.workflows); return; }
         if (ev.type === 'teammates') { setTmEvent(ev.teammates); return; }
+        if (ev.type === 'pair') { if (ev.id && ev.pair) setPairs((p) => ({ ...p, [ev.id]: ev.pair })); return; }
+        // A delivery's cards come again as chat items; the delivery itself
+        // needs nothing more here.
+        if (ev.type === 'delivery') return;
         if (ev.type === 'notify') { const n = ev.notice || {}; showToast((n.title || 'Workflow') + (n.body ? ': ' + n.body : '')); return; }
         if (ev.type === 'workflow') return;
         if (ev.type === 'status') touch(ev.id);
@@ -391,8 +413,21 @@ function useLive(enabled: boolean) {
   const loadPrompt = useCallback(async (id: string) => {
     try { const p = await api(wpath(id) + '/prompt'); setPrompts((x) => ({ ...x, [id]: p && p.kind ? p : null })); } catch { /* an older daemon */ }
   }, []);
+  const loadPair = useCallback(async (id: string) => {
+    try { const p = await api(wpath(id) + '/pair'); setPairs((x) => ({ ...x, [id]: p })); } catch { /* an older daemon, or a joined machine's work */ }
+  }, []);
+  const setPair = useCallback((id: string, p: Pairing | null | undefined) => { if (p) setPairs((x) => ({ ...x, [id]: p })); }, []);
+  // Puts items the daemon answered with into a loaded chat, as events do.
+  const mergeChat = useCallback((id: string, add: Item[]) => {
+    setChats((c) => {
+      const t = c[id]; if (!t) return c;
+      const items = t.items.slice();
+      for (const it of add) { const i = items.findIndex((x) => x.id === it.id); if (i >= 0) items[i] = it; else items.push(it); }
+      return { ...c, [id]: { ...t, items } };
+    });
+  }, []);
   const retry = useCallback(() => retryNow.current(), []);
-  return { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, updateTick, wfList, setWfList, tmEvent, loadChat, loadOlder, loadPrompt };
+  return { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, updateTick, wfList, setWfList, tmEvent, loadChat, loadOlder, loadPrompt, pairs, loadPair, setPair, mergeChat };
 }
 
 // "Lasagna vX is out", while the daemon knows of a newer version that
@@ -421,6 +456,7 @@ function UpdateNotice({ live, tick }: { live: boolean; tick: number }) {
 function Status({ w, age }: { w: Work; age: string }) {
   if (w.offline) return <span class="st c-faint">○ Offline</span>;
   if (w.status === 'needs_input' && w.status_detail === 'plan ready' && !(w.approvals || []).length) return <span class="st c-warning">☰ Plan ready</span>;
+  if (waits(w) && (w.approvals || []).length) return <ApproveBadge n={w.approvals.length} />;
   if (waits(w)) {
     const perm = (w.approvals || []).length > 0 || (w.status_detail || '').startsWith('asks permission');
     return <span class="st c-warning">{perm ? '⛉ Approval' : '? Asked'}</span>;
@@ -442,6 +478,7 @@ function WorkRow({ w, sel, age, onPick, onMenu }: any) {
         {first ? <Fragment><Badge name={first} /><span class="repo">{repoLine(w)}</span></Fragment>
           : <span class="faint">{w.node || 'No repo yet'}</span>}
         <span class="grow" />
+        {w.pair && <span class="pair-dot" title={'Pairing with ' + (w.pair.name || w.pair.login)} aria-label={'Pairing with ' + (w.pair.name || w.pair.login)}><PairFace p={w.pair} size={16} /></span>}
         {w.pinned && <span class="pin" title="Pinned" aria-label="Pinned"><PinIcon /></span>}
         <Status w={w} age={age} />
       </div>
@@ -482,7 +519,7 @@ function MachinesButton({ machines, nodes, onOpen }: any) {
   );
 }
 
-function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn, tmCount, onTeammates, onPick, onMenu, onNew, onHistory, onWorkflows, onMachines, onSettings, onCollapse }: any) {
+function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn, tmCount, onTeammates, onPick, onMenu, onNew, onHistory, onWorkflows, onMachines, onSettings, onCollapse, top }: any) {
   const [q, setQ] = useState('');
   const now = useNow(true);
   const shown = useMemo(() => matchWorks(sidebarOrder(works), q), [works, q]);
@@ -490,13 +527,14 @@ function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn,
     <nav class="side" aria-label="Works">
       <div class="brand"><Mark /> Lasagna <span class={'conn' + (live ? ' on' : '')} title={live ? 'live' : 'reconnecting'} />
         <span class="grow" />{onCollapse && <button class="icon side-toggle" onClick={onCollapse} title="Hide sidebar" aria-label="Hide sidebar">◧</button>}</div>
+      {top}
       <div class="search">
         <label><span aria-hidden="true">⌕</span><span class="sr">Search</span>
           <input value={q} placeholder="Search" onInput={(e: any) => setQ(e.target.value)} /></label>
-        <button class="icon" onClick={onNew} title="New work" aria-label="New work">✎</button>
+        <button class="btn primary new-btn" onClick={onNew} title="New work"><span>＋ New</span><span class="long">＋ New work</span></button>
       </div>
       <div class="rows">
-        {works.length === 0 && (live ? <div class="empty"><b>No works yet</b>Start one with the ✎ button.</div>
+        {works.length === 0 && (live ? <div class="empty"><b>No works yet</b>Start one with ＋ New.</div>
           : <div class="empty"><span class="spin" /></div>)}
         {works.length > 0 && shown.length === 0 && <div class="empty"><b>No matches</b>Nothing matches “{q}”.</div>}
         {shown.map((w: Work) => (
@@ -516,18 +554,28 @@ function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn,
   );
 }
 
+// A context menu at a point, kept on screen: measured once drawn and moved
+// in from the edges, scrolling when it is taller than the screen. An item
+// with heading is a section's title.
 function Menu({ x, y, items, onClose }: { x: number; y: number; items: any[]; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ left: x, top: y });
   useEffect(() => {
     const off = () => onClose();
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    setTimeout(() => window.addEventListener('click', off), 0);
+    const t = setTimeout(() => window.addEventListener('click', off), 0);
     window.addEventListener('keydown', k);
-    return () => { window.removeEventListener('click', off); window.removeEventListener('keydown', k); };
+    const el = ref.current;
+    if (el) {
+      const r = el.getBoundingClientRect();
+      const vw = document.documentElement.clientWidth, vh = window.visualViewport?.height || window.innerHeight;
+      setPos({ left: Math.max(8, Math.min(x, vw - r.width - 8)), top: Math.max(8, Math.min(y, vh - r.height - 8)) });
+    }
+    return () => { clearTimeout(t); window.removeEventListener('click', off); window.removeEventListener('keydown', k); };
   }, []);
-  const left = Math.min(x, window.innerWidth - 210), top = Math.min(y, window.innerHeight - items.length * 34 - 20);
   return (
-    <div class="menu" style={`left:${left}px;top:${top}px`} role="menu">
-      {items.map((it, i) => it === '-' ? <hr key={i} /> : (
+    <div class="menu" ref={ref} style={`left:${pos.left}px;top:${pos.top}px`} role="menu">
+      {items.map((it, i) => it === '-' ? <hr key={i} /> : it.heading ? <div key={i} class="pop-h">{it.label}</div> : (
         <button key={i} role="menuitem" class={it.danger ? 'danger' : ''} disabled={it.disabled} title={it.title} onClick={() => { onClose(); it.run(); }}>{it.label}</button>
       ))}
     </div>
@@ -801,8 +849,9 @@ async function copyCode(e: any) {
   setTimeout(() => { b.textContent = 'Copy'; b.classList.remove('done'); }, 1400);
 }
 
-function ChatItem({ it, now, bx, w, tms }: { it: Item; now: number; bx: BoxCtx; w?: Work; tms?: any[] | null }) {
+function ChatItem({ it, now, bx, w, tms, onReply }: { it: Item; now: number; bx: BoxCtx; w?: Work; tms?: any[] | null; onReply?: (t: string) => void }) {
   switch (it.kind) {
+    case 'pair': return w && it.pair ? <PairChatCard it={it} w={w} tms={tms || null} onReply={onReply || (() => {})} /> : null;
     case 'workflow': return <WorkflowCard it={it} workId={w?.id || ''} ro={!!w?.offline} />;
     case 'prereview': return <TakeCard it={it} w={w} />;
     case 'user':
@@ -835,9 +884,9 @@ function ChatItem({ it, now, bx, w, tms }: { it: Item; now: number; bx: BoxCtx; 
     case 'approved': {
       const a = it.approved;
       if (!a) return null;
-      const head = a.state === 'auto' ? 'Auto-approved (your setting)' : a.state === 'declined' ? 'You declined' : a.state === 'failed' ? 'Approved, but it failed' : 'You approved';
+      const head = a.state === 'auto' ? 'Auto-approved (your setting)' : a.state === 'declined' ? 'You declined' : a.state === 'failed' ? 'You approved, but it failed' : 'You approved';
       return (
-        <div class={'small ' + (a.state === 'failed' ? 'c-danger' : 'muted')}>✓ {head}: {a.state === 'declined' ? a.summary : a.outcome}
+        <div class={'small ' + (a.state === 'failed' ? 'c-danger' : 'muted')}>✓ {head}: {a.state === 'declined' ? a.summary : a.outcome || a.summary}
           {a.url && <> · <a href={a.url} target="_blank" rel="noopener">Open</a></>}</div>
       );
     }
@@ -845,7 +894,7 @@ function ChatItem({ it, now, bx, w, tms }: { it: Item; now: number; bx: BoxCtx; 
   return null;
 }
 
-function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTerminal, tms }: any) {
+function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTerminal, tms, onReply }: any) {
   const box = useRef<HTMLDivElement>(null);
   const bottom = useRef(true);
   const [unseen, setUnseen] = useState(false);
@@ -858,23 +907,48 @@ function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTer
   const lastUser = [...items].reverse().find((x) => x.kind === 'user');
   const lastId = items.length ? items[items.length - 1].id : '';
 
+  // Earlier messages load above what's shown: the scroll height before,
+  // so what the user is reading stays put instead of jumping.
+  const anchor = useRef<{ h: number; cursor: string; at: number } | null>(null);
+  const older = () => {
+    const el = box.current;
+    // One load per page; a failed one may be tried again after a moment.
+    const last = anchor.current;
+    if (!el || !thread?.cursor || (last && last.cursor === thread.cursor && Date.now() - last.at < 5000)) return;
+    anchor.current = { h: el.scrollHeight, cursor: thread.cursor, at: Date.now() };
+    onOlder(thread.cursor);
+  };
   useEffect(() => {
     const el = box.current; if (!el) return;
+    if (anchor.current && anchor.current.cursor !== thread?.cursor) {
+      el.scrollTop += el.scrollHeight - anchor.current.h;
+      anchor.current = null;
+      return;
+    }
     if (bottom.current) el.scrollTop = el.scrollHeight; else setUnseen(true);
-  }, [lastId, items.length, thread?.loaded]);
+  }, [lastId, items.length, thread?.loaded, thread?.cursor]);
   useEffect(() => { bottom.current = true; setUnseen(false); const el = box.current; if (el) el.scrollTop = el.scrollHeight; }, [w.id]);
+  // When the chat gets shorter (a phone's keyboard comes up, a card shows
+  // over the composer), the newest message stays in view if it was.
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => { if (bottom.current) el.scrollTop = el.scrollHeight; });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const onScroll = () => {
     const el = box.current; if (!el) return;
     bottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
     if (bottom.current) setUnseen(false);
-    if (el.scrollTop < 40 && thread?.cursor) onOlder(thread.cursor);
+    if (el.scrollTop < 40 && thread?.cursor) older();
   };
 
   return (
     <div class="chat" ref={box} onScroll={onScroll} style="position:relative">
       <div class="col">
-        {thread?.cursor && <button class="btn quiet" style="align-self:center" onClick={() => onOlder(thread.cursor)}>Load earlier</button>}
+        {thread?.cursor && <button class="btn quiet" style="align-self:center" onClick={older}>Load earlier</button>}
         {thread?.error ? (
           <div class="empty"><b>Can't read this chat</b>{thread.error}<button class="btn" onClick={onTerminal}>Show the terminal</button></div>
         ) : !thread?.loaded ? (
@@ -883,7 +957,7 @@ function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTer
           <div class="empty" style="padding-top:120px"><b>Nothing said yet</b>The agent's conversation shows here as it goes.</div>
         ) : items.map((it) => (
           <Fragment key={it.id}>
-            <ChatItem it={it} now={now} bx={bx} w={w} tms={tms} />
+            <ChatItem it={it} now={now} bx={bx} w={w} tms={tms} onReply={onReply} />
             {changes[it.id] && <ChangesCard files={changes[it.id]} folder={w.folder} onDiff={onDiff} ro={!!w.offline} />}
           </Fragment>
         ))}
@@ -939,7 +1013,7 @@ function PromptCard({ w, p, onTerminal, onReload }: any) {
         <span class="lab">{p.kind === 'permission' ? 'APPROVAL NEEDED' : 'QUESTION'}</span>
         {p.subagent && <span class="small muted">from the {p.subagent} agent</span>}
         <span class="grow" />
-        <button class="btn quiet" style="height:24px;padding:0 6px;font-weight:400;font-size:12px" onClick={onTerminal}>Answer in terminal</button>
+        <button class="btn quiet card-term" onClick={onTerminal}>Answer in terminal</button>
       </div>
       {p.kind === 'permission' ? (
         <Fragment>
@@ -954,7 +1028,7 @@ function PromptCard({ w, p, onTerminal, onReload }: any) {
             ))}
           </div>
           <form class="row" style="flex-wrap:nowrap" onSubmit={(e: any) => { e.preventDefault(); if (reply.trim()) { answer({ text: reply.trim() }); setReply(''); } }}>
-            <input class="field" style="height:32px;padding:0 10px;font-size:13px" placeholder="Or tell Claude what to do instead…" value={reply} onInput={(e: any) => setReply(e.target.value)} />
+            <input class="field card-in" placeholder="Or tell Claude what to do instead…" value={reply} onInput={(e: any) => setReply(e.target.value)} />
             <button class="btn" type="submit" disabled={!reply.trim()}>Send</button>
           </form>
         </Fragment>
@@ -971,7 +1045,7 @@ function PromptCard({ w, p, onTerminal, onReload }: any) {
           </div>
           {p.multi && <button class="btn primary" style="align-self:flex-start" disabled={!ticked.length} onClick={() => answer({ choose: opts.map((o: any) => o.key).filter((k: string) => ticked.includes(k)).join(',') })}>Submit</button>}
           {p.other && <form class="row" style="flex-wrap:nowrap" onSubmit={(e: any) => { e.preventDefault(); if (reply.trim()) { answer({ text: reply.replace(/\n/g, ' ').trim() }); setReply(''); } }}>
-            <input class="field" style="height:32px;padding:0 10px;font-size:13px" placeholder="Something else…" value={reply} onInput={(e: any) => setReply(e.target.value)} />
+            <input class="field card-in" placeholder="Something else…" value={reply} onInput={(e: any) => setReply(e.target.value)} />
             <button class="btn" type="submit" disabled={!reply.trim()}>Send</button>
           </form>}
         </Fragment>
@@ -1007,7 +1081,7 @@ function andNames(n: string[]) { return n.length < 2 ? n.join('') : n.slice(0, -
 // takes. Claude Code's plan dialog on screen: the plan, teammates' takes
 // and buttons that answer it. Takes back after the plan was approved:
 // Send to agent. Errors show on the card.
-function PlanCard({ w, p, round, tms, onTerminal, onReload }: any) {
+function PlanCard({ w, p, round, tms, onTerminal, onReload, onBig, expanded }: any) {
   const pl = round?.planning;
   const takes: any[] = pl?.takes || [];
   const remote = (w.id || '').includes(':');
@@ -1065,9 +1139,10 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload }: any) {
         {(pl?.version || 0) > 1 && <span class="small plan-ver">v{pl.version}</span>}
         <span class="grow" />
         <span class="small muted">{status}</span>
-        <button class="btn quiet" style="height:24px;padding:0 6px;font-weight:400;font-size:12px" onClick={onTerminal}>{p ? 'Answer in terminal' : 'Terminal'}</button>
+        <button class="btn quiet card-term" onClick={onTerminal}>{p ? 'Answer in terminal' : 'Terminal'}</button>
+        {!expanded && onBig && !after && <button class="icon" title="Open the plan big" aria-label="Open the plan big" onClick={onBig}>⤢</button>}
       </div>
-      {!after && <div class="md plan-md" onClick={copyCode} dangerouslySetInnerHTML={{ __html: markdown(text || '') }} />}
+      {!after && <div class={'md plan-md' + (expanded ? ' big' : '')} onClick={copyCode} dangerouslySetInnerHTML={{ __html: markdown(text || '') }} />}
       {pl && phase === 'revised' && (
         <div class="plan-shaped small">
           {sentNames.length ? 'Shaped by ' + andNames(sentNames.map((x) => x + "'s")) + ' takes' : takes.length ? andNames(takes.map(firstOf)) + ' had no concerns' : 'Revised with your feedback'}
@@ -1109,13 +1184,14 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload }: any) {
       {(err || round?.error) && <div class="small c-danger plan-err" role="alert">{err || round.error}</div>}
       {after ? (
         <div class="row">
-          <button class="btn primary" disabled={busy || !n} onClick={() => act('send', { concerns: checked })}>Send to agent</button>
+          <button class="btn primary" disabled={busy || !n} title="Type the checked concerns into the agent as a message"
+            onClick={() => act('send', { concerns: checked })}>{n === 1 ? 'Send 1 concern to agent' : `Send ${n} concerns to agent`}</button>
           <button class="btn quiet" disabled={busy} onClick={() => act('dismiss')}>Dismiss</button>
         </div>
       ) : (held || p) ? (
         <div class="row">
-          {held && <button class="btn primary" disabled={busy} onClick={() => act('start')}>Start</button>}
-          {held && <button class="btn" disabled={busy} onClick={() => act('start_auto')}>Start in auto mode</button>}
+          {held && <button class="btn primary" disabled={busy} title="Approve the plan: the agent starts, asking before it edits" onClick={() => act('start')}>Start</button>}
+          {held && <button class="btn" disabled={busy} title="Approve the plan and let the agent work in Claude Code's auto mode" onClick={() => act('start_auto')}>Start in auto mode</button>}
           {!held && canAddress && <button class="btn primary" disabled={busy} onClick={() => act('address', { concerns: checked })}>Approve and address {n}</button>}
           {!held && canAddress && <button class="btn" disabled={busy} onClick={() => act('send_back', { concerns: checked })}>Send back with these</button>}
           {!held && <button class={'btn' + (canAddress ? '' : ' primary')} disabled={busy} onClick={() => act('approve')}>{pl ? 'Approve as is' : 'Approve'}</button>}
@@ -1128,25 +1204,36 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload }: any) {
       ) : null}
       {(held || (p && (!pl || phase === 'revised') && p.other)) && (
         <form class="row" style="flex-wrap:nowrap" onSubmit={(e: any) => { e.preventDefault(); feedback(); }}>
-          <input class="field" style="height:32px;padding:0 10px;font-size:13px" placeholder="Tell Claude what to change" value={reply} onInput={(e: any) => setReply(e.target.value)} />
-          <button class="btn" type="submit" disabled={busy || (!reply.trim() && !(held && n))}>{held ? (n && !reply.trim() ? 'Send ' + n + ' as feedback' : 'Send feedback') : 'Send back'}</button>
+          <input class="field card-in" placeholder="Tell Claude what to change…" value={reply} enterkeyhint="send" onInput={(e: any) => setReply(e.target.value)} />
+          <button class="btn" type="submit" disabled={busy || (!reply.trim() && !(held && n))}
+            title={held ? 'The agent revises the plan and shows it again; nothing starts' : undefined}>
+            {held ? (n && !reply.trim() ? `Send ${n} as feedback` : n ? `Send feedback + ${n}` : 'Send feedback') : 'Send back'}</button>
         </form>
       )}
     </div>
   );
 }
 
-function ApprovalCard({ a, ro }: { a: any; ro: boolean }) {
-  const decide = (approve: boolean) => api('/approvals/' + enc(a.id), { method: 'POST', body: { approve } }).catch(fail);
+// A work's plan, big: the same card with the plan taking the height. It
+// closes itself once the plan is no longer waiting (started, or answered).
+function PlanSheet({ onClose, children }: any) {
+  const showing = !!children;
+  useEffect(() => { if (!showing) { const t = setTimeout(onClose, 1200); return () => clearTimeout(t); } }, [showing]);
   return (
-    <div class="surface pcard">
-      <span class="lab">APPROVAL NEEDED</span>
-      <div class="ttl">{a.kind === 'pr_create' ? 'Open a pull request' : 'Create a ticket'}</div>
-      <div style="font-size:13px;color:var(--text2)">{a.summary}</div>
-      {a.detail && <div class="cmd">{a.detail}</div>}
-      {ro ? <div class="small muted">Answer it once that machine is back.</div> : (
-        <div class="row"><button class="btn primary" onClick={() => decide(true)}>Approve</button><button class="btn danger" onClick={() => decide(false)}>Decline</button></div>
-      )}
+    <Sheet title="Plan" onClose={onClose} wide cls="plan-sheet">
+      <div class="diff-head"><h2>Plan</h2><span class="grow" /><button class="btn" onClick={onClose}>Done</button></div>
+      <div class="plan-sheet-body">{children || <div class="empty"><b>No plan waiting</b>It was started or answered.</div>}</div>
+    </Sheet>
+  );
+}
+
+// A queued work's way in: it has no agent yet, only what it is and Start.
+function QueuedCard({ w, onStart }: { w: Work; onStart: () => void }) {
+  return (
+    <div class="surface queued">
+      <span aria-hidden="true" class="muted">⧗</span>
+      <span class="grow"><b>Queued · not started</b><div class="small muted">Its agent starts when you press Start.</div></span>
+      <button class="btn primary" disabled={!!w.offline} onClick={onStart}>Start</button>
     </div>
   );
 }
@@ -1204,7 +1291,7 @@ function ChipMenu({ label, title, disabled, open, onToggle, children }: any) {
 // What's typed and not sent is kept per work in localStorage, across
 // switching works and reloads; sending clears it. An attached image's path
 // is in the text, so it comes back too.
-function Composer({ w, blocked, models, onTerminal }: any) {
+function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
   const [text, setText] = useState(() => ls.get('draft.' + w.id));
   useEffect(() => { if (text.trim()) ls.set('draft.' + w.id, text); else ls.del('draft.' + w.id); }, [text]);
   const [focus, setFocus] = useState(false);
@@ -1217,11 +1304,25 @@ function Composer({ w, blocked, models, onTerminal }: any) {
   const [switching, setSwitching] = useState(false);
   const [other, setOther] = useState<string | null>(null);
   const [askInterrupt, setAskInterrupt] = useState(false);
+  const [mPick, setMPick] = useState(0);
+  const tap = useMemo(() => tapFocus(() => ta.current), []);
+  // The text an @ list or / list was closed for with Esc.
+  const [closedFor, setClosedFor] = useState<string | null>(null);
   const ta = useRef<HTMLTextAreaElement>(null);
   const disabled = blocked || !!w.offline || w.status === 'ended' || w.status === 'queued';
   const placeholder = blocked ? 'Waiting for your answer above' : w.offline ? `${w.node || 'That machine'} is offline`
-    : w.status === 'ended' ? 'The agent ended. Resume it from the ⋯ menu.' : w.status === 'queued' ? 'Queued: start it first'
-      : 'Ask anything. Paste or drop a screenshot to attach it.';
+    : w.status === 'ended' ? 'The agent ended. Resume it from the ⋯ menu.' : w.status === 'queued' ? 'Queued: press Start above to begin'
+      : w.pair && !w.node ? `Ask anything. @${firstName(w.pair)} to ask your pair.`
+        : 'Ask anything. Paste or drop a screenshot to attach it.';
+  // "Reply to Dana" on a teammate's chat card fills the composer.
+  useEffect(() => {
+    const fill = (e: any) => {
+      if (e.detail?.id !== w.id) return;
+      setText(e.detail.text); setTimeout(() => { const el = ta.current; if (el) { el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); grow(); } });
+    };
+    window.addEventListener('lasagna:compose', fill);
+    return () => window.removeEventListener('lasagna:compose', fill);
+  }, [w.id]);
 
   const loadState = () => api(wpath(w.id) + '/mode').then((s: any) => setSt(s || {})).catch(() => {});
   useEffect(() => { setSt({}); api(wpath(w.id) + '/commands').then((c: any) => setCmds(Array.isArray(c) && c.length ? c : BUILTINS)).catch(() => setCmds(BUILTINS)); }, [w.id]);
@@ -1229,21 +1330,40 @@ function Composer({ w, blocked, models, onTerminal }: any) {
   useEffect(() => {
     if (!pop) return;
     const off = () => setPop('');
-    setTimeout(() => window.addEventListener('click', off), 0);
-    return () => window.removeEventListener('click', off);
+    const t = setTimeout(() => window.addEventListener('click', off), 0);
+    return () => { clearTimeout(t); window.removeEventListener('click', off); };
   }, [pop]);
 
-  const q = disabled ? undefined : /^\/([^\s]*)$/.exec(text)?.[1];
+  const q = disabled || closedFor === text ? undefined : /^\/([^\s]*)$/.exec(text)?.[1];
   const found = q !== undefined ? slashMatches(q, cmds).slice(0, 40) : [];
   // Typed in full already: nothing left to complete.
   const matches = found.length === 1 && found[0].name === q ? [] : found;
   useEffect(() => setPick(0), [q]);
+  // The @ list: teammates to ask, the pair first. Only this machine's
+  // works can ask them.
+  const mq = disabled || closedFor === text ? null : mentionQuery(text);
+  const people = mentionsFor(mq, w, tms);
+  useEffect(() => setMPick(0), [mq]);
+  const mention = (t: any) => { setText('@' + firstName(t) + ' '); setClosedFor(null); setTimeout(() => ta.current?.focus({ preventScroll: true })); };
 
   const grow = () => { const el = ta.current; if (el) { el.style.height = 'auto'; el.style.height = Math.min(180, el.scrollHeight) + 'px'; } };
   useEffect(() => { if (text) grow(); }, []);
   const send = async () => {
     const t = text.trim();
     if (!t || disabled) return;
+    // @Name goes to that teammate, not the agent.
+    const to = w.node ? null : mentionRoute(t, w.pair?.login, tms || []);
+    if (to) {
+      if (!to.question) { showToast('Type your question after @' + firstName({ login: to.login, name: (tms || []).find((x: any) => x.login === to.login)?.name })); return; }
+      setBusy(true);
+      try {
+        const it = await askPair(w.id, to.question, 'composer', to.login);
+        setText(''); ls.del('draft.' + w.id); setTimeout(grow);
+        onAsked?.(it);
+      } catch (e) { fail(e); }
+      setBusy(false);
+      return;
+    }
     setBusy(true);
     try {
       await api(wpath(w.id) + '/send', { method: 'POST', body: { text: t, enter: true } });
@@ -1316,9 +1436,11 @@ function Composer({ w, blocked, models, onTerminal }: any) {
           ))}
         </div>
       )}
+      {people.length > 0 && <MentionList people={people} pair={w.pair?.login} pick={Math.min(mPick, people.length - 1)} onPick={mention} />}
       <label for="composer" class="sr">Message to the agent</label>
-      <textarea id="composer" ref={ta} rows={2} value={text} placeholder={placeholder} disabled={disabled}
+      <textarea id="composer" ref={ta} rows={2} value={text} placeholder={placeholder} disabled={disabled} enterkeyhint={isPhone() ? 'enter' : 'send'}
         onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
+        {...tap}
         onInput={(e: any) => { setText(e.target.value); grow(); }}
         onPaste={(e: any) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); upload(f as File[]); } }}
         onKeyDown={(e: any) => {
@@ -1326,7 +1448,14 @@ function Composer({ w, blocked, models, onTerminal }: any) {
             if (e.key === 'ArrowDown') { e.preventDefault(); setPick((pick + 1) % matches.length); return; }
             if (e.key === 'ArrowUp') { e.preventDefault(); setPick((pick - 1 + matches.length) % matches.length); return; }
             if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) { e.preventDefault(); choose(matches[pick]); return; }
-            if (e.key === 'Escape') { e.preventDefault(); setText(text + ' '); return; }
+            if (e.key === 'Escape') { e.preventDefault(); setClosedFor(text); return; }
+          }
+          if (people.length) {
+            const at = Math.min(mPick, people.length - 1);
+            if (e.key === 'ArrowDown') { e.preventDefault(); setMPick((at + 1) % people.length); return; }
+            if (e.key === 'ArrowUp') { e.preventDefault(); setMPick((at - 1 + people.length) % people.length); return; }
+            if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) { e.preventDefault(); mention(people[at]); return; }
+            if (e.key === 'Escape') { e.preventDefault(); setClosedFor(text); return; }
           }
           if (e.key === 'Escape' && !w.offline) {
             e.preventDefault();
@@ -1586,8 +1715,8 @@ function BuildsChip({ w, machines, act, host }: any) {
   useEffect(() => {
     if (!open) return;
     const off = () => setOpen(false);
-    setTimeout(() => window.addEventListener('click', off), 0);
-    return () => window.removeEventListener('click', off);
+    const t = setTimeout(() => window.addEventListener('click', off), 0);
+    return () => { clearTimeout(t); window.removeEventListener('click', off); };
   }, [open]);
   const boxes = buildBoxes(machines);
   const current = boxOf(w, machines);
@@ -1719,7 +1848,7 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }
   const children = works.filter((x: Work) => x.parent_id === w.id);
   const changed = (name: string) => diff?.repos?.find((r: any) => r.repo === name);
   return (
-    <aside class="details" aria-label="Work details">
+    <div class="details-body">
       {(w.tickets || []).length > 0 && <Group title="Tickets">
         {w.tickets.map((t: any) => (
           <div key={t.key}>
@@ -1777,6 +1906,15 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }
         ))}</div>}
         {!done && <button class="line" style="border:0;background:none;cursor:pointer;color:var(--muted);padding:0" onClick={onLink}><span style="width:12px">+</span>Add link</button>}
       </Group>
+      <Group title="Approvals"><div class="line"><span class={w.auto_approve === 'on' ? 'c-success' : 'faint'} style="width:12px" aria-hidden="true">⛉</span>
+        <span class="t">{autoApproveText(w.auto_approve)}</span></div>
+        {!ro && w.status !== 'completed' && <div class="seg aa-seg" role="radiogroup" aria-label="Auto-approve for this work">
+          {([['', 'As in Settings'], ['on', 'On'], ['off', 'Always ask']] as [string, string][]).map(([v, l]) => (
+            <button key={v} role="radio" aria-checked={(w.auto_approve || '') === v} class={'tabb' + ((w.auto_approve || '') === v ? ' on' : '')}
+              onClick={() => (w.auto_approve || '') !== v && api(wpath(id), { method: 'PATCH', body: { auto_approve: v } }).catch(fail)}>{l}</button>
+          ))}
+        </div>}
+      </Group>
       <Group title="Run on"><div class="line"><span class={w.node ? 'c-node' : 'faint'}>{w.node ? '▣' : '▭'}</span>{w.node || host}{ro && <span class="tag">offline</span>}</div></Group>
       {w.build_box && <Group title="Builds run on">
         <div class="line"><span class="c-box" style="width:12px">▤</span>{boxTitle(w.build_box)}</div>
@@ -1790,6 +1928,34 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }
       </Group>}
       {w.error && <div class="small c-danger">{w.error}</div>}
       <p class="small faint" style="margin:0 4px">Started {when(w.created)}{w.completed ? ' · completed ' + when(w.completed) : ''}</p>
+    </div>
+  );
+}
+
+// The right panel: the work's details and, while a teammate pairs on it,
+// a tab for them (Details | Dana). Without a pair there's no tab bar. On a
+// phone it is a sheet from the bottom, with a close button.
+function RightPanel({ w, pairing, onPair, loadPair, tms, onClose, ...rest }: any) {
+  const paired = !!w.pair && !w.node;
+  const [tab, setTab] = useState<'details' | 'pair'>(() => (ls.get('rightTab.' + w.id) === 'pair' ? 'pair' : 'details'));
+  useEffect(() => { setTab(ls.get('rightTab.' + w.id) === 'pair' ? 'pair' : 'details'); }, [w.id]);
+  // Starting a pair from a menu shows their tab.
+  useEffect(() => {
+    const show = (e: any) => { if (e.detail === w.id) choose('pair'); };
+    window.addEventListener('lasagna:show-pair', show);
+    return () => window.removeEventListener('lasagna:show-pair', show);
+  }, [w.id]);
+  useEffect(() => { if (paired) loadPair(w.id); }, [w.id, paired, w.pair?.login]);
+  const choose = (t: 'details' | 'pair') => { setTab(t); if (t === 'pair') ls.set('rightTab.' + w.id, t); else ls.del('rightTab.' + w.id); };
+  const shown = paired ? tab : 'details';
+  return (
+    <aside class={'details' + (paired ? ' paired' : '')} aria-label="Work details">
+      <div class="details-top">
+        {paired ? <PairTabs w={w} tab={shown} setTab={choose} unread={shown === 'pair' ? 0 : unreadFor(w.id, pairing)} onPair={onPair} tms={tms} />
+          : <span class="grow details-title">Details</span>}
+        {onClose && <button class="icon details-close" onClick={onClose} aria-label="Close details" title="Close">×</button>}
+      </div>
+      {shown === 'pair' ? <PairTab w={w} p={pairing} onPair={onPair} /> : <Details w={w} tms={tms} {...rest} />}
     </aside>
   );
 }
@@ -1945,7 +2111,7 @@ function rememberPlan(repo: string, on: boolean) {
 // Whether a helper is allowed: an empty list allows all.
 const helperAllowed = (name: string, list?: string[]) => !(list || []).length || (list || []).includes(name);
 
-function NewWork({ nodes, machines, host, onClose, onMade }: any) {
+function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
   const [summary, setSummary] = useState('');
   const [space, setSpace] = useState(ls.get('space'));
   const [files, setFiles] = useState<File[]>([]);
@@ -1956,6 +2122,7 @@ function NewWork({ nodes, machines, host, onClose, onMade }: any) {
   const [helpers, setHelpers] = useState<any>(null);
   const [useHelpers, setUseHelpers] = useState(true);
   const [repos, setRepos] = useState<string[]>([]);
+  const [pair, setPair] = useState('');
   useEffect(() => { api('/workflows/catalog').then((c: any) => setRepos(c?.repos || [])).catch(() => {}); }, []);
   const planKey = planRepoKey(summary, repos);
   const [planMode, setPlanMode] = useState(() => planChoice(''));
@@ -1991,6 +2158,7 @@ function NewWork({ nodes, machines, host, onClose, onMade }: any) {
         summary: summary.trim(), jira_space: keys.length ? undefined : space.trim() || undefined, hold: true, node: node || undefined,
         helpers: brigade?.installed ? useHelpers : undefined,
         plan_mode: planMode || undefined,
+        pair: !node && pair ? pair : undefined,
         build_box: m ? { provider: m.cloud.provider, id: m.cloud.id, name: m.name } : undefined,
       } });
       for (const [i, f] of files.entries()) {
@@ -2008,7 +2176,7 @@ function NewWork({ nodes, machines, host, onClose, onMade }: any) {
         <h2><Mark /> New work</h2>
         <label for="nw-sum" class="sr">What's the work?</label>
         <textarea id="nw-sum" class="field" rows={4} value={summary} placeholder="What's the work? Ticket keys like WEB-142 are linked." onInput={(e: any) => setSummary(e.target.value)} autoFocus
-          onKeyDown={(e: any) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) make(e); }} />
+          onKeyDown={(e: any) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) make(e); }} enterkeyhint="enter" />
         {keys.length > 0 ? <div class="row small muted">Links {keys.map((k) => <span key={k} class="tag" style="margin:0">▭ {k}</span>)}</div> : <Fragment>
           <label for="nw-space" class="sr">Jira space</label>
           <input id="nw-space" class="field" value={space} onInput={(e: any) => setSpace(e.target.value.toUpperCase())} placeholder="Jira space for a new ticket (optional)" autocapitalize="characters" />
@@ -2045,6 +2213,7 @@ function NewWork({ nodes, machines, host, onClose, onMade }: any) {
             <div class="small muted">The agent starts in plan mode and shows you a plan before writing any code.</div></span>
           <Switch on={planMode} label="Plan mode" onChange={setPlanMode} />
         </div>
+        {!node && pairPeople(tms, []).length > 0 && <PairPicker tms={tms} repo={planKey} login={pair} setLogin={setPair} />}
         <div class={'drop' + (over ? ' over' : '')}
           onDragOver={(e: any) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
           onDrop={(e: any) => { e.preventDefault(); setOver(false); add(e.dataTransfer?.files); }}>
@@ -2311,32 +2480,72 @@ function Resizer({ pane, width, dir, style, onWidth }: { pane: Pane; width: numb
 
 // ---- the app ---------------------------------------------------------------
 
+// Keeps the app the size of what is on screen. On a phone the on-screen
+// keyboard covers the bottom of the page without (on iOS) resizing it, and
+// iOS pans the page to show the focused field: the app follows the visual
+// viewport instead (--app-h, --app-shift), so the composer sits just above
+// the keyboard with the chat filling the rest, and the page itself never
+// scrolls. While a keyboard is up the bottom safe-area inset is dropped
+// (the keyboard covers the home indicator).
 function useViewport() {
   useEffect(() => {
     const vv = window.visualViewport;
+    const root = document.documentElement;
     if (!vv) return;
-    const on = () => { document.documentElement.style.setProperty('--vvh', vv.height + 'px'); window.scrollTo(0, 0); };
-    vv.addEventListener('resize', on); vv.addEventListener('scroll', on); on();
-    return () => { vv.removeEventListener('resize', on); vv.removeEventListener('scroll', on); };
+    root.classList.add('vv');
+    let raf = 0;
+    const apply = () => {
+      raf = 0;
+      // The page has nothing to scroll; undo a pan the browser made (not
+      // while pinch-zoomed, where panning is the user's).
+      if (vv.scale <= 1.01 && (window.scrollY || window.scrollX)) window.scrollTo(0, 0);
+      const f = viewportFrame({ height: vv.height, pageTop: vv.pageTop, scale: vv.scale, layoutHeight: window.innerHeight });
+      root.style.setProperty('--app-h', f.height + 'px');
+      root.style.setProperty('--app-shift', f.shift + 'px');
+      root.classList.toggle('kb', f.keyboard);
+    };
+    const on = () => { if (!raf) raf = requestAnimationFrame(apply); };
+    vv.addEventListener('resize', on); vv.addEventListener('scroll', on);
+    window.addEventListener('scroll', on, { passive: true });
+    window.addEventListener('orientationchange', on);
+    apply();
+    return () => {
+      cancelAnimationFrame(raf);
+      vv.removeEventListener('resize', on); vv.removeEventListener('scroll', on);
+      window.removeEventListener('scroll', on); window.removeEventListener('orientationchange', on);
+    };
   }, []);
 }
 
 function App() {
-  const [authed, setAuthed] = useState<boolean | null>(null);
-  useEffect(() => {
-    setSignedOut(() => setAuthed(false));
-    api('/web/me').then(() => setAuthed(true)).catch(() => setAuthed(false));
-  }, []);
-  if (authed === null) return null;
-  if (!authed) return <Login onDone={() => setAuthed(true)} />;
-  return <Main onLogout={async () => { await fetch('/logout', { method: 'POST', credentials: 'same-origin' }); setAuthed(false); }} />;
+  // null while asking; 'out' signed out; 'down' when the daemon can't be
+  // reached at all (not a sign-in problem).
+  const [state, setState] = useState<'in' | 'out' | 'down' | null>(null);
+  useViewport();
+  const check = () => api('/web/me').then(() => setState('in'))
+    .catch((e) => setState(e instanceof HttpError && e.status === 401 ? 'out' : 'down'));
+  useEffect(() => { setSignedOut(() => setState('out')); check(); }, []);
+  if (state === null) return null;
+  if (state === 'down') {
+    return (
+      <div class="login"><div class="surface" style="padding:24px;display:flex;flex-direction:column;gap:12px;width:min(380px,100%)">
+        <h1 style="margin:0;font-size:20px;display:flex;align-items:center;gap:8px"><Mark /> Lasagna</h1>
+        <p class="muted" style="margin:0">Can't reach Lasagna. Check this device can reach the machine it runs on (your VPN or Wi-Fi), then try again.</p>
+        <button class="btn primary" onClick={() => { setState(null); check(); }}>Try again</button>
+      </div></div>
+    );
+  }
+  if (state === 'out') return <Login onDone={() => setState('in')} />;
+  return <Main onLogout={async () => { await fetch('/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {}); setState('out'); }} />;
 }
 
 function Main({ onLogout }: { onLogout: () => void }) {
-  const { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, updateTick, wfList, setWfList, tmEvent, loadChat, loadOlder, loadPrompt } = useLive(true);
+  const { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, updateTick, wfList, setWfList, tmEvent, loadChat, loadOlder, loadPrompt, pairs, loadPair, setPair, mergeChat } = useLive(true);
   const tms = useTeammates(live, tmEvent);
-  const [sel, setSel] = useState(workFromHash(location.hash));
+  const [sel, setSel] = useState(workFromLocation(location.search, location.hash));
   const [screen, setScreen] = useState<'list' | 'work'>(sel ? 'work' : 'list');
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
   const [term, setTerm] = useState(false);
   const [details, setDetails] = useState(isWide());
   const [drawer, setDrawer] = useState(false);
@@ -2361,7 +2570,6 @@ function Main({ onLogout }: { onLogout: () => void }) {
     setSideHiddenState(on);
     if (on) ls.set('sideHidden', '1'); else ls.del('sideHidden');
   };
-  useViewport();
 
   const refreshMachines = useCallback(() => api('/machines').then((m: any) => setMachines(Array.isArray(m) ? m : [])).catch(() => {}), []);
   const refreshSide = useCallback(() => {
@@ -2391,11 +2599,17 @@ function Main({ onLogout }: { onLogout: () => void }) {
   useEffect(() => { api('/web/claude-models').then(setModels).catch(() => {}); }, []);
   // New work shows each machine's room: read it fresh.
   useEffect(() => { if (sheet?.kind === 'new') refreshMachines(); }, [sheet?.kind]);
-  useEffect(() => { history.replaceState(null, '', sel ? workHash(sel) : location.pathname); }, [sel]);
+  // The address names the shown work; the history entry's state (a phone's
+  // works list or work) stays as it was.
+  useEffect(() => { history.replaceState(history.state, '', location.pathname + (sel ? workHash(sel) : '')); }, [sel]);
   useEffect(() => {
     const on = () => { const id = workFromHash(location.hash); if (id) pick(id); };
+    // On a phone, the browser's back (or the swipe back) goes from a work
+    // to the works list, as the ‹ button does.
+    const pop = (e: PopStateEvent) => { if (e.state?.lasagna === 'list') { setScreen('list'); setDetails(false); } };
     window.addEventListener('hashchange', on);
-    return () => window.removeEventListener('hashchange', on);
+    window.addEventListener('popstate', pop);
+    return () => { window.removeEventListener('hashchange', on); window.removeEventListener('popstate', pop); };
   }, []);
   useEffect(() => { if (!sel && works.length && !isPhone()) setSel(sidebarOrder(works)[0].id); }, [works.length]);
 
@@ -2421,8 +2635,36 @@ function Main({ onLogout }: { onLogout: () => void }) {
     api(wpath(w.id) + '/diff').then(setDiff).catch(() => setDiff(null));
   }, [w?.id, w?.status]);
 
-  const pick = (id: string) => { setSel(id); setDrawer(false); setScreen('work'); setTerm(false); if (!isWide()) setDetails(false); };
+  const pick = (id: string) => {
+    // A phone going from the list to a work leaves a history entry for the
+    // list, so back returns to it.
+    if (isPhone() && screenRef.current === 'list') {
+      history.replaceState({ lasagna: 'list' }, '', location.pathname);
+      history.pushState({ lasagna: 'work' }, '', location.pathname + workHash(id));
+    }
+    setSel(id); setDrawer(false); setScreen('work'); setTerm(false); if (!isWide()) setDetails(false);
+  };
+  const back = () => {
+    setDetails(false);
+    if (history.state?.lasagna === 'work') history.back(); else setScreen('list');
+  };
   const resume = () => w && api(wpath(w.id) + '/resume', { method: 'POST' }).catch(fail);
+  const startWork = (x: Work) => api(wpath(x.id) + '/start', { method: 'POST' }).catch(fail);
+  // "Pair with ▸" and "End pairing" for a work's menu.
+  const onPair = (id: string) => (p: Pairing) => setPair(id, p);
+  const pairItems = (x: Work): any[] => {
+    const why = pairBlocker(x, tms);
+    if (why) return [{ label: `Pair with (${why})`, disabled: true, run: () => {} }];
+    const people = pairPeople(tms, repoNames(x)).filter((p) => p.t.login.toLowerCase() !== (x.pair?.login || '').toLowerCase()).slice(0, 8);
+    return [
+      { label: 'Pair with', heading: true },
+      ...people.map(({ t, hint }) => ({
+        label: (t.name || t.login) + (hint ? ' · ' + hint : ''), disabled: !!x.offline,
+        run: async () => { await startPair(x.id, t.login, onPair(x.id)); ls.set('rightTab.' + x.id, 'pair'); pick(x.id); setDetails(true); window.dispatchEvent(new CustomEvent('lasagna:show-pair', { detail: x.id })); },
+      })),
+      ...(x.pair ? [{ label: `End pairing with ${firstName(x.pair)}`, run: () => endPair(x.id, onPair(x.id)), disabled: !!x.offline }] : []),
+    ];
+  };
   const pin = (x: Work) => api(wpath(x.id), { method: 'PATCH', body: { pinned: !x.pinned } }).catch(fail);
   // The other Lasagna machines a work can move to: online, not its own.
   const moveTargets = (x: Work) => {
@@ -2445,6 +2687,9 @@ function Main({ onLogout }: { onLogout: () => void }) {
         label: `Get ${firstName(t)}'s take`, run: () => startTake(x, t), disabled: !!takeBlocker(x, nodes), title: takeBlocker(x, nodes) || undefined,
       }))] : []),
       ...(x.status === 'ended' ? [{ label: 'Resume agent', run: () => api(wpath(x.id) + '/resume', { method: 'POST' }).catch(fail), disabled: !!x.offline }] : []),
+      ...(x.status === 'queued' ? [{ label: 'Start', run: () => startWork(x), disabled: !!x.offline }] : []),
+      ...(x.status !== 'completed' ? ['-', ...autoApproveItems(x)] : []),
+      ...(x.status !== 'completed' ? ['-', ...pairItems(x)] : []),
       ...(x.status !== 'completed' && moveTargets(x).length ? ['-', ...moveTargets(x).map((m) => ({
         label: `Move to ${m.this ? host : m.name}…`, run: () => setSheet({ kind: 'move', w: x, to: m.name, label: m.this ? host : m.name }), disabled: !movable(x),
       }))] : []),
@@ -2488,6 +2733,15 @@ function Main({ onLogout }: { onLogout: () => void }) {
   const ro = !!w?.offline;
   const prompt = w ? prompts[w.id] : null;
   const boxAct = w && w.build_box ? boxes[w.id] : undefined;
+  const round = w ? (prompt?.kind === 'plan' ? openPlanRound(chats[w.id]?.items) : cardRound(chats[w.id]?.items)) : null;
+  const bar = <ApprovalBar works={works} onView={(id) => { setSheet(null); pick(id); }} />;
+  // Asked a teammate from the composer: the question shows in the chat at
+  // once (and in the pair's tab when it's the pair), and fills in on events.
+  const asked = (it: any) => {
+    if (!it?.work) return;
+    mergeChat(it.work, [{ id: 'pair-' + it.id, kind: 'pair', at: new Date((it.at || Date.now() / 1000) * 1000).toISOString(), pair: it }]);
+    setPair(it.work, mergePairItem(pairs[it.work], it) as Pairing);
+  };
 
   return (
     <div class={`app screen-${screen}` + (drawer ? ' drawer' : '') + (details && w ? '' : ' no-details') + (sideHidden ? ' side-hidden' : '') + (sideAnim ? ' side-anim' : '')} style={`--side-w:${sideHidden && isWide() ? 0 : sideW}px;--details-w:${detailsW}px`}>
@@ -2505,14 +2759,15 @@ function Main({ onLogout }: { onLogout: () => void }) {
         tmCount={tms ? tms.length : null} onTeammates={() => { setDrawer(false); setSheet({ kind: 'teammates' }); }}
         onCollapse={isWide() ? () => setSideHidden(true) : undefined}
         onPick={pick} onMenu={workMenu} onNew={() => setSheet({ kind: 'new' })} onHistory={() => setSheet({ kind: 'history' })}
-        onMachines={() => openSettings('machines')} onSettings={() => openSettings('')} />
+        onMachines={() => openSettings('machines')} onSettings={() => openSettings('')} top={bar} />
       <div class="scrim" onClick={() => setDrawer(false)} />
       <main class="center">
+        {bar}
         {w ? (
           <Fragment>
             <Header w={w} machines={machines} boxAct={boxAct} host={host} shipping={!!shipping[w.id]}
               term={term} setTerm={setTerm} details={details} setDetails={setDetails}
-              onBack={() => setScreen('list')} onMenu={() => setDrawer(true)} onShip={() => setSheet({ kind: 'ship', w })}
+              onBack={back} onMenu={() => setDrawer(true)} onShip={() => setSheet({ kind: 'ship', w })}
               onMore={(x: number, y: number) => workMenu(w, x, y)}
               tms={tms} sideHidden={sideHidden && isWide()} onShowSide={() => setSideHidden(false)} prompt={prompt} />
             {ro ? (
@@ -2525,33 +2780,39 @@ function Main({ onLogout }: { onLogout: () => void }) {
             ) : (
               <Fragment>
                 <ChatView w={w} thread={chats[w.id]} boxAct={boxAct} since={activity[w.id]} onOlder={(c: string) => loadOlder(w.id, c)}
-                  onDiff={() => setSheet({ kind: 'diff', w })} onTerminal={() => setTerm(true)} tms={tms} />
+                  onDiff={() => setSheet({ kind: 'diff', w })} onTerminal={() => setTerm(true)} tms={tms}
+                  onReply={(text: string) => window.dispatchEvent(new CustomEvent('lasagna:compose', { detail: { id: w.id, text } }))} />
                 <div class="foot">
                   {prompt && (prompt.kind === 'plan'
-                    ? <PlanCard w={w} p={prompt} round={openPlanRound(chats[w.id]?.items)} tms={tms} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} />
+                    ? <PlanCard w={w} p={prompt} round={round} tms={tms} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} onBig={() => setSheet({ kind: 'plan' })} />
                     : <PromptCard w={w} p={prompt} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} />)}
-                  {!prompt && cardRound(chats[w.id]?.items) && <PlanCard w={w} p={null} round={cardRound(chats[w.id]?.items)} tms={tms} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} />}
+                  {!prompt && round && <PlanCard w={w} p={null} round={round} tms={tms} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} onBig={() => setSheet({ kind: 'plan' })} />}
                   {(w.approvals || []).map((a: any) => <ApprovalCard key={a.id} a={a} ro={ro} />)}
-                  {w.status === 'queued' && <button class="btn primary" style="align-self:center" onClick={() => api(wpath(w.id) + '/start', { method: 'POST' }).catch(fail)}>Start this work</button>}
+                  {w.status === 'queued' && <QueuedCard w={w} onStart={() => startWork(w)} />}
                   {w.status === 'ended' && <button class="btn" style="align-self:center" onClick={resume}>Resume the agent</button>}
-                  <Composer key={w.id} w={w} blocked={!!prompt} models={models} onTerminal={() => setTerm(true)} />
+                  <Composer key={w.id} w={w} blocked={!!prompt} models={models} onTerminal={() => setTerm(true)} tms={tms} onAsked={asked} />
                 </div>
               </Fragment>
             )}
           </Fragment>
         ) : (
           <Fragment>
-            <header class="head"><button class="icon back menu-btn" onClick={() => setDrawer(true)} aria-label="Show works">☰</button>
+            <header class="head"><button class="icon back phone" onClick={back} aria-label="Back to works">‹</button>
+              <button class="icon back menu-btn" onClick={() => setDrawer(true)} aria-label="Show works">☰</button>
               {sideHidden && isWide() && <button class="icon side-show" onClick={() => setSideHidden(false)} title="Show sidebar" aria-label="Show sidebar">◧</button>}</header>
-            <div class="empty" style="flex:1;justify-content:center"><b>No work open</b>Pick one on the left, or start one.
+            <div class="empty" style="flex:1;justify-content:center">{sel && live && works.length > 0
+              ? <Fragment><b>That work isn't open</b>It may have been completed, or it's on a machine that isn't connected.</Fragment>
+              : <Fragment><b>No work open</b>Pick one on the left, or start one.</Fragment>}
               <button class="btn primary" onClick={() => setSheet({ kind: 'new' })}>New work</button></div>
           </Fragment>
         )}
       </main>
-      {w && details && <Details w={w} works={works} machines={machines} host={host} diff={diff} onPick={pick} onLink={() => setSheet({ kind: 'link', w })} onDiff={() => setSheet({ kind: 'diff', w })} tms={tms} />}
+      {w && details && <RightPanel w={w} works={works} machines={machines} host={host} diff={diff} onPick={pick} onLink={() => setSheet({ kind: 'link', w })}
+        onDiff={() => setSheet({ kind: 'diff', w })} tms={tms} pairing={pairs[w.id]} onPair={onPair(w.id)} loadPair={loadPair}
+        onClose={isWide() ? undefined : () => setDetails(false)} />}
       {w && details && !isWide() && <div class="scrim" style="display:block;position:fixed;inset:0;z-index:21;background:rgba(0,0,0,.3)" onClick={() => setDetails(false)} />}
       {menu && <Menu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
-      {sheet?.kind === 'new' && <NewWork nodes={nodes} machines={machines} host={host} onClose={() => setSheet(null)} onMade={(id: string) => { setSheet(null); pick(id); }} />}
+      {sheet?.kind === 'new' && <NewWork nodes={nodes} machines={machines} host={host} tms={tms} onClose={() => setSheet(null)} onMade={(id: string) => { setSheet(null); pick(id); }} />}
       {sheet?.kind === 'link' && <AddLink w={sheet.w} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'edit' && <EditSummary w={sheet.w} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'complete' && <Complete w={sheet.w} onClose={() => setSheet(null)} />}
@@ -2563,6 +2824,10 @@ function Main({ onLogout }: { onLogout: () => void }) {
       {sheet?.kind === 'ship' && <ShipSheet w={sheet.w} onClose={() => setSheet(null)} onShipping={(on: boolean) => setShipping((s) => ({ ...s, [sheet.w.id]: on }))} />}
       {sheet?.kind === 'settings' && <Settings tab={sheet.tab} machines={machines} nodes={nodes} works={works} host={host}
         onRefresh={refreshSide} onPick={(id: string) => { setSheet(null); pick(id); }} onLogout={onLogout} onClose={() => setSheet(null)} />}
+      {sheet?.kind === 'plan' && w && <PlanSheet onClose={() => setSheet(null)}>
+        {(prompt?.kind === 'plan' || round) ? <PlanCard w={w} p={prompt?.kind === 'plan' ? prompt : null} round={round} tms={tms} expanded
+          onTerminal={() => { setSheet(null); setTerm(true); }} onReload={() => loadPrompt(w.id)} /> : null}
+      </PlanSheet>}
       {switcher && <Switcher works={works} onPick={(id: string) => { setSwitcher(false); pick(id); }} onClose={() => setSwitcher(false)} />}
       <Toast />
     </div>

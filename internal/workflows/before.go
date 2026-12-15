@@ -222,20 +222,7 @@ func FindingsMessage(kind string, results []TakeResult) string {
 		default:
 			flagged = append(flagged, teammates.FirstName(r.Teammate))
 			fmt.Fprintf(&b, "\n%s:\n", who)
-			for i, f := range r.Findings {
-				where := ""
-				switch {
-				case f.File != "" && f.Line > 0:
-					where = fmt.Sprintf("%s:%d: ", f.File, f.Line)
-				case f.File != "":
-					where = f.File + ": "
-				}
-				fmt.Fprintf(&b, "%d. %s%s", i+1, where, f.Say)
-				if f.FromText != "" {
-					fmt.Fprintf(&b, " (from their profile: %q)", f.FromText)
-				}
-				b.WriteString("\n")
-			}
+			b.WriteString(teammates.CheckLines(teammates.FindingChecks(r.Findings)))
 		}
 	}
 	fmt.Fprintf(&b, "\nFix these, then %s. It goes through this time. Leave out what doesn't hold up and say why.", again)

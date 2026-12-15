@@ -177,6 +177,37 @@ func TestWebLoginCode(t *testing.T) {
 	}
 }
 
+// A link that names a work (Open on Phone's ?work=) keeps it through
+// sign-in: on a good token, a good or spent code, and a stale token, so the
+// work still opens once the browser is signed in.
+func TestWebSignInKeepsWork(t *testing.T) {
+	c, _, _ := startServer(t)
+	code := func() string {
+		var out struct{ Code string }
+		resp := req(t, c, "POST", "/web/code", "", true, nil)
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.Code == "" {
+			t.Fatalf("code: %d %v", resp.StatusCode, err)
+		}
+		return out.Code
+	}
+	for _, tc := range []struct{ path, want string }{
+		{"/?token=" + c.Token + "&work=mini%3Aw-92fa", "/?work=mini%3Aw-92fa"},
+		{"/?token=stale&work=w-324c", "/login?login=bad&work=w-324c"},
+		{"/?token=stale", "/login?login=bad"},
+	} {
+		if got := req(t, c, "GET", tc.path, "", false, nil).Header.Get("Location"); got != tc.want {
+			t.Errorf("%s went to %q, want %q", tc.path, got, tc.want)
+		}
+	}
+	first := code()
+	if got := req(t, c, "GET", "/login?code="+first+"&work=w-cac8", "", false, nil).Header.Get("Location"); got != "/?work=w-cac8" {
+		t.Errorf("a code with a work went to %q", got)
+	}
+	if got := req(t, c, "GET", "/login?code="+first+"&work=w-cac8", "", false, nil).Header.Get("Location"); got != "/?login=expired&work=w-cac8" {
+		t.Errorf("a spent code with a work went to %q", got)
+	}
+}
+
 func TestWebStaticAndAuth(t *testing.T) {
 	c, _, _ := startServer(t)
 	resp := req(t, c, "GET", "/", "", false, nil)
@@ -191,7 +222,7 @@ func TestWebStaticAndAuth(t *testing.T) {
 	}
 	// The page is the Mac app's layout: the chat, its cards and composer,
 	// and the diff and PR sheets, on the routes the app uses.
-	for _, want := range []string{"/events?chat=1", "/chat?limit=", "/prompt", "/mode", "/diff", "/commands", "/prs", "/screen"} {
+	for _, want := range []string{"/events?chat=1", "/chat?limit=", "/prompt", "/mode", "/diff", "/commands", "/prs", "/screen", "/pair", "/send-all", "/deliveries/", "/approvals/"} {
 		if !strings.Contains(string(js), want) {
 			t.Errorf("the bundle doesn't use %s", want)
 		}

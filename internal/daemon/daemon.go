@@ -80,6 +80,9 @@ type Server struct {
 	// when the config names no web.host; nil means PrimaryIP. Tests
 	// replace it.
 	NetworkIP func() (string, error)
+	// Interfaces lists the addresses another device may reach this
+	// machine at, for the phone link; nil is NetworkAddresses. Tests set it.
+	Interfaces func() ([]api.WebAddress, error)
 	// InviteTTL is how long a node invite code works; zero means ten
 	// minutes.
 	InviteTTL time.Duration

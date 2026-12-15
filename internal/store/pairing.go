@@ -30,6 +30,11 @@ func (s *Store) openPairing() error {
 	if _, err := s.db.Exec(pairingSchema); err != nil {
 		return err
 	}
+	// auto_send is when auto-send was turned on (0 is off): it takes the
+	// concerns and questions raised since.
+	if err := addColumn(s.db, "pairings", "auto_send", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
 	// An answer being written when the daemon stopped never comes.
 	rows, err := s.db.Query(`SELECT id, data FROM pair_items WHERE data LIKE '%"thinking"%'`)
 	if err != nil {
@@ -101,6 +106,31 @@ func (s *Store) Pairings() (map[string]string, error) {
 			return nil, err
 		}
 		out[w] = l
+	}
+	return out, rows.Err()
+}
+
+// SetPairAutoSend turns a work's auto-send on (since, a time) or off (0).
+func (s *Store) SetPairAutoSend(work string, since int64) error {
+	_, err := s.db.Exec(`UPDATE pairings SET auto_send = ? WHERE work_id = ?`, since, work)
+	return err
+}
+
+// PairAutoSends are the works with auto-send on, and since when.
+func (s *Store) PairAutoSends() (map[string]int64, error) {
+	rows, err := s.db.Query(`SELECT work_id, auto_send FROM pairings WHERE auto_send > 0`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var w string
+		var since int64
+		if err := rows.Scan(&w, &since); err != nil {
+			return nil, err
+		}
+		out[w] = since
 	}
 	return out, rows.Err()
 }

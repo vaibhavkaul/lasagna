@@ -964,8 +964,22 @@ type WebStatus struct {
 	// devices that can reach it.
 	URLLocal   string `json:"url_local"`
 	URLNetwork string `json:"url_network,omitempty"`
+	// Addresses are this machine's addresses another device may reach it
+	// on, each with its link: web.host first when set, then the network
+	// interfaces. Only while it is served.
+	Addresses []WebAddress `json:"addresses,omitempty"`
 	// Error is why it isn't served although it is on.
 	Error string `json:"error,omitempty"`
+}
+
+// WebAddress is one address the web UI is served on for other devices.
+type WebAddress struct {
+	// Interface is the network interface (en0), or "web.host" for the
+	// configured host.
+	Interface string `json:"interface"`
+	Host      string `json:"host"`
+	// URL is the sign-in link on this address, with the token.
+	URL string `json:"url"`
 }
 
 // URL is the link to give a browser: the network one when it is served.

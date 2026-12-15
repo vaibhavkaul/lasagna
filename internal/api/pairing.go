@@ -63,7 +63,10 @@ type Pairing struct {
 	Started    int64  `json:"started,omitempty"`
 	// Watching is what the pair is reading now (a trigger), while a
 	// chime-in runs.
-	Watching string     `json:"watching,omitempty"`
+	Watching string `json:"watching,omitempty"`
+	// AutoSend says each new concern or question goes to the agent on its
+	// own, batched into one checklist at the agent's next prompt.
+	AutoSend bool       `json:"auto_send,omitempty"`
 	Items    []PairItem `json:"items"`
 	// Why is the reason the work can't have a pair (a joined machine's
 	// work), when it can't.
@@ -112,6 +115,9 @@ type PairItem struct {
 	// Delivery is how sending it went: not kept with the item, read from
 	// the deliveries.
 	Delivery *DeliveryStatus `json:"delivery,omitempty"`
+	// Queued says auto-send will send it at the agent's next prompt: not
+	// kept with the item.
+	Queued bool `json:"queued,omitempty"`
 }
 
 // StartPair is POST /works/{id}/pair: whom, and how chatty (normal when
@@ -119,6 +125,20 @@ type PairItem struct {
 type StartPair struct {
 	Login      string `json:"login"`
 	Chattiness string `json:"chattiness,omitempty"`
+	// AutoSend, when given, turns auto-send on or off.
+	AutoSend *bool `json:"auto_send,omitempty"`
+}
+
+// PatchPair is PATCH /works/{id}/pair: a setting of the pairing to change.
+type PatchPair struct {
+	AutoSend *bool `json:"auto_send,omitempty"`
+}
+
+// PairSendable says whether Send all, or auto-send, takes an item: a
+// concern or question with words, not put away and not sent yet. Nice
+// items are only ever sent one by one.
+func PairSendable(it PairItem) bool {
+	return (it.Kind == PairConcern || it.Kind == PairQuestion) && it.Say != "" && !it.Ignored && !it.Sent && it.Delivery == nil
 }
 
 // AskPair is POST /works/{id}/pair/ask: a question for a teammate, the

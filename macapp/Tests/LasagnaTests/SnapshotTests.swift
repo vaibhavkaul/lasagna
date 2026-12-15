@@ -373,6 +373,21 @@ final class SnapshotTests: XCTestCase {
             .environment(SampleData.withPairing(SampleData.store()))), CGSize(width: 760, height: 420)),
             ("pair-new-work", AnyView(NewWorkSheet(previewPair: "dortiz").environment(SampleData.withTeammates(SampleData.store()))),
              CGSize(width: 520, height: 720)),
+            ("pair-auto-send", AnyView(PairTab(work: paired, pair: SampleData.danaPair).frame(width: 340)
+                .environment({
+                    let s = SampleData.withPairing(SampleData.store())
+                    s.slot(SampleData.pairID).pair?.autoSend = true
+                    s.slot(SampleData.pairID).pair?.items?[4].queued = true
+                    return s
+                }())), CGSize(width: 340, height: 860)),
+            ("pair-send-all", AnyView(PairTab(work: paired, pair: SampleData.danaPair).frame(width: 340)
+                .environment(SampleData.withPairing(SampleData.store()))), CGSize(width: 340, height: 300)),
+            ("phone-sheet", AnyView(PhoneSheet(workID: SampleData.pairID, preview: WebStatus(enabled: true, listening: "0.0.0.0:7433", addresses: [
+                WebAddress(interface: "en0", host: "192.0.2.10", url: "http://192.0.2.10:7433/?token=sample-token"),
+                WebAddress(interface: "en7", host: "192.0.2.77", url: "http://192.0.2.77:7433/?token=sample-token"),
+            ])).environment(SampleData.store())), CGSize(width: 420, height: 620)),
+            ("phone-sheet-off", AnyView(PhoneSheet(workID: nil, preview: WebStatus(enabled: false)).environment(SampleData.store())),
+             CGSize(width: 420, height: 300)),
         ]
         for (name, view, size) in views {
             for dark in [true, false] {

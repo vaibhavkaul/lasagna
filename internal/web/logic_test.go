@@ -1,0 +1,114 @@
+package web
+
+import (
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/evanw/esbuild/pkg/api"
+)
+
+// runChecks bundles TypeScript checks against src and runs them in node,
+// which must print "ok". Skipped where node isn't installed or doesn't run.
+func runChecks(t *testing.T, name, checks string) {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node isn't installed")
+	}
+	if exec.Command(node, "--version").Run() != nil {
+		t.Skip("node doesn't run here")
+	}
+	_, file, _, _ := runtime.Caller(0)
+	src := filepath.Join(filepath.Dir(file), "src")
+	res := api.Build(api.BuildOptions{
+		Stdin:    &api.StdinOptions{Contents: checks, ResolveDir: src, Loader: api.LoaderTS, Sourcefile: name},
+		Bundle:   true,
+		Format:   api.FormatIIFE,
+		Platform: api.PlatformNode,
+		LogLevel: api.LogLevelSilent,
+	})
+	if len(res.Errors) > 0 {
+		t.Fatalf("bundling: %v", res.Errors[0].Text)
+	}
+	cmd := exec.Command(node)
+	cmd.Stdin = strings.NewReader(string(res.OutputFiles[0].Contents))
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "ok" {
+		t.Fatalf("checks failed: %v\n%s", err, out)
+	}
+}
+
+// TestWebLogic runs the web UI's page-free rules in node: the app's height
+// while a phone's keyboard is up, where an @mention goes, how approvals and
+// deliveries read, which pair items Send all takes, and the address kept
+// after signing in.
+func TestWebLogic(t *testing.T) {
+	runChecks(t, "logic_check.ts", `
+import { viewportFrame, mentionQuery, mentionCandidates, mentionRoute, approvalVerb, approvalPlace, approvalTitle, pendingApprovals,
+  deliveryLine, pairSendable, pairLabel, pairPlace, pairUnread, mergePairItem, autoApproveText, shortLink } from './logic';
+import { keepWork } from './route';
+const eq = (got: any, want: any, what: string) => {
+  const g = JSON.stringify(got), w = JSON.stringify(want);
+  if (g !== w) throw new Error(what + ': ' + g + ' != ' + w);
+};
+
+// No keyboard: the app is the whole screen.
+eq(viewportFrame({ height: 844, pageTop: 0, scale: 1, layoutHeight: 844 }), { height: 844, shift: 0, keyboard: false }, 'no keyboard');
+// iOS keyboard up, page panned 120px to show the field: the app takes the
+// visible part and moves down to it.
+eq(viewportFrame({ height: 508.4, pageTop: 120, scale: 1, layoutHeight: 844 }), { height: 508, shift: 120, keyboard: true }, 'iOS keyboard');
+// Chrome on Android with resizes-content: the layout shrank too.
+eq(viewportFrame({ height: 500, pageTop: 0, scale: 1, layoutHeight: 500 }), { height: 500, shift: 0, keyboard: false }, 'resized layout');
+// Pinch-zoomed in: the app keeps the layout's height and stays put.
+eq(viewportFrame({ height: 300, pageTop: 200, scale: 2.5, layoutHeight: 844 }), { height: 844, shift: 0, keyboard: false }, 'zoomed');
+eq(viewportFrame({ height: 0, pageTop: 0, scale: 1, layoutHeight: 700 }).height, 700, 'no visual viewport height');
+
+const dana = { login: 'dana-q', name: 'Dana Quill', asks: ['x'] };
+const dan = { login: 'dmoss', name: 'Dan Moss', style: ['y'] };
+const nobody = { login: 'ana', name: 'Ana Vale' };
+const people = [dan, dana, nobody];
+eq(mentionQuery('@Da'), 'Da', 'query');
+eq(mentionQuery('@Dana why'), null, 'query after a space');
+eq(mentionQuery('hi @Dana'), null, 'not at the start');
+eq(mentionCandidates('da', 'dana-q', people).map((t) => t.login), ['dana-q', 'dmoss'], 'pair first');
+eq(mentionCandidates('', undefined, people).map((t) => t.login), ['dmoss', 'dana-q'], 'only built profiles');
+eq(mentionRoute('@Dana is this safe?', 'dana-q', people), { login: 'dana-q', question: 'is this safe?' }, 'route by first name');
+eq(mentionRoute('@dmoss  why  ', undefined, people), { login: 'dmoss', question: 'why' }, 'route by login');
+eq(mentionRoute('@Ana hi', undefined, people), null, 'no profile goes to the agent');
+eq(mentionRoute('email me @Dana', undefined, people), null, 'not at the start goes to the agent');
+eq(mentionRoute('@Dana', undefined, people), { login: 'dana-q', question: '' }, 'no question yet');
+
+const pr = { id: 'ap-2', work: 'w-d4f0', kind: 'pr_create', summary: 'Open a PR', repo: 'billing-service', title: 'Retry webhooks', draft: true, created: 20 };
+const tk = { id: 'ap-1', work: 'w-77aa', kind: 'ticket_create', summary: 'Create WEB ticket: Fix login', space: 'WEB', created: 10 };
+eq(approvalVerb(pr) + approvalPlace(pr), 'open a draft PR in billing-service', 'PR approval');
+eq(approvalVerb(tk) + approvalPlace(tk), 'create a ticket in Jira WEB', 'ticket approval');
+eq(approvalTitle({ ...tk, title: '' }), 'Create WEB ticket: Fix login', 'title falls back to the summary');
+eq(pendingApprovals([{ id: 'w-d4f0', approvals: [pr] }, { id: 'w-77aa', offline: true, approvals: [tk] }]).map((x) => [x.workId, x.offline]),
+  [['w-77aa', true], ['w-d4f0', false]], 'oldest first');
+eq(autoApproveText('on') + '|' + autoApproveText('') , 'Auto-approve on for this work|As in Settings › Approvals', 'auto-approve text');
+
+eq(deliveryLine({ state: 'sending' }).text, 'Sending to the agent…', 'sending');
+eq(deliveryLine({ state: 'failed', error: 'agent busy' }), { kind: 'failed', text: "Didn't reach the agent", why: 'Why: agent busy' }, 'failed');
+eq(deliveryLine({ state: 'delivered' }).text, '✓ Sent to the agent', 'delivered');
+eq(deliveryLine(undefined).kind, 'none', 'nothing sent');
+eq(deliveryLine(undefined, '').kind, 'sent', 'an old card');
+
+eq([{ kind: 'concern', say: 'a' }, { kind: 'nice', say: 'b' }, { kind: 'question', say: 'c', sent: true }, { kind: 'question', say: 'd', queued: true },
+  { kind: 'concern', say: '' }, { kind: 'question', say: 'e' }].filter(pairSendable).map((x) => x.say), ['a', 'e'], 'send all takes');
+eq(pairLabel({ kind: 'answer', via: 'agent' }) + ' ' + pairLabel({ kind: 'concern' }), 'ANSWERED THE AGENT CONCERN', 'labels');
+eq(pairPlace({ kind: 'concern', file: 'internal/billing/sender.go', line: 88 }), 'sender.go:88', 'place');
+eq(pairUnread([{ at: 5 }, { at: 9, via: 'tab' }, { at: 9, state: 'thinking' }, { at: 9 }], 5), 1, 'unread');
+const p = { login: 'dana-q', items: [{ id: 'pi-1', login: 'dana-q' }] };
+eq(mergePairItem(p, { id: 'pi-2', login: 'dana-q' })!.items!.map((x: any) => x.id), ['pi-1', 'pi-2'], 'merge adds');
+eq(mergePairItem(p, { id: 'pi-1', login: 'dana-q', ignored: true })!.items!.length, 0, 'merge drops ignored');
+eq(mergePairItem(p, { id: 'pi-3', login: 'dmoss' }), p, "another teammate's answer stays out");
+eq(shortLink('https://github.com/acme/billing-service/pull/640'), 'billing-service #640', 'short link');
+
+eq(keepWork('?work=mini%3Aw-92fa&login=bad', ''), '/?work=mini%3Aw-92fa', 'keeps the work');
+eq(keepWork('?login=bad', ''), '/', 'nothing to keep');
+console.log('ok');
+`)
+}
