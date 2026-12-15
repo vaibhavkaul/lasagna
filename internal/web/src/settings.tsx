@@ -1111,37 +1111,55 @@ function CopyLine({ cmd }: any) {
 // its main's, which are changed there.
 function ApprovalsSettings() {
   const [a, setA] = useState<any>(null);
+  const [repos, setRepos] = useState<string[]>([]);
   const [error, setError] = useState('');
   useEffect(() => { api('/settings/approvals').then(setA).catch((e: any) => setError(e.message || String(e))); }, []);
+  useEffect(() => { api('/workflows/catalog').then((c: any) => setRepos(c?.repos || [])).catch(() => {}); }, []);
   const save = async (next: any) => {
+    const before = a;
     setA(next);
-    try { setA(await api('/settings/approvals', { method: 'PUT', body: next })); setError(''); } catch (e: any) { setError(e.message || String(e)); }
+    try { setA(await api('/settings/approvals', { method: 'PUT', body: next })); setError(''); }
+    catch (e: any) { setA(before); setError(e.message || String(e)); }
   };
-  const list = (v: string) => v.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+  const list = (v: string) => v.split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
   const seg = (label: string, value: string, opts: [string, string][], set: (v: string) => void) => (
     <div class="set-sub">
       <div class="set-sh">{label}</div>
-      <div class="seg" role="radiogroup" aria-label={label} style="align-self:flex-start">
-        {opts.map(([k, l]) => <button key={k} role="radio" aria-checked={value === k} disabled={a?.from_main} class={'tabb' + (value === k ? ' on' : '')} onClick={() => set(k)}>{l}</button>)}
+      <div class="seg" role="radiogroup" aria-label={label} style="align-self:flex-start;flex-wrap:wrap">
+        {opts.map(([k, l]) => <button key={k} role="radio" aria-checked={(value || 'ask') === k} disabled={a?.from_main} class={'tabb' + ((value || 'ask') === k ? ' on' : '')} onClick={() => set(k)}>{l}</button>)}
       </div>
     </div>
   );
   if (!a) return <div class="set-pad">{error ? <div class="small c-danger">{error}</div> : <span class="spin" />}</div>;
+  const mine: string[] = a.repos || [];
+  const all = [...new Set([...repos, ...mine])].sort();
   return (
     <div class="set-pad set-stack">
-      {a.from_main && <div class="small muted">This machine uses its main machine's Approvals settings. Change them there.</div>}
+      {a.from_main && <div class="small muted">This machine joined a main machine, and its works use the main's Approvals settings. Change them there.</div>}
       {seg('Open pull requests', a.prs, [['ask', 'Ask me'], ['drafts', 'Auto-approve drafts only'], ['all', 'Auto-approve all']], (v) => save({ ...a, prs: v }))}
       {seg('Create Jira tickets', a.tickets, [['ask', 'Ask me'], ['all', 'Auto-approve']], (v) => save({ ...a, tickets: v }))}
+      <div class="small muted">Before-PR teammate rules still run first: auto-approve only skips the yes or no. Each auto-approved action leaves a card in the work's chat.</div>
       <div class="set-sub">
-        <div class="set-sh">Only in these repos</div>
-        <input class="field" placeholder="Every repo" disabled={a.from_main} value={(a.repos || []).join(', ')}
-          onChange={(e: any) => save({ ...a, repos: list(e.target.value) })} />
-        <div class="set-sh">Only in these Jira spaces</div>
-        <input class="field" placeholder="Every space" disabled={a.from_main} value={(a.spaces || []).join(', ')}
-          onChange={(e: any) => save({ ...a, spaces: list(e.target.value) })} />
-        <div class="small muted">Auto-approve applies only to these; empty means all. Before-PR teammate rules still run first, and each auto-approved action leaves a card in the work's chat. A work's own setting (its ⋯ menu in the Mac app) wins.</div>
+        <div class="set-sh">Auto-approve PRs only in these repos</div>
+        {all.length === 0 && <div class="small muted">No repos yet: run lasagna setup.</div>}
+        <div class="checks">
+          {all.map((name) => (
+            <label key={name} class="check-row">
+              <input type="checkbox" checked={mine.includes(name)} disabled={a.from_main}
+                onChange={(e: any) => save({ ...a, repos: e.target.checked ? [...mine, name].sort() : mine.filter((x) => x !== name) })} />
+              <Badge name={name} />{name}
+            </label>
+          ))}
+        </div>
+        <div class="small muted">None checked means every repo.</div>
       </div>
-      {error && <div class="small c-danger">{error}</div>}
+      <div class="set-sub">
+        <label class="set-sh" for="ap-spaces">Auto-approve tickets only in these Jira spaces</label>
+        <input id="ap-spaces" class="field" placeholder="Every space" disabled={a.from_main} defaultValue={(a.spaces || []).join(', ')} autocapitalize="characters"
+          onChange={(e: any) => save({ ...a, spaces: list(e.target.value) })} />
+        <div class="small muted">Space keys, separated by commas (B2B, WEB). Empty means every space. A work's own setting, in its ⋯ menu or its details, wins over all of these.</div>
+      </div>
+      {error && <div class="small c-danger" role="alert">{error}</div>}
     </div>
   );
 }

@@ -2,6 +2,7 @@
 // few small pieces drawn the same way everywhere.
 import { h } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
+import { deliveryLine } from './logic';
 
 export const ls = {
   get(k: string) { try { return localStorage.getItem('lasagna.' + k) || ''; } catch { return ''; } },
@@ -153,31 +154,54 @@ export function Switch({ on, disabled, label, onChange }: { on: boolean; disable
 }
 
 // SentLine says honestly how a card's message to the agent went: on its
-// way, in (the agent's transcript shows it), or not, with why on hover.
-// Send again sends the same text; a card from before deliveries were kept
-// (no d) sends again what it holds, rebuilt by the daemon.
+// way, in (the agent's transcript shows it), or not, with why on hover and
+// Send again. A delivered message has a quiet Send again too. Send again
+// names the card (wr-, pr-, pi-), as the Mac app does: the daemon sends its
+// latest message, or makes it again for a card from before deliveries were
+// kept (no d), which says what fallback gives.
 export function SentLine({ workId, card, d, fallback, ro }: { workId: string; card: string; d?: any; fallback?: string; ro?: boolean }) {
   const [busy, setBusy] = useState(false);
   const again = async () => {
     setBusy(true);
-    try { await api(wpath(workId) + '/deliveries/' + enc(d?.id || card) + '/resend', { method: 'POST' }); }
+    try { await api(wpath(workId) + '/deliveries/' + enc(card || d?.id) + '/resend', { method: 'POST' }); }
     catch (e) { fail(e); } finally { setBusy(false); }
   };
-  if (d?.state === 'sending') return <div class="small muted sent-line"><span class="spin" /> Sending to the agent…</div>;
-  if (d?.state === 'failed') {
+  const l = deliveryLine(d, fallback);
+  if (l.kind === 'none') return null;
+  if (l.kind === 'sending') return <div class="small muted sent-line" role="status"><span class="spin" /> {l.text}</div>;
+  if (l.kind === 'failed') {
     return (
-      <div class="small sent-line">
-        <span class="c-danger" title={d.error || undefined}>Didn't reach the agent</span>
-        <button class="btn" disabled={busy || ro} title={d.error || undefined} onClick={again}>{busy ? 'Sending…' : 'Send again'}</button>
+      <div class="small sent-line" role="alert">
+        <span class="c-danger" title={l.why}>⚠ {l.text}</span>
+        {l.why && <span class="small muted sent-why">{l.why}</span>}
+        <button class="btn" disabled={busy || ro} title={l.why} onClick={again}>{busy ? 'Sending…' : 'Send again'}</button>
       </div>
     );
   }
-  const text = d?.state === 'delivered' ? '✓ Sent to the agent' : fallback;
-  if (text === undefined) return null;
   return (
     <div class="small sent-line">
-      {text && <span class="c-success">{text}</span>}
-      <button class="btn quiet sent-again" disabled={busy || ro} onClick={again}>{busy ? 'Sending…' : 'Send again'}</button>
+      {l.text && <span class="c-success">{l.text}</span>}
+      <button class="btn quiet sent-again" disabled={busy || ro} title="Send the same message to the agent again" onClick={again}>{busy ? 'Sending…' : 'Send again'}</button>
     </div>
   );
+}
+
+// Focusing a field with a tap without scrolling the page: iOS scrolls the
+// whole document to bring a field above the keyboard, which pushes the app
+// off screen. The first tap on a field not focused yet focuses it with
+// preventScroll (the app then fits itself above the keyboard); a drag that
+// starts on it still scrolls, and later taps place the caret as usual.
+export function tapFocus(get: () => HTMLTextAreaElement | HTMLInputElement | null) {
+  let x = 0, y = 0;
+  return {
+    onTouchStart: (e: TouchEvent) => { const t = e.touches[0]; if (t) { x = t.clientX; y = t.clientY; } },
+    onTouchEnd: (e: TouchEvent) => {
+      const el = get();
+      const t = e.changedTouches[0];
+      if (!el || el.disabled || document.activeElement === el || !t) return;
+      if (Math.abs(t.clientX - x) > 10 || Math.abs(t.clientY - y) > 10) return;
+      if (e.cancelable) e.preventDefault();
+      el.focus({ preventScroll: true });
+    },
+  };
 }

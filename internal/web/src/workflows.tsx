@@ -308,7 +308,7 @@ function useCheck(r: Rule, draft: any, start: Rule, active: boolean) {
 
 // The one result row under a rule being edited: ready, or what's wrong with
 // the closest supported choices as buttons that apply them.
-function ResultRow({ chk, cat, onUse }: any) {
+function ResultRow({ chk, onUse }: any) {
   const notes = (chk.notes || []).map((n: string, i: number) => <div key={'n' + i} class="muted small wf-note">{n}</div>);
   if (chk.checking) return <div class="wf-result muted small"><span class="spin" /> Checking…</div>;
   if (chk.ok) return <div class="wf-result"><div class="c-success">✓ Ready to save</div>{notes}</div>;
@@ -362,7 +362,7 @@ function DraftCard({ draft, cat, onSaved, onCancel }: any) {
         <input class="field" value={r.name} placeholder="Name this workflow" onInput={(e: any) => setR({ ...r, name: e.target.value })} /></label>
       {r.sentence && <div class="small faint">From “{r.sentence}”</div>}
       <RuleSentence r={r} cat={cat} onChange={setR} />
-      <ResultRow chk={chk} cat={cat} onUse={(_p: any, c: string) => setR(useOption(r, cat, c))} />
+      <ResultRow chk={chk} onUse={(_p: any, c: string) => setR(useOption(r, cat, c))} />
       <div class="wf-foot">
         {!guarded(r.trigger?.kind) && <Fragment>
           <label class="check-row"><input type="checkbox" checked={!!r.ask_first} onChange={(e: any) => setR({ ...r, ask_first: e.target.checked })} /> Ask me first</label>
@@ -421,7 +421,7 @@ function RuleCard({ rule, cat, focus }: any) {
       {editing ? (
         <Fragment>
           <RuleSentence r={r} cat={cat} onChange={setR} />
-          {dirty && <ResultRow chk={chk} cat={cat} onUse={(_p: any, c: string) => setR(useOption(r, cat, c))} />}
+          {dirty && <ResultRow chk={chk} onUse={(_p: any, c: string) => setR(useOption(r, cat, c))} />}
           <div class="wf-foot">
             {!guarded(r.trigger?.kind) && <Fragment>
               <label class="check-row"><input type="checkbox" checked={!!r.ask_first} onChange={(e: any) => setR({ ...r, ask_first: e.target.checked })} /> Ask me first</label>

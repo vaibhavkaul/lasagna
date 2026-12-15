@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -135,11 +136,11 @@ func (s *Server) webRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http
 	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
 		if code := r.URL.Query().Get("code"); code != "" {
 			if !s.webAuth().takeCode(code) {
-				http.Redirect(w, r, "/?login=expired", http.StatusSeeOther)
+				http.Redirect(w, r, keepWork("/?login=expired", r), http.StatusSeeOther)
 				return
 			}
 			s.setSession(w, r)
-			http.Redirect(w, r, "/", http.StatusSeeOther)
+			http.Redirect(w, r, keepWork("/", r), http.StatusSeeOther)
 			return
 		}
 		s.page(w, r)
@@ -195,7 +196,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(tok) != 1 || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(tok[0])), []byte(s.Token)) != 1 {
-		http.Redirect(w, r, "/login?login=bad", http.StatusSeeOther)
+		http.Redirect(w, r, keepWork("/login?login=bad", r), http.StatusSeeOther)
 		return
 	}
 	s.setSession(w, r)
@@ -205,6 +206,22 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		to += "?" + q.Encode()
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+// keepWork adds the work a link named (?work=<id>) to where a sign-in
+// sends the browser, so a link from another device (Open on Phone) still
+// opens that work once the browser is signed in, even after a stale token
+// or code made it ask for one.
+func keepWork(to string, r *http.Request) string {
+	id := r.URL.Query().Get("work")
+	if id == "" {
+		return to
+	}
+	sep := "?"
+	if strings.Contains(to, "?") {
+		sep = "&"
+	}
+	return to + sep + "work=" + url.QueryEscape(id)
 }
 
 // agentPane is the tmux target of a work's agent pane.

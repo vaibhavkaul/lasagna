@@ -19,3 +19,11 @@ export function workHash(id: string): string {
 export function workFromLocation(search: string, hash: string): string {
   return workFromHash(hash) || new URLSearchParams(search).get('work') || '';
 }
+
+// The address to show after signing in: the root, keeping only the work a
+// link named (?work=), so a link from another device still opens it once
+// the token is pasted.
+export function keepWork(search: string, hash: string): string {
+  const id = workFromLocation(search, hash);
+  return '/' + (id ? '?work=' + encodeURIComponent(id) : '');
+}

@@ -599,9 +599,9 @@ export function TakeCard({ it, w }: { it: any; w: any }) {
           : p.state === 'failed' ? '' : `${plural(findings.length, 'thing', 'things')} ${stageText(p)}${p.helper ? ', with ' + p.helper : ''}`}</span>
       </div>
       {p.excerpt && p.state !== 'running' && <div class="small faint take-ex">“{p.excerpt}”</div>}
-      {p.state === 'running' && <div class="small muted"><span class="spin" /> Getting {first}'s take…</div>}
+      {p.state === 'running' && <div class="small muted"><span class="spin" /> Reading the work against {first}'s profile…</div>}
       {p.state === 'failed' && <div class="small c-danger">{p.error || "Couldn't get their take."}</div>}
-      {(p.state === 'done' || p.state === 'fixing') && findings.length === 0 && (p.explains || []).length === 0 && <div class="small muted">Nothing {first} would likely flag here.</div>}
+      {(p.state === 'done' || p.state === 'fixing') && findings.length === 0 && (p.explains || []).length === 0 && <div class="small muted">Nothing stood out against {first}'s profile.</div>}
       {findings.map((f: any) => (
         <label key={f.id} class="take-f">
           <input type="checkbox" checked={!!checked[f.id]} disabled={p.state !== 'done' || ro} onChange={(e: any) => setChecked({ ...checked, [f.id]: e.target.checked })} />
