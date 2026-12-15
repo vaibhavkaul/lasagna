@@ -153,6 +153,16 @@ func (s *Server) webStatusLocked() api.WebStatus {
 			st.Error = err.Error()
 		}
 		st.Addresses = s.webAddresses(port)
+		// A VPN address reaches this machine from any network, so it is the
+		// link to share, unless a host is configured.
+		if s.config().Web.Host == "" {
+			for _, a := range st.Addresses {
+				if vpnRange.Contains(net.ParseIP(a.Host)) {
+					st.URLNetwork = a.URL
+					break
+				}
+			}
+		}
 	}
 	return st
 }
