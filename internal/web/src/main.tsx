@@ -531,10 +531,10 @@ function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn,
       <div class="search">
         <label><span aria-hidden="true">⌕</span><span class="sr">Search</span>
           <input value={q} placeholder="Search" onInput={(e: any) => setQ(e.target.value)} /></label>
-        <button class="icon" onClick={onNew} title="New work" aria-label="New work">✎</button>
+        <button class="btn primary new-btn" onClick={onNew} title="New work"><span>＋ New</span><span class="long">＋ New work</span></button>
       </div>
       <div class="rows">
-        {works.length === 0 && (live ? <div class="empty"><b>No works yet</b>Start one with the ✎ button.</div>
+        {works.length === 0 && (live ? <div class="empty"><b>No works yet</b>Start one with ＋ New.</div>
           : <div class="empty"><span class="spin" /></div>)}
         {works.length > 0 && shown.length === 0 && <div class="empty"><b>No matches</b>Nothing matches “{q}”.</div>}
         {shown.map((w: Work) => (
