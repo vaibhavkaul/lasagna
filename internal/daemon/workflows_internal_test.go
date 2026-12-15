@@ -208,6 +208,8 @@ func TestWorkflowActions(t *testing.T) {
 			t.Errorf("no %q in calls:\n%s", want, calls)
 		}
 	}
+	// The agent is told by its sender, a moment after the run is done.
+	waitFor(t, "the agent told", func() bool { return len(ws.told()) > 0 })
 	if told := ws.told(); len(told) != 1 || !strings.Contains(told[0], "codex") || !strings.Contains(told[0], "pull/815") {
 		t.Errorf("told %v", told)
 	}
