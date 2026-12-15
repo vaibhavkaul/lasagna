@@ -140,6 +140,9 @@ func (s *Server) heardHook(h api.Hook) {
 	st.hooks[h.Work] = hookMark{event: h.Event, at: time.Now()}
 	st.mu.Unlock()
 	s.kickSender(h.Work, false)
+	if h.Event == "Stop" {
+		s.pairAutoKick(h.Work)
+	}
 }
 
 // sendLoop sends a work's deliveries one at a time, oldest first, so two

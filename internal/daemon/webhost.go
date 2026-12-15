@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -45,6 +46,30 @@ func PrimaryIP() (string, error) {
 		}
 	}
 	return "", errors.New("this machine has no network address: set web.host in ~/.lasagna/config.yaml")
+}
+
+// NetworkAddresses are this machine's IPv4 addresses on interfaces that
+// are up, by interface name, Wi-Fi (en0) first: the addresses a phone on
+// the same network may reach it on.
+func NetworkAddresses() ([]api.WebAddress, error) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil, err
+	}
+	var out []api.WebAddress
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, _ := ifc.Addrs()
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok && usable(n.IP) {
+				out = append(out, api.WebAddress{Interface: ifc.Name, Host: n.IP.String()})
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return (out[i].Interface == "en0") && out[j].Interface != "en0" })
+	return out, nil
 }
 
 func usable(ip net.IP) bool {
@@ -114,8 +139,37 @@ func (s *Server) webStatusLocked() api.WebStatus {
 		} else if st.Error == "" {
 			st.Error = err.Error()
 		}
+		st.Addresses = s.webAddresses(port)
 	}
 	return st
+}
+
+// webAddresses are the addresses another device may open the web UI on,
+// each with its link: web.host first when set, then the interfaces.
+func (s *Server) webAddresses(port string) []api.WebAddress {
+	var out []api.WebAddress
+	seen := map[string]bool{}
+	if cfg, _ := setup.Load(s.StateDir); strings.TrimSpace(cfg.Web.Host) != "" {
+		h := strings.TrimSpace(cfg.Web.Host)
+		out = append(out, api.WebAddress{Interface: "web.host", Host: h})
+		seen[h] = true
+	}
+	list := s.Interfaces
+	if list == nil {
+		list = NetworkAddresses
+	}
+	if found, err := list(); err == nil {
+		for _, a := range found {
+			if !seen[a.Host] {
+				seen[a.Host] = true
+				out = append(out, a)
+			}
+		}
+	}
+	for i := range out {
+		out[i].URL = s.link(out[i].Host, port)
+	}
+	return out
 }
 
 // SetWeb turns the web UI on or off for other devices, and keeps the choice

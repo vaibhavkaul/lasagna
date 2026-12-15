@@ -26,7 +26,7 @@ func TestWorkHash(t *testing.T) {
 	_, file, _, _ := runtime.Caller(0)
 	src := filepath.Join(filepath.Dir(file), "src")
 	checks := `
-import { workFromHash, workHash } from './route';
+import { workFromHash, workFromLocation, workHash } from './route';
 const eq = (got: string, want: string) => { if (got !== want) throw new Error(JSON.stringify(got) + ' != ' + JSON.stringify(want)); };
 eq(workFromHash(''), '');
 eq(workFromHash('#'), '');
@@ -37,6 +37,9 @@ eq(workFromHash('#other=1&work=w-cac8'), 'w-cac8');
 eq(workHash('mini:w-92fa'), '#work=mini%3Aw-92fa');
 eq(workFromHash(workHash('mini:w-92fa')), 'mini:w-92fa');
 eq(workHash(''), '');
+eq(workFromLocation('?work=w-324c', ''), 'w-324c');
+eq(workFromLocation('?work=w-324c', '#work=w-cac8'), 'w-cac8');
+eq(workFromLocation('', ''), '');
 console.log('ok');
 `
 	res := api.Build(api.BuildOptions{

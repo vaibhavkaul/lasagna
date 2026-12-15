@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/client"
 	"github.com/vaibhavkaul/lasagna/internal/daemon"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
@@ -64,6 +65,9 @@ func TestWebTokenLink(t *testing.T) {
 func TestWebOnNetwork(t *testing.T) {
 	dir := setUpNode(t)
 	srv, c := webServer(t, dir, loopback)
+	srv.Interfaces = func() ([]api.WebAddress, error) {
+		return []api.WebAddress{{Interface: "en0", Host: "192.0.2.10"}, {Interface: "en7", Host: "192.0.2.77"}}, nil
+	}
 	st, err := c.SetWeb(true)
 	if err != nil {
 		t.Fatal(err)
@@ -77,6 +81,11 @@ func TestWebOnNetwork(t *testing.T) {
 	}
 	if want := c.Base + "/?token=test-token"; st.URLLocal != want {
 		t.Fatalf("local link %q, want %q", st.URLLocal, want)
+	}
+	// Each address a phone may use, with its own link.
+	if len(st.Addresses) != 2 || st.Addresses[0].Interface != "en0" ||
+		st.Addresses[1].URL != "http://192.0.2.77:"+port+"/?token=test-token" {
+		t.Fatalf("addresses: %+v", st.Addresses)
 	}
 	// The daemon's own port is taken by its local listener, so the next
 	// one is used.
@@ -109,7 +118,7 @@ func TestWebOnNetwork(t *testing.T) {
 	}
 
 	st, err = c2.SetWeb(false)
-	if err != nil || st.Enabled || st.Listening != "" || st.URLNetwork != "" {
+	if err != nil || st.Enabled || st.Listening != "" || st.URLNetwork != "" || len(st.Addresses) != 0 {
 		t.Fatalf("off: %+v %v", st, err)
 	}
 	if _, err := onNetwork.WebStatus(); err == nil {
@@ -130,6 +139,9 @@ func TestWebHostFromConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv, c := webServer(t, dir, loopback)
+	srv.Interfaces = func() ([]api.WebAddress, error) {
+		return []api.WebAddress{{Interface: "en0", Host: "192.0.2.10"}, {Interface: "en7", Host: "192.0.2.77"}}, nil
+	}
 	st, err := c.SetWeb(true)
 	if err != nil {
 		t.Fatal(err)

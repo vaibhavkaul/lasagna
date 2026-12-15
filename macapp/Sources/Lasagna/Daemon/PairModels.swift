@@ -58,6 +58,9 @@ struct Pairing: Codable, Hashable {
     var started: Int64?
     /// What the pair is reading now, while a chime-in runs.
     var watching: String?
+    /// New concerns and questions go to the agent on their own, as one
+    /// checklist at its next prompt.
+    var autoSend: Bool?
     var items: [PairItem]?
     /// Why the work can't have a pair, when it can't.
     var why: String?
@@ -92,6 +95,8 @@ struct PairItem: Codable, Hashable, Identifiable {
     var ignored: Bool?
     /// How sending it to the agent went.
     var delivery: DeliveryStatus?
+    /// Auto-send sends it at the agent's next prompt.
+    var queued: Bool?
 
     var display: String {
         let n = (name ?? "").trimmingCharacters(in: .whitespaces)
@@ -128,6 +133,10 @@ struct StartPair: Codable {
     var chattiness: String?
 }
 
+struct PatchPair: Codable {
+    var autoSend: Bool?
+}
+
 struct AskPair: Codable {
     var login: String?
     var question: String
@@ -156,6 +165,16 @@ enum PairPanel {
         items.filter { it in
             it.at > seen && it.via != AskVia.tab && it.via != AskVia.composer && !it.isThinking
         }.count
+    }
+
+    /// What Send all sends: the concerns and questions not sent, put away
+    /// or queued for auto-send yet. Nice items go one by one. Mirrors
+    /// api.PairSendable.
+    static func sendable(_ items: [PairItem]) -> [PairItem] {
+        items.filter { it in
+            (it.kind == PairKind.concern || it.kind == PairKind.question) && !(it.say ?? "").isEmpty
+                && !it.isSent && it.ignored != true && it.delivery == nil && it.queued != true
+        }
     }
 
     /// The newest item's time: looking at the tab sees up to here.
@@ -212,6 +231,10 @@ extension DaemonClient {
     func startPair(_ id: String, _ req: StartPair) async throws -> Pairing { try await call("POST", work(id) + "/pair", req) }
     func endPair(_ id: String) async throws -> Pairing {
         try JSON.decoder.decode(Pairing.self, from: try await send(request("DELETE", work(id) + "/pair")))
+    }
+    func patchPair(_ id: String, _ req: PatchPair) async throws -> Pairing { try await call("PATCH", work(id) + "/pair", req) }
+    func sendAllPair(_ id: String) async throws -> Pairing {
+        try await call("POST", work(id) + "/pair/send-all", [String: String]())
     }
     func askPair(_ id: String, _ req: AskPair) async throws -> PairItem { try await call("POST", work(id) + "/pair/ask", req) }
     func pairItem(_ id: String, _ iid: String, _ action: String) async throws -> PairItem {

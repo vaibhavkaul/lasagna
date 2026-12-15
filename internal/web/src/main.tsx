@@ -14,7 +14,7 @@ import { WorkflowsSheet, WorkflowCard } from './workflows';
 import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, firstName, takeBlocker, Avatar } from './teammates';
 const builtTm = (t: any) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0;
 import * as Look from './theme';
-import { workFromHash, workHash } from './route';
+import { workFromHash, workFromLocation, workHash } from './route';
 
 type Work = any;
 type Item = any;
@@ -2335,7 +2335,7 @@ function App() {
 function Main({ onLogout }: { onLogout: () => void }) {
   const { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, updateTick, wfList, setWfList, tmEvent, loadChat, loadOlder, loadPrompt } = useLive(true);
   const tms = useTeammates(live, tmEvent);
-  const [sel, setSel] = useState(workFromHash(location.hash));
+  const [sel, setSel] = useState(workFromLocation(location.search, location.hash));
   const [screen, setScreen] = useState<'list' | 'work'>(sel ? 'work' : 'list');
   const [term, setTerm] = useState(false);
   const [details, setDetails] = useState(isWide());
@@ -2391,7 +2391,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
   useEffect(() => { api('/web/claude-models').then(setModels).catch(() => {}); }, []);
   // New work shows each machine's room: read it fresh.
   useEffect(() => { if (sheet?.kind === 'new') refreshMachines(); }, [sheet?.kind]);
-  useEffect(() => { history.replaceState(null, '', sel ? workHash(sel) : location.pathname); }, [sel]);
+  useEffect(() => { history.replaceState(null, '', location.pathname + (sel ? workHash(sel) : '')); }, [sel]);
   useEffect(() => {
     const on = () => { const id = workFromHash(location.hash); if (id) pick(id); };
     window.addEventListener('hashchange', on);

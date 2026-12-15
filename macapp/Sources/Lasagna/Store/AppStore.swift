@@ -340,6 +340,8 @@ enum SheetKind: Identifiable, Equatable {
     case ship(String)
     /// Moving a work to the named machine.
     case move(String, String)
+    /// Open on Phone, for a work or for Lasagna as a whole.
+    case phone(String?)
 
     var id: String {
         switch self {
@@ -351,6 +353,7 @@ enum SheetKind: Identifiable, Equatable {
         case .plan(let id): return "plan-" + id
         case .ship(let id): return "ship-" + id
         case .move(let id, let machine): return "move-" + id + "-" + machine
+        case .phone(let id): return "phone-" + (id ?? "")
         }
     }
 }

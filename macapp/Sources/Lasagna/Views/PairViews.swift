@@ -101,6 +101,9 @@ struct PairTab: View {
     let pair: WorkPair
     @State private var question = ""
     @FocusState private var asking: Bool
+    /// How many were waiting when auto-send was turned on: it offers to
+    /// send them too.
+    @State private var offerWaiting = 0
 
     var body: some View {
         let _ = RenderCount.hit("PairTab")
@@ -108,6 +111,13 @@ struct PairTab: View {
         let items = p?.items ?? []
         VStack(spacing: 0) {
             header(p?.chattiness ?? pair.chattiness ?? Chattiness.normal)
+            PairSendBar(waiting: PairPanel.sendable(items).count, autoSend: p?.autoSend ?? false,
+                        offline: work.isOffline, sendAll: { store.sendAllPair(work.id) }) { on in
+                let waiting = PairPanel.sendable(items).count
+                store.setPairAutoSend(work.id, on)
+                if on && waiting > 0 { offerWaiting = waiting }
+            }
+            .equatable()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if items.isEmpty {
@@ -133,6 +143,13 @@ struct PairTab: View {
         }
         .onAppear { store.markPairSeen(work.id) }
         .onChange(of: PairPanel.newest(items)) { store.markPairSeen(work.id) }
+        .alert(offerWaiting == 1 ? "Send the 1 waiting too?" : "Send the \(offerWaiting) waiting too?",
+               isPresented: Binding(get: { offerWaiting > 0 }, set: { if !$0 { offerWaiting = 0 } })) {
+            Button("Send Them") { store.sendAllPair(work.id) }
+            Button("Not Now", role: .cancel) {}
+        } message: {
+            Text("Auto-send takes what \(pair.firstName) raises from now on. What already waits can go now, as one checklist.")
+        }
     }
 
     static func reading(_ trigger: String) -> String {
@@ -217,6 +234,42 @@ struct PairTab: View {
         guard !q.isEmpty else { return }
         store.askPair(work.id, q, via: AskVia.tab)
         question = ""
+    }
+}
+
+/// Under the pair tab's header: the Auto-send switch and Send all (N).
+/// It takes plain values, so it redraws only when they change.
+struct PairSendBar: View, Equatable {
+    let waiting: Int
+    let autoSend: Bool
+    let offline: Bool
+    let sendAll: () -> Void
+    let setAuto: (Bool) -> Void
+
+    static func == (a: PairSendBar, b: PairSendBar) -> Bool {
+        a.waiting == b.waiting && a.autoSend == b.autoSend && a.offline == b.offline
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Toggle(isOn: Binding(get: { autoSend }, set: setAuto)) {
+                Text("Auto-send").font(.ui(size: 12)).foregroundStyle(Palette.muted)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .disabled(offline)
+            .help("Send each new concern or question to the agent on its own, together as one checklist at its next prompt. Nice points are never sent on their own.")
+            .accessibilityLabel("Auto-send")
+            Spacer(minLength: 4)
+            Button(waiting > 0 ? "Send all (\(waiting))" : "Send all") { sendAll() }
+                .buttonStyle(LasagnaButton(kind: waiting > 0 ? .primary : .secondary))
+                .controlSize(.small)
+                .fixedSize()
+                .disabled(waiting == 0 || offline)
+                .help("Send every concern and question not sent yet to the agent as one checklist")
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 6)
     }
 }
 
@@ -362,6 +415,11 @@ struct SendToAgent: View {
     var body: some View {
         if item.isSent {
             DeliveryLine(delivery: item.delivery, ref: item.id, work: work)
+        } else if item.queued == true {
+            Label("Queued for the agent's next prompt", systemImage: "clock")
+                .font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
+                .lineLimit(1).fixedSize()
+                .help("Auto-send is on: this goes with the others as one checklist once the agent is at its prompt")
         } else {
             Button("Send to agent") { store.pairItem(item, "send") }
                 .buttonStyle(LasagnaButton(kind: .primary))

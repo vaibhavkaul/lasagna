@@ -302,3 +302,106 @@ func TestPairMentionsGoToTheTeammate(t *testing.T) {
 		t.Fatalf("the tab shows %+v (Priya's answer isn't hers)", p.Items)
 	}
 }
+
+// Send all takes every concern and question not ignored or sent yet, and
+// none of the nice ones, as one checklist in one delivery that each item
+// shows.
+func TestPairSendAllIsOneChecklist(t *testing.T) {
+	ws, id, _, _ := pairSetup(t)
+	if _, err := ws.StartPair(id, api.StartPair{Login: "dortiz"}); err != nil {
+		t.Fatal(err)
+	}
+	add := func(it api.PairItem) api.PairItem {
+		it.Work, it.Login, it.Name, it.At = id, "dortiz", "Dana Ortiz", time.Now().Unix()
+		got, err := ws.Store.AddPairItem(it)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	cap := add(api.PairItem{Kind: api.PairConcern, Say: "That retry loop has no cap.", File: "webhook/sender.go", Line: 2,
+		FromText: "Caps every retry loop"})
+	ask := add(api.PairItem{Kind: api.PairQuestion, Say: "What does support see while it waits?"})
+	add(api.PairItem{Kind: api.PairNice, Say: "Good test first."})
+	add(api.PairItem{Kind: api.PairConcern, Say: "Ignored one.", Ignored: true})
+	add(api.PairItem{Kind: api.PairConcern, Say: "Sent already.", Sent: true})
+
+	p, err := ws.SendAllPair(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the agent told", func() bool { return len(ws.told()) > 0 })
+	told := ws.told()
+	want := "Dana Ortiz (@dortiz, simulated from their reviews) raised these; work through each and say what you changed or why not:\n" +
+		"1. webhook/sender.go:2: That retry loop has no cap. (from their profile: \"Caps every retry loop\")\n" +
+		"2. Asks: What does support see while it waits?"
+	if len(told) != 1 || told[0] != want {
+		t.Fatalf("told %q", told)
+	}
+	var dl string
+	for _, it := range p.Items {
+		switch it.ID {
+		case cap.ID, ask.ID:
+			if !it.Sent || it.Delivery == nil || (dl != "" && it.Delivery.ID != dl) {
+				t.Fatalf("item %s after Send all: %+v", it.ID, it)
+			}
+			dl = it.Delivery.ID
+		default:
+			if it.Delivery != nil {
+				t.Fatalf("sent %+v", it)
+			}
+		}
+	}
+	if _, err := ws.SendAllPair(id); !errors.Is(err, errNothingWaits) {
+		t.Fatalf("again: %v", err)
+	}
+}
+
+// Auto-send: what was waiting before it was turned on stays for Send all;
+// two items raised while the agent works go as one checklist at its next
+// prompt. The setting is kept with the pairing.
+func TestPairAutoSendBatchesAtThePrompt(t *testing.T) {
+	ws, id, _, _ := pairSetup(t)
+	old := pairAutoWait
+	pairAutoWait = 50 * time.Millisecond
+	t.Cleanup(func() { pairAutoWait = old })
+	if _, err := ws.StartPair(id, api.StartPair{Login: "dortiz"}); err != nil {
+		t.Fatal(err)
+	}
+	add := func(say string, ago int64) {
+		if _, err := ws.Store.AddPairItem(api.PairItem{Work: id, Login: "dortiz", Kind: api.PairConcern, Say: say,
+			At: time.Now().Unix() - ago}); err != nil {
+			t.Fatal(err)
+		}
+		ws.pairAutoKick(id)
+	}
+	add("Waiting from before.", 60)
+	p, err := ws.SetPairAutoSend(id, true)
+	if err != nil || !p.AutoSend || p.Items[0].Queued {
+		t.Fatalf("on: %+v %v", p, err)
+	}
+
+	if _, err := ws.Store.SetStatus(id, api.StatusWorking, ""); err != nil {
+		t.Fatal(err)
+	}
+	ws.heardHook(api.Hook{Work: id, Event: "PreToolUse"})
+	add("That retry loop has no cap.", 0)
+	add("The export holds a lock while it sends.", 0)
+	time.Sleep(4 * pairAutoWait)
+	if got := ws.told(); len(got) != 0 {
+		t.Fatalf("sent while the agent worked: %q", got)
+	}
+	ws.heardHook(api.Hook{Work: id, Event: "Stop"})
+	waitFor(t, "the checklist", func() bool { return len(ws.told()) > 0 })
+	time.Sleep(4 * pairAutoWait)
+	told := ws.told()
+	if len(told) != 1 || !strings.Contains(told[0], "1. That retry loop has no cap.\n2. The export holds a lock") ||
+		strings.Contains(told[0], "Waiting from before") {
+		t.Fatalf("told %q", told)
+	}
+
+	fresh := &Server{Store: ws.Store, StateDir: ws.StateDir}
+	if p, _ := fresh.Pairing(id); !p.AutoSend {
+		t.Fatal("auto-send wasn't kept")
+	}
+}

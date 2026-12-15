@@ -77,11 +77,7 @@ func PlanReviseMessage(results []TakeResult) string {
 		default:
 			fmt.Fprintf(&b, "\n%s:\n", who(r.Teammate))
 			for i, f := range r.Findings {
-				fmt.Fprintf(&b, "%d. %s", i+1, f.Say)
-				if f.FromText != "" {
-					fmt.Fprintf(&b, " (from their profile: %q)", f.FromText)
-				}
-				b.WriteString("\n")
+				b.WriteString(teammates.CheckLine(i+1, teammates.CheckItem{Say: f.Say, From: f.FromText}) + "\n")
 			}
 		}
 	}
@@ -125,17 +121,17 @@ func SendBackFeedback(concerns []PlanConcern) string {
 // AddressMessage is what the agent is told after "Approve and address":
 // the plan is approved, and the checked concerns go into the work.
 func AddressMessage(concerns []PlanConcern) string {
-	var b strings.Builder
-	b.WriteString("Your plan is approved. As you implement it, work in these concerns from your teammates:\n")
-	for i, c := range concerns {
-		fmt.Fprintf(&b, "%d. %s: %s", i+1, teammates.Display(c.Teammate), c.Finding.Say)
-		if c.Finding.FromText != "" {
-			fmt.Fprintf(&b, " (from their profile: %q)", c.Finding.FromText)
-		}
-		b.WriteString("\n")
+	return teammates.Checklist("Your plan is approved. As you implement it, work in these concerns from your teammates:",
+		concernChecks(concerns), "When you're done, say briefly how you handled each.")
+}
+
+// concernChecks are concerns as checklist points, each with who raised it.
+func concernChecks(concerns []PlanConcern) []teammates.CheckItem {
+	out := make([]teammates.CheckItem, 0, len(concerns))
+	for _, c := range concerns {
+		out = append(out, teammates.CheckItem{Who: teammates.Display(c.Teammate), Say: c.Finding.Say, From: c.Finding.FromText})
 	}
-	b.WriteString("When you're done, say briefly how you handled each.")
-	return b.String()
+	return out
 }
 
 // PlanHeldReason is the guard's answer to a plan it holds for the user:
@@ -160,13 +156,7 @@ func FeedbackMessage(text string, concerns []PlanConcern) string {
 			b.WriteString("\n")
 		}
 		b.WriteString("Concerns from your teammates' takes to work in:\n")
-		for i, c := range concerns {
-			fmt.Fprintf(&b, "%d. %s: %s", i+1, teammates.Display(c.Teammate), c.Finding.Say)
-			if c.Finding.FromText != "" {
-				fmt.Fprintf(&b, " (from their profile: %q)", c.Finding.FromText)
-			}
-			b.WriteString("\n")
-		}
+		b.WriteString(teammates.CheckLines(concernChecks(concerns)))
 	}
 	b.WriteString("\nRevise the plan for this, then present it again with ExitPlanMode. You're still planning: don't start the work.")
 	return b.String()

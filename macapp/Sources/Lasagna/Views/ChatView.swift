@@ -175,6 +175,7 @@ struct WorkHeader: View, Equatable {
             }
             .padding(2)
             .surface(Palette.sidebar, radius: 9)
+            IconButton(symbol: "iphone", help: "Open on Phone…") { store.sheet = .phone(work.id) }
             IconButton(symbol: "sidebar.right", help: "Details (⌥⌘0)", active: pane.showDetails) {
                 pane.showDetails.toggle()
             }

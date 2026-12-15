@@ -300,23 +300,20 @@ func TakeWith(ctx context.Context, helper, dir string, t api.Teammate, in TakeIn
 // button: on code, "Fix the checked ones"; on a plan or message, "Send to
 // the agent".
 func FixMessage(t api.Teammate, stage string, findings []api.PreReviewFinding) string {
-	var b strings.Builder
+	intro := fmt.Sprintf("%s (@%s) would likely raise these about the plan. Answer the questions and change the plan where they hold up, before writing code, and tell me what changed.", Display(t), t.Login)
 	if codeStage(stage) {
-		fmt.Fprintf(&b, "%s (@%s) would likely say these about this work's changes. Fix the ones that hold up, then tell me briefly what you changed and what you left and why.\n", Display(t), t.Login)
-	} else {
-		fmt.Fprintf(&b, "%s (@%s) would likely raise these about the plan. Answer the questions and change the plan where they hold up, before writing code, and tell me what changed.\n", Display(t), t.Login)
+		intro = fmt.Sprintf("%s (@%s) would likely say these about this work's changes. Fix the ones that hold up, then tell me briefly what you changed and what you left and why.", Display(t), t.Login)
 	}
-	for i, f := range findings {
-		where := ""
-		switch {
-		case f.File != "" && f.Line > 0:
-			where = fmt.Sprintf("%s:%d: ", f.File, f.Line)
-		case f.File != "":
-			where = f.File + ": "
-		}
-		fmt.Fprintf(&b, "%d. %s%s (from their profile: %q)\n", i+1, where, f.Say, f.FromText)
+	return Checklist(intro, FindingChecks(findings), "")
+}
+
+// FindingChecks are a take's findings as checklist points.
+func FindingChecks(findings []api.PreReviewFinding) []CheckItem {
+	out := make([]CheckItem, 0, len(findings))
+	for _, f := range findings {
+		out = append(out, CheckItem{File: f.File, Line: f.Line, Say: f.Say, From: f.FromText})
 	}
-	return strings.TrimRight(b.String(), "\n")
+	return out
 }
 
 var (

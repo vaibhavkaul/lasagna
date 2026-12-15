@@ -59,6 +59,10 @@ struct MenuBarContent: View {
             store.sheet = .newWork
         }
         Button("Quick New Work…") { store.quickNewWork() }
+        Button("Open on Phone…") {
+            store.bringForward()
+            store.sheet = .phone(store.selectedID)
+        }
         Divider()
         Button("Quit Lasagna") { NSApp.terminate(nil) }
             .keyboardShortcut("q")

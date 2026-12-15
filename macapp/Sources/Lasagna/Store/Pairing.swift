@@ -48,6 +48,25 @@ extension AppStore {
         }
     }
 
+    /// Sends every waiting concern and question to the agent as one
+    /// checklist.
+    func sendAllPair(_ id: String) {
+        run { self.applyPair(id, try await self.client.sendAllPair(id)) }
+    }
+
+    /// Turns auto-send on or off; with sendWaiting, what already waits goes
+    /// too, by Send all.
+    func setPairAutoSend(_ id: String, _ on: Bool, sendWaiting: Bool = false) {
+        if var p = slot(id).pair {
+            p.autoSend = on
+            applyPair(id, p)
+        }
+        run {
+            self.applyPair(id, try await self.client.patchPair(id, PatchPair(autoSend: on)))
+            if sendWaiting { self.applyPair(id, try await self.client.sendAllPair(id)) }
+        }
+    }
+
     func pairItem(_ it: PairItem, _ action: String) {
         run { self.mergePairItem(try await self.client.pairItem(it.work, it.id, action)) }
     }

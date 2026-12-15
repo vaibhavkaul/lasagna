@@ -39,6 +39,9 @@ var (
 	pairEvery = 3 * time.Minute
 	// pairAskTimeout bounds one answer.
 	pairAskTimeout = 2 * time.Minute
+	// pairAutoWait gathers what auto-send takes into one message: what
+	// comes within it of the last item goes together.
+	pairAutoWait = 3 * time.Second
 )
 
 // pairLines is how many edited lines bring a chime-in on code without
@@ -72,22 +75,32 @@ type pairWatch struct {
 
 type pairState struct {
 	mu sync.Mutex
-	// paired is each paired work's login, read from the store once.
+	// paired is each paired work's login, read from the store once, and
+	// auto when auto-send was turned on for the works it is on for.
 	paired map[string]string
+	auto   map[string]int64
 	loaded bool
 	works  map[string]*pairWatch
+	// autoTimers are the works' auto-send waits.
+	autoTimers map[string]*time.Timer
+	// sending keeps two batches of one work from taking the same items.
+	sending sync.Mutex
 }
 
 var pairStates sync.Map // *Server -> *pairState
 
 func (s *Server) pair() *pairState {
-	v, _ := pairStates.LoadOrStore(s, &pairState{paired: map[string]string{}, works: map[string]*pairWatch{}})
+	v, _ := pairStates.LoadOrStore(s, &pairState{paired: map[string]string{}, auto: map[string]int64{},
+		works: map[string]*pairWatch{}, autoTimers: map[string]*time.Timer{}})
 	p := v.(*pairState)
 	p.mu.Lock()
 	if !p.loaded {
 		p.loaded = true
 		if m, err := s.Store.Pairings(); err == nil {
 			p.paired = m
+		}
+		if m, err := s.Store.PairAutoSends(); err == nil {
+			p.auto = m
 		}
 	}
 	p.mu.Unlock()
@@ -180,6 +193,11 @@ func (s *Server) Pairing(id string) (api.Pairing, error) {
 	}
 	_, statErr := os.Stat(teammates.AvatarPath(s.tmDir(), login))
 	out.Avatar = statErr == nil
+	p := s.pair()
+	p.mu.Lock()
+	since := p.auto[id]
+	p.mu.Unlock()
+	out.AutoSend = since > 0
 	items, err := s.Store.PairItems(id)
 	if err != nil {
 		return out, err
@@ -187,10 +205,10 @@ func (s *Server) Pairing(id string) (api.Pairing, error) {
 	for _, it := range items {
 		if strings.EqualFold(it.Login, login) && api.PairVisible(it, c) {
 			it.Delivery = s.deliveryOf(it.ID)
+			it.Queued = since > 0 && it.At >= since && api.PairSendable(it)
 			out.Items = append(out.Items, it)
 		}
 	}
-	p := s.pair()
 	p.mu.Lock()
 	if pw := p.works[id]; pw != nil && pw.running {
 		out.Watching = pw.pending
@@ -230,6 +248,11 @@ func (s *Server) StartPair(id string, req api.StartPair) (api.Pairing, error) {
 	}
 	if err := s.setPair(w, t, c); err != nil {
 		return api.Pairing{}, err
+	}
+	if req.AutoSend != nil {
+		if err := s.setAutoSend(id, *req.AutoSend); err != nil {
+			return api.Pairing{}, err
+		}
 	}
 	s.publish("updated", w)
 	s.pairChanged(id)
@@ -272,10 +295,15 @@ func (s *Server) EndPair(id string) (api.Pairing, error) {
 	p := s.pair()
 	p.mu.Lock()
 	delete(p.paired, id)
+	delete(p.auto, id)
 	if pw := p.works[id]; pw != nil && pw.timer != nil {
 		pw.timer.Stop()
 	}
 	delete(p.works, id)
+	if t := p.autoTimers[id]; t != nil {
+		t.Stop()
+		delete(p.autoTimers, id)
+	}
 	p.mu.Unlock()
 	putNote(w, work.PairNote, "")
 	s.publish("updated", w)
@@ -454,6 +482,9 @@ func (s *Server) chimeIn(id, login, trigger, what string, prevDiff map[string]st
 		if _, err := s.Store.AddPairItem(it); err != nil {
 			log.Printf("pairing: saving: %v", err)
 		}
+	}
+	if len(found) > 0 {
+		s.pairAutoKick(id)
 	}
 	return true, diff, chat, plan
 }
@@ -792,12 +823,176 @@ func (s *Server) WhyPairItem(id, iid string) (api.PairItem, error) {
 	return it, nil
 }
 
+// ---- Send all and auto-send ----
+
+// errNothingWaits means Send all found nothing to send.
+var errNothingWaits = errors.New("no concern or question waits to be sent")
+
+// SendAllPair sends the agent every concern and question of the pair's
+// that isn't ignored or sent yet, as one checklist: one delivery, whose
+// state each item shows.
+func (s *Server) SendAllPair(id string) (api.Pairing, error) {
+	if _, err := s.pairable(id); err != nil {
+		return api.Pairing{}, err
+	}
+	n, err := s.sendPairBatch(id, 0)
+	if err != nil {
+		return api.Pairing{}, err
+	}
+	if n == 0 {
+		return api.Pairing{}, errNothingWaits
+	}
+	return s.Pairing(id)
+}
+
+// sendPairBatch sends what Send all takes as one delivery, and marks it
+// sent: everything, or with since, what was raised since then (auto-send's
+// share). n is how many items went.
+func (s *Server) sendPairBatch(id string, since int64) (n int, err error) {
+	p := s.pair()
+	p.sending.Lock()
+	defer p.sending.Unlock()
+	login, c, _, ok, err := s.Store.Pairing(id)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, errNoPair
+	}
+	items, err := s.Store.PairItems(id)
+	if err != nil {
+		return 0, err
+	}
+	var picked []api.PairItem
+	var refs []string
+	for _, it := range items {
+		if !strings.EqualFold(it.Login, login) || !api.PairVisible(it, c) || it.At < since {
+			continue
+		}
+		if api.PairSendable(it) && s.deliveryOf(it.ID) == nil {
+			picked = append(picked, it)
+			refs = append(refs, it.ID)
+		}
+	}
+	if len(picked) == 0 {
+		return 0, nil
+	}
+	if err := s.tellWork(id, teammates.PairChecklist(s.teammateOr(login), picked), api.DeliveryPair, refs...); err != nil {
+		return 0, err
+	}
+	for _, it := range picked {
+		it.Sent = true
+		if err := s.Store.UpdatePairItem(it); err != nil {
+			return 0, err
+		}
+	}
+	s.pairChanged(id)
+	return len(picked), nil
+}
+
+// SetPairAutoSend turns a pairing's auto-send on or off. Turned on, it
+// takes what is raised from now on; what already waits goes by Send all.
+func (s *Server) SetPairAutoSend(id string, on bool) (api.Pairing, error) {
+	if _, err := s.pairable(id); err != nil {
+		return api.Pairing{}, err
+	}
+	if s.pairOf(id) == "" {
+		return api.Pairing{}, errNoPair
+	}
+	if err := s.setAutoSend(id, on); err != nil {
+		return api.Pairing{}, err
+	}
+	s.pairChanged(id)
+	return s.Pairing(id)
+}
+
+func (s *Server) setAutoSend(id string, on bool) error {
+	p := s.pair()
+	p.mu.Lock()
+	since := p.auto[id]
+	p.mu.Unlock()
+	if on == (since > 0) {
+		return nil
+	}
+	since = 0
+	if on {
+		since = time.Now().Unix()
+	}
+	if err := s.Store.SetPairAutoSend(id, since); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if on {
+		p.auto[id] = since
+		return nil
+	}
+	delete(p.auto, id)
+	if t := p.autoTimers[id]; t != nil {
+		t.Stop()
+		delete(p.autoTimers, id)
+	}
+	return nil
+}
+
+// pairAutoKick tells a work's auto-send that there may be something to
+// send: a new item, or the agent ending its turn. It waits pairAutoWait,
+// so items that come together go together.
+func (s *Server) pairAutoKick(id string) {
+	p := s.pair()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.auto[id] == 0 || p.paired[id] == "" {
+		return
+	}
+	s.pairAutoAfterLocked(p, id, pairAutoWait)
+}
+
+func (s *Server) pairAutoAfterLocked(p *pairState, id string, d time.Duration) {
+	if t := p.autoTimers[id]; t != nil {
+		t.Stop()
+	}
+	p.autoTimers[id] = time.AfterFunc(d, func() { s.pairAutoSend(id) })
+}
+
+// pairAutoSend sends what auto-send holds once the agent is at its prompt.
+// While it works, the items wait, and its next Stop sends them together
+// as one checklist.
+func (s *Server) pairAutoSend(id string) {
+	p := s.pair()
+	p.mu.Lock()
+	since := p.auto[id]
+	p.mu.Unlock()
+	if since == 0 {
+		return
+	}
+	w, err := s.Store.Get(id)
+	if err != nil || w.Status == api.StatusEnded || w.Status == api.StatusCompleted {
+		return
+	}
+	if open, left := s.turnOpen(w); !open {
+		if left > 0 {
+			p.mu.Lock()
+			s.pairAutoAfterLocked(p, id, left)
+			p.mu.Unlock()
+		}
+		return
+	}
+	if _, err := s.sendPairBatch(id, since); err != nil {
+		log.Printf("pairing: auto-send on %s: %v", id, err)
+	}
+}
+
 // ---- HTTP ----
 
 func (s *Server) pairRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http.HandlerFunc) {
 	pairReply := func(w http.ResponseWriter, v any, err error) {
 		if errors.Is(err, store.ErrNoPairItem) {
 			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		if errors.Is(err, errNothingWaits) {
+			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
 		tmReply(w, http.StatusOK, v, err)
@@ -813,6 +1008,25 @@ func (s *Server) pairRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) htt
 			return
 		}
 		p, err := s.StartPair(r.PathValue("id"), req)
+		pairReply(w, p, err)
+	}))
+	mux.HandleFunc("PATCH /works/{id}/pair", guard(func(w http.ResponseWriter, r *http.Request) {
+		var req api.PatchPair
+		if err := decode(r, &req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		id := r.PathValue("id")
+		if req.AutoSend == nil {
+			p, err := s.Pairing(id)
+			pairReply(w, p, err)
+			return
+		}
+		p, err := s.SetPairAutoSend(id, *req.AutoSend)
+		pairReply(w, p, err)
+	}))
+	mux.HandleFunc("POST /works/{id}/pair/send-all", guard(func(w http.ResponseWriter, r *http.Request) {
+		p, err := s.SendAllPair(r.PathValue("id"))
 		pairReply(w, p, err)
 	}))
 	mux.HandleFunc("DELETE /works/{id}/pair", guard(func(w http.ResponseWriter, r *http.Request) {

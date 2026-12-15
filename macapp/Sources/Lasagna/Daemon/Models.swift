@@ -634,10 +634,23 @@ struct WebStatus: Codable, Hashable {
     var listening: String?
     var urlLocal: String?
     var urlNetwork: String?
+    /// The addresses another device may open it on, each with its link,
+    /// while it is served.
+    var addresses: [WebAddress]?
     var error: String?
 
     /// The link to give a browser: the network one when it is served.
     var url: String { (urlNetwork?.isEmpty == false ? urlNetwork : urlLocal) ?? "" }
+}
+
+/// One address the web UI is served on for other devices: an interface
+/// (en0) or the configured web.host, and its sign-in link.
+struct WebAddress: Codable, Hashable, Identifiable {
+    var interface: String
+    var host: String
+    var url: String
+
+    var id: String { interface + "|" + host }
 }
 
 struct NodeInvite: Codable, Hashable {
