@@ -50,7 +50,7 @@ final class TeammateTests: XCTestCase {
         s.nodes = [Node(id: "n1", name: "mini", connected: true, features: ["update", "move", "takes"])]
         XCTAssertNil(s.takeBlocker(w))
         s.nodes = [Node(id: "n1", name: "mini", connected: true, features: ["update", "move"])]
-        XCTAssertEqual(s.takeBlocker(w), "Update mini to use teammates' takes on its works")
+        XCTAssertEqual(s.takeBlocker(w), "Update mini to use review profiles' takes on its works")
         w.offline = true
         XCTAssertEqual(s.takeBlocker(w), "mini is offline")
     }
@@ -76,5 +76,15 @@ final class TeammateRepoTests: XCTestCase {
         t.prs = false
         XCTAssertEqual(t.settings, "last 12 months · billing-service, api · review comments only")
         XCTAssertEqual(String(decoding: try JSON.encoder.encode(RefreshTeammate()), as: UTF8.self), "{}")
+    }
+
+    /// A teammate is named after their review profile, never as the person,
+    /// and the robot badge stays readable on the smallest avatar.
+    func testProfileNames() {
+        XCTAssertEqual(Teammate.profile("Dana"), "Dana's profile")
+        XCTAssertEqual(Teammate.profiles(["Dana", "James"]), "Dana's and James' profiles")
+        XCTAssertEqual(Teammate.profileLabel("Dana Ortiz"), "Dana Ortiz's review profile (simulated)")
+        XCTAssertEqual(BotBadge.diameter(16), 10)
+        XCTAssertLessThan(BotBadge.diameter(52), 52 * 0.45)
     }
 }

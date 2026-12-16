@@ -27,7 +27,7 @@ struct WorkflowChatCard: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "list.bullet.clipboard").font(.ui(size: 12)).foregroundStyle(Palette.pasta)
-                Text(run.ruleName.isEmpty ? "Teammates' takes" : run.ruleName).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+                Text(run.ruleName.isEmpty ? "Review profiles' takes" : run.ruleName).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
                 Text(Self.planLine(p)).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
                 Spacer(minLength: 8)
                 Text(RuleText.ago(run.date)).font(.ui(size: 11)).foregroundStyle(Palette.faint)
@@ -49,9 +49,9 @@ struct WorkflowChatCard: View {
         return (p.isRevise && p.phase == PlanPhase.sent && !p.takes.isEmpty) || (!p.isRevise && p.phase == PlanPhase.approved && sent > 0)
     }
 
-    /// "Takes from Dana, Priya on the plan · 2 concerns · approved".
+    /// "Takes from Dana's and Priya's profiles · 2 concerns · approved".
     static func planLine(_ p: PlanRound) -> String {
-        let names = p.takes.map(\.firstName).joined(separator: ", ")
+        let names = Teammate.profiles(p.takes.map(\.firstName))
         let n = p.takes.reduce(0) { $0 + $1.concerns.count }
         let concerns = n == 1 ? "1 concern" : "\(n) concerns"
         if p.isHeld {

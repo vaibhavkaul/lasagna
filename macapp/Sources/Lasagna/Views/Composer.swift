@@ -44,7 +44,7 @@ struct Composer: View {
         if work.isOffline { return "\(work.node ?? "That machine") is offline" }
         if work.status == Status.ended { return "The agent ended. Resume it from the ⋯ menu." }
         if work.status == Status.queued { return "Queued: press Start above to begin" }
-        if let p = work.pair, !work.isRemote { return "Ask anything. @\(p.firstName) to ask your pair." }
+        if let p = work.pair, !work.isRemote { return "Ask anything. @\(p.firstName) to ask \(Teammate.profile(p.firstName))." }
         return "Ask anything. Paste or drop a screenshot to attach it."
     }
 

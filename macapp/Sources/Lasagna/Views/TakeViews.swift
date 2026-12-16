@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// A teammate's take in a work's chat: who, what it reviewed, and what they
-/// would likely say, each with a box to check; then Fix the checked ones
+/// A review profile's take in a work's chat: whose profile, what it read, and
+/// what the profile suggests would come up, each with a box to check; then Fix the checked ones
 /// (code) or Send to the agent (a plan or message), and Dismiss.
 struct TakeCard: View {
     @Environment(AppStore.self) private var store
@@ -26,7 +26,7 @@ struct TakeCard: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 TeammateAvatar(login: take.login, name: take.name, has: take.avatar ?? false, size: 24)
-                Text("\(take.firstName) would likely say").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("From \(Teammate.possessive(take.firstName)) review profile").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
                 Text(headline).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1)
                 Spacer(minLength: 6)
                 Text(RuleText.ago(Date(timeIntervalSince1970: TimeInterval(take.created)))).font(.ui(size: 11)).foregroundStyle(Palette.faint)
@@ -105,7 +105,7 @@ struct TakeCard: View {
                 }
                 Text(f.say).font(.ui(size: 13)).foregroundStyle(Palette.text)
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                Text("From: “\(f.fromText)”").font(.ui(size: 11)).foregroundStyle(Palette.faint)
+                Text("Profile line: “\(f.fromText)”").font(.ui(size: 11)).foregroundStyle(Palette.faint)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -113,7 +113,7 @@ struct TakeCard: View {
 
     private func explains(_ ex: [TakeExplain]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("What \(take.firstName) meant on the PR").font(.ui(size: 12, weight: .semibold)).foregroundStyle(Palette.text2)
+            Text("What \(Teammate.possessive(take.firstName)) PR comments likely mean").font(.ui(size: 12, weight: .semibold)).foregroundStyle(Palette.text2)
             ForEach(ex, id: \.url) { e in
                 VStack(alignment: .leading, spacing: 2) {
                     Button { store.open(e.url) } label: {
@@ -134,13 +134,13 @@ struct TakeCard: View {
     private var dismissed: some View {
         HStack(spacing: 6) {
             TeammateAvatar(login: take.login, name: take.name, has: take.avatar ?? false, size: 16)
-            Text("\(take.firstName)'s take \(take.on), dismissed").font(.ui(size: 12)).foregroundStyle(Palette.faint)
+            Text("Take from \(Teammate.profile(take.firstName)) \(take.on), dismissed").font(.ui(size: 12)).foregroundStyle(Palette.faint)
             Spacer()
         }
     }
 }
 
-/// "Get a teammate's take" entries for a menu: the work's likely reviewers
+/// "Get a review profile's take" entries for a menu: the work's likely reviewers
 /// first, then everyone else, and the same on a helper instead.
 struct TakeMenuItems: View {
     @Environment(AppStore.self) private var store
@@ -154,10 +154,10 @@ struct TakeMenuItems: View {
             Button(why) {}.disabled(true)
         } else if people.isEmpty {
             if store.teammates.isEmpty {
-                Button("Add a teammate…") { store.openTeammates() }
+                Button("Add a review profile…") { store.openTeammates() }
             } else {
-                Button("No teammate's profile is built yet") {}.disabled(true)
-                Button("Open Teammates…") { store.openTeammates() }
+                Button("No review profile is built yet") {}.disabled(true)
+                Button("Open Review Profiles…") { store.openTeammates() }
             }
         } else {
             let first = people.filter { reviewers.contains($0.login) }
@@ -168,7 +168,7 @@ struct TakeMenuItems: View {
                 }
             }
             if !rest.isEmpty {
-                Section(first.isEmpty ? "Teammates" : "Everyone else") {
+                Section(first.isEmpty ? "Review profiles" : "Everyone else") {
                     ForEach(rest) { t in TakePersonButton(work: work, teammate: t) }
                 }
             }
@@ -197,7 +197,7 @@ struct TakePersonButton: View {
     var body: some View {
         let _ = RenderCount.hit("TakePersonButton")
         let why = store.takeBlocker(work, teammate)
-        let title = label ?? teammate.display
+        let title = label ?? Teammate.profile(teammate.display)
         Button(why == nil ? title : "\(title) (\(why!))") {
             store.take(work.id, request ?? StartPreReview(login: teammate.login, helper: helper))
         }
@@ -206,7 +206,7 @@ struct TakePersonButton: View {
     }
 }
 
-/// The work header's "Get a teammate's take" menu.
+/// The work header's "Get a review profile's take" menu.
 struct TakeButton: View {
     @Environment(AppStore.self) private var store
     let work: Work
@@ -230,8 +230,8 @@ struct TakeButton: View {
         .modifier(ThemedMenuStyle())
         .menuIndicator(.hidden)
         .fixedSize()
-        .accessibilityLabel("Get a teammate's take")
-        .help(store.takeBlocker(work) ?? "Get a teammate's take: review the work's plan, changes or PR the way they would")
+        .accessibilityLabel("Get a review profile's take")
+        .help(store.takeBlocker(work) ?? "Get a review profile's take: read the work's plan, changes or PR against how someone usually reviews (simulated)")
         .task(id: work.id) { await store.loadReviewers(work.id) }
     }
 }
@@ -247,10 +247,10 @@ struct MessageTakeItems: View {
         if !people.isEmpty {
             Divider()
             if let why = store.takeBlocker(work) {
-                Button("Get a teammate's take (\(why))") {}.disabled(true)
+                Button("Get a review profile's take (\(why))") {}.disabled(true)
             } else {
                 ForEach(people.prefix(6)) { t in
-                    TakePersonButton(work: work, teammate: t, label: "Get \(t.firstName)'s take on this",
+                    TakePersonButton(work: work, teammate: t, label: "Get a take from \(Teammate.profile(t.firstName)) on this",
                                      request: StartPreReview.on(item, as: t.login))
                 }
             }
@@ -274,13 +274,13 @@ struct ReviewersSection: View {
                 if let note = store.reviewers[work.id]?.note, !note.isEmpty {
                     Text(note).font(.ui(size: 12)).foregroundStyle(Palette.faint).fixedSize(horizontal: false, vertical: true)
                 } else if list.isEmpty {
-                    Text(store.teammates.isEmpty ? "Add teammates to see who will likely review this." : "No one yet. Lasagna suggests reviewers once the work changes files they look after.")
+                    Text(store.teammates.isEmpty ? "Add review profiles to see who will likely review this." : "No one yet. Lasagna suggests reviewers once the work changes files they look after.")
                         .font(.ui(size: 12)).foregroundStyle(Palette.faint).fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(list) { r in ReviewerRow(work: work, reviewer: r) }
                 HStack {
                     if store.teammates.isEmpty {
-                        Button("Add a teammate…") { store.openTeammates() }
+                        Button("Add a review profile…") { store.openTeammates() }
                             .buttonStyle(LasagnaButton(kind: .quiet)).controlSize(.small)
                     } else {
                         Menu {
@@ -292,12 +292,12 @@ struct ReviewersSection: View {
                         .menuIndicator(.hidden)
                         .fixedSize()
                         .disabled(others.isEmpty || store.takeBlocker(work) != nil)
-                        .help(store.takeBlocker(work) ?? (others.isEmpty ? "Every teammate with a profile is on it already" : "Add a teammate to this work's reviewers"))
+                        .help(store.takeBlocker(work) ?? (others.isEmpty ? "Every review profile is on it already" : "Add someone with a review profile to this work's reviewers"))
                     }
                     Spacer()
                 }
                 if !list.isEmpty {
-                    Text("Their preferences are in the agent's instructions, so it plans and writes with them in mind.")
+                    Text("Their review profiles (simulated) are in the agent's instructions, so it plans and writes with them in mind. It is told never to @mention them or speak for them.")
                         .font(.ui(size: 11)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -339,9 +339,9 @@ struct ReviewerRow: View {
         .contextMenu {
             let first = reviewer.name?.split(separator: " ").first.map(String.init) ?? reviewer.login
             if let t = store.teammate(reviewer.login) {
-                TakePersonButton(work: work, teammate: t, label: "Get \(first)'s take")
+                TakePersonButton(work: work, teammate: t, label: "Get a take from \(Teammate.profile(first))")
             } else {
-                Button("Get \(first)'s take (no profile yet)") {}.disabled(true)
+                Button("Get a take from \(Teammate.profile(first)) (not built yet)") {}.disabled(true)
             }
             Button("Remove", role: .destructive) { store.setReviewer(work.id, reviewer.login, remove: true) }
         }
@@ -371,7 +371,7 @@ struct MessageTakeButton: View {
             }
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
-            .help("Get a teammate's take on this message")
+            .help("Get a review profile's take on this message")
         }
     }
 
@@ -382,7 +382,7 @@ struct MessageTakeButton: View {
                 Button(why) {}.disabled(true)
             } else {
                 ForEach(people.prefix(6)) { t in
-                    TakePersonButton(work: work, teammate: t, label: "Get \(t.firstName)'s take on this",
+                    TakePersonButton(work: work, teammate: t, label: "Get a take from \(Teammate.profile(t.firstName)) on this",
                                      request: StartPreReview.on(item, as: t.login))
                 }
             }

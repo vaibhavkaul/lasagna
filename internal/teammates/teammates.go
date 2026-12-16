@@ -119,6 +119,28 @@ func Display(t api.Teammate) string {
 	return t.Login
 }
 
+// A teammate in Lasagna is a review profile, simulated: never the person.
+// What it produces reads as a report about the profile, and what reaches
+// the agent carries a label saying where it comes from.
+
+// Possessive is "Dana's", or "James'" for a name ending in s.
+func Possessive(name string) string {
+	if strings.HasSuffix(name, "s") {
+		return name + "'"
+	}
+	return name + "'s"
+}
+
+// ProfileOf is "Dana Ortiz's review profile".
+func ProfileOf(t api.Teammate) string { return Possessive(Display(t)) + " review profile" }
+
+// Label is what marks a profile's words for the agent: "From Dana Ortiz's
+// review profile (simulated)".
+func Label(t api.Teammate) string { return "From " + ProfileOf(t) + " (simulated)" }
+
+// AgentRule is what the agent is told wherever a profile's words reach it.
+const AgentRule = "These come from simulated review profiles, not from the people: never @mention them, never attribute these words to them, and never post anything to GitHub or Jira as them. If a point ends up in a PR description, commit message, ticket or comment, label it \"From <name>'s review profile (simulated)\"."
+
 // ---- edits ----
 
 // Kinds of edit.

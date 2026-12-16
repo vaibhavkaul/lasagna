@@ -80,7 +80,7 @@ func TestBeforePRHoldsThenPasses(t *testing.T) {
 	ws, w := beforeSetup(t, map[string]int{"dortiz": 2}, nil)
 	gh := api.Guard{Tool: "Bash", Input: map[string]any{"command": `zsh -lc 'gh pr create --fill'`}}
 	d := ws.guard(t, gh)
-	if d.Decision != "deny" || !strings.Contains(d.Reason, "Lasagna is getting takes from Dana and Priya") || !strings.Contains(d.Reason, "pr_create") {
+	if d.Decision != "deny" || !strings.Contains(d.Reason, "Lasagna is getting takes from Dana's and Priya's review profiles (simulated)") || !strings.Contains(d.Reason, "pr_create") {
 		t.Fatalf("first try: %+v", d)
 	}
 	run := ws.round(t, api.BeforeSent)
@@ -90,8 +90,8 @@ func TestBeforePRHoldsThenPasses(t *testing.T) {
 	waitFor(t, "the agent told", func() bool { return len(ws.told()) > 0 })
 	told := ws.told()
 	if len(told) != 1 || !strings.Contains(told[0], "api/export.go:40: Cap the retries") ||
-		!strings.Contains(told[0], "Priya Shah (@pshah): no concerns") || !strings.Contains(told[0], "Fix these, then open the PR again") ||
-		!strings.Contains(told[0], "Pre-reviewed against Dana's usual asks") {
+		!strings.Contains(told[0], "From Priya Shah's review profile (simulated): no concerns") || !strings.Contains(told[0], "Fix these, then open the PR again") ||
+		!strings.Contains(told[0], "Pre-reviewed against Dana's review profile (simulated)") {
 		t.Fatalf("told %v", told)
 	}
 	if d := ws.guard(t, prCreate); d.Decision != "" {
@@ -100,7 +100,7 @@ func TestBeforePRHoldsThenPasses(t *testing.T) {
 	if d := ws.guard(t, prCreate); d.Decision != "" {
 		t.Fatalf("a second round: %+v", d)
 	}
-	if body := ws.beforeNote(w.ID, "Rate limit the export."); !strings.HasSuffix(body, "\n\nPre-reviewed against Dana's usual asks.") {
+	if body := ws.beforeNote(w.ID, "Rate limit the export."); !strings.HasSuffix(body, "\n\nPre-reviewed against Dana's review profile (simulated).") {
 		t.Fatalf("body = %q", body)
 	}
 	ws.beforeOpened(w.ID, api.BeforePR)

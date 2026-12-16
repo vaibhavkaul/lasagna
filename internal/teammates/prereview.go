@@ -108,19 +108,20 @@ func codeStage(stage string) bool { return stage == api.TakeChanges || stage == 
 
 // TakePrompt is a take's instructions.
 func TakePrompt(t api.Teammate, in TakeInput) string {
-	name := Display(t)
+	profile := ProfileOf(t)
+	sim := "a profile Lasagna built from their past GitHub reviews, simulated, not the person. " + thirdPerson(t)
 	var what, rules string
 	if codeStage(in.Stage) {
-		what = "You pre-review a pull request the way " + name + " (@" + t.Login + ") would, from their review profile below. Find the places in the diff where they would likely comment, and say what they'd say, briefly and concretely, in their spirit."
+		what = "You pre-review a pull request from " + profile + " below: " + sim + " Find the places in the diff where the profile suggests " + FirstName(t) + " would likely comment, and note what it suggests they'd raise, briefly and concretely."
 		rules = `- Only comment on lines the diff adds or changes. file is the path as the diff shows it after "===", line the number at the start of the line.
 - Each finding cites the profile line it comes from, by the id in brackets (from). No finding without one.
 - At most 10 findings, the most likely first. None is a fine answer when nothing applies.`
 		if in.Stage == api.TakePR && len(in.Theirs) > 0 {
 			rules += `
-- They already commented on this PR (listed after the diff). For each of those comments, add an explains entry with its url copied exactly and a short "what they mean" (one or two sentences), read with their profile.`
+- They already commented on this PR (listed after the diff). For each of those comments, add an explains entry with its url copied exactly and a short "what it likely means" (one or two sentences, in the third person), read with their profile.`
 		}
 	} else {
-		what = "You read a plan for a piece of coding work the way " + name + " (@" + t.Login + ") would, from their review profile below. Say which concerns and questions they would raise before any code is written, briefly and concretely, in their spirit."
+		what = "You read a plan for a piece of coding work from " + profile + " below: " + sim + " Note which concerns and questions the profile suggests " + FirstName(t) + " would raise before any code is written, briefly and concretely."
 		rules = `- Each finding is one concern or question; leave file empty and line 0.
 - Each finding cites the profile line it comes from, by the id in brackets (from). No finding without one.
 - At most 10 findings, the most likely first. None is a fine answer when nothing applies.`
@@ -300,11 +301,11 @@ func TakeWith(ctx context.Context, helper, dir string, t api.Teammate, in TakeIn
 // button: on code, "Fix the checked ones"; on a plan or message, "Send to
 // the agent".
 func FixMessage(t api.Teammate, stage string, findings []api.PreReviewFinding) string {
-	intro := fmt.Sprintf("%s (@%s) would likely raise these about the plan. Answer the questions and change the plan where they hold up, before writing code, and tell me what changed.", Display(t), t.Login)
+	intro := Label(t) + ": the profile suggests these would come up about the plan. Answer the questions and change the plan where they hold up, before writing code, and tell me what changed."
 	if codeStage(stage) {
-		intro = fmt.Sprintf("%s (@%s) would likely say these about this work's changes. Fix the ones that hold up, then tell me briefly what you changed and what you left and why.", Display(t), t.Login)
+		intro = Label(t) + ": the profile suggests these would come up about this work's changes. Fix the ones that hold up, then tell me briefly what you changed and what you left and why."
 	}
-	return Checklist(intro, FindingChecks(findings), "")
+	return Checklist(intro, FindingChecks(findings), AgentRule)
 }
 
 // FindingChecks are a take's findings as checklist points.

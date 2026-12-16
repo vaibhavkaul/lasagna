@@ -43,7 +43,7 @@ struct PairTabBar: View {
             tabButton(.pair) {
                 HStack(spacing: 6) {
                     TeammateAvatar(login: pair.login, name: pair.name, has: pair.avatar ?? false, size: 16)
-                    Text(pair.firstName)
+                    Text(Teammate.profile(pair.firstName))
                     if unread > 0 {
                         Text("\(unread)")
                             .font(.ui(size: 10, weight: .bold))
@@ -59,7 +59,7 @@ struct PairTabBar: View {
             Menu {
                 PairMenuItems(work: work)
                 Divider()
-                Button("\(pair.firstName)'s profile") { store.openTeammates(login: pair.login) }
+                Button("Open \(Teammate.possessive(pair.firstName)) Review Profile") { store.openTeammates(login: pair.login) }
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.ui(size: 13, weight: .medium))
@@ -121,7 +121,7 @@ struct PairTab: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if items.isEmpty {
-                        Text("\(pair.firstName) watches the work as it goes and chimes in: on the plan, as code lands, before commits and PRs, and when the agent looks stuck. Ask anything below.")
+                        Text("\(Teammate.possessive(pair.firstName)) review profile watches the work as it goes and notes what \(pair.firstName) usually raises: on the plan, as code lands, before commits and PRs, and when the agent looks stuck. Ask it anything below.")
                             .font(.ui(size: 12)).foregroundStyle(Palette.faint)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 6)
@@ -131,7 +131,7 @@ struct PairTab: View {
                             .id(it.id)
                     }
                     if let watching = p?.watching, !watching.isEmpty {
-                        Thinking(pair: pair, text: "\(pair.firstName) is \(Self.reading(watching))…")
+                        Thinking(pair: pair, text: "\(Teammate.profile(pair.firstName)) is \(Self.reading(watching))…")
                     }
                 }
                 .padding(.horizontal, 12)
@@ -148,7 +148,7 @@ struct PairTab: View {
             Button("Send Them") { store.sendAllPair(work.id) }
             Button("Not Now", role: .cancel) {}
         } message: {
-            Text("Auto-send takes what \(pair.firstName) raises from now on. What already waits can go now, as one checklist.")
+            Text("Auto-send takes what \(Teammate.profile(pair.firstName)) raises from now on. What already waits can go now, as one checklist.")
         }
     }
 
@@ -180,9 +180,9 @@ struct PairTab: View {
     }
 
     private var headerLabel: some View {
-        Text("Pairing · simulated from \(pair.firstName)'s reviews")
+        Text("Pairing · \(Teammate.possessive(pair.firstName)) review profile (simulated)")
             .font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1).fixedSize()
-            .help("\(pair.firstName) is simulated from their review history. Nothing is posted anywhere as them.")
+            .help("A simulation from \(Teammate.possessive(pair.firstName)) GitHub reviews, not \(pair.firstName). Nothing is posted anywhere as them.")
     }
 
     private func chattinessPicker(_ chattiness: String) -> some View {
@@ -209,7 +209,7 @@ struct PairTab: View {
 
     private var askBox: some View {
         HStack(spacing: 8) {
-            TextField("", text: $question, prompt: Text("Ask \(pair.firstName)…").foregroundStyle(Palette.faint))
+            TextField("", text: $question, prompt: Text("Ask \(Teammate.profile(pair.firstName))…").foregroundStyle(Palette.faint))
                 .textFieldStyle(.plain)
                 .font(.ui(size: 13))
                 .foregroundStyle(Palette.text)
@@ -336,7 +336,7 @@ struct PairNoteCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if item.whyThinking {
-                Text("\(item.firstName) is thinking…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                Text("\(Teammate.profile(item.firstName)) is thinking…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
             } else if let why = item.why, !why.isEmpty {
                 PairWhy(text: why, evidence: item.evidence ?? [])
             } else if item.whyState == "failed" {
@@ -446,7 +446,7 @@ struct PairQA: View {
                     .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(14), style: .continuous))
             }
             if item.isThinking {
-                Thinking(pair: pair, text: "\(item.firstName) is thinking…")
+                Thinking(pair: pair, text: "\(Teammate.profile(item.firstName)) is thinking…")
             } else {
                 HStack(alignment: .top, spacing: 8) {
                     TeammateAvatar(login: item.login, name: item.name, has: pair.avatar ?? false, size: 22)
@@ -503,7 +503,7 @@ struct PairAgentCard: View {
             Text("Asked: “\(item.question ?? "")”").font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
             if item.isThinking {
-                Text("\(item.firstName) is thinking…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                Text("\(Teammate.profile(item.firstName)) is thinking…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
             } else if item.isFailed {
                 Text(item.error ?? "No answer came.").font(.ui(size: 12)).foregroundStyle(Palette.danger)
             } else {
@@ -542,17 +542,17 @@ struct PairChatCard: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 TeammateAvatar(login: item.login, name: item.name, has: work.pair?.avatar ?? false, size: 18)
                     .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-                Text("Asked \(item.firstName): “\(item.question ?? "")”")
+                Text("Asked \(Teammate.profile(item.firstName)): “\(item.question ?? "")”")
                     .font(.ui(size: 13)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Group {
                 if item.isThinking {
-                    Text("\(item.firstName) is thinking…").foregroundStyle(Palette.muted)
+                    Text("\(Teammate.profile(item.firstName)) is thinking…").foregroundStyle(Palette.muted)
                 } else if item.isFailed {
                     Text(item.error ?? "No answer came.").foregroundStyle(Palette.danger)
                 } else {
-                    Text("\(item.firstName): “\(item.say ?? "")”").foregroundStyle(Palette.text2)
+                    Text("\(Teammate.profile(item.firstName)): “\(item.say ?? "")”").foregroundStyle(Palette.text2)
                         .textSelection(.enabled)
                 }
             }
@@ -562,7 +562,7 @@ struct PairChatCard: View {
             .overlay(alignment: .leading) { Rectangle().fill(PairTint.border).frame(width: 2) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .help("\(item.firstName) is simulated from their review history")
+        .help("A simulation from \(Teammate.possessive(item.firstName)) GitHub reviews, not \(item.firstName)")
     }
 
     private var composer: some View {
@@ -578,13 +578,13 @@ struct PairChatCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     TeammateAvatar(login: item.login, name: item.name, has: store.teammate(item.login)?.hasAvatar ?? false, size: 22)
-                    Text(item.firstName).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+                    Text(Teammate.profile(item.firstName)).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
                     Text("simulated").font(.ui(size: 11)).foregroundStyle(Palette.muted)
                         .help("Simulated from \(item.firstName)'s review history. Nothing is posted anywhere as them.")
                     Spacer(minLength: 0)
                 }
                 if item.isThinking {
-                    Text("\(item.firstName) is thinking…").font(.ui(size: 13)).foregroundStyle(Palette.muted)
+                    Text("\(Teammate.profile(item.firstName)) is thinking…").font(.ui(size: 13)).foregroundStyle(Palette.muted)
                 } else if item.isFailed {
                     Text(item.error ?? "No answer came.").font(.ui(size: 13)).foregroundStyle(Palette.danger)
                 } else {
@@ -601,7 +601,7 @@ struct PairChatCard: View {
                     }
                     HStack(spacing: 6) {
                         SendToAgent(item: item, work: work)
-                        Button("Reply to \(item.firstName)") { store.slot(work.id).composerFill = "@\(item.firstName) " }
+                        Button("Reply to \(Teammate.profile(item.firstName))") { store.slot(work.id).composerFill = "@\(item.firstName) " }
                             .buttonStyle(LasagnaButton(kind: .secondary))
                     }
                     .controlSize(.small)
@@ -629,13 +629,13 @@ struct PairMenuItems: View {
         } else {
             Menu("Pair with") {
                 ForEach(store.pairPeople(repos: work.repoNames).filter { $0.teammate.login != work.pair?.login }, id: \.teammate.login) { p in
-                    Button(p.hint.map { "\(p.teammate.display) · \($0)" } ?? p.teammate.display) {
+                    Button(p.hint.map { "\(Teammate.profile(p.teammate.display)) · \($0)" } ?? Teammate.profile(p.teammate.display)) {
                         store.startPair(work.id, p.teammate.login)
                     }
                 }
             }
             if let pair = work.pair {
-                Button("End pairing with \(pair.firstName)") { store.endPair(work.id) }
+                Button("End pairing with \(Teammate.profile(pair.firstName))") { store.endPair(work.id) }
             }
         }
     }
@@ -671,10 +671,14 @@ struct PairDot: View {
                     .font(.ui(size: 6, weight: .bold))
                     .frame(width: 16, height: 16)
                     .background(PairTint.surface, in: Circle())
+                    .overlay(alignment: .topTrailing) {
+                        BotBadge(avatar: 16).offset(x: BotBadge.diameter(16) * 0.28, y: -BotBadge.diameter(16) * 0.28)
+                    }
             }
         }
-        .help("Pairing with \(pair.display)")
-        .accessibilityLabel("Pairing with \(pair.display)")
+        .help("Pairing with \(Teammate.profileLabel(pair.display))")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Pairing with \(Teammate.profileLabel(pair.display))")
     }
 }
 
@@ -696,7 +700,7 @@ struct MentionList: View {
                 let isPair = t.login.caseInsensitiveCompare(pair ?? "") == .orderedSame
                 HStack(spacing: 8) {
                     TeammateAvatar(login: t.login, name: t.name, has: t.hasAvatar, size: 18)
-                    Text(t.display).font(.ui(size: 13, weight: .medium)).foregroundStyle(i == selected ? Palette.onPrimary : Palette.text)
+                    Text(Teammate.profile(t.display)).font(.ui(size: 13, weight: .medium)).foregroundStyle(i == selected ? Palette.onPrimary : Palette.text)
                     Spacer(minLength: 8)
                     Text(isPair ? "pairing" : "one question").font(.ui(size: 11))
                         .foregroundStyle(i == selected ? Palette.onPrimary.opacity(0.85) : Palette.muted)
@@ -733,7 +737,7 @@ struct PairPicker: View {
                 Section("Pair with") {
                     Button("No one") { login = "" }
                     ForEach(people, id: \.teammate.login) { p in
-                        Button(p.hint.map { "\(p.teammate.display) · \($0)" } ?? p.teammate.display) { login = p.teammate.login }
+                        Button(p.hint.map { "\(Teammate.profile(p.teammate.display)) · \($0)" } ?? Teammate.profile(p.teammate.display)) { login = p.teammate.login }
                     }
                 }
             } label: {
@@ -741,7 +745,7 @@ struct PairPicker: View {
                     // A menu's label draws images at their own size, so
                     // the chip shows the symbol, not the avatar.
                     Image(systemName: TeammateSymbol.name).font(.ui(size: 11))
-                    Text(picked.map { "Pair with \($0.firstName)" } ?? "Pair with")
+                    Text(picked.map { "Pair with \(Teammate.profile($0.firstName))" } ?? "Pair with")
                     Image(systemName: "chevron.down").font(.ui(size: 9, weight: .semibold))
                 }
                 .font(.ui(size: 13, weight: picked == nil ? .medium : .semibold))
@@ -756,9 +760,9 @@ struct PairPicker: View {
             .modifier(ThemedMenuStyle())
             .menuIndicator(.hidden)
             .fixedSize()
-            .accessibilityLabel(picked.map { "Pair with \($0.display)" } ?? "Pair with no one")
+            .accessibilityLabel(picked.map { "Pair with \(Teammate.profileLabel($0.display))" } ?? "Pair with no one")
             if let t = picked {
-                Text("\(t.firstName) watches the work as it goes and chimes in: on the plan, as code lands, before commits and PRs. You and the agent can ask \(t.firstName) anything. Simulated from \(t.firstName)'s review history; nothing is posted anywhere as them.")
+                Text("\(Teammate.possessive(t.firstName)) review profile watches the work as it goes and notes what \(t.firstName) usually raises: on the plan, as code lands, before commits and PRs. You and the agent can ask it anything. Simulated from \(Teammate.possessive(t.firstName)) GitHub reviews; nothing is posted anywhere as them.")
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(10)

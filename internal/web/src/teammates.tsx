@@ -20,8 +20,41 @@ function personInitials(t: any) {
 const AV_HUES = ['#a78bfa', '#34d399', '#fbbf24', '#60a5fa', '#f472b6', '#2dd4bf', '#fb923c'];
 function avHue(s: string) { let n = 0; for (const c of s) n += c.codePointAt(0) || 0; return AV_HUES[n % AV_HUES.length]; }
 
-// A teammate's GitHub avatar as kept on this Mac, or their initials.
-export function Avatar({ t, size = 36 }: { t: any; size?: number }) {
+// "Dana's", or "James'" for a name ending in s.
+export const possessive = (n: string) => (n.endsWith('s') ? n + "'" : n + "'s");
+// "Dana's profile": a review profile's short name. Never the person.
+export const profileOf = (n: string) => possessive(n) + ' profile';
+// "Dana's and Priya's profiles".
+export const profilesOf = (names: string[]) => {
+  const p = names.map(possessive);
+  const joined = p.length < 2 ? (p[0] || '') : p.slice(0, -1).join(', ') + ' and ' + p[p.length - 1];
+  return joined + (names.length === 1 ? ' profile' : ' profiles');
+};
+// "Dana Ortiz's review profile (simulated)": what an avatar says aloud.
+export const profileLabel = (t: any) => possessive(display(t)) + ' review profile (simulated)';
+
+// The robot badge's size for an avatar's: about 60% of a small one, a
+// third of a large one, never under 10px.
+export const badgeSize = (size: number) => Math.round(Math.max(10, Math.min(size * 0.6, 8 + size * 0.24)));
+
+// A review profile's avatar: the person's GitHub picture as kept on this
+// Mac, or their initials, with a robot badge on its top-right so it never
+// reads as the person themselves. simulated is false only for the real
+// GitHub account found while adding someone.
+export function Avatar({ t, size = 36, simulated = true }: { t: any; size?: number; simulated?: boolean }) {
+  const face = <AvatarFace t={t} size={size} />;
+  if (!simulated) return face;
+  const d = badgeSize(size);
+  const ring = Math.max(1, Math.round(d * 0.1));
+  return (
+    <span class="tm-face" role="img" aria-label={profileLabel(t)} title={profileLabel(t)} style={`width:${size}px;height:${size}px`}>
+      {face}
+      <span class="tm-bot" aria-hidden="true" style={`width:${d}px;height:${d}px;font-size:${Math.round(d * 0.74)}px;top:${-Math.round(d * 0.28)}px;right:${-Math.round(d * 0.28)}px;box-shadow:0 0 0 ${ring}px var(--canvas, var(--card))`}>🤖</span>
+    </span>
+  );
+}
+
+function AvatarFace({ t, size }: { t: any; size: number }) {
   const [broken, setBroken] = useState(false);
   const login = t?.login || '';
   const st = `width:${size}px;height:${size}px;font-size:${Math.round(size * 0.36)}px`;
@@ -87,18 +120,18 @@ export function TeammatesSheet({ list, works, open: openLogin, onClose }: { list
         <Fragment>
           <div class="wf-pagehead">
             <div style="flex:1;min-width:240px">
-              <h2 class="wf-h">Teammates</h2>
-              <div class="muted small">How the people you work with review and write code. Lasagna uses it when your agents plan, and to get their take on your work the way they would.</div>
+              <h2 class="wf-h">Review profiles</h2>
+              <div class="muted small">Simulations of how the people you work with review and write code, built from their GitHub history. Lasagna uses them when your agents plan, and for a take on your work based on how they usually review. What a profile says is never posted anywhere as the person.</div>
             </div>
-            <button class="btn primary" onClick={() => setView({ kind: 'add' })}>＋ Add teammate</button>
+            <button class="btn primary" onClick={() => setView({ kind: 'add' })}>＋ Add review profile</button>
             <button class="btn quiet" onClick={onClose}>Done</button>
           </div>
           {list === null ? <div class="empty"><span class="spin" /></div>
             : tms.length === 0 ? (
               <div class="surface tm-empty">
-                <b>No teammates yet</b>
-                <span class="muted small">Add the people who review your PRs. Lasagna reads how they review and write code on GitHub and sums it up as a profile you can edit.</span>
-                <button class="btn primary" style="align-self:flex-start" onClick={() => setView({ kind: 'add' })}>Add teammate</button>
+                <b>No review profiles yet</b>
+                <span class="muted small">Add the people who review your PRs. Lasagna reads how they review and write code on GitHub and sums it up as a review profile you can edit. What it says later is simulated, never them.</span>
+                <button class="btn primary" style="align-self:flex-start" onClick={() => setView({ kind: 'add' })}>Add review profile</button>
               </div>
             ) : (
               <div class="tm-grid">
@@ -122,7 +155,7 @@ function Card({ t, onOpen, onRefresh }: { t: Teammate; onOpen: () => void; onRef
       <div class="tm-card-head">
         <Avatar t={t} />
         <div style="flex:1;min-width:0">
-          <div class="tm-name">{display(t)}</div>
+          <div class="tm-name">{profileOf(display(t))}</div>
           <div class="small muted tm-sub">@{t.login}{(t.repos || []).length ? ' · ' + t.repos.map(repoShort).join(', ') : ''}</div>
         </div>
         {!b && t.updated > 0 && <span class="small faint">{agoText(t.updated)}</span>}
@@ -201,7 +234,7 @@ function AddTeammate({ onCancel, onDone }: { onCancel: () => void; onDone: () =>
   return (
     <Fragment>
       <div>
-        <h2 class="wf-h">Add a teammate</h2>
+        <h2 class="wf-h">Add a review profile</h2>
         <div class="muted small">Lasagna reads how they review and write code on GitHub and sums it up as a profile you can edit.</div>
       </div>
       <label class="tm-field"><span class="small" style="font-weight:600">GitHub username</span>
@@ -210,7 +243,7 @@ function AddTeammate({ onCancel, onDone }: { onCancel: () => void; onDone: () =>
       {lookErr && <div class="small c-danger">{lookErr}</div>}
       {look && !looking && (
         <div class="surface tm-found">
-          <Avatar t={{ login: look.login, name: look.name, avatar_url: look.avatar_url }} size={32} />
+          <Avatar t={{ login: look.login, name: look.name, avatar_url: look.avatar_url }} size={32} simulated={false} />
           <div style="flex:1;min-width:0">
             <div style="font-weight:600">{look.name || look.login}</div>
             <div class="small muted">Reviewed {look.reviewed} PRs and opened {look.authored} in {SINCE[look.since] || SINCE['6m']}, in repos you share</div>
@@ -294,7 +327,7 @@ function RefreshTeammate({ t, onDone }: { t: Teammate; onDone: () => void }) {
   return (
     <Fragment>
       <div>
-        <h2 class="wf-h">Refresh {firstName(t)}'s profile</h2>
+        <h2 class="wf-h">Refresh {profileOf(firstName(t))}</h2>
         <div class="muted small">Lasagna reads their reviews and PRs again with these settings, and keeps them for the next refresh. Your edits stay.</div>
       </div>
       <label class="tm-field"><span class="small" style="font-weight:600">Going back</span>
@@ -345,26 +378,26 @@ function Profile({ t, works, onBack, onClose, onRefresh }: { t: Teammate; works:
     setPicking(false);
     try {
       await api(wpath(w.id) + '/prereview', { method: 'POST', body: { login: t.login } });
-      showToast(`Getting ${first}'s take on ${w.summary}`);
+      showToast(`Getting a take from ${profileOf(first)} on ${w.summary}`);
       window.dispatchEvent(new CustomEvent('lasagna:open-work', { detail: w.id }));
       onClose();
     } catch (e) { fail(e); }
   };
   return (
     <Fragment>
-      <button class="btn quiet" style="align-self:flex-start;padding:0 4px" onClick={onBack}>‹ Teammates</button>
+      <button class="btn quiet" style="align-self:flex-start;padding:0 4px" onClick={onBack}>‹ Review profiles</button>
       <div class="tm-phead">
         <Avatar t={t} size={48} />
         <div style="flex:1;min-width:200px">
-          <h2 class="wf-h" style="margin:0">{display(t)}</h2>
-          <div class="small muted">@{t.login}
+          <h2 class="wf-h" style="margin:0">{possessive(display(t))} review profile</h2>
+          <div class="small muted">Simulated from @{t.login}'s GitHub history
             {t.updated > 0 && ` · from ${counts(t)} in ${(t.repos || []).map(repoShort).join(' and ')} · updated ${agoText(t.updated)}`}
             {t.capped && ` · read ${t.capped}`}</div>
           <div class="small faint">{settingsText(t)}</div>
         </div>
         <button class="btn" onClick={refresh} disabled={!!t.build} title="Change how far back and which repos, then build again (alt-click: build again as it is)">{t.build ? 'Building…' : 'Refresh…'}</button>
         <span style="position:relative">
-          <button class="btn primary" disabled={!built(t)} onClick={() => setPicking(!picking)}>Get {first}'s take on a work…</button>
+          <button class="btn primary" disabled={!built(t)} onClick={() => setPicking(!picking)}>Get a take on a work…</button>
           {picking && (
             <div class="pop tm-pop" style="right:0;top:36px">
               {open.length === 0 && <div class="small muted" style="padding:8px">No open works.</div>}
@@ -384,14 +417,14 @@ function Profile({ t, works, onBack, onClose, onRefresh }: { t: Teammate; works:
           {more && (
             <div class="pop tm-pop" style="right:0;top:36px">
               <button class="tm-pop-i" disabled={!!t.build} onClick={() => { setMore(false); refreshNow(); }}>Refresh now</button>
-              <button class="tm-pop-i c-danger" onClick={() => { setMore(false); setConfirm(true); }}>Remove teammate…</button>
+              <button class="tm-pop-i c-danger" onClick={() => { setMore(false); setConfirm(true); }}>Remove review profile…</button>
             </div>
           )}
         </span>
       </div>
       {confirm && (
         <div class="surface tm-confirm">
-          <span>Remove {display(t)}? Their profile, your edits and their avatar are deleted from this Mac.</span>
+          <span>Remove {possessive(display(t))} review profile? The profile, your edits and the avatar are deleted from this Mac.</span>
           <span class="grow" />
           <button class="btn" onClick={() => setConfirm(false)}>Cancel</button>
           <button class="btn danger" onClick={remove}>Remove</button>
@@ -475,7 +508,7 @@ export function takeBlocker(w: any, nodes: any[] | null): string {
   if (w.offline) return `${w.node} is offline`;
   const n = (nodes || []).find((x: any) => x.name === w.node);
   if (n && !n.connected) return `${w.node} is offline`;
-  if (n && !(n.features || []).includes('takes')) return `Update ${w.node} to use teammates' takes on its works`;
+  if (n && !(n.features || []).includes('takes')) return `Update ${w.node} to use review profiles' takes on its works`;
   return '';
 }
 
@@ -518,11 +551,11 @@ export function TakeMenu({ w, tms }: { w: any; tms: Teammate[] | null }) {
   if (!tms || tms.filter(built).length === 0 || w.status === 'completed') return null;
   const go = (t: any, helper?: string) => { setOpen(false); startTake(w, t, helper ? { helper } : {}); };
   const first = got ? (got.likely[0] || got.rest[0]) : null;
-  const row = (t: any) => <button key={t.login} class="tm-pop-i" role="menuitem" onClick={() => go(t)}><Avatar t={t} size={20} />{display(t)}</button>;
+  const row = (t: any) => <button key={t.login} class="tm-pop-i" role="menuitem" onClick={() => go(t)}><Avatar t={t} size={20} />{profileOf(display(t))}</button>;
   return (
     <span ref={ref} style="position:relative">
       <button class="btn quiet take-btn" onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} disabled={!!why}
-        title={why || "Have a teammate look at this work's plan, changes or PR, the way they would"}>✦ <span class="ship-label">Get a teammate's take</span> ▾</button>
+        title={why || "Read this work's plan, changes or PR against how someone usually reviews (simulated)"}>✦ <span class="ship-label">Get a review profile's take</span> ▾</button>
       {open && (
         <div class="pop tm-pop" role="menu" style="right:0;top:34px;min-width:240px">
           {!got ? <div style="padding:8px"><span class="spin" /></div> : (
@@ -534,7 +567,7 @@ export function TakeMenu({ w, tms }: { w: any; tms: Teammate[] | null }) {
               {got.rest.map(row)}
               {first && got.helpers.length > 0 && <hr />}
               {first && got.helpers.map((hn) => (
-                <button key={hn} class="tm-pop-i" role="menuitem" onClick={() => go(first, hn)}>Run {firstName(first)}'s take with {hn} instead of the agent</button>
+                <button key={hn} class="tm-pop-i" role="menuitem" onClick={() => go(first, hn)}>Run the take from {profileOf(firstName(first))} with {hn} instead of the agent</button>
               ))}
             </Fragment>
           )}
@@ -554,12 +587,12 @@ export function MessageTake({ w, it, tms }: { w: any; it: any; tms: Teammate[] |
   if (!tms || tms.filter(built).length === 0 || w.status === 'completed') return null;
   return (
     <span class="msg-take">
-      <button class="copy" onClick={() => setOpen(!open)} disabled={!!why} title={why || "Get a teammate's take on this message"}>✦ Take</button>
+      <button class="copy" onClick={() => setOpen(!open)} disabled={!!why} title={why || "Get a review profile's take on this message"}>✦ Take</button>
       {open && (
         <div class="pop tm-pop" style="left:0;top:24px;min-width:220px" onMouseLeave={() => setOpen(false)}>
           {!got ? <div style="padding:8px"><span class="spin" /></div> : got.map((t) => (
             <button key={t.login} class="tm-pop-i" onClick={() => { setOpen(false); startTake(w, t, { message: it.markdown || it.text || '', message_id: it.id }); }}>
-              <Avatar t={t} size={20} />Get {firstName(t)}'s take on this</button>
+              <Avatar t={t} size={20} />Get a take from {profileOf(firstName(t))} on this</button>
           ))}
         </div>
       )}
@@ -586,7 +619,7 @@ export function TakeCard({ it, w }: { it: any; w: any }) {
     try { await api(wpath(w.id) + '/prereviews/' + enc(p.id) + '/' + what, { method: 'POST', body }); } catch (e) { fail(e); } finally { setBusy(false); }
   };
   if (p.state === 'dismissed') {
-    return <div class="small faint tm-dismissed"><Avatar t={who} size={16} /> {first}'s take {stageText(p)}, dismissed</div>;
+    return <div class="small faint tm-dismissed"><Avatar t={who} size={16} /> Take from {profileOf(first)} {stageText(p)}, dismissed</div>;
   }
   const findings = p.findings || [];
   const ids = findings.filter((f: any) => checked[f.id]).map((f: any) => f.id);
@@ -594,13 +627,13 @@ export function TakeCard({ it, w }: { it: any; w: any }) {
     <div class="surface take-card">
       <div class="take-head">
         <Avatar t={who} size={24} />
-        <b>{name} would likely say</b>
+        <b>From {possessive(name)} review profile</b>
         <span class="small muted">{p.state === 'running' ? `reading ${stageText(p) ? stageText(p).replace(/^on /, 'the ') : 'the work'}…`
           : p.state === 'failed' ? '' : `${plural(findings.length, 'thing', 'things')} ${stageText(p)}${p.helper ? ', with ' + p.helper : ''}`}</span>
       </div>
       {p.excerpt && p.state !== 'running' && <div class="small faint take-ex">“{p.excerpt}”</div>}
       {p.state === 'running' && <div class="small muted"><span class="spin" /> Reading the work against {first}'s profile…</div>}
-      {p.state === 'failed' && <div class="small c-danger">{p.error || "Couldn't get their take."}</div>}
+      {p.state === 'failed' && <div class="small c-danger">{p.error || "Couldn't get the take."}</div>}
       {(p.state === 'done' || p.state === 'fixing') && findings.length === 0 && (p.explains || []).length === 0 && <div class="small muted">Nothing stood out against {first}'s profile.</div>}
       {findings.map((f: any) => (
         <label key={f.id} class="take-f">
@@ -608,13 +641,13 @@ export function TakeCard({ it, w }: { it: any; w: any }) {
           <span>
             {f.file && <span class="mono small take-where">{f.file}{f.line ? ':' + f.line : ''}</span>}
             <span class="take-say">{f.say}</span>
-            <span class="small faint">From: “{f.from_text}”</span>
+            <span class="small faint">Profile line: “{f.from_text}”</span>
           </span>
         </label>
       ))}
       {(p.explains || []).length > 0 && (
         <div class="take-ex-list">
-          <div class="small" style="font-weight:600">What {first} meant on the PR</div>
+          <div class="small" style="font-weight:600">What {possessive(first)} PR comments likely mean</div>
           {p.explains.map((e: any) => (
             <div key={e.url} class="small">
               <a href={e.url} target="_blank" rel="noopener">“{e.comment}”</a>{e.file && <span class="faint mono"> {e.file}</span>}
@@ -634,7 +667,7 @@ export function TakeCard({ it, w }: { it: any; w: any }) {
           )}
           <button class="btn" disabled={busy || ro} title={roWhy || undefined} onClick={() => post('dismiss')}>Dismiss</button>
           <span class="grow" />
-          <button class="btn quiet" onClick={() => window.dispatchEvent(new CustomEvent('lasagna:open-teammate', { detail: p.login }))}>{first}'s profile</button>
+          <button class="btn quiet" onClick={() => window.dispatchEvent(new CustomEvent('lasagna:open-teammate', { detail: p.login }))}>{profileOf(first)}</button>
         </div>
       )}
     </div>
@@ -658,7 +691,7 @@ export function WhoReviews({ w, tms }: { w: any; tms: Teammate[] | null }) {
     <div class="group"><h4>Who will review this</h4><div class="surface">
       {rv === null && <span class="faint">…</span>}
       {rv?.note && <span class="faint small">{rv.note}</span>}
-      {rv && !rv.note && rv.reviewers.length === 0 && <span class="faint small">No one yet. Teammates whose areas this work changes show here.</span>}
+      {rv && !rv.note && rv.reviewers.length === 0 && <span class="faint small">No one yet. People with a review profile whose areas this work changes show here.</span>}
       {(rv?.reviewers || []).map((r: any) => {
         const t = tms.find((x) => x.login.toLowerCase() === r.login.toLowerCase()) || r;
         return (
@@ -672,11 +705,11 @@ export function WhoReviews({ w, tms }: { w: any; tms: Teammate[] | null }) {
       })}
       {!done && others.length > 0 && (adding ? (
         <select class="tm-in" autoFocus onChange={(e: any) => e.target.value && set(e.target.value, false)} onBlur={() => setAdding(false)}>
-          <option value="">Choose a teammate</option>
+          <option value="">Choose a review profile</option>
           {others.map((t) => <option key={t.login} value={t.login}>{display(t)} (@{t.login})</option>)}
         </select>
       ) : <button class="line" style="border:0;background:none;cursor:pointer;color:var(--muted);padding:0" onClick={() => setAdding(true)}><span style="width:12px">+</span>Add reviewer</button>)}
-      <div class="small faint">Their preferences are in the agent's instructions, so it plans and writes with them in mind.</div>
+      <div class="small faint">Their review profiles (simulated) are in the agent's instructions, so it plans and writes with them in mind. It is told never to @mention them or speak for them.</div>
     </div></div>
   );
 }

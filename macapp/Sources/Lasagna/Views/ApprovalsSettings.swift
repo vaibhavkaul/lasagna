@@ -39,7 +39,7 @@ struct ApprovalsSettings: View {
                     }
                     .pickerStyle(.radioGroup)
                 } footer: {
-                    Text("Before-PR teammate rules still run first: auto-approve only skips the yes or no. Each auto-approved action leaves a card in the work's chat.")
+                    Text("Before-PR review-profile rules still run first: auto-approve only skips the yes or no. Each auto-approved action leaves a card in the work's chat.")
                         .font(Theme.meta).foregroundStyle(.secondary)
                 }
                 Section {

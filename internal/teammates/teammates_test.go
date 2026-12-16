@@ -307,8 +307,8 @@ func TestTakeParsingAndFixMessage(t *testing.T) {
 		t.Fatalf("explains = %+v", explains)
 	}
 	msg := FixMessage(dana(), api.TakePR, Picked(got, []string{"f2"}))
-	want := "Dana Ortiz (@dortiz) would likely say these about this work's changes. Fix the ones that hold up, then tell me briefly what you changed and what you left and why.\n" +
-		"1. billing/retry.go:60: Cap the retries. (from their profile: \"Retries without a cap or backoff\")"
+	want := "From Dana Ortiz's review profile (simulated): the profile suggests these would come up about this work's changes. Fix the ones that hold up, then tell me briefly what you changed and what you left and why.\n" +
+		"1. billing/retry.go:60: Cap the retries. (profile line: \"Retries without a cap or backoff\")\n" + AgentRule
 	if msg != want {
 		t.Fatalf("message:\n%s\nwant:\n%s", msg, want)
 	}
@@ -373,13 +373,13 @@ func TestSuggestAndClaudeSection(t *testing.T) {
 	}
 	md := ClaudeSection(tms, r)
 	want := "## Who will review this\n\n" +
-		"These teammates will likely review this work. Plan and write it the way they'd want. Don't name them in code, commits or PRs.\n\n" +
-		"- Dana Ortiz (@dortiz)\n" +
-		"  - Asks for: Log every new error path; Small, single-purpose PRs.\n" +
-		"  - Writes: A test per branch.\n" +
+		"These people will likely review this work. Below is what their review profiles (simulated by Lasagna from their past GitHub reviews, not the people) suggest they look for; plan and write it the way they'd want. Don't name or @mention them in code, commits, PRs, tickets or comments, never attribute these points to them, and never post anything as them.\n\n" +
+		"- Dana Ortiz's review profile\n" +
+		"  - Usually asks for: Log every new error path; Small, single-purpose PRs.\n" +
+		"  - Usually writes: A test per branch.\n" +
 		"  - Has blocked PRs for: Retries without a cap or backoff.\n" +
-		"- Priya Shah (@pshah)\n" +
-		"  - Asks for: Names over comments.\n"
+		"- Priya Shah's review profile\n" +
+		"  - Usually asks for: Names over comments.\n"
 	if md != want {
 		t.Fatalf("section:\n%s\nwant:\n%s", md, want)
 	}
@@ -477,5 +477,24 @@ func TestTransientRetryAndSplitCounts(t *testing.T) {
 	// 40 searches in requests of 16: 3 requests, plus the one retried 502.
 	if calls != 4 {
 		t.Fatalf("gh ran %d times, want 4", calls)
+	}
+}
+
+// Everything a profile produces reads as a report about the profile, never
+// the person speaking, and what reaches the agent is labelled as simulated.
+func TestProfilesSpeakInThirdPerson(t *testing.T) {
+	d := dana()
+	for name, p := range map[string]string{
+		"chime": ChimePrompt(d, api.PairOnCode), "ask": AskPrompt(d),
+		"take": TakePrompt(d, TakeInput{Stage: api.TakeChanges}), "plan": TakePrompt(d, TakeInput{Stage: api.TakePlan}),
+	} {
+		if !strings.Contains(p, "in the third person") || !strings.Contains(p, "Dana Ortiz's review profile") ||
+			strings.Contains(p, "first person") || strings.Contains(p, "@dortiz") {
+			t.Errorf("%s prompt:\n%s", name, p)
+		}
+	}
+	msg := PairMessage(d, api.PairItem{Kind: api.PairAnswer, Question: "Queue?", Say: "Dana usually prefers the job queue."})
+	if !strings.HasPrefix(msg, "From Dana Ortiz's review profile (simulated)") || !strings.Contains(msg, "never @mention") || strings.Contains(msg, "@dortiz") {
+		t.Fatalf("message = %q", msg)
 	}
 }

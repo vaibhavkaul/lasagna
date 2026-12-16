@@ -66,6 +66,22 @@ struct Teammate: Codable, Hashable, Identifiable {
         }
     }
 
+    /// "Dana's", or "James'" for a name ending in s.
+    static func possessive(_ name: String) -> String { name.hasSuffix("s") ? name + "'" : name + "'s" }
+
+    /// "Dana's profile": a review profile's short name, for chips, menus
+    /// and buttons. It is never the person themselves.
+    static func profile(_ name: String) -> String { possessive(name) + " profile" }
+
+    /// "Dana's profile", or "Dana's and Priya's profiles".
+    static func profiles(_ names: [String]) -> String {
+        PlanText.and(names.map(possessive)) + (names.count == 1 ? " profile" : " profiles")
+    }
+
+    /// "Dana Ortiz's review profile (simulated)": what an avatar says to
+    /// VoiceOver.
+    static func profileLabel(_ name: String) -> String { possessive(name) + " review profile (simulated)" }
+
     static func initials(_ name: String) -> String {
         let parts = name.split(whereSeparator: { $0 == " " || $0 == "-" || $0 == "_" })
         let letters = parts.prefix(2).compactMap(\.first).map { String($0).uppercased() }

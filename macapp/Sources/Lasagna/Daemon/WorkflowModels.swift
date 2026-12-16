@@ -35,7 +35,7 @@ enum WorkflowActionKind {
     static let unpin = "unpin"
     static let complete = "complete"
     static let buildBox = "build_box"
-    /// "Get a teammate's take": the id stays prereview.
+    /// "Get a review profile's take": the id stays prereview.
     static let preReview = "prereview"
 }
 
@@ -262,9 +262,9 @@ struct PlanRound: Codable, Hashable {
         let names = shapedBy
         if names.isEmpty {
             let all = takes.filter { $0.state == "done" }.map(\.firstName)
-            return all.isEmpty ? "The takes didn't finish" : PlanText.and(all) + " had no concerns"
+            return all.isEmpty ? "The takes didn't finish" : Teammate.profiles(all) + " had no concerns"
         }
-        return "Shaped by " + PlanText.and(names.map { $0 + "'s" }) + " takes"
+        return "Shaped by takes from " + Teammate.profiles(names)
     }
 }
 
@@ -465,7 +465,7 @@ extension WorkflowCatalog {
         actions: [
             CatalogItem(id: "tell_agent", label: "Tell the agent", group: "Agents", value: "text"),
             CatalogItem(id: "review_helper", label: "Review with another agent", group: "Agents", value: "helper"),
-            CatalogItem(id: "prereview", label: "Get a teammate's take", group: "Agents", value: "teammate"),
+            CatalogItem(id: "prereview", label: "Get a review profile's take", group: "Agents", value: "teammate"),
             CatalogItem(id: "request_reviewer", label: "Request a reviewer", group: "GitHub and tickets", value: "reviewer"),
             CatalogItem(id: "move_ticket", label: "Move the ticket", group: "GitHub and tickets", value: "status"),
             CatalogItem(id: "notify", label: "Notify me", group: "Lasagna", value: "text"),

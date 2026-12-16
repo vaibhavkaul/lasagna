@@ -5,8 +5,9 @@ enum TeammateSymbol {
     static let name = "person.2"
 }
 
-/// Someone's GitHub avatar, round, falling back to their initials on a
-/// tint of their own.
+/// A review profile's avatar: the person's GitHub picture, round, falling
+/// back to their initials on a tint of their own, with a robot badge on
+/// its top-right so it never reads as the person themselves.
 struct TeammateAvatar: View {
     @Environment(AppStore.self) private var store
     let login: String
@@ -16,6 +17,9 @@ struct TeammateAvatar: View {
     /// GitHub's address for the picture, for someone not saved yet (the
     /// lookup when adding them).
     var url: String?
+    /// Whether this stands for the simulated profile (the badge); false
+    /// only for the real GitHub account found while adding someone.
+    var simulated: Bool = true
 
     var body: some View {
         Group {
@@ -36,7 +40,11 @@ struct TeammateAvatar: View {
         .frame(width: size, height: size)
         .clipShape(Circle())
         .overlay(Circle().strokeBorder(Palette.border.opacity(0.6), lineWidth: 0.5))
-        .accessibilityLabel(name ?? login)
+        .overlay(alignment: .topTrailing) {
+            if simulated { BotBadge(avatar: size).offset(x: BotBadge.diameter(size) * 0.28, y: -BotBadge.diameter(size) * 0.28) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(simulated ? Teammate.profileLabel(name?.isEmpty == false ? name! : login) : (name ?? login))
     }
 
     private var initials: some View {
@@ -49,13 +57,36 @@ struct TeammateAvatar: View {
     }
 }
 
-/// The Teammates page: how the people the user works with review and write
+/// The robot badge on a review profile's avatar: 🤖 in a small circle with
+/// a ring in the canvas colour, so it stands off the picture at any size,
+/// light or dark.
+struct BotBadge: View {
+    let avatar: CGFloat
+
+    /// The badge's size for an avatar's: about 60% of a small avatar, a
+    /// third of a large one, never under 10 points.
+    static func diameter(_ avatar: CGFloat) -> CGFloat { max(10, min(avatar * 0.6, 8 + avatar * 0.24)).rounded() }
+
+    var body: some View {
+        let d = Self.diameter(avatar)
+        let ring = max(1, (d * 0.1).rounded())
+        Text(verbatim: "🤖")
+            .font(.system(size: d * 0.74))
+            .frame(width: d, height: d)
+            .background(Circle().fill(Palette.raised))
+            .overlay(Circle().strokeBorder(Palette.canvas, lineWidth: ring).padding(-ring))
+            .overlay(Circle().strokeBorder(Palette.border, lineWidth: 0.5))
+            .accessibilityHidden(true)
+    }
+}
+
+/// The Review profiles page (Teammates in code): how the people the user works with review and write
 /// code, as cards; one opens as a profile.
 struct TeammatesPage: View {
     @Environment(AppStore.self) private var store
     @State private var adding = false
 
-    static let privacy = "Built only from what your GitHub login can already see, and kept on this Mac. Profiles describe how someone reviews and writes code; they don't rate anyone."
+    static let privacy = "Built only from what your GitHub login can already see, and kept on this Mac. Profiles describe how someone reviews and writes code; they don't rate anyone. What a profile says is simulated: it is never posted anywhere as the person."
 
     var body: some View {
         ScrollView {
@@ -81,18 +112,18 @@ struct TeammatesPage: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .top, spacing: Theme.large) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Teammates").font(.ui(size: 22, weight: .semibold)).foregroundStyle(Palette.text)
-                    Text("How the people you work with review and write code. Lasagna uses it when your agents plan, and to get their take on your work the way they would.")
+                    Text("Review profiles").font(.ui(size: 22, weight: .semibold)).foregroundStyle(Palette.text)
+                    Text("Simulations of how the people you work with review and write code, built from their GitHub history. Lasagna uses them when your agents plan, and for a take on your work based on how they usually review.")
                         .font(.ui(size: 13)).foregroundStyle(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                Button { adding = true } label: { Label("Add teammate", systemImage: "plus") }
+                Button { adding = true } label: { Label("Add review profile", systemImage: "plus") }
                     .buttonStyle(LasagnaButton(kind: .primary))
                     .help("Build a profile from someone's GitHub reviews and PRs")
             }
             if store.teammates.isEmpty {
-                EmptyNote(symbol: TeammateSymbol.name, title: "No teammates yet",
+                EmptyNote(symbol: TeammateSymbol.name, title: "No review profiles yet",
                           detail: "Add the people who review your PRs. Lasagna reads how they review and write code and keeps it as a profile you can edit.")
                     .frame(maxWidth: .infinity)
                     .surface(Palette.card, radius: 12)
@@ -109,7 +140,7 @@ struct TeammatesPage: View {
     }
 }
 
-/// One teammate on the page: who, from what, and their top asks; or how
+/// One review profile on the page: who, from what, and their top asks; or how
 /// far their profile's build got.
 struct TeammateCard: View {
     @Environment(AppStore.self) private var store
@@ -123,7 +154,7 @@ struct TeammateCard: View {
             HStack(spacing: 10) {
                 TeammateAvatar(login: t.login, name: t.name, has: t.hasAvatar, url: t.avatarUrl)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(t.display).font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)
+                    Text(Teammate.profile(t.display)).font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)
                     Text("@\(t.login)" + (t.repoNames.isEmpty ? "" : " · " + t.repoNames))
                         .font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1)
                 }
@@ -238,7 +269,7 @@ struct ChipFlow: Layout {
     }
 }
 
-/// One teammate's profile: what they ask for, how they write, what
+/// One review profile: what they ask for, how they write, what
 /// they've blocked; each line editable, with links to where it came from.
 struct TeammateProfile: View {
     @Environment(AppStore.self) private var store
@@ -251,7 +282,7 @@ struct TeammateProfile: View {
         let t = teammate
         VStack(alignment: .leading, spacing: 18) {
             Button { store.openTeammate = nil } label: {
-                Label("Teammates", systemImage: "chevron.left").font(.ui(size: 12, weight: .medium))
+                Label("Review profiles", systemImage: "chevron.left").font(.ui(size: 12, weight: .medium))
             }
             .buttonStyle(.plain)
             .foregroundStyle(Palette.muted)
@@ -280,7 +311,7 @@ struct TeammateProfile: View {
                 .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .confirmationDialog("Remove \(t.display)?", isPresented: $confirmRemove) {
+        .confirmationDialog("Remove \(Teammate.possessive(t.display)) review profile?", isPresented: $confirmRemove) {
             Button("Remove", role: .destructive) { store.removeTeammate(t.login) }
         } message: {
             Text("Their profile and your edits to it are deleted from this Mac, and they come off every work's reviewers.")
@@ -298,7 +329,7 @@ struct TeammateProfile: View {
         HStack(alignment: .center, spacing: 14) {
             TeammateAvatar(login: t.login, name: t.name, has: t.hasAvatar, size: 52, url: t.avatarUrl)
             VStack(alignment: .leading, spacing: 3) {
-                Text(t.display).font(.ui(size: 22, weight: .semibold)).foregroundStyle(Palette.text)
+                Text(Teammate.possessive(t.display) + " review profile").font(.ui(size: 22, weight: .semibold)).foregroundStyle(Palette.text)
                 Text(subtitle(t)).font(.ui(size: 12)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(t.settings).font(.ui(size: 12)).foregroundStyle(Palette.faint)
@@ -309,14 +340,14 @@ struct TeammateProfile: View {
                 .buttonStyle(LasagnaButton(kind: .secondary))
                 .disabled(t.isBuilding)
                 .help("Change how far back and which repos, then read their reviews and PRs again (option-click: as it is; also every two weeks)")
-            Button("Get \(t.firstName)'s take on a work…") { picking = true }
+            Button("Get a take on a work…") { picking = true }
                 .buttonStyle(LasagnaButton(kind: .primary))
                 .disabled(!t.hasProfile)
             Menu {
                 Button("Refresh now") { store.refreshTeammate(t.login) }.disabled(t.isBuilding)
                 Button("Open on GitHub") { store.open("https://github.com/" + t.login) }
                 Divider()
-                Button("Remove \(t.firstName)…", role: .destructive) { confirmRemove = true }
+                Button("Remove \(Teammate.profile(t.firstName))…", role: .destructive) { confirmRemove = true }
             } label: {
                 Image(systemName: "ellipsis").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.muted)
                     .frame(width: 28, height: 28)
@@ -329,7 +360,7 @@ struct TeammateProfile: View {
     }
 
     private func subtitle(_ t: Teammate) -> String {
-        var s = "@" + t.login
+        var s = "Simulated from @" + t.login + "'s GitHub history"
         if t.isBuilt {
             s += " · from " + t.counts
             if !t.repoNames.isEmpty { s += " in " + t.repoNames }
@@ -474,8 +505,8 @@ struct PickWorkSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Get \(teammate.firstName)'s take on a work").font(.ui(size: 16, weight: .semibold)).foregroundStyle(Palette.text)
-            Text("Lasagna reviews the work's plan, changes or PR, whichever it's at, the way \(teammate.firstName) would.")
+            Text("Get a take from \(Teammate.profile(teammate.firstName))").font(.ui(size: 16, weight: .semibold)).foregroundStyle(Palette.text)
+            Text("Lasagna reads the work's plan, changes or PR, whichever it's at, against \(Teammate.possessive(teammate.firstName)) review profile: what \(teammate.firstName) usually asks for, simulated.")
                 .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 VStack(spacing: 2) {
@@ -545,8 +576,8 @@ struct AddTeammateSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Add a teammate").font(.ui(size: 18, weight: .semibold)).foregroundStyle(Palette.text)
-                Text("Lasagna reads how they review and write code on GitHub and sums it up as a profile you can edit.")
+                Text("Add a review profile").font(.ui(size: 18, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("Lasagna reads how someone reviews and writes code on GitHub and sums it up as a review profile you can edit. What it says later is simulated, never them.")
                     .font(.ui(size: 13)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             }
             VStack(alignment: .leading, spacing: 6) {
@@ -640,7 +671,7 @@ struct AddTeammateSheet: View {
         } else if let l = lookup {
             let shared = l.repos.filter(\.active).count
             HStack(spacing: 10) {
-                TeammateAvatar(login: l.login, name: l.name, has: false, size: 32, url: l.avatarUrl)
+                TeammateAvatar(login: l.login, name: l.name, has: false, size: 32, url: l.avatarUrl, simulated: false)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(l.name?.isEmpty == false ? l.name! : l.login).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
                     Text("In \(shared) \(shared == 1 ? "repo" : "repos") you work in · reviewed \(l.reviewed) PRs, opened \(l.authored) in \(Self.range(l.since))")
@@ -802,7 +833,7 @@ struct RefreshTeammateSheet: View {
         let t = teammate
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Refresh \(t.firstName)'s profile").font(.ui(size: 18, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("Refresh \(Teammate.profile(t.firstName))").font(.ui(size: 18, weight: .semibold)).foregroundStyle(Palette.text)
                 Text("Lasagna reads their reviews and PRs again with these settings and keeps them for the next refresh. Your edits stay.")
                     .font(.ui(size: 13)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             }

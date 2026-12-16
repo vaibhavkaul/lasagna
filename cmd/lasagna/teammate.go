@@ -11,9 +11,10 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/teammates"
 )
 
-const teammateUsage = `lasagna teammate                         how the people you work with review and write code
+const teammateUsage = `lasagna teammate                         review profiles: simulations of how the people you work with
+                                           review and write code, built from their GitHub history
 
-  lasagna teammate list                    each teammate, what their profile is built from, their top asks
+  lasagna teammate list                    each review profile, what it is built from, its top asks
   lasagna teammate show <login>            one profile: asks, how they write code, what they've blocked
   lasagna teammate add <login> [--repo r]... [--since 3m|6m|12m|24m] [--no-comments] [--no-prs] [--no-wait]
                                            build a profile from their review comments and PRs in the
@@ -26,10 +27,11 @@ const teammateUsage = `lasagna teammate                         how the people y
   lasagna teammate rm <login>              delete a profile
 
   lasagna take <work> --as <login> [--helper h]
-                                           get a teammate's take on a work: its plan, its changes or
-                                           its PR, whichever it's at (also: lasagna prereview)
+                                           get a review profile's take on a work: its plan, its changes
+                                           or its PR, whichever it's at (also: lasagna prereview)
 
-Profiles describe how someone reviews and writes code; they don't rate anyone.
+Profiles describe how someone reviews and writes code; they don't rate anyone. What
+they say is simulated: it is never posted anywhere as the person.
 `
 
 func runTeammate(args []string) error {
@@ -71,7 +73,7 @@ func runTeammate(args []string) error {
 			return err
 		}
 		if len(l.Teammates) == 0 {
-			fmt.Println("No teammates yet. Try: lasagna teammate add <github-login>")
+			fmt.Println("No review profiles yet. Try: lasagna teammate add <github-login>")
 			return nil
 		}
 		for _, t := range l.Teammates {
@@ -263,7 +265,7 @@ func printTeammate(t api.Teammate) {
 	if f := strings.Fields(first); len(f) > 0 {
 		first = f[0]
 	}
-	fmt.Printf("%s (@%s)\n", teammateName(t), t.Login)
+	fmt.Printf("%s review profile (simulated, @%s)\n", teammates.Possessive(teammateName(t)), t.Login)
 	if t.Updated > 0 {
 		fmt.Printf("From %s in %s, updated %s.\n", teammateCounts(t), strings.Join(t.Repos, ", "), ago(time.Unix(t.Updated, 0)))
 	}
@@ -292,7 +294,7 @@ func printTeammate(t api.Teammate) {
 	}
 	section("What "+first+" asks for in reviews", t.Asks)
 	section("How "+first+" writes code", t.Style)
-	section("Has blocked a PR for", t.Blocks)
+	section(first+" has blocked a PR for", t.Blocks)
 }
 
 // resolveWork finds a work by id, or by a word of its summary that matches
@@ -377,7 +379,7 @@ func runTake(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Getting %s's take on %q...\n", login, w.Summary)
+	fmt.Printf("Getting a take from %s review profile on %q...\n", teammates.Possessive(login), w.Summary)
 	for p.State == api.PreReviewRunning {
 		time.Sleep(2 * time.Second)
 		list, err := c.PreReviews(w.ID)
@@ -402,7 +404,7 @@ func printTake(p api.PreReview) {
 	if name == "" {
 		name = p.Login
 	}
-	fmt.Printf("%s would likely say %s: %d findings\n", name, takeStage(p), len(p.Findings))
+	fmt.Printf("From %s review profile (simulated), %s: %d findings\n", teammates.Possessive(name), takeStage(p), len(p.Findings))
 	for _, f := range p.Findings {
 		where := f.File
 		if f.Line > 0 {
@@ -414,7 +416,7 @@ func printTake(p api.PreReview) {
 		fmt.Printf("  - %s%s  (from: %q)\n", where, f.Say, f.FromText)
 	}
 	if len(p.Explains) > 0 {
-		fmt.Println("What they meant on the PR:")
+		fmt.Println("What their comments on the PR likely mean, read with the profile:")
 		for _, e := range p.Explains {
 			fmt.Printf("  - %q\n    %s\n    %s\n", e.Comment, e.Means, e.URL)
 		}
