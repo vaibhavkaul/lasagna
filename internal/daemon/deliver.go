@@ -74,6 +74,43 @@ var (
 // it fails.
 const deliverTries = 3
 
+// The person's message to a work whose machine woke for it: its agent has
+// up to messagePrompt to get back to its prompt (a resumed agent at
+// Claude's login never does) before the message fails with Send again,
+// and the answer to the send waits up to messageWait for how it went.
+var (
+	messagePrompt = 2 * time.Minute
+	messageWait   = 150 * time.Second
+)
+
+// sendAsDelivery sends the person's message as a delivery and answers once
+// it is delivered (204) or failed (409, with why), or 202 if it is still
+// on its way after messageWait.
+func (s *Server) sendAsDelivery(w http.ResponseWriter, id, text string) {
+	d, err := s.deliver(id, text, api.DeliveryMessage)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	deadline := time.Now().Add(messageWait)
+	for time.Now().Before(deadline) {
+		cur, err := s.Store.Delivery(d.ID)
+		if err == nil {
+			switch cur.State {
+			case api.DeliveryDelivered:
+				s.chatNewsSoon(id)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			case api.DeliveryFailed:
+				http.Error(w, "It didn't reach the agent: "+cur.Error, http.StatusConflict)
+				return
+			}
+		}
+		time.Sleep(deliverPoll)
+	}
+	writeJSON(w, http.StatusAccepted, d)
+}
+
 // tell sends a work's agent a message as a delivery, for the cards refs
 // (runs, takes, pair items), and returns it.
 func (s *Server) tell(id, msg, source string, refs ...string) api.Delivery {
@@ -175,8 +212,12 @@ func (s *Server) sendLoop(id string, kick chan struct{}) {
 // sendOne takes one delivery to delivered or failed. It is false when the
 // store can't be written, and the sender stops.
 func (s *Server) sendOne(d api.Delivery, kick chan struct{}) bool {
+	var until time.Time
+	if d.Source == api.DeliveryMessage {
+		until = time.Now().Add(messagePrompt)
+	}
 	for {
-		w, why, err := s.waitTurn(d.Work, kick)
+		w, why, err := s.waitTurn(d.Work, kick, until)
 		if err != nil {
 			return false
 		}
@@ -222,9 +263,10 @@ func (s *Server) saveDelivery(d api.Delivery) bool {
 }
 
 // waitTurn waits until a work's agent has ended its turn, by its hooks,
-// and returns the work; or says why the delivery can't go at all. err is
-// the store failing: the sender stops.
-func (s *Server) waitTurn(id string, kick chan struct{}) (api.Work, string, error) {
+// and returns the work; or says why the delivery can't go at all. A
+// non-zero until is how long it waits for the turn. err is the store
+// failing: the sender stops.
+func (s *Server) waitTurn(id string, kick chan struct{}, until time.Time) (api.Work, string, error) {
 	for {
 		w, err := s.Store.Get(id)
 		if errors.Is(err, store.ErrNotFound) {
@@ -239,6 +281,12 @@ func (s *Server) waitTurn(id string, kick chan struct{}) (api.Work, string, erro
 		open, left := s.turnOpen(w)
 		if open {
 			return w, "", nil
+		}
+		if !until.IsZero() && time.Now().After(until) {
+			if w.Status == api.StatusStarting {
+				return w, "the agent never got to its prompt (is Claude signed in there?)", nil
+			}
+			return w, "the agent never got back to its prompt", nil
 		}
 		wait := deliverRecheck
 		if left > 0 && left < wait {

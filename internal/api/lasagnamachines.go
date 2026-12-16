@@ -145,6 +145,9 @@ type SSHHostOption struct {
 	// Proxy says it's reached through a ProxyCommand or ProxyJump.
 	Proxy bool `json:"proxy,omitempty"`
 	Added bool `json:"added,omitempty"`
+	// Reachable says its ssh port answered just now; nil when it wasn't
+	// tried (a host behind a proxy).
+	Reachable *bool `json:"reachable,omitempty"`
 }
 
 // Sign-in states.

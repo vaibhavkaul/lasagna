@@ -187,3 +187,59 @@ func TestAsleepMachineWakesForAWorkflow(t *testing.T) {
 		t.Fatalf("merged: %q", why)
 	}
 }
+
+// A machine whose Claude isn't signed in sleeps once idle even though its
+// works sit starting (at Claude's login); signed in, a starting work keeps
+// it awake.
+func TestStartingWorksBlockedOnSignInDontKeepAMachineAwake(t *testing.T) {
+	s := &Server{StateDir: t.TempDir()}
+	box := &lifeBox{}
+	old := newProvider
+	newProvider = func(string, string) cloud.Provider { return box }
+	t.Cleanup(func() { newProvider = old })
+	if err := s.keys().Save("daytona", "sample-key"); err != nil {
+		t.Fatal(err)
+	}
+	nodeWorksMu.Lock()
+	s.nodeWorksLocked()["n1"] = &nodeWorks{name: "zesty-orzo", works: []api.Work{{ID: "zesty-orzo:w-1a2b", Status: api.StatusStarting}}}
+	nodeWorksMu.Unlock()
+	t.Cleanup(func() { nodeWorksMu.Lock(); delete(nodeWorksBy, s); nodeWorksMu.Unlock() })
+
+	for _, c := range []struct {
+		claude string
+		sleeps bool
+	}{{api.SignInDone, false}, {api.SignInNone, true}, {api.SignInFailed, true}} {
+		box.calls = nil
+		m := newMachineRecord("zesty-orzo", 30)
+		m.LastBusy = time.Now().Add(-2 * time.Hour).Unix()
+		m.SignIn.Claude.State = c.claude
+		s.updateBox("mach-1", func(r *boxRecord) { *r = boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: m} })
+		s.lifeTick("mach-1", time.Now())
+		if got := slices.Contains(box.calls, "stop"); got != c.sleeps {
+			t.Errorf("claude %s: stopped = %v (%v)", c.claude, got, box.calls)
+		}
+	}
+}
+
+// The sign-in probe trusts claude auth status only as far as the token
+// works: a 401 from Claude's API is a refused token, not a sign-in.
+func TestReadSignInProbe(t *testing.T) {
+	ok := "GH:yes:dana\nCLAUDE:{\"loggedIn\":true,\"authMethod\":\"oauth_token\"}\nCLAUDE_CHECK:200\n"
+	gh, cl := readSignInProbe(ok)
+	if gh.State != api.SignInDone || gh.Account != "dana" || cl.State != api.SignInDone {
+		t.Fatalf("good token: %+v %+v", gh, cl)
+	}
+	_, cl = readSignInProbe("GH:no\nCLAUDE:{\"loggedIn\":true}\nCLAUDE_CHECK:401\n")
+	if cl.State != api.SignInFailed || cl.Error == "" {
+		t.Fatalf("refused token: %+v", cl)
+	}
+	// No answer from the API (offline, timed out) isn't a refusal.
+	_, cl = readSignInProbe("GH:no\nCLAUDE:{\"loggedIn\":true}\nCLAUDE_CHECK:000\n")
+	if cl.State != api.SignInDone {
+		t.Fatalf("unreachable: %+v", cl)
+	}
+	_, cl = readSignInProbe("GH:no\nCLAUDE:{\"loggedIn\":false}\n")
+	if cl.State != api.SignInNone {
+		t.Fatalf("signed out: %+v", cl)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -43,9 +44,11 @@ type machineRecord struct {
 	NodeID       string             `json:"node_id,omitempty"`
 	LastBusy     int64              `json:"last_busy,omitempty"`
 	Asleep       bool               `json:"asleep,omitempty"`
-	Repos        []string           `json:"repos,omitempty"`
-	Claude       []string           `json:"claude,omitempty"`
-	Checks       []api.MachineCheck `json:"checks,omitempty"`
+	// WokeAt is when it last woke (Unix seconds).
+	WokeAt int64              `json:"woke_at,omitempty"`
+	Repos  []string           `json:"repos,omitempty"`
+	Claude []string           `json:"claude,omitempty"`
+	Checks []api.MachineCheck `json:"checks,omitempty"`
 	// SignIn is the sign-ins as last seen on the box.
 	SignIn api.MachineSignIns `json:"signin"`
 	// LifecycleAt is when the provider's lifetime countdown was last
@@ -941,8 +944,36 @@ func (s *Server) SSHHostOptions(ctx context.Context) []api.SSHHostOption {
 		out = append(out, api.SSHHostOption{Alias: a, Host: l.Host, User: l.User, Port: l.Port,
 			Proxy: l.ProxyCommand != "", Added: added[a]})
 	}
+	// Whether each one's ssh port answers, all at once.
+	var wg sync.WaitGroup
+	for i := range out {
+		if out[i].Proxy || out[i].Host == "" {
+			continue
+		}
+		wg.Add(1)
+		go func(o *api.SSHHostOption) {
+			defer wg.Done()
+			port := o.Port
+			if port == 0 {
+				port = 22
+			}
+			var d net.Dialer
+			dctx, cancel := context.WithTimeout(ctx, sshReachTimeout)
+			defer cancel()
+			c, err := d.DialContext(dctx, "tcp", net.JoinHostPort(o.Host, fmt.Sprint(port)))
+			ok := err == nil
+			if ok {
+				_ = c.Close()
+			}
+			o.Reachable = &ok
+		}(&out[i])
+	}
+	wg.Wait()
 	return out
 }
+
+// sshReachTimeout bounds the look at an SSH host's port.
+var sshReachTimeout = 3 * time.Second
 
 func (s *Server) sshHostsHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.SSHHostOptions(r.Context()))

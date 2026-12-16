@@ -269,3 +269,49 @@ func TestSendAgainRebuildsAnOldBeforeRound(t *testing.T) {
 		t.Fatalf("the take card shows %+v", pre.Delivery)
 	}
 }
+
+// A message the person sends a work whose machine just woke goes in as a
+// delivery: not while the agent is still starting (at Claude's login, say),
+// only once it's at its prompt. One that never gets there fails with why,
+// and Send again can send it.
+func TestMessageAfterAWakeWaitsForThePrompt(t *testing.T) {
+	old := messagePrompt
+	messagePrompt = 300 * time.Millisecond
+	t.Cleanup(func() { messagePrompt = old })
+
+	ds, w := newDLServer(t, api.StatusStarting)
+	d, err := ds.deliver(w.ID, "Retry failed invoices with backoff", api.DeliveryMessage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "failed", func() bool { return ds.state(t, d.ID).State == api.DeliveryFailed })
+	if got := ds.state(t, d.ID); len(ds.told()) != 0 || !strings.Contains(got.Error, "never got to its prompt") {
+		t.Fatalf("failed = %+v, typed %q", got, ds.told())
+	}
+
+	if _, err := ds.Store.SetStatus(w.ID, api.StatusIdle, ""); err != nil {
+		t.Fatal(err)
+	}
+	again, err := ds.Resend(w.ID, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "delivered", func() bool { return ds.state(t, again.ID).State == api.DeliveryDelivered })
+	if got := ds.told(); len(got) != 1 || got[0] != d.Text {
+		t.Fatalf("typed %q", got)
+	}
+}
+
+// The main marks a submitted message to a woken machine as a delivery,
+// and leaves keys and empty sends as they are.
+func TestAsDelivery(t *testing.T) {
+	var got Send
+	if err := json.Unmarshal(asDelivery([]byte(`{"text":"hi","enter":true}`)), &got); err != nil || !got.Deliver || got.Text != "hi" {
+		t.Fatalf("message: %+v %v", got, err)
+	}
+	for _, body := range []string{`{"text":"","enter":true}`, `{"text":"draft","enter":false}`, `not json`} {
+		if out := string(asDelivery([]byte(body))); out != body {
+			t.Errorf("%s became %s", body, out)
+		}
+	}
+}

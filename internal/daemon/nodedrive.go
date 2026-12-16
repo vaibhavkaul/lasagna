@@ -101,9 +101,11 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, kind proxyKind) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
+	woke := false
 	if !on {
 		// A sleeping Lasagna machine wakes for its work.
 		on = s.wakeForNode(r.Context(), name)
+		woke = on
 	}
 	if !on {
 		http.Error(w, name+" is offline", http.StatusServiceUnavailable)
@@ -113,6 +115,9 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, kind proxyKind) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/send") && (woke || s.justWoke(name)) {
+		body = asDelivery(body)
 	}
 	req := api.NodeHTTP{Method: r.Method, Path: strings.Replace(r.URL.Path, "/"+id, "/"+local, 1),
 		Query: r.URL.RawQuery, ContentType: r.Header.Get("Content-Type"), Body: body}
@@ -581,4 +586,18 @@ func (t *terms) closeAll() {
 	for _, id := range ids {
 		t.close(id)
 	}
+}
+
+// asDelivery marks a /send body to go in as a delivery, at the agent's
+// prompt: a message with text that's submitted. Anything else is left.
+func asDelivery(body []byte) []byte {
+	var snd Send
+	if json.Unmarshal(body, &snd) != nil || !snd.Enter || strings.TrimSpace(snd.Text) == "" {
+		return body
+	}
+	snd.Deliver = true
+	if b, err := json.Marshal(snd); err == nil {
+		return b
+	}
+	return body
 }

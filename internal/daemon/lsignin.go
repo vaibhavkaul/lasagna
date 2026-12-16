@@ -105,9 +105,55 @@ const (
 	// server's global environment, when it runs.
 	tmuxEnv = `IFS= read -r line; tmux -L lasagna set-environment -g "${line%%=*}" "${line#*=}" 2>/dev/null; true`
 	// signInProbe prints whether gh and claude are signed in, and as whom.
+	// claude auth status says signed in for any token in the environment,
+	// good or not, so a token is also tried on a call that needs it (the
+	// models list, which costs nothing): CLAUDE_CHECK is its HTTP status.
+	// The token goes to curl on stdin, never on a command line.
 	signInProbe = `if gh auth status -h github.com >/dev/null 2>&1; then echo "GH:yes:$(gh api user -q .login 2>/dev/null)"; else echo GH:no; fi
-( set -a; [ -f "$HOME/.lasagna/env" ] && . "$HOME/.lasagna/env"; set +a; printf 'CLAUDE:'; claude auth status --json 2>/dev/null | tr -d '\n'; echo )`
+( set -a; [ -f "$HOME/.lasagna/env" ] && . "$HOME/.lasagna/env"; set +a; printf 'CLAUDE:'; claude auth status --json 2>/dev/null | tr -d '\n'; echo
+check() { printf 'CLAUDE_CHECK:'; curl -s -o /dev/null -w '%{http_code}' -m 20 -H @- -H 'anthropic-version: 2023-06-01' https://api.anthropic.com/v1/models 2>/dev/null; echo; }
+if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then printf 'Authorization: Bearer %s\nanthropic-beta: oauth-2025-04-20\n' "$CLAUDE_CODE_OAUTH_TOKEN" | check
+elif [ -n "$ANTHROPIC_API_KEY" ]; then printf 'x-api-key: %s\n' "$ANTHROPIC_API_KEY" | check; fi )`
 )
+
+// tokenRefused is what a machine's Claude sign-in says when its token
+// was turned down.
+const tokenRefused = "Claude turned down the token: sign in again, or paste a new one"
+
+// readSignInProbe reads signInProbe's output: the GitHub and Claude
+// sign-ins as the box has them. A token Claude's API refuses (401) is
+// failed, not signed in.
+func readSignInProbe(out string) (gh, claude api.SignIn) {
+	var ghUser string
+	var cl struct {
+		LoggedIn bool   `json:"loggedIn"`
+		Email    string `json:"email"`
+	}
+	ghOK, refused := false, false
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "GH:yes"):
+			ghOK, ghUser = true, strings.TrimPrefix(strings.TrimPrefix(line, "GH:yes"), ":")
+		case strings.HasPrefix(line, "CLAUDE_CHECK:"):
+			refused = strings.TrimPrefix(line, "CLAUDE_CHECK:") == "401"
+		case strings.HasPrefix(line, "CLAUDE:"):
+			_ = json.Unmarshal([]byte(strings.TrimPrefix(line, "CLAUDE:")), &cl)
+		}
+	}
+	state := func(ok bool) string {
+		if ok {
+			return api.SignInDone
+		}
+		return api.SignInNone
+	}
+	gh = api.SignIn{State: state(ghOK), Account: strings.TrimSpace(ghUser)}
+	claude = api.SignIn{State: state(cl.LoggedIn), Account: cl.Email}
+	if cl.LoggedIn && refused {
+		claude = api.SignIn{State: api.SignInFailed, Via: "token", Error: tokenRefused}
+	}
+	return gh, claude
+}
 
 // StartSignIn starts a sign-in on a machine: tool is "github" or
 // "claude". Without a token it starts the device-code or link flow and
@@ -314,6 +360,9 @@ func (s *Server) tokenSignIn(ctx context.Context, p cloud.Provider, id, tool, to
 		v = rec.Machine.SignIn.Claude
 	}
 	v.Via = "token"
+	if v.State == api.SignInFailed {
+		return v, errors.New(v.Error)
+	}
 	return v, nil
 }
 
@@ -325,35 +374,14 @@ func (s *Server) probeSignIn(ctx context.Context, p cloud.Provider, id string) (
 	if err != nil {
 		return false, false
 	}
-	var ghUser string
-	var cl struct {
-		LoggedIn bool   `json:"loggedIn"`
-		Email    string `json:"email"`
-		Method   string `json:"authMethod"`
-	}
-	for _, line := range strings.Split(out, "\n") {
-		switch {
-		case strings.HasPrefix(line, "GH:yes"):
-			gh, ghUser = true, strings.TrimPrefix(strings.TrimPrefix(line, "GH:yes"), ":")
-		case strings.HasPrefix(line, "CLAUDE:"):
-			_ = json.Unmarshal([]byte(strings.TrimPrefix(line, "CLAUDE:")), &cl)
-			claude = cl.LoggedIn
-		}
-	}
-	state := func(ok bool) string {
-		if ok {
-			return api.SignInDone
-		}
-		return api.SignInNone
-	}
+	ghIn, clIn := readSignInProbe(out)
 	s.updateBox(id, func(r *boxRecord) {
 		if r.Machine == nil {
 			return
 		}
-		r.Machine.SignIn.GitHub = api.SignIn{State: state(gh), Account: strings.TrimSpace(ghUser)}
-		r.Machine.SignIn.Claude = api.SignIn{State: state(claude), Account: cl.Email}
+		r.Machine.SignIn.GitHub, r.Machine.SignIn.Claude = ghIn, clIn
 	})
-	return gh, claude
+	return ghIn.State == api.SignInDone, clIn.State == api.SignInDone
 }
 
 // machineSignedIn is the Sign in stage: done once the box is signed in to

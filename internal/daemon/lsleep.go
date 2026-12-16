@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
@@ -36,8 +37,11 @@ var (
 )
 
 // machineBusy reports whether any of a joined machine's works is running
-// or waiting on the person, as it last said.
+// or waiting on the person, as it last said. A work still starting while
+// the machine's Claude isn't signed in isn't busy: its agent sits at
+// Claude's login and would keep the box awake for nothing.
 func (s *Server) machineBusy(name string) bool {
+	blocked := s.claudeSignedOut(name)
 	nodeWorksMu.Lock()
 	defer nodeWorksMu.Unlock()
 	for _, nw := range s.nodeWorksLocked() {
@@ -46,11 +50,44 @@ func (s *Server) machineBusy(name string) bool {
 		}
 		for _, w := range nw.works {
 			switch {
+			case w.Status == api.StatusStarting && blocked && len(w.Approvals) == 0:
 			case w.Status == api.StatusWorking, w.Status == api.StatusStarting, w.Status == api.StatusNeedsInput,
 				w.Status == api.StatusRunning, len(w.Approvals) > 0:
 				return true
 			}
 		}
+	}
+	return false
+}
+
+// claudeSignedOut says a machine's Claude isn't signed in: its node says
+// Claude is logged out, or the machine's last sign-in probe found it
+// signed out or its token refused.
+func (s *Server) claudeSignedOut(name string) bool {
+	if s.Store != nil {
+		if n, err := s.Store.FindNode(name); err == nil {
+			h := s.hub()
+			h.mu.Lock()
+			nc := h.conns[n.ID]
+			h.mu.Unlock()
+			if nc != nil {
+				nc.mu.Lock()
+				out := slices.Contains(nc.logins, api.ClaudeLoggedOut)
+				nc.mu.Unlock()
+				if out {
+					return true
+				}
+			}
+		}
+	}
+	id, ok := s.machineByNode(name)
+	if !ok {
+		return false
+	}
+	rec, _ := s.boxRecord(id)
+	switch rec.Machine.SignIn.Claude.State {
+	case api.SignInNone, api.SignInFailed:
+		return true
 	}
 	return false
 }
@@ -170,7 +207,9 @@ func (s *Server) WakeMachine(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	s.updateBox(id, func(r *boxRecord) { r.Machine.Asleep, r.Machine.LastBusy = false, time.Now().Unix() })
+	s.updateBox(id, func(r *boxRecord) {
+		r.Machine.Asleep, r.Machine.LastBusy, r.Machine.WokeAt = false, time.Now().Unix(), time.Now().Unix()
+	})
 	if _, on := s.machineNode(rec.Machine.Name); on && s.transportUp(id) {
 		return nil
 	}
@@ -206,6 +245,21 @@ func (s *Server) WakeMachine(ctx context.Context, id string) error {
 		}
 	}
 	return fmt.Errorf("%s woke but its daemon didn't connect within %s", rec.Machine.Name, connectWait)
+}
+
+// wakeSettle is how long after a wake its agents may still be getting to
+// their prompts: a message sent meanwhile goes in as a delivery.
+var wakeSettle = 2 * time.Minute
+
+// justWoke says a joined machine is a Lasagna machine that woke within
+// wakeSettle.
+func (s *Server) justWoke(name string) bool {
+	id, ok := s.machineByNode(name)
+	if !ok {
+		return false
+	}
+	rec, _ := s.boxRecord(id)
+	return rec.Machine.WokeAt > 0 && time.Since(time.Unix(rec.Machine.WokeAt, 0)) < wakeSettle
 }
 
 // machineByNode finds the Lasagna machine a joined node is, by name.
