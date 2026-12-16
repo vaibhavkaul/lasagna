@@ -46,8 +46,7 @@ if ! command -v gh >/dev/null 2>&1; then
     $SUDO apt-get update -qq && $SUDO apt-get install -y -qq gh >/dev/null
   }
 fi
-tmux -V
-gh --version | head -1`}}
+gh --version | head -1`}, {What: "making sure tmux is 3.4 or newer", Script: TmuxScript}}
 	v := ""
 	if claudeVersion.MatchString(claude) {
 		v = " -s " + claude
@@ -65,6 +64,36 @@ fi
 	return steps
 }
 
+// TmuxScript leaves tmux 3.4 or newer on a Debian or Ubuntu box: the
+// distribution's, else its backports', else built from source into
+// /usr/local. It fails when none of those gets there.
+const TmuxScript = `tmux_ok() { v="$(tmux -V 2>/dev/null | sed -E 's/^tmux (next-)?([0-9]+)\.([0-9]+).*/\2 \3/')"; set -- $v; [ "${1:-0}" -gt 3 ] || { [ "${1:-0}" -eq 3 ] && [ "${2:-0}" -ge 4 ]; }; }
+if ! tmux_ok; then
+  codename="$(. /etc/os-release && echo "${VERSION_CODENAME:-}")"
+  if [ -n "$codename" ] && ! grep -rqs "$codename-backports" /etc/apt/sources.list /etc/apt/sources.list.d; then
+    if grep -qi debian /etc/os-release; then
+      echo "deb http://deb.debian.org/debian $codename-backports main" | $SUDO tee /etc/apt/sources.list.d/lasagna-backports.list >/dev/null
+      $SUDO apt-get update -qq >/dev/null 2>&1 || true
+    fi
+  fi
+  [ -z "$codename" ] || $SUDO apt-get install -y -qq -t "$codename-backports" tmux >/dev/null 2>&1 || true
+  hash -r
+fi
+if ! tmux_ok; then
+  $SUDO apt-get install -y -qq build-essential pkg-config libevent-dev libncurses-dev bison curl >/dev/null
+  d="$(mktemp -d)"
+  curl -fsSL https://github.com/tmux/tmux/releases/download/` + TmuxSourceVersion + `/tmux-` + TmuxSourceVersion + `.tar.gz | tar -xz -C "$d"
+  ( cd "$d/tmux-` + TmuxSourceVersion + `" && ./configure --prefix=/usr/local && make -j"$(nproc)" && $SUDO make install ) > "$d/build.log" 2>&1 || { tail -n 20 "$d/build.log"; exit 1; }
+  rm -rf "$d"
+  hash -r
+fi
+tmux -V
+tmux_ok || { echo "tmux is still older than 3.4" >&2; exit 1; }`
+
+// TmuxSourceVersion is the tmux built from source when a box's apt has no
+// 3.4 or newer.
+const TmuxSourceVersion = "3.5a"
+
 // MachineSetup makes the box's Lasagna config when it has none (`lasagna
 // setup` on its work dir, without a terminal) and prints its version.
 const MachineSetup = `mkdir -p "$HOME/` + MachineWorkdir + `" && export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH" && ` +
@@ -73,7 +102,8 @@ const MachineSetup = `mkdir -p "$HOME/` + MachineWorkdir + `" && export PATH="$H
 
 // DaemonScript keeps the box's daemon running: on a host with systemd (and
 // root or passwordless sudo) a system unit that starts it at boot and
-// restarts it; elsewhere (a Daytona sandbox has no systemd, and its daemon
+// restarts it (KillMode=process: a restart leaves the agents' tmux server
+// running); elsewhere (a Daytona sandbox has no systemd, and its daemon
 // dies on every stop) it starts one detached, which the Mac repeats after
 // each wake. Either way the daemon reads MachineEnvFile. It prints
 // "SYSTEMD" or "NOHUP", and "RUNNING" once the daemon answers.
@@ -89,10 +119,12 @@ mkdir -p "$HOME/.lasagna" && chmod 700 "$HOME/.lasagna"
 if [ "$(id -u)" = 0 ]; then SUDO=""; else SUDO="sudo -n"; fi
 unit="lasagna-$(id -un).service"
 if [ -d /run/systemd/system ] && { [ -z "$SUDO" ] || sudo -n true 2>/dev/null; }; then
-  if [ ! -f "/etc/systemd/system/$unit" ]; then
-    printf '[Unit]\nDescription=Lasagna daemon for %s\nAfter=network-online.target\n\n[Service]\nUser=%s\nEnvironment=HOME=%s\nEnvironmentFile=-%s/.lasagna/env\nExecStart=%s/.local/bin/lasagna daemon\nRestart=always\nRestartSec=3\n\n[Install]\nWantedBy=multi-user.target\n' \
-      "$(id -un)" "$(id -un)" "$HOME" "$HOME" "$HOME" | $SUDO tee "/etc/systemd/system/$unit" >/dev/null
+  want="$(printf '[Unit]\nDescription=Lasagna daemon for %s\nAfter=network-online.target\n\n[Service]\nUser=%s\nEnvironment=HOME=%s\nEnvironment=` + CloudMachineEnv + `=1\nEnvironmentFile=-%s/.lasagna/env\nExecStart=%s/.local/bin/lasagna daemon\nKillMode=process\nRestart=always\nRestartSec=3\n\n[Install]\nWantedBy=multi-user.target\n' \
+    "$(id -un)" "$(id -un)" "$HOME" "$HOME" "$HOME")"
+  if [ "$(cat "/etc/systemd/system/$unit" 2>/dev/null)" != "$want" ]; then
+    printf '%s\n' "$want" | $SUDO tee "/etc/systemd/system/$unit" >/dev/null
     $SUDO systemctl daemon-reload
+    systemctl is-active --quiet "$unit" && RESTART=1
   fi
   # A daemon started by hand would hold the port.
   if ! systemctl is-active --quiet "$unit"; then
@@ -107,7 +139,7 @@ else
   if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
     # exec, and nothing left on the ssh session's output: a shell waiting
     # on the daemon would hold the session open.
-    ( cd "$HOME"; set -a; [ -f "$HOME/.lasagna/env" ] && . "$HOME/.lasagna/env"; set +a
+    ( cd "$HOME"; export ` + CloudMachineEnv + `=1; set -a; [ -f "$HOME/.lasagna/env" ] && . "$HOME/.lasagna/env"; set +a
       exec setsid nohup "$HOME/.local/bin/lasagna" daemon >> "$HOME/.lasagna/daemon.log" 2>&1 < /dev/null ) > /dev/null 2>&1 < /dev/null &
   fi
   echo NOHUP
@@ -119,6 +151,10 @@ done
 tail -n 20 "$HOME/.lasagna/daemon.log" 2>/dev/null
 exit 1`
 }
+
+// CloudMachineEnv is set in a cloud machine's daemon: it sleeps and wakes,
+// so it keeps state across restarts that a Mac's daemon doesn't.
+const CloudMachineEnv = "LASAGNA_CLOUD_MACHINE"
 
 // ParseDaemon reads DaemonScript's output: whether systemd keeps the
 // daemon, and whether it answers.
