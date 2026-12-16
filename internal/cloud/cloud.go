@@ -122,6 +122,15 @@ type SSHLogin struct {
 	Port    int
 	User    string
 	Expires time.Time
+	// IdentityFile is the private key to log in with, when the machine
+	// has one of its own (AWS); empty uses the login's token.
+	IdentityFile string
+	// ProxyCommand is ssh's ProxyCommand, when the machine is reached
+	// through one (AWS Session Manager).
+	ProxyCommand string
+	// ReverseForward says the host's sshd allows ssh -R (Daytona's
+	// gateway doesn't).
+	ReverseForward bool
 }
 
 // StoppedPrice is what a stopped machine with diskGiB of disk costs an
