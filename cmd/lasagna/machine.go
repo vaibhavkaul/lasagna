@@ -36,6 +36,7 @@ Cloud Lasagna machines: boxes at a provider, or hosts from ~/.ssh/config, that a
   check <name>                         run the setup checks there
   fix <name> <check>                   run a failing check's fix there
   wake <name>                          start it and reconnect
+  sleep <name> [--force]               stop it now (--force: even with a work running there)
   sleep-after <name> <minutes>         how long after its works go idle it sleeps
   destroy <name>                       sign it out, then delete it (an SSH host is only forgotten)
 `
@@ -249,6 +250,9 @@ func runMachine(args []string) error {
 		return printSetup(c.FixMachineCheck(provider, id, rest[0]))
 	case "wake":
 		return printSetup(c.WakeMachine(provider, id))
+	case "sleep":
+		force := len(rest) == 1 && rest[0] == "--force"
+		return printSetup(c.SleepMachineNow(provider, id, force))
 	case "sleep-after":
 		var n int
 		if len(rest) != 1 {
@@ -292,18 +296,29 @@ func parseMixed(fs *flag.FlagSet, args []string) ([]string, error) {
 }
 
 // findMachine resolves a Lasagna machine by name or id.
+// findMachine finds a machine by name or id. A box made moments ago may
+// not be in the provider's listing yet (Daytona's lags a few seconds), so
+// a miss is retried for a short while.
 func findMachine(c *client.Client, name string) (provider, id string, err error) {
-	list, err := c.Machines()
-	if err != nil {
-		return "", "", err
-	}
-	for _, m := range list {
-		if m.Cloud != nil && m.Cloud.Role == api.RoleMachine && (m.Name == name || m.Cloud.ID == name) {
-			return m.Cloud.Provider, m.Cloud.ID, nil
+	for try := 0; ; try++ {
+		list, err := c.Machines()
+		if err != nil {
+			return "", "", err
 		}
+		for _, m := range list {
+			if m.Cloud != nil && m.Cloud.Role == api.RoleMachine && (m.Name == name || m.Cloud.ID == name) {
+				return m.Cloud.Provider, m.Cloud.ID, nil
+			}
+		}
+		if try >= findRetries {
+			return "", "", fmt.Errorf("no cloud Lasagna machine called %s (lasagna machine ls)", name)
+		}
+		time.Sleep(2 * time.Second)
 	}
-	return "", "", fmt.Errorf("no cloud Lasagna machine called %s (lasagna machine ls)", name)
 }
+
+// findRetries is how many more times findMachine looks, 2s apart.
+const findRetries = 10
 
 func settled(ms api.MachineSetup) bool {
 	for _, st := range ms.Stages {

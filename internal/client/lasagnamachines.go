@@ -62,6 +62,17 @@ func (c *Client) WakeMachine(provider, id string) (api.MachineSetup, error) {
 	return out, c.do(http.MethodPost, machinePath(provider, id)+"/wake", nil, &out)
 }
 
+// SleepMachineNow is POST .../machine/sleep-now; force sleeps it even
+// with a work running there.
+func (c *Client) SleepMachineNow(provider, id string, force bool) (api.MachineSetup, error) {
+	var out api.MachineSetup
+	q := ""
+	if force {
+		q = "?force=1"
+	}
+	return out, c.do(http.MethodPost, machinePath(provider, id)+"/sleep-now"+q, nil, &out)
+}
+
 // SetMachineSleep is PUT .../machine/sleep.
 func (c *Client) SetMachineSleep(provider, id string, minutes int) (api.MachineSetup, error) {
 	var out api.MachineSetup
