@@ -53,8 +53,8 @@ func isRemote(id string) bool { return strings.Contains(id, api.RemoteSep) }
 func asRemote(node string, w api.Work) api.Work {
 	w.Node = node
 	w.ID = RemoteID(node, w.ID)
-	// On the main, the work shows in a session of its own that streams it.
-	w.Session = mirrorSession(w.ID)
+	// Its session is on the node, not here.
+	w.Session = ""
 	if w.ParentID != "" {
 		w.ParentID = RemoteID(node, w.ParentID)
 	}
@@ -191,8 +191,6 @@ func (s *Server) publishDiff(old, next []api.Work) {
 	}
 	for id := range was {
 		evs = append(evs, api.Event{Type: "removed", ID: id})
-		// Completed there, or its machine removed: nothing to show.
-		s.dropMirror(id)
 	}
 	if len(evs) == 0 {
 		return

@@ -95,8 +95,8 @@ func ClaudeMD(w api.Work) string {
 	b.WriteString("- Tickets: `ticket_link` links an existing ticket; `ticket_create` creates one in a Jira space and links it. Keep the summary current with `work_set_summary` when the work becomes clearer.\n")
 	b.WriteString("- PRs: commit in the repo's worktree, then open one PR per repo with the `pr_create` tool (it pushes the work's branch), with the ticket key at the start of the title. `gh pr create` is blocked. Lasagna finds PRs by branch, so there is nothing to link.\n")
 	b.WriteString("- " + LinkRule + "\n")
-	b.WriteString("- Separate work: when the user asks to split off, queue or hand off something, call `work_create` with a clear summary and a self-contained handoff (what's known, files, links, open questions). It waits on their rail; don't start it unless they ask.\n")
-	b.WriteString("- `ticket_create` and `pr_create` wait while Lasagna asks the user in its work pane. That is expected; if the user declines, don't look for a way around it.\n")
+	b.WriteString("- Separate work: when the user asks to split off, queue or hand off something, call `work_create` with a clear summary and a self-contained handoff (what's known, files, links, open questions). It waits in their list of works; don't start it unless they ask.\n")
+	b.WriteString("- `ticket_create` and `pr_create` wait while Lasagna asks the user in its app. That is expected; if the user declines, don't look for a way around it.\n")
 	if w.BuildBox != nil {
 		name := w.BuildBox.Name
 		if name == "" {

@@ -213,7 +213,6 @@ func (s *Server) SetWeb(on bool) (api.WebStatus, error) {
 	}
 	st := s.webStatusLocked()
 	s.wmu.Unlock()
-	s.webChanged(st)
 	return st, err
 }
 
@@ -232,9 +231,7 @@ func (s *Server) RestoreWeb(ctx context.Context) {
 		s.web.retrying = true
 		go s.retryWeb(ctx)
 	}
-	st := s.webStatusLocked()
 	s.wmu.Unlock()
-	s.webChanged(st)
 }
 
 func (s *Server) retryWeb(ctx context.Context) {
@@ -259,9 +256,7 @@ func (s *Server) retryWeb(ctx context.Context) {
 		}
 		s.web.err = ""
 		s.web.retrying = false
-		st := s.webStatusLocked()
 		s.wmu.Unlock()
-		s.webChanged(st)
 		return
 	}
 }
@@ -345,17 +340,6 @@ func (s *Server) saveWebLocked() {
 	}
 	cfg.Web.Enabled = s.web.enabled
 	_ = setup.Save(s.StateDir, cfg)
-}
-
-// webChanged tells the rails, which show whether the web UI is on.
-func (s *Server) webChanged(st api.WebStatus) {
-	on := "off"
-	if st.Listening != "" {
-		on = "on"
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.broadcast(api.Event{Type: "web", Status: on})
 }
 
 func (s *Server) webStatusHandler(w http.ResponseWriter, _ *http.Request) {

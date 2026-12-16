@@ -8,7 +8,6 @@
   <a href="#install">Install</a> ·
   <a href="#the-mac-app">Mac app</a> ·
   <a href="#more-machines">More machines</a> ·
-  <a href="#the-terminal-ui">Terminal UI</a> ·
   <a href="#web-and-phone">Web and phone</a> ·
   <a href="https://github.com/vaibhavkaul/lasagna/releases/latest">Latest release</a>
 </p>
@@ -29,8 +28,10 @@ You've got five things on the go: a bug, two PRs waiting on review, a ticket nob
 | **Links itself** | Tickets, PRs, docs and screenshots attach to the right work as the agent goes. [More](#works) |
 | **Teammates** | Profiles of how the people you work with review, built from GitHub. Agents plan with them in mind, and you can get their take on a plan, diff or PR first. [More](#teammates) |
 | **Workflows** | "When checks fail, tell the agent to fix them." Your own rules for what happens when a PR or ticket changes. [More](#workflows) |
-| **You approve what leaves** | Tickets, PRs and pushes wait for your yes, whatever mode Claude runs in. [More](#works) |
-| **Anywhere** | A terminal UI on tmux, a Mac app, and a web UI for your phone and other devices, all showing the same works. [More](#web-and-phone) |
+| **You approve what leaves** | Tickets and PRs wait for your yes in a bar across every window, whatever mode Claude runs in. Approvals never expire, and you can auto-approve the ones you trust. [More](#approvals) |
+| **Messages that arrive** | What Lasagna tells an agent goes in at its prompt and counts only once its transcript shows it. If it doesn't get there, the card says so, with Send again. [More](#messages-to-the-agent) |
+| **Quick new work** | ⌥⌘N in any app opens a floating panel: say what the work is, press Return. [More](#quick-new-work) |
+| **Anywhere** | A Mac app, and a web UI for your phone and other devices that does what the app does. Open on Phone shows the link as a QR code. [More](#web-and-phone) |
 
 ## Install
 
@@ -42,18 +43,17 @@ curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh
 lasagna setup
 ```
 
-Then open **Lasagna** from your Applications folder (or run `lasagna app`), press ⌘N, and say what you're working on. Prefer the terminal? Run `lasagna`. The full walk-through is in [Getting started](#getting-started).
+Then open **Lasagna** from your Applications folder (or run `lasagna app`), press ⌘N, and say what you're working on. Not on a Mac? Run `lasagna` for the web UI's link. The full walk-through is in [Getting started](#getting-started).
 
 ## Contents
 
 - [Getting started](#getting-started)
-- [The Mac app](#the-mac-app): [chat](#a-live-chat-with-each-agent) · [commands and pickers](#commands-models-and-modes) · [other models](#other-models-brigade) · [diffs and PRs](#diffs-and-pull-requests) · [shortcuts](#notifications-and-shortcuts)
-- [Works](#works): tickets, links, approvals, hand-offs, finishing
+- [The Mac app](#the-mac-app): [chat](#a-live-chat-with-each-agent) · [commands and pickers](#commands-models-and-modes) · [other models](#other-models-brigade) · [diffs and PRs](#diffs-and-pull-requests) · [quick new work](#quick-new-work) · [shortcuts](#notifications-and-shortcuts)
+- [Works](#works): tickets, links, hand-offs, finishing · [approvals](#approvals) · [messages to the agent](#messages-to-the-agent)
 - [Workflows](#workflows)
 - [Teammates](#teammates): profiles, takes, [pairing](#pair-with-a-teammate)
 - [More machines](#more-machines)
 - [Build boxes](#build-boxes)
-- [The terminal UI](#the-terminal-ui)
 - [Web and phone](#web-and-phone)
 - [Themes](#themes)
 - [What the agent can do](#what-the-agent-can-do)
@@ -84,9 +84,9 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 
    It finds your repos, checks Claude, `gh`, tmux and git, makes sure each repo's mise config is trusted and any git-crypt repo is unlocked, and works out how to reach Jira. It writes `~/.lasagna/config.yaml` and never touches your Claude settings.
 
-4. **Launch.** On a Mac, open **Lasagna** from Applications or Spotlight, or run `lasagna app`. For the terminal UI, run `lasagna`. Both show the same works, so use either or both.
+4. **Launch.** On a Mac, open **Lasagna** from Applications or Spotlight, or run `lasagna` (or `lasagna app`). Elsewhere, `lasagna` starts the daemon and prints the web UI's link.
 
-5. **Start your first work.** ⌘N in the app (`n` in the TUI), say what the work is, press Enter. A Claude starts on it straight away.
+5. **Start your first work.** ⌘N in the app (or **New work** in the web UI), say what the work is, press Enter. A Claude starts on it straight away.
 
 6. **Add more machines (optional).** Got another Mac? Join it in two commands: see [More machines](#more-machines).
 
@@ -96,7 +96,7 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
   <img src="docs/images/chat-light.png" alt="The Mac app in light mode: the works sidebar, a chat with a table of the release PRs and a changes card, and the work's ticket, repo, PRs and reviewers on the right" width="100%">
 </p>
 
-The same works, with each agent shown as a chat. Lasagna reads Claude's transcript and lays it out as messages, collapsed tool calls ("Worked for 23s") and proper tables. The agents are still real Claude Code sessions, so the TUI carries on working beside it, and ⌘T flips to the agent's terminal whenever you want it.
+The same works, with each agent shown as a chat. Lasagna reads Claude's transcript and lays it out as messages, collapsed tool calls ("Worked for 23s") and proper tables. The agents are still real Claude Code sessions in tmux, and ⌘T flips to the agent's terminal whenever you want it.
 
 ### A live chat with each agent
 
@@ -134,6 +134,18 @@ Claude leads each work, and with [brigade](https://github.com/sddamico/brigade) 
 - A turn that edited files ends with a card, "3 changed files +71 −2". **Open diff** shows the work's branch against main, per repo and per file.
 - **Commit & PR** in the header commits, pushes and opens a pull request after your OK. The approval card names every file that goes into the commit.
 
+### Quick new work
+
+<p align="center">
+  <img src="docs/images/quick-new-work-dark.png" alt="The Quick new work panel floating over the desktop: a summary about adding retries to the billing-service webhook client, with pills for the repo, This Mac with room for 2, Plan mode, Pair with Dana, Jira ticket and 1 screenshot, and the keys to start, plan first, start and open, add a line or close" width="80%">
+</p>
+
+Press ⌥⌘N in any app and a floating panel opens over whatever is in front, on every Space and over full-screen apps, without bringing Lasagna's window forward. Change the shortcut in Settings > General > Quick new work; File > Quick New Work… and the menu bar item open it too.
+
+- Type what the work is. The pills under it pick the repo, the machine (with its room), Plan mode, Pair with and a Jira space or ticket keys, and a pasted screenshot is attached.
+- ↩ starts it, ⇧↩ starts it in plan mode, ⌘↩ starts it and opens it in the main window, and ⌥↩ adds a line. Esc or a click outside closes the panel and keeps the draft.
+- After a start, a small note at the top right says what started, with **Open**. It fades after four seconds and never takes the focus.
+
 ### Notifications and shortcuts
 
 - Notifications tell you when a work needs you, with Allow and Decline right in the notification. The menu bar and Dock badge count what's waiting.
@@ -159,10 +171,39 @@ A *work* is one piece of work: a summary you can edit, a folder with one Claude 
 - **Tickets.** Put a key in the summary (`WEB-142 speed up login`) to link it, or name a Jira space to have one made. Lasagna uses `acli` if it's logged in, otherwise Claude's Atlassian connector.
 - **Links itself.** PRs the agent opens, pushes to or reviews, tickets it edits, and artifacts, wiki pages and Google Docs it publishes appear in the work on their own.
 - **Screenshots.** Paste or drop them when you start a work, and Claude looks at them first.
-- **You approve what leaves.** Creating a ticket or opening a PR waits for your yes, whatever permission mode Claude runs in. A sneaky `gh pr create` gets bounced to the approved path.
+- **You approve what leaves.** Creating a ticket or opening a PR waits for your yes, whatever permission mode Claude runs in. See [Approvals](#approvals).
 - **Hand-offs.** Tell Claude "make a new lasagna work for the flaky test" and it spins off a new work with a hand-off note and starts it. Say "queue it" or "for later" to leave it waiting for you.
 - **Finishing.** Complete a work and its agent stops, its worktrees and local branches go, and its summary, tickets, PRs and docs stay in History. If a branch holds work that isn't pushed anywhere, Lasagna says so and doesn't complete it.
 - **Nothing lost.** Quit the UI and the agents keep going. After a reboot, open a work and its Claude picks up the same conversation.
+
+### Approvals
+
+<p align="center">
+  <img src="docs/images/approval-bar-dark.png" alt="The approval bar opened to show three waiting approvals: w-324c wants to open a PR in billing-service, w-cac8 wants to create a ticket in Jira WEB, and a work on mini wants to open a draft PR, each with Approve, Decline and View" width="100%">
+</p>
+
+Opening a PR or creating a Jira ticket waits for your yes, whatever permission mode Claude runs in. A sneaky `gh pr create` gets bounced to the approved path.
+
+- **The approval bar.** While any work has an approval waiting, a bar sits at the top of every Lasagna window, whichever work you're looking at: "w-324c wants to open a PR in billing-service: [BIL-77] Release notes…" with **Approve**, **Decline** and **View**. More than one stack behind "3 waiting". The work's row in the sidebar gets an **approve** badge, the menu bar item counts them, and each new one sends a notification naming the repo and PR title, or the Jira space and summary, unless that work is already in front of you.
+- **They don't expire.** The agent's call waits three minutes for your answer. Then it returns, telling the agent the request is with you and not to retry or work around it, and the approval stays waiting, through a restart too. When you approve, Lasagna opens the PR (commit, push, `gh pr create`) or makes the ticket itself, and tells the agent how it went. Declining tells the agent too.
+- **Auto-approve.** Settings > Approvals sets open PRs to **Ask me**, **Auto-approve drafts only** or **Auto-approve all**, and creating Jira tickets to **Ask me** or **Auto-approve**, optionally only in some repos and Jira spaces. A work's own setting, **Auto-approve for this work** in its ⋯ menu (As in Settings, On or Off), wins over these, and its details panel shows it. Before-PR teammate rules still run first, and each auto-approved action leaves a card in the work's chat. Joined machines use their main's settings.
+
+<p align="center">
+  <img src="docs/images/settings-approvals-dark.png" alt="Settings > Approvals: open pull requests set to auto-approve drafts only, Jira tickets set to ask, PRs auto-approved only in billing-service and web, tickets only in the WEB space" width="70%">
+</p>
+
+### Messages to the agent
+
+<p align="center">
+  <img src="docs/images/delivery-dark.png" alt="Three Before PR cards whose findings went to the agent: one still Sending to the agent, one Sent to the agent with a quiet Send again, and one that Didn't reach the agent, with a Send again button" width="70%">
+</p>
+
+Lasagna sends agents messages of its own: a Before round's findings, the concerns on a plan, a take's findings to fix, what a pairing teammate said, a workflow's words, the note for a new screenshot, and how an approval the agent stopped waiting on went. Each one is a delivery:
+
+- It goes in only at the agent's prompt, once the agent has finished its turn and its input box is empty, so it never types over a draft of yours.
+- It counts as delivered only when the agent's transcript shows a turn with it. Until then the card says **Sending to the agent…**, then **Sent to the agent**.
+- If no such turn shows, it's tried again, three times in all. Then the card says **Didn't reach the agent** (hover for why) with **Send again**. A delivered message keeps a quiet **Send again** too.
+- Deliveries still on their way pick up again after a restart.
 
 ## Workflows
 
@@ -176,7 +217,7 @@ A workflow is a rule of your own: "when X happens to a work, do Y". Open **Workf
 - **In:** any work, a repo, tickets with a prefix (`BIL-`), or a machine.
 - **Do, in order:** tell the agent (with `{pr}` `{pr_url}` `{repo}` `{branch}` `{ticket}` `{ticket_status}` `{work}` `{ci_failures}`; it waits until the agent is free), have another model review the PR, request a reviewer, notify you, move the ticket, pin or unpin the work, mark it complete (never with unsaved changes), or switch its build box. **Get a teammate's take** names one or more teammates with a built profile ("Get a take from Dana, Priya"); their takes run side by side.
 - **Ask me first** puts a "wants to run" card in the work's chat with **Run now** and **Skip**. **Once per PR** (on by default) fires a rule at most once per PR and trigger, and no rule fires more than five times an hour on one work.
-- Each firing shows in the work's chat as a card saying why it ran and what it did. The web UI has the same page and cards; the terminal UI lists the rules with `W` and shows waiting ones on the work with keys to run or skip.
+- Each firing shows in the work's chat as a card saying why it ran and what it did. The web UI has the same page and cards.
 - Rules live in `~/.lasagna/workflows.yaml` on your main machine, and joined machines fire them for their own works. From a terminal: `lasagna workflow list|triggers|add "<sentence>"|on <name>|off <name>|rm <name>`.
 
 ### A plan is ready
@@ -262,7 +303,7 @@ Works on a joined machine get takes too. The take runs on this Mac, where the pr
 
 **Who will review this.** Each work's details panel suggests reviewers whose areas match what the work changes, adds anyone asked to review its PR, and lets you add or remove people. Their top asks, style and blocks go into the work's `CLAUDE.md` under "Who will review this", a few short lines each, so the agent plans with them in mind.
 
-The web UI has the same page, menus and cards. The terminal UI lists teammates with `T` and shows a work's latest take in its pane. From a terminal: `lasagna teammate list|show <login>|add <login> [--repo r]...|refresh <login> [--since 3m|6m|12m|24m] [--repo r]...|rm <login>` and `lasagna take <work> --as <login>` (or `lasagna prereview`).
+The web UI has the same page, menus and cards. From a terminal: `lasagna teammate list|show <login>|add <login> [--repo r]...|refresh <login> [--since 3m|6m|12m|24m] [--repo r]...|rm <login>` and `lasagna take <work> --as <login>` (or `lasagna prereview`).
 
 ### Pair with a teammate
 
@@ -276,6 +317,14 @@ The web UI has the same page, menus and cards. The terminal UI lists teammates w
 Pick **Pair with** in the New work sheet (or `lasagna work new "…" --pair <login>`), or **Pair with ▸** in a work's menu, and that teammate watches the work as it goes. The details panel gets a second tab with their name and an unread badge. They chime in at natural moments: when a plan forms, once a burst of edits settles (about a minute of quiet, or sooner after a lot of lines), before a commit or PR (only a comment: nothing is held), and when the same call fails twice. Each chime-in is one small headless Claude call with their profile, the diff since they last looked and the last few chat messages; at most one runs every three minutes per work, and none when nothing changed. **Quiet** shows only concerns they'd block a PR for, **Normal** concerns and questions, **Chatty** everything.
 
 Each item has **Send to agent**, **Ask why** (answered under it, with links from their profile) and **Ignore**. Ask them anything in the tab's box, or type `@Dana …` in the main composer: a message that starts with a teammate's name goes to them, not the agent, and the answer shows as a purple card in the chat with **Send to agent** and **Reply**. The agent can ask too, with the `ask_teammate` tool; the work's `CLAUDE.md` says so while someone pairs. **End pairing** is in the same menu.
+
+<p align="center">
+  <img src="docs/images/pair-auto-send-dark.png" width="40%" alt="Dana's pairing tab with Auto-send on: a question already sent to the agent, and a concern about an uncapped retry loop marked Queued for the agent's next prompt">
+</p>
+
+**Send all** at the top of the tab sends every concern and question of theirs that the tab shows and you haven't ignored or sent yet, as one checklist in one message; each item then shows how that message's delivery went. Nice points never go this way.
+
+Turn on **Auto-send** and new concerns and questions go to the agent on their own. What comes while the agent works waits, marked "Queued for the agent's next prompt", and goes as one checklist at its next prompt. Turning it on offers to send what already waits. The switch is kept with the pairing.
 
 The pair is a simulation from their review history, labelled as one, and never posts anywhere as the person. Pairing runs on this Mac only for now: a joined machine's works can't have a pair yet.
 
@@ -337,67 +386,21 @@ Need more room for builds? A **build box** is a machine at a cloud provider (Day
 
    A stopped box wakes on the first command ("Waking crispy-rigatoni… (about 30s)"). The work's worktrees are kept in sync with [Mutagen](https://mutagen.io) (setup offers to install it), two ways, with this Mac's copy winning a conflict; `node_modules`, build output and `.env` files stay where they are. Servers a command starts on the box are forwarded to `localhost`, and the work's details and the box show them, with each sync's health. A box can't be stopped while a command runs on it. Lasagna keeps its own Mutagen sessions (`~/.lasagna/mutagen`) and ssh setup (`~/.lasagna/ssh`), and never touches yours.
 
-## The terminal UI
-
-```
-┌ rail ──────────────┬ agent ─────────────────────────┬ work ──────────────────────┐
-│ ┏━━━━━━━━━━━━━━━━┓ │ Claude Code, working on the    │ Work w-c136                │
-│ ┃▸ Speed up login┃ │ selected piece of work         │ Speed up login             │
-│ ┃● done          ┃ │                                │ ● done                     │
-│ ┗━━━━━━━━━━━━━━━━┛ │                                │ Tickets                    │
-│ ╭────────────────╮ │                                │   WEB-142 In Progress      │
-│ │Fix the alert   │ │                                │ Repos                      │
-│ │? approval: Bash│ │                                │   web                      │
-│ ╰────────────────╯ │                                │ PRs                        │
-│                    │                                │   ✓ #4702 · approved       │
-└────────────────────┴────────────────────────────────┴────────────────────────────┘
-```
-
-The rail has a card per work, the agent sits in the middle, and the work pane shows its tickets, repos and changes, PRs (most urgent first), docs and screenshots. A card's last line says what its agent is up to:
-
-| Card | Means |
-| --- | --- |
-| `✻ working` | Claude is on it |
-| `● done` | Claude finished its turn |
-| `? asked you something` | It finished with a question or choices for you |
-| `? approval: Bash` | It's waiting at a permission prompt |
-| `? approval: create ticket in AP` | Lasagna wants your y/n before a ticket or PR is made |
-| `▷ queued` | A work waiting for you to start it (one you asked to queue) |
-| `✓ ready to complete` | All its PRs are merged or closed |
-| `✕ ended` | Its Claude has exited; Enter brings it back |
-
-<details>
-<summary><b>Keys</b></summary>
-
-| Where | Key | Does |
-| --- | --- | --- |
-| Rail | `j` `k` | Move between works |
-| Rail | Enter | Show the work (starts a queued one, resumes an ended one) |
-| Rail | `n` | New work |
-| Rail | `e` `a` `l` | Edit the summary, attach a screenshot, add a link |
-| Rail | `p` | Pin or unpin |
-| Rail | `x` | Complete the work |
-| Rail | `h` | History of completed works |
-| Rail | `w` | Web: the link, on or off for other devices, open, copy |
-| Rail | `t` | Theme, and light, dark or the system's |
-| Rail | `f` | Fit the window to this terminal |
-| Rail | `U` | Update, when a new version is out |
-| Rail | `q` | Leave; everything keeps running, and `lasagna` brings you back |
-| Work pane | `o` / Enter | Open the ticket, PR, doc or screenshot |
-| Work pane | `y` `n` | Approve or decline a ticket or PR |
-| Work pane | `d` | Remove a doc or unlink a PR |
-
-The mouse works too: click a card or an item, scroll the agent's output, hold Option to select text. Prefer your terminal's own mouse handling? Put `mouse: false` in `~/.lasagna/config.yaml`.
-
-</details>
-
 ## Web and phone
 
-Press `w` on the rail (or run `lasagna web on`) to serve Lasagna to your other devices, then open the link it shows, such as `http://192.168.1.20:7433`, on any of them. It looks and works like the Mac app: the works, the chat with its cards, the `/` menu and pickers, diffs and Commit & PR. On a phone you get the works list, then a work's chat, with the terminal one tap away and the keys a phone keyboard lacks (Esc, Ctrl-C, arrows, Shift-Tab, 1/2/3, y/n).
+<p align="center">
+  <img src="docs/images/phone-sheet-dark.png" width="40%" alt="The Open on Phone sheet for a work: a QR code of the web UI's link on the VPN address 100.101.102.103, an Address picker, Copy link and Share">
+</p>
 
-With the web UI on, the daemon listens on every network interface of this machine, on the daemon's port (`web.port` in `~/.lasagna/config.yaml` picks another). The link names this machine's main IP address; set `web.host` to use a name or a different address instead. Lasagna only gives you the link: making sure your other devices can reach this machine is up to you. Joined machines (below) connect through the same address.
+Lasagna's web UI works on the machine itself, at `http://127.0.0.1:7433`, all the time. To open it from your phone or another device, turn on **Serve the web UI to other devices** in Settings > Web, or run `lasagna web on` (`lasagna web off` turns it off again, and `lasagna web` prints the links).
 
-The link carries your daemon's token, so opening it signs you in. Treat it like a key and keep it to your own devices. With the web UI off it still works on the machine itself, at `http://127.0.0.1:7433`.
+It does what the Mac app does: the works, the chat with its cards, the `/` menu and pickers, diffs and Commit & PR, the approval bar and Settings > Approvals, pairing with Send all, Auto-send and `@` mentions, the plan opened full size, messages that didn't reach the agent with Send again, and **New work**. On a phone you get the works list, then a work's chat sized to sit above the keyboard, with the terminal one tap away and the keys a phone keyboard lacks (Esc, Ctrl-C, arrows, Shift-Tab, 1/2/3, y/n).
+
+**Open on Phone.** View > Open on Phone…, the menu bar item or the phone button in a work's header shows the link as a QR code. Scan it and that work opens on your phone (from the menus with no work in front, Lasagna's works list). A VPN address comes first: one in the 100.64.0.0/10 range that overlay VPNs such as Tailscale hand out reaches this Mac from any network, where a Wi-Fi address works only on the same network. Pick another under **Address** and the sheet remembers it. **Copy link** and **Share…** are there too, and with web access off the sheet says so and offers **Turn on**.
+
+With it on, the daemon listens on every network interface of this machine, on the daemon's port (`web.port` in `~/.lasagna/config.yaml` picks another). The link it gives for other devices uses this machine's VPN address when it has one, otherwise its main IP address; set `web.host` to use a name or a different address instead. Lasagna only gives you the link: making sure your other devices can reach this machine is up to you. Joined machines (below) connect through the same address.
+
+The link carries your daemon's token, so opening it signs you in. Treat it like a key and keep it to your own devices.
 
 ## Themes
 
@@ -414,7 +417,7 @@ The link carries your daemon's token, so opening it signs you in. Treat it like 
   </tr>
 </table>
 
-Lasagna has thirteen built-in themes: Lasagna (its own look, the default), Solarized, Dracula, Gruvbox, Monokai, Terminal, MS-DOS, C64, Windows 95, Windows 3.1, Workers Unite, Comrade and High contrast. Each has a light and a dark side, and colours the terminals too. Pick one in the Mac app or web UI under Settings > Appearance, with `t` on the rail, or from the command line:
+Lasagna has thirteen built-in themes: Lasagna (its own look, the default), Solarized, Dracula, Gruvbox, Monokai, Terminal, MS-DOS, C64, Windows 95, Windows 3.1, Workers Unite, Comrade and High contrast. Each has a light and a dark side, and colours the terminals too. Pick one in the Mac app or web UI under Settings > Appearance, or from the command line:
 
 ```sh
 lasagna theme list            # the themes, with the one in use marked
@@ -422,7 +425,7 @@ lasagna theme "Windows 95"    # use one
 lasagna appearance dark       # system, light or dark
 ```
 
-The choice is one per machine (`appearance.theme` and `appearance.mode` in `~/.lasagna/config.yaml`): the Mac app, the web UI on every device and the terminal UI all use it, and switch the moment it changes. Works from a joined machine show in the main's theme.
+The choice is one per machine (`appearance.theme` and `appearance.mode` in `~/.lasagna/config.yaml`): the Mac app and the web UI on every device both use it, and switch the moment it changes. Works from a joined machine show in the main's theme.
 
 ## What the agent can do
 
@@ -452,7 +455,7 @@ Scripts and other agents can drive the same thing from the command line: `lasagn
 
 | To | Do |
 | --- | --- |
-| Update | In the Mac app, **Lasagna > Check for Updates…**. It shows the release notes and installs with **Install and Relaunch**: download, check against the release's checksums, install, relaunch. Agents keep running; only the app and the daemon restart. Without the app, `lasagna update` (or `U` on the rail). Joined machines that are behind are listed with **Update it too**, and **Update all** in Settings > Machines updates them from the main. |
+| Update | In the Mac app, **Lasagna > Check for Updates…**. It shows the release notes and installs with **Install and Relaunch**: download, check against the release's checksums, install, relaunch. Agents keep running; only the app and the daemon restart. Without the app, `lasagna update`. Joined machines that are behind are listed with **Update it too**, and **Update all** in Settings > Machines updates them from the main. |
 | Choose how | Settings > General > Updates: check automatically (on by default), download and install automatically (then the sidebar shows **Restart to update** and nothing restarts by itself), and the channel: Stable, or Beta for pre-releases too. |
 | Go back | Settings > General > Updates > **Revert to vX**, or `lasagna update --revert`. The last update keeps the version it replaced in `~/.lasagna/previous/`. |
 | Stop everything | `lasagna stop`. It lists what it will end and asks first. Your works are kept, and opening one resumes it. |
@@ -460,9 +463,9 @@ Scripts and other agents can drive the same thing from the command line: `lasagn
 
 ## How it works
 
-One daemon per machine owns the works. Each work is a folder with git worktrees in it and a tmux session running its Claude, and the state lives in SQLite under `~/.lasagna`. The TUI is three real tmux panes per work, so switching works just switches the tmux client.
+One daemon per machine owns the works. Each work is a folder with git worktrees in it and a tmux session running its Claude, and the state lives in SQLite under `~/.lasagna`. The Mac app and the web UI stream each agent's pane from there.
 
-The Mac app, the TUI, the web UI and the CLI all talk to the daemon over one API (HTTP, plus WebSockets for live events and terminal streams). Claude Code hooks report each agent's status and `lasagna mcp` serves its tools. Both are handed to each agent when it starts, so your own `~/.claude/settings.json` is never edited.
+The Mac app, the web UI and the CLI all talk to the daemon over one API (HTTP, plus WebSockets for live events and terminal streams). Claude Code hooks report each agent's status and `lasagna mcp` serves its tools. Both are handed to each agent when it starts, so your own `~/.claude/settings.json` is never edited.
 
 More detail: [docs/install-and-onboarding.md](docs/install-and-onboarding.md) and [docs/mac-app.md](docs/mac-app.md).
 

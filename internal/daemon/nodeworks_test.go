@@ -175,7 +175,7 @@ func TestRemoteWorkNotStale(t *testing.T) {
 		t.Fatal("still listed after the node said it's completed")
 	}
 	nextEvent(t, ctx, events, "removed", func(ev api.Event) bool { return ev.Type == "removed" && ev.ID == "mini:w1" })
-	if _, err := c.Mirror("mini:w1"); err == nil || !strings.Contains(err.Error(), "no such work") {
+	if _, err := c.Get("mini:w1"); err == nil || !strings.Contains(err.Error(), "no such work") {
 		t.Fatalf("opening it: %v", err)
 	}
 	if _, ok := findWork(main, "mini:w1"); ok {

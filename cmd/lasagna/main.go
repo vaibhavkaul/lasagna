@@ -1,5 +1,6 @@
-// Command lasagna runs a node daemon, its single-layer tmux UI, and the
-// bench comparing it with the old nested design.
+// Command lasagna runs a machine's daemon, which keeps each work's agent in
+// a tmux session, and the commands that set it up and drive it. The Mac app
+// and the web UI are its UIs.
 package main
 
 import (
@@ -12,29 +13,26 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
-	"github.com/vaibhavkaul/lasagna/internal/bench"
 	"github.com/vaibhavkaul/lasagna/internal/claudebin"
 	"github.com/vaibhavkaul/lasagna/internal/client"
 	"github.com/vaibhavkaul/lasagna/internal/config"
 	"github.com/vaibhavkaul/lasagna/internal/daemon"
-	"github.com/vaibhavkaul/lasagna/internal/dialog"
 	"github.com/vaibhavkaul/lasagna/internal/hook"
 	"github.com/vaibhavkaul/lasagna/internal/macapp"
 	"github.com/vaibhavkaul/lasagna/internal/mcpserver"
 	"github.com/vaibhavkaul/lasagna/internal/migrate"
-	"github.com/vaibhavkaul/lasagna/internal/mockrail"
-	"github.com/vaibhavkaul/lasagna/internal/rail"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/stop"
 	"github.com/vaibhavkaul/lasagna/internal/store"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
 	"github.com/vaibhavkaul/lasagna/internal/uninstall"
-	"github.com/vaibhavkaul/lasagna/internal/workpane"
+	"github.com/vaibhavkaul/lasagna/internal/update"
 	"golang.org/x/term"
 )
 
@@ -43,9 +41,10 @@ var version = "dev"
 
 const usage = `lasagna
 
-  lasagna                                  open the UI (runs setup first if this machine has none)
+  lasagna                                  start the daemon if needed and open the Mac app, or on
+                                           other systems print the web UI's link (runs setup first
+                                           if this machine has none)
   lasagna setup [workdir] [--depth 2]      find the repos in a work dir, check this machine, write the config
-  lasagna ui                               open the UI (starts the daemon if needed)
   lasagna daemon [--addr 127.0.0.1:7433]   run this machine's daemon
   lasagna stop [--yes]                     end every agent, the daemon and the tmux server; works
                                            are kept, and Enter on one resumes its agent
@@ -69,11 +68,9 @@ const usage = `lasagna
                                            join this machine to a main; it keeps a connection open
   lasagna app                              open the Mac app (~/Applications/Lasagna.app)
   lasagna update [--force] [--revert] [--json]
-                                           install the latest release and restart Lasagna's own
-                                           daemon and panes on it; agents keep running. --revert
-                                           goes back to the version the last update replaced
-  lasagna bench [--cols 273 --rows 123 --reps 5]
-                                           compare repaint cost with the old nested design
+                                           install the latest release and restart the daemon on
+                                           it; agents keep running. --revert goes back to the
+                                           version the last update replaced
 
 for scripts and agents (the UI does all of this for you):
   lasagna work new "<summary>" [--jira SPACE] [--command CMD] [--queue] [--plan] [--handoff-file F] [--parent ID] [--node NAME] [--pair LOGIN]
@@ -95,7 +92,7 @@ for scripts and agents (the UI does all of this for you):
   lasagna work end [ID] [--remove]         stop the agent; --remove is work complete
                                            (--work and ID default to $LASAGNA_WORK)
 
-internal: rail, workpane, dialog new|edit <id>|attach <id>, mockrail, hook, mcp
+internal: hook, mcp
 `
 
 func main() {
@@ -104,7 +101,7 @@ func main() {
 	// daemon, update and their agents find tmux, claude and the rest.
 	config.FillPath()
 	// Commands that start things move the first builds' state into place
-	// once. Commands run inside a session (hook, mcp, panes) never do.
+	// once. Commands run inside a session (hook, mcp) never do.
 	if len(os.Args) < 2 || startsThings(os.Args[1]) {
 		if err := migrateOnce(); err != nil {
 			fmt.Fprintln(os.Stderr, "lasagna:", err)
@@ -130,25 +127,8 @@ func main() {
 		return
 	case "daemon":
 		err = runDaemon(os.Args[2:])
-	case "ui":
-		err = runUI()
 	case "work":
 		err = runWork(os.Args[2:])
-	case "bench":
-		err = runBench(os.Args[2:])
-	case "rail":
-		err = rail.Run()
-	case "workpane":
-		err = workpane.Run(os.Args[2:]...)
-	case "attach":
-		err = runAttach(os.Args[2:])
-	case "dialog":
-		err = dialog.RunPopup(os.Args[2:])
-	case "mockrail":
-		err = mockrail.Run()
-	case "welcome":
-		runWelcome()
-		return
 	case "uninstall":
 		err = runUninstall(os.Args[2:])
 	case "stop":
@@ -228,18 +208,14 @@ func runDaemon(args []string) error {
 	// For `lasagna uninstall`, which stops exactly this process.
 	_ = os.WriteFile(config.PIDPath(home), []byte(fmt.Sprintln(os.Getpid())), 0o600)
 	srv := &daemon.Server{
-		Tmux:            tmux.Tmux{Socket: config.Socket()},
-		Token:           token,
-		Store:           db,
-		StateDir:        home,
-		Exe:             exe,
-		HookSocket:      sock,
-		RailCommand:     tmux.Quote(exe) + " rail",
-		WorkpaneCommand: tmux.Quote(exe) + " workpane",
-		AttachCommand:   tmux.Quote(exe) + " attach",
-		WelcomeCommand:  tmux.Quote(exe) + " welcome",
-		Version:         version,
-		Addr:            ln.Addr().String(),
+		Tmux:       tmux.Tmux{Socket: config.Socket()},
+		Token:      token,
+		Store:      db,
+		StateDir:   home,
+		Exe:        exe,
+		HookSocket: sock,
+		Version:    version,
+		Addr:       ln.Addr().String(),
 		// The agent runs `lasagna work ...`, so this binary goes first on PATH.
 		PaneEnv: []string{"LASAGNA_HOME=" + home, "LASAGNA_SOCKET=" + config.Socket(),
 			"PATH=" + filepath.Dir(exe) + string(os.PathListSeparator) + os.Getenv("PATH")},
@@ -253,6 +229,13 @@ func runDaemon(args []string) error {
 	claudebin.Set(finder.Resolve())
 	srv.ClaudeCheck = finder.Check
 	go srv.KeepClaude(context.Background())
+	// Sessions an older version made still hold the panes of the terminal
+	// UI it ran beside each agent: close them, leaving the agents.
+	if n, err := update.CloseOldPanes(srv.Tmux); err != nil {
+		fmt.Fprintln(os.Stderr, "lasagna: closing old panes:", err)
+	} else if n > 0 {
+		fmt.Printf("closed %d pane%s left by the old terminal UI\n", n, plural(n))
+	}
 	// A daemon that stopped while a web viewer fitted a window left it
 	// sized by hand.
 	srv.ResetWindowSizes()
@@ -308,39 +291,31 @@ func ensureDaemon() (*client.Client, error) {
 	return nil, fmt.Errorf("daemon did not start; see %s", filepath.Join(home, "daemon.log"))
 }
 
-func runUI() error {
+// openUI starts the daemon if needed and opens a UI on it: the Mac app on
+// macOS, else (or when the app can't open) the web UI's link to open.
+func openUI() error {
 	c, err := ensureDaemon()
 	if err != nil {
 		return err
 	}
-	works, err := c.List()
-	if err != nil {
-		return err
-	}
-	// Home is where a client lands when there is no work, and where it goes
-	// when the work it shows ends, so it always exists while a UI runs.
-	first, err := c.Home()
-	if err != nil {
-		return err
-	}
-	for _, w := range works {
-		if w.Status != api.StatusEnded {
-			first = w.Session
-			break
+	if runtime.GOOS == "darwin" && !macapp.Skipped() {
+		err := macapp.Open()
+		if err == nil {
+			return nil
 		}
+		fmt.Fprintln(os.Stderr, "lasagna:", err)
 	}
-	tmuxPath, err := exec.LookPath("tmux")
+	st, err := c.WebStatus()
 	if err != nil {
 		return err
 	}
-	if os.Getenv("TMUX") != "" {
-		fmt.Fprintln(os.Stderr, "lasagna: running inside tmux; attaching a nested client")
-	}
-	return syscall.Exec(tmuxPath, []string{"tmux", "-L", config.Socket(), "attach-session", "-t", "=" + first}, tmux.EnvWithoutTmux())
+	fmt.Println("Lasagna is running. Open the web UI:", st.URLLocal)
+	fmt.Println("The link holds the daemon's token: keep it to your own devices.")
+	return nil
 }
 
 // runDefault is a bare `lasagna`: setup on a machine without a config (in
-// the current directory as the work dir), then the UI.
+// the current directory as the work dir), then a UI.
 func runDefault() error {
 	if _, err := setup.Load(config.Home()); errors.Is(err, os.ErrNotExist) {
 		fmt.Println("No Lasagna config yet: setting up with this directory as the work dir.")
@@ -349,7 +324,7 @@ func runDefault() error {
 		}
 		fmt.Println()
 	}
-	return runUI()
+	return openUI()
 }
 
 func runSetup(args []string) error {
@@ -368,28 +343,11 @@ func runSetup(args []string) error {
 	return err
 }
 
-func runBench(args []string) error {
-	fs := flag.NewFlagSet("bench", flag.ExitOnError)
-	cols := fs.Int("cols", 273, "terminal columns")
-	rows := fs.Int("rows", 123, "terminal rows")
-	reps := fs.Int("reps", 5, "repetitions")
-	claudeDir := fs.String("claude-dir", "", "with --claude-a/--claude-b: measure around real Claude Code conversations resumed in this directory")
-	claudeA := fs.String("claude-a", "", "session id of a long conversation to resume (as a fork; nothing is typed into it)")
-	claudeB := fs.String("claude-b", "", "a second session id, for switching")
-	quiet := fs.Duration("quiet", 150*time.Millisecond, "how long without output counts as done")
-	_ = fs.Parse(args)
-	opts := bench.Options{Cols: *cols, Rows: *rows, Reps: *reps, Quiet: *quiet}
-	if *claudeA != "" {
-		return bench.RunClaude(bench.ClaudeOptions{Options: opts, Dir: *claudeDir, SessionA: *claudeA, SessionB: *claudeB})
-	}
-	return bench.Run(opts)
-}
-
 // startsThings is true for the commands a person runs to set up or start
 // Lasagna, as opposed to those run inside a work's session.
 func startsThings(cmd string) bool {
 	switch cmd {
-	case "setup", "daemon", "ui", "work", "uninstall":
+	case "setup", "daemon", "work", "uninstall":
 		return true
 	}
 	return false

@@ -2,7 +2,6 @@ package theme
 
 import (
 	"regexp"
-	"strconv"
 	"testing"
 )
 
@@ -71,25 +70,5 @@ func TestGet(t *testing.T) {
 	}
 	if Normalize("") != Default || Normalize("paisley") != Default || NormalizeMode("sepia") != ModeSystem {
 		t.Error("unset or unknown values fall back")
-	}
-}
-
-// The TUI keeps Lasagna's 256-colour look; every other theme uses only the
-// 16 colours each viewer's terminal draws from the theme's palette.
-func TestTUIColours(t *testing.T) {
-	if l := TUIFor("lasagna"); l.Wait != "214" || l.Box != "37" || l.CurrentBG != "236" || l.PaneBorder != "" {
-		t.Fatalf("lasagna %+v", l)
-	}
-	for _, th := range All()[1:] {
-		u := TUIFor(th.ID)
-		for _, c := range []string{u.Head, u.Section, u.Dim, u.Good, u.Bad, u.Wait, u.Box, u.Node, u.Merged,
-			u.Text, u.Strong, u.CurrentBG, u.Selected, u.AskFG, u.AskBG} {
-			if n, err := strconv.Atoi(c); c != "" && (err != nil || n > 15) {
-				t.Errorf("%s uses colour %q", th.ID, c)
-			}
-		}
-		if u.PaneBorder == "" || !u.AskReverse {
-			t.Errorf("%s %+v", th.ID, u)
-		}
 	}
 }

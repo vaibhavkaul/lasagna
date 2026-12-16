@@ -43,11 +43,9 @@ func TestStalledStartRestartsOnceThenFails(t *testing.T) {
 	}
 }
 
-// An agent that dies before any hook ends its work, though the session
-// lives on with the rail in it.
+// An agent that dies before any hook ends its work.
 func TestAgentDeathBeforeHookEndsWork(t *testing.T) {
 	c, _, srv := startServer(t)
-	srv.RailCommand = "sh"
 	w, err := c.Create(api.CreateWork{Summary: "Rename the billing flags", Command: "claude"})
 	if err != nil {
 		t.Fatal(err)

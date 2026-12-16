@@ -13,9 +13,9 @@ import (
 )
 
 // The machine's look is one setting in its config: an appearance mode and a
-// theme. Every UI on the machine (the Mac app, the web UI on any device, the
-// TUI) reads it from GET /appearance and switches when an "appearance" event
-// says it changed.
+// theme. Every UI on the machine (the Mac app, the web UI on any device)
+// reads it from GET /appearance and switches when an "appearance" event says
+// it changed.
 
 // Appearance is GET /appearance: the machine's mode and theme, with every
 // theme resolved.
@@ -59,27 +59,10 @@ func (s *Server) SetAppearance(req api.SetAppearance) (api.Appearance, error) {
 		return api.Appearance{}, err
 	}
 	a := s.appearance()
-	s.tmuxTheme(a.Theme)
 	s.mu.Lock()
 	s.broadcast(api.Event{Type: "appearance", Appearance: &a})
 	s.mu.Unlock()
 	return s.Appearance(), nil
-}
-
-// tmuxTheme colours the pane borders of Lasagna's tmux server for a theme,
-// or gives them back to tmux for Lasagna's own.
-func (s *Server) tmuxTheme(id string) {
-	if s.Tmux.Socket == "" {
-		return
-	}
-	t := theme.TUIFor(id)
-	for opt, v := range map[string]string{"pane-border-style": t.PaneBorder, "pane-active-border-style": t.PaneActive} {
-		if v == "" {
-			_, _ = s.Tmux.Run("set-option", "-gu", opt)
-		} else {
-			_, _ = s.Tmux.Run("set-option", "-g", opt, "fg="+v)
-		}
-	}
 }
 
 func (s *Server) appearanceHandler(w http.ResponseWriter, _ *http.Request) {

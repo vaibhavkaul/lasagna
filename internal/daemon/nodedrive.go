@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/attach"
-	"github.com/vaibhavkaul/lasagna/internal/tmux"
 )
 
 // Driving a joined machine's works from the main: the main's UI calls its
@@ -197,57 +195,6 @@ func (s *Server) createRemote(w http.ResponseWriter, r *http.Request, req api.Cr
 	}
 	body, _ := json.Marshal(req)
 	s.forward(w, r.Context(), n, api.NodeHTTP{Method: "POST", Path: "/works", ContentType: "application/json", Body: body}, answerWork)
-}
-
-// mirrorSession is the tmux session on the main that shows a node's work.
-// tmux names can't hold ":" or ".".
-func mirrorSession(remoteID string) string {
-	return "r-" + strings.NewReplacer(api.RemoteSep, "-", ".", "_").Replace(remoteID)
-}
-
-// Mirror makes sure the main has a session showing a node's work: the
-// main's rail, the node's agent pane streamed by `lasagna attach`, and the
-// work pane, laid out as a local work's. It returns the session's name.
-func (s *Server) Mirror(ctx context.Context, id string) (string, error) {
-	if !isRemote(id) {
-		return "", errors.New("only another machine's work has a mirror")
-	}
-	if _, ok := s.remoteWork(ctx, id); !ok {
-		return "", fmt.Errorf("no such work %s", id)
-	}
-	if s.AttachCommand == "" {
-		return "", errors.New("this daemon can't show another machine's works")
-	}
-	s.changing.Lock()
-	defer s.changing.Unlock()
-	session := mirrorSession(id)
-	if _, err := s.Tmux.Run("has-session", "-t", "="+session); err == nil {
-		return session, nil
-	}
-	home, _ := os.UserHomeDir()
-	w := api.Work{ID: id, Session: session, Folder: home}
-	if err := s.start(w, s.AttachCommand+" "+tmux.Quote(id), ""); err != nil {
-		_, _ = s.Tmux.Run("kill-session", "-t", "="+session)
-		return "", err
-	}
-	return session, nil
-}
-
-// dropMirror closes the session showing a node's work that is gone.
-func (s *Server) dropMirror(id string) {
-	if s.AttachCommand == "" {
-		return
-	}
-	_, _ = s.Tmux.Run("kill-session", "-t", "="+mirrorSession(id))
-}
-
-func (s *Server) mirrorHandler(w http.ResponseWriter, r *http.Request) {
-	session, err := s.Mirror(r.Context(), r.PathValue("id"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	writeJSON(w, http.StatusOK, api.Mirror{Session: session})
 }
 
 // deliver hands a frame or the end of a stream to whoever reads it.

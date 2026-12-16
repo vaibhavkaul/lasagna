@@ -1,6 +1,8 @@
-// Package update restarts Lasagna's own parts after its binary is
-// replaced: the daemon, and the rail, work pane and welcome panes of every
-// session. Agent panes are never touched, so Claude keeps running.
+// Package update helps `lasagna update` and a starting daemon: it lists
+// the approvals an update would lose, and closes the panes older versions
+// put beside every agent (the rail, the work pane and the home session's
+// welcome), which the terminal UI they belonged to no longer runs. Agent
+// panes are never touched, so Claude keeps running.
 package update
 
 import (
@@ -11,37 +13,28 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
 )
 
-// RoleOption is the pane option that names what a Lasagna pane is.
-const RoleOption = "@lasagna_role"
+// roleOption is the pane option older versions named their own panes by.
+const roleOption = "@lasagna_role"
 
-// Roles of Lasagna's own panes.
-const (
-	RoleRail     = "rail"
-	RoleWorkpane = "workpane"
-	RoleWelcome  = "welcome"
-)
+// oldRoles are the roles of those panes.
+var oldRoles = map[string]bool{"rail": true, "workpane": true, "welcome": true}
 
-// startCommand matches the start command of a Lasagna pane made before
-// panes carried RoleOption: the binary, then only the role.
+// startCommand matches the start command of such a pane made before panes
+// carried roleOption: the binary, then only the role.
 var startCommand = regexp.MustCompile(`^'?[^' ]*lasagna'? (rail|workpane|welcome)$`)
 
-// Pane is one of Lasagna's own panes.
-type Pane struct {
-	ID   string
-	Role string
-}
-
-// Panes lists Lasagna's own panes on the server: ones marked with
-// RoleOption, and older ones by their start command.
-func Panes(t tmux.Tmux) ([]Pane, error) {
-	out, err := t.Run("list-panes", "-a", "-F", "#{pane_id}\t#{"+RoleOption+"}\t#{pane_start_command}")
+// oldPanes lists the panes older versions of Lasagna ran beside the
+// agents: ones marked with roleOption, and older ones by their start
+// command.
+func oldPanes(t tmux.Tmux) ([]string, error) {
+	out, err := t.Run("list-panes", "-a", "-F", "#{pane_id}\t#{"+roleOption+"}\t#{pane_start_command}")
 	if err != nil {
 		if tmux.NoServer(err) {
 			return nil, nil
 		}
 		return nil, err
 	}
-	var panes []Pane
+	var panes []string
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		f := strings.SplitN(line, "\t", 3)
 		if len(f) < 2 || f[0] == "" {
@@ -54,27 +47,27 @@ func Panes(t tmux.Tmux) ([]Pane, error) {
 				role = m[1]
 			}
 		}
-		switch role {
-		case RoleRail, RoleWorkpane, RoleWelcome:
-			panes = append(panes, Pane{ID: f[0], Role: role})
+		if oldRoles[role] {
+			panes = append(panes, f[0])
 		}
 	}
 	return panes, nil
 }
 
-// Respawn restarts every Lasagna pane with command(role), marking it with
-// its role, and returns how many it restarted.
-func Respawn(t tmux.Tmux, command func(role string) string) (int, error) {
-	panes, err := Panes(t)
+// CloseOldPanes closes the panes older versions of Lasagna ran beside the
+// agents, and the hook that kept their widths, and returns how many it
+// closed. A session left with no pane (the old home session) ends.
+func CloseOldPanes(t tmux.Tmux) (int, error) {
+	panes, err := oldPanes(t)
 	if err != nil {
 		return 0, err
 	}
 	n := 0
 	for _, p := range panes {
-		if _, err := t.Run("respawn-pane", "-k", "-t", p.ID, command(p.Role)); err != nil {
+		_, _ = t.Run("set-hook", "-u", "-w", "-t", p, "window-resized")
+		if _, err := t.Run("kill-pane", "-t", p); err != nil {
 			return n, err
 		}
-		_, _ = t.Run("set-option", "-p", "-t", p.ID, RoleOption, p.Role)
 		n++
 	}
 	return n, nil

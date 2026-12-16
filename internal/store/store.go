@@ -145,7 +145,7 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("adding work_build_box.docker: %w", err)
 	}
-	// Pinned works stay at the top of the rail and the app's sidebar.
+	// Pinned works stay at the top of the app's sidebar.
 	if err := addColumn(db, "works", "pinned", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("adding works.pinned: %w", err)

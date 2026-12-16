@@ -460,7 +460,7 @@ func (s *Server) RemoveNode(idOrName string) error {
 	return nil
 }
 
-// nodesChanged tells the rails how many nodes are connected, as
+// nodesChanged tells the UIs how many nodes are connected, as
 // "connected/total".
 func (s *Server) nodesChanged() {
 	// A machine came or went: the machines list is out of date.

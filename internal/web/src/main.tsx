@@ -38,7 +38,7 @@ const working = (w: Work) => w.status === 'working' || w.status === 'starting';
 const hasAgent = (w: Work) => !['queued', 'ended', 'completed'].includes(w.status);
 
 // The sidebar's order, as the Mac app's: pinned works first, then the rest
-// in the daemon's (the rail's) order. A work's status never moves it, so
+// in the daemon's order. A work's status never moves it, so
 // the list stays put while agents work.
 function sidebarOrder(works: Work[]): Work[] {
   return [...works.filter((w) => w.pinned), ...works.filter((w) => !w.pinned)];
@@ -242,7 +242,7 @@ function Login({ onDone }: { onDone: () => void }) {
   const [token, setToken] = useState('');
   const [err, setErr] = useState(({
     expired: 'That sign-in link was used or has expired. Run `lasagna web` for the current link, or paste the token.',
-    bad: "That link's token isn't this daemon's. Run `lasagna web` (or press w on the rail) for the current link.",
+    bad: "That link's token isn't this daemon's. Run `lasagna web` for the current link.",
   } as Record<string, string>)[new URLSearchParams(location.search).get('login') || ''] || '');
   const submit = async (e: Event) => {
     e.preventDefault();
@@ -260,7 +260,7 @@ function Login({ onDone }: { onDone: () => void }) {
     <div class="login">
       <form onSubmit={submit} class="surface" style="padding:24px">
         <h1 style="margin:0;font-size:20px;display:flex;align-items:center;gap:8px"><Mark /> Lasagna</h1>
-        <p class="muted" style="margin:0">Open the link from <code>lasagna web</code> (or <b>w</b> on the rail), or paste the token from <code>~/.lasagna/token</code>.</p>
+        <p class="muted" style="margin:0">Open the link from <code>lasagna web</code>, or paste the token from <code>~/.lasagna/token</code>.</p>
         <label for="token" class="sr">Token</label>
         <input id="token" class="field" type="password" autocomplete="current-password" placeholder="Token" value={token} onInput={(e: any) => setToken(e.target.value)} autoFocus />
         {err && <div class="c-danger small" role="alert">{err}</div>}

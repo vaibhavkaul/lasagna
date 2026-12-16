@@ -133,14 +133,6 @@ func (c *Client) Info() (Info, error) {
 // Health checks the daemon answers.
 func (c *Client) Health() error { return c.do("GET", "/health", nil, nil) }
 
-// Home makes sure the node's home session exists and returns its name.
-func (c *Client) Home() (string, error) {
-	var out struct {
-		Session string `json:"session"`
-	}
-	return out.Session, c.do("POST", "/home", nil, &out)
-}
-
 // List returns the node's works.
 func (c *Client) List() ([]api.Work, error) {
 	var works []api.Work
@@ -311,7 +303,7 @@ func (c *Client) Diff(id string) (api.Diff, error) {
 	return d, err
 }
 
-// SetPinned pins a work to the top of the rail, or unpins it.
+// SetPinned pins a work to the top of the list of works, or unpins it.
 func (c *Client) SetPinned(id string, pinned bool) (api.Work, error) {
 	var w api.Work
 	return w, c.do("PATCH", "/works/"+url.PathEscape(id), api.Patch{Pinned: &pinned}, &w)
@@ -399,29 +391,6 @@ func (c *Client) Screen(ctx context.Context, id string) (*websocket.Conn, error)
 	}
 	conn.SetReadLimit(8 << 20)
 	return conn, nil
-}
-
-// Mirror makes sure this machine has a session showing another machine's
-// work, and returns its name.
-func (c *Client) Mirror(id string) (string, error) {
-	var m api.Mirror
-	err := c.do("POST", "/works/"+url.PathEscape(id)+"/mirror", nil, &m)
-	return m.Session, err
-}
-
-// SessionFor is the session to switch to for a work: its own, or for
-// another machine's work, the session here that shows it.
-func (c *Client) SessionFor(w api.Work) (string, error) {
-	if w.Node == "" {
-		return w.Session, nil
-	}
-	return c.Mirror(w.ID)
-}
-
-// FitWindow gives a session's window back to the terminal looking at it;
-// force also takes it from a web viewer fitting it.
-func (c *Client) FitWindow(session string, force bool) error {
-	return c.do("POST", "/windows/fit", api.FitWindow{Session: session, Force: force}, nil)
 }
 
 // CreateTicket creates a ticket in a Jira space and links it to the work.

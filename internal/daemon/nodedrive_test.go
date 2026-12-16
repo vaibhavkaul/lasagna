@@ -40,9 +40,8 @@ func TestCreateOnNode(t *testing.T) {
 		t.Fatalf("made %+v", w)
 	}
 	// Opened at once, before the node's list of its works comes: the main
-	// knows it from the answer. (This main can't show it, having no attach
-	// command, but it must not say there is no such work.)
-	if _, err := c.Mirror(w.ID); err == nil || strings.Contains(err.Error(), "no such work") {
+	// knows it from the answer.
+	if _, err := c.Get(w.ID); err != nil {
 		t.Fatalf("opening it at once: %v", err)
 	}
 	there, err := node.Store.Get(local)
