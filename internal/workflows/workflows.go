@@ -64,7 +64,7 @@ var Scopes = []api.CatalogItem{
 var Actions = []api.CatalogItem{
 	{ID: api.ActionTellAgent, Label: "Tell the agent", Group: GroupAgents, Value: "text"},
 	{ID: api.ActionReviewHelper, Label: "Review with another agent", Group: GroupAgents, Value: "helper"},
-	{ID: api.ActionPreReview, Label: "Get a teammate's take", Group: GroupAgents, Value: "teammate"},
+	{ID: api.ActionPreReview, Label: "Get a review profile's take", Group: GroupAgents, Value: "teammate"},
 	{ID: api.ActionRequestReviewer, Label: "Request a reviewer", Group: GroupGitHub, Value: "reviewer"},
 	{ID: api.ActionMoveTicket, Label: "Move the ticket", Group: GroupGitHub, Value: "status"},
 	{ID: api.ActionNotify, Label: "Notify me", Group: GroupLasagna, Value: "text"},
@@ -291,6 +291,18 @@ func TeammatesOf(a api.WorkflowAction) []string {
 		return []string{a.Teammate}
 	}
 	return nil
+}
+
+// profilesOrNone is "dortiz's profile", "dortiz's and pk's profiles" or
+// "none".
+func profilesOrNone(l []string) string {
+	switch len(l) {
+	case 0:
+		return "none"
+	case 1:
+		return possessive(l) + " profile"
+	}
+	return possessive(l) + " profiles"
 }
 
 func orNone(l []string) string {
@@ -531,7 +543,7 @@ func RuleLine(w api.Workflow) string {
 		label := ActionLabel(a.Kind)
 		switch {
 		case a.Kind == api.ActionPreReview:
-			label = "Get a take from " + orNone(TeammatesOf(a)) + " → " + TakeOutcomeLabel(w.Trigger.Kind, a.Outcome)
+			label = "Get a take from " + profilesOrNone(TeammatesOf(a)) + " → " + TakeOutcomeLabel(w.Trigger.Kind, a.Outcome)
 		case a.Text != "":
 			label += fmt.Sprintf(": %q", a.Text)
 		case a.Helper != "":

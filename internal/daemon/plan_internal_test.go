@@ -125,7 +125,7 @@ func TestPlanHeldUntilStart(t *testing.T) {
 	}
 	waitFor(t, "the agent told", func() bool { return len(ws.told()) == 1 })
 	if told := ws.told(); len(told) != 1 || !strings.Contains(told[0], "Use the job queue.") ||
-		!strings.Contains(told[0], "1. Dana Ortiz: Stop after 5 tries") || !strings.Contains(told[0], "don't start the work") {
+		!strings.Contains(told[0], "1. From Dana Ortiz's review profile (simulated): Stop after 5 tries") || !strings.Contains(told[0], "don't start the work") {
 		t.Fatalf("told %q", told)
 	}
 	ws.planRound(t, api.PlanSent)
@@ -171,7 +171,7 @@ func TestPlanHeldUntilStart(t *testing.T) {
 func TestPlanReviseOneRound(t *testing.T) {
 	ws, _, _ := planSetup(t, api.OutcomeRevise, map[string]int{"dortiz": 1}, nil)
 	d := ws.guard(t, presentPlan("1. Retry every 5 minutes."))
-	if d.Decision != "deny" || !strings.Contains(d.Reason, "getting teammates' takes on this plan (from Dana and Priya)") {
+	if d.Decision != "deny" || !strings.Contains(d.Reason, "getting takes on this plan from Dana's and Priya's review profiles (simulated)") {
 		t.Fatalf("first presentation: %+v", d)
 	}
 	ws.planRound(t, api.PlanSent)
@@ -181,8 +181,8 @@ func TestPlanReviseOneRound(t *testing.T) {
 	}
 	waitFor(t, "the agent told", func() bool { return len(ws.told()) > 0 })
 	told := ws.told()
-	if len(told) != 1 || !strings.Contains(told[0], "Dana Ortiz (@dortiz):\n1. Stop after 5 tries") ||
-		!strings.Contains(told[0], "Priya Shah (@pshah): no concerns") || !strings.Contains(told[0], "present your plan again with ExitPlanMode") {
+	if len(told) != 1 || !strings.Contains(told[0], "From Dana Ortiz's review profile (simulated):\n1. Stop after 5 tries") ||
+		!strings.Contains(told[0], "From Priya Shah's review profile (simulated): no concerns") || !strings.Contains(told[0], "present your plan again with ExitPlanMode") {
 		t.Fatalf("told %q", told)
 	}
 	for i := 0; i < 2; i++ {
@@ -262,7 +262,7 @@ func TestPlanTakesAfterApprovalSendAsMessage(t *testing.T) {
 	_ = ws.Hook(api.Hook{Work: w.ID, Event: "Stop"})
 	waitFor(t, "the agent told", func() bool { return len(ws.told()) == 2 })
 	told := ws.told()
-	if last := told[len(told)-1]; !strings.Contains(last, "1. Dana Ortiz: Stop after 5 tries") || strings.Contains(last, "2.") {
+	if last := told[len(told)-1]; !strings.Contains(last, "1. From Dana Ortiz's review profile (simulated): Stop after 5 tries") || strings.Contains(last, "2.") {
 		t.Fatalf("told %q", told)
 	}
 	if r := ws.planRound(t, api.PlanApproved); strings.Join(r.Planning.Takes[0].Sent, ",") != "f2" || r.State != api.RunDone {

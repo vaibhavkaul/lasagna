@@ -219,11 +219,11 @@ struct QuickPills: View {
                     Button { draft.pair = "" } label: { check(draft.pair.isEmpty, "No one") }
                     ForEach(people, id: \.teammate.login) { p in
                         Button { draft.pair = p.teammate.login } label: {
-                            check(draft.pair == p.teammate.login, p.hint.map { "\(p.teammate.display) · \($0)" } ?? p.teammate.display)
+                            check(draft.pair == p.teammate.login, p.hint.map { "\(Teammate.profile(p.teammate.display)) · \($0)" } ?? Teammate.profile(p.teammate.display))
                         }
                     }
                 } label: {
-                    label(TeammateSymbol.name, picked.map { "Pair with \($0.firstName)" } ?? "Pair with", chevron: true)
+                    label(TeammateSymbol.name, picked.map { "Pair with \(Teammate.profile($0.firstName))" } ?? "Pair with", chevron: true)
                         .quickPill(on: picked != nil)
                 }
                 .quickMenu()

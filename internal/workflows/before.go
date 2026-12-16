@@ -158,9 +158,18 @@ func And(names []string) string {
 func possessive(names []string) string {
 	p := make([]string, len(names))
 	for i, n := range names {
-		p[i] = n + "'s"
+		p[i] = teammates.Possessive(n)
 	}
 	return And(p)
+}
+
+// Profiles is "Dana's review profile", or "Dana's and Priya's review
+// profiles": whose takes they are, never the people themselves.
+func Profiles(names []string) string {
+	if len(names) == 1 {
+		return possessive(names) + " review profile"
+	}
+	return possessive(names) + " review profiles"
 }
 
 func moment(kind string) (before, again string) {
@@ -176,7 +185,7 @@ func HoldReason(kind string, names, tells []string) string {
 	before, again := moment(kind)
 	var b strings.Builder
 	if len(names) > 0 {
-		fmt.Fprintf(&b, "%s, Lasagna is getting takes from %s. Wait for their findings: they come as your next message. Don't try another way to get past this.", before, And(names))
+		fmt.Fprintf(&b, "%s, Lasagna is getting takes from %s (simulated). Wait for the findings: they come as your next message. Don't try another way to get past this.", before, Profiles(names))
 	}
 	for _, t := range tells {
 		if b.Len() > 0 {
@@ -193,7 +202,7 @@ func HoldReason(kind string, names, tells []string) string {
 // StillHolding is the answer to a try while the takes still run.
 func StillHolding(kind string, names []string) string {
 	before, _ := moment(kind)
-	return fmt.Sprintf("%s, Lasagna is still getting takes from %s. Wait for their findings: they come as your next message.", before, And(names))
+	return fmt.Sprintf("%s, Lasagna is still getting takes from %s (simulated). Wait for the findings: they come as your next message.", before, Profiles(names))
 }
 
 // TakeResult is one teammate's take in a round, for the agent.
@@ -210,13 +219,13 @@ type TakeResult struct {
 func FindingsMessage(kind string, results []TakeResult) string {
 	before, again := moment(kind)
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s, here is what your teammates would likely flag on the diff.\n", before)
+	fmt.Fprintf(&b, "%s, here is what your likely reviewers' review profiles (simulated) suggest would come up on the diff.\n", before)
 	var flagged []string
 	for _, r := range results {
-		who := fmt.Sprintf("%s (@%s)", teammates.Display(r.Teammate), r.Teammate.Login)
+		who := teammates.Label(r.Teammate)
 		switch {
 		case r.Failed != "":
-			fmt.Fprintf(&b, "\n%s: their take didn't finish (%s).\n", who, r.Failed)
+			fmt.Fprintf(&b, "\n%s: the take didn't finish (%s).\n", who, r.Failed)
 		case len(r.Findings) == 0:
 			fmt.Fprintf(&b, "\n%s: no concerns.\n", who)
 		default:
@@ -230,17 +239,14 @@ func FindingsMessage(kind string, results []TakeResult) string {
 		note := strings.TrimSuffix(PRNote(flagged), ".")
 		fmt.Fprintf(&b, " In the PR description, add one line saying what you changed for them: \"%s: <what you changed, briefly>.\"", note)
 	}
+	b.WriteString(" " + teammates.AgentRule)
 	return b.String()
 }
 
 // ClearMessage is what the agent is told when no one would flag anything.
 func ClearMessage(kind string, names []string) string {
 	_, again := moment(kind)
-	verb := "has"
-	if len(names) > 1 {
-		verb = "have"
-	}
-	return fmt.Sprintf("%s %s no concerns with this diff. Now %s: it goes through.", And(names), verb, again)
+	return fmt.Sprintf("%s (simulated) raised no concerns with this diff. Now %s: it goes through.", Profiles(names), again)
 }
 
 // GaveUpMessage is what the agent is told when the takes failed or ran
@@ -254,9 +260,10 @@ func GaveUpMessage(kind, why string) string {
 const notePrefix = "Pre-reviewed against "
 
 // PRNote is the PR description's line after a round with findings:
-// "Pre-reviewed against Dana's and Priya's usual asks."
+// "Pre-reviewed against Dana's and Priya's review profiles (simulated)."
+// It names the profiles, never the people, and @mentions no one.
 func PRNote(names []string) string {
-	return notePrefix + possessive(names) + " usual asks."
+	return notePrefix + Profiles(names) + " (simulated)."
 }
 
 // WithPRNote adds the note to a PR body, unless the agent wrote one.

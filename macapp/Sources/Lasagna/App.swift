@@ -166,7 +166,7 @@ struct LasagnaCommands: Commands {
                 .keyboardShortcut("f")
             Button("History") { store.sheet = .history }
             Button("Workflows") { store.openWorkflows() }
-            Button("Teammates") { store.openTeammates() }
+            Button("Review Profiles") { store.openTeammates() }
             Button("Machines") { store.showMachines() }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
         }

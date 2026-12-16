@@ -810,3 +810,7 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
   .search .new-btn > span:first-child { display: none; }
   .search .new-btn .long { display: inline; }
 }
+/* A review profile's avatar wears a robot badge: it is a simulation, never the person. */
+.tm-face { position: relative; display: inline-block; flex: none; line-height: 0; }
+.tm-face > .tm-av { width: 100%; height: 100%; }
+.tm-bot { position: absolute; display: grid; place-items: center; border-radius: 50%; background: var(--raised); border: .5px solid var(--border); line-height: 1; pointer-events: none; }

@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/hero-pair-dark.png" alt="Lasagna for Mac: works on the left, an agent's chat in the middle, and on the right Dana's pairing tab, where the simulated teammate raises a concern about an uncapped retry loop with Send to agent and Ignore" width="100%">
+  <img src="docs/images/hero-pair-dark.png" alt="Lasagna for Mac: works on the left, an agent's chat in the middle, and on the right the pairing tab for Dana's review profile, a simulation with a robot badge on its avatar, noting an uncapped retry loop with Send to agent and Ignore" width="100%">
 </p>
 
 You've got five things on the go: a bug, two PRs waiting on review, a ticket nobody's started and a question for the platform team. Lasagna gives each one its own Claude, its own git worktrees and its own branch, and keeps its tickets, PRs, docs and screenshots together. One glance tells you which agent is working, which is done, and which is waiting for you to say yes.
@@ -26,7 +26,7 @@ You've got five things on the go: a bug, two PRs waiting on review, a ticket nob
 | **Agents as a chat** | The Mac app shows each agent as a live chat, with approval cards, a `/` command menu, model and mode pickers and diffs. [More](#the-mac-app) |
 | **More machines, more agents** | Add your other Macs and send work to whichever has room. Settings > Machines shows each one's CPU, memory and room for more agents. [More](#more-machines) |
 | **Links itself** | Tickets, PRs, docs and screenshots attach to the right work as the agent goes. [More](#works) |
-| **Teammates** | Profiles of how the people you work with review, built from GitHub. Agents plan with them in mind, and you can get their take on a plan, diff or PR first. [More](#teammates) |
+| **Review profiles** | Simulations of how the people you work with review, built from GitHub. Agents plan with them in mind, and you can get a profile's take on a plan, diff or PR first. Never posted anywhere as the person. [More](#review-profiles) |
 | **Workflows** | "When checks fail, tell the agent to fix them." Your own rules for what happens when a PR or ticket changes. [More](#workflows) |
 | **You approve what leaves** | Tickets and PRs wait for your yes in a bar across every window, whatever mode Claude runs in. Approvals never expire, and you can auto-approve the ones you trust. [More](#approvals) |
 | **Messages that arrive** | What Lasagna tells an agent goes in at its prompt and counts only once its transcript shows it. If it doesn't get there, the card says so, with Send again. [More](#messages-to-the-agent) |
@@ -51,7 +51,7 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 - [The Mac app](#the-mac-app): [chat](#a-live-chat-with-each-agent) · [commands and pickers](#commands-models-and-modes) · [other models](#other-models-brigade) · [diffs and PRs](#diffs-and-pull-requests) · [quick new work](#quick-new-work) · [shortcuts](#notifications-and-shortcuts)
 - [Works](#works): tickets, links, hand-offs, finishing · [approvals](#approvals) · [messages to the agent](#messages-to-the-agent)
 - [Workflows](#workflows)
-- [Teammates](#teammates): profiles, takes, [pairing](#pair-with-a-teammate)
+- [Review profiles](#review-profiles): profiles, takes, [pairing](#pair-with-a-review-profile)
 - [More machines](#more-machines)
 - [Build boxes](#build-boxes)
 - [Web and phone](#web-and-phone)
@@ -137,7 +137,7 @@ Claude leads each work, and with [brigade](https://github.com/sddamico/brigade) 
 ### Quick new work
 
 <p align="center">
-  <img src="docs/images/quick-new-work-dark.png" alt="The Quick new work panel floating over the desktop: a summary about adding retries to the billing-service webhook client, with pills for the repo, This Mac with room for 2, Plan mode, Pair with Dana, Jira ticket and 1 screenshot, and the keys to start, plan first, start and open, add a line or close" width="80%">
+  <img src="docs/images/quick-new-work-dark.png" alt="The Quick new work panel floating over the desktop: a summary about adding retries to the billing-service webhook client, with pills for the repo, This Mac with room for 2, Plan mode, Pair with Dana's profile, Jira ticket and 1 screenshot, and the keys to start, plan first, start and open, add a line or close" width="80%">
 </p>
 
 Press ⌥⌘N in any app and a floating panel opens over whatever is in front, on every Space and over full-screen apps, without bringing Lasagna's window forward. Change the shortcut in Settings > General > Quick new work; File > Quick New Work… and the menu bar item open it too.
@@ -149,7 +149,7 @@ Press ⌥⌘N in any app and a floating panel opens over whatever is in front, o
 ### Notifications and shortcuts
 
 - Notifications tell you when a work needs you, with Allow and Decline right in the notification. The menu bar and Dock badge count what's waiting.
-- Right-click a work to pin it, edit it, add a link, get a teammate's take, open its folder or terminal, or complete it.
+- Right-click a work to pin it, edit it, add a link, get a review profile's take, open its folder or terminal, or complete it.
 - **Work windows:** ⌘-click a work, right-click it › Open in New Window, or press ↗ in its header to give it a window of its own: just its chat and composer, sized and tiled like any Mac window, listed in the Window menu by repo and summary. The sidebar marks it, and clicking it brings that window forward. ↙ or ⌘W moves it back. View › Arrange Work Windows puts them side by side, and they reopen where they were at the next launch (Settings › General). In the web UI, a work's menu has Open in new tab.
 - The button at the top of the sidebar (or ⌃⌘S) folds it away; it comes back from the button in the work's header, at the width you left it. The web UI does the same on wide screens.
 <table>
@@ -186,7 +186,7 @@ Opening a PR or creating a Jira ticket waits for your yes, whatever permission m
 
 - **The approval bar.** While any work has an approval waiting, a bar sits at the top of every Lasagna window, whichever work you're looking at: "w-324c wants to open a PR in billing-service: [BIL-77] Release notes…" with **Approve**, **Decline** and **View**. More than one stack behind "3 waiting". The work's row in the sidebar gets an **approve** badge, the menu bar item counts them, and each new one sends a notification naming the repo and PR title, or the Jira space and summary, unless that work is already in front of you.
 - **They don't expire.** The agent's call waits three minutes for your answer. Then it returns, telling the agent the request is with you and not to retry or work around it, and the approval stays waiting, through a restart too. When you approve, Lasagna opens the PR (commit, push, `gh pr create`) or makes the ticket itself, and tells the agent how it went. Declining tells the agent too.
-- **Auto-approve.** Settings > Approvals sets open PRs to **Ask me**, **Auto-approve drafts only** or **Auto-approve all**, and creating Jira tickets to **Ask me** or **Auto-approve**, optionally only in some repos and Jira spaces. A work's own setting, **Auto-approve for this work** in its ⋯ menu (As in Settings, On or Off), wins over these, and its details panel shows it. Before-PR teammate rules still run first, and each auto-approved action leaves a card in the work's chat. Joined machines use their main's settings.
+- **Auto-approve.** Settings > Approvals sets open PRs to **Ask me**, **Auto-approve drafts only** or **Auto-approve all**, and creating Jira tickets to **Ask me** or **Auto-approve**, optionally only in some repos and Jira spaces. A work's own setting, **Auto-approve for this work** in its ⋯ menu (As in Settings, On or Off), wins over these, and its details panel shows it. Before-PR review-profile rules still run first, and each auto-approved action leaves a card in the work's chat. Joined machines use their main's settings.
 
 <p align="center">
   <img src="docs/images/settings-approvals-dark.png" alt="Settings > Approvals: open pull requests set to auto-approve drafts only, Jira tickets set to ask, PRs auto-approved only in billing-service and web, tickets only in the WEB space" width="70%">
@@ -198,7 +198,7 @@ Opening a PR or creating a Jira ticket waits for your yes, whatever permission m
   <img src="docs/images/delivery-dark.png" alt="Three Before PR cards whose findings went to the agent: one still Sending to the agent, one Sent to the agent with a quiet Send again, and one that Didn't reach the agent, with a Send again button" width="70%">
 </p>
 
-Lasagna sends agents messages of its own: a Before round's findings, the concerns on a plan, a take's findings to fix, what a pairing teammate said, a workflow's words, the note for a new screenshot, and how an approval the agent stopped waiting on went. Each one is a delivery:
+Lasagna sends agents messages of its own: a Before round's findings, the concerns on a plan, a take's findings to fix, what a pairing review profile noted, a workflow's words, the note for a new screenshot, and how an approval the agent stopped waiting on went. Each one is a delivery:
 
 - It goes in only at the agent's prompt, once the agent has finished its turn and its input box is empty, so it never types over a draft of yours.
 - It counts as delivered only when the agent's transcript shows a turn with it. Until then the card says **Sending to the agent…**, then **Sent to the agent**.
@@ -215,7 +215,7 @@ A workflow is a rule of your own: "when X happens to a work, do Y". Open **Workf
 
 - **When:** a plan is ready, PR opened, ready for review, new review comments, changes requested, approved, merged, closed without merging, checks failed or passed, a ticket's status changed (to any status, or a named one), or a ticket linked. Lasagna sees these between two polls of a work's PRs and tickets, so a work it has only just seen, or the first poll after a restart, fires nothing.
 - **In:** any work, a repo, tickets with a prefix (`BIL-`), or a machine.
-- **Do, in order:** tell the agent (with `{pr}` `{pr_url}` `{repo}` `{branch}` `{ticket}` `{ticket_status}` `{work}` `{ci_failures}`; it waits until the agent is free), have another model review the PR, request a reviewer, notify you, move the ticket, pin or unpin the work, mark it complete (never with unsaved changes), or switch its build box. **Get a teammate's take** names one or more teammates with a built profile ("Get a take from Dana, Priya"); their takes run side by side.
+- **Do, in order:** tell the agent (with `{pr}` `{pr_url}` `{repo}` `{branch}` `{ticket}` `{ticket_status}` `{work}` `{ci_failures}`; it waits until the agent is free), have another model review the PR, request a reviewer, notify you, move the ticket, pin or unpin the work, mark it complete (never with unsaved changes), or switch its build box. **Get a review profile's take** names one or more built review profiles ("Get a take from Dana's and Priya's profiles"); their takes run side by side.
 - **Ask me first** puts a "wants to run" card in the work's chat with **Run now** and **Skip**. **Once per PR** (on by default) fires a rule at most once per PR and trigger, and no rule fires more than five times an hour on one work.
 - Each firing shows in the work's chat as a card saying why it ran and what it did. The web UI has the same page and cards.
 - Rules live in `~/.lasagna/workflows.yaml` on your main machine, and joined machines fire them for their own works. From a terminal: `lasagna workflow list|triggers|add "<sentence>"|on <name>|off <name>|rm <name>`.
@@ -235,18 +235,18 @@ Turn on **Plan mode** when you start a work (the New work sheet, the web UI's fo
 
 - **Start** tells the agent to present the plan again, lets that through, and approves Claude Code's dialog the "manually approve edits" way, so it never turns on a looser mode for you. **Start in auto mode** approves it in auto mode instead.
 - **Send feedback** types what you write, and any concerns you checked, into the agent. It revises the plan and presents it again, held again: the card shows it as **v2**, and so on.
-- **Get takes** asks teammates for their take on the plan, there and then.
+- **Get takes** asks review profiles for their take on the plan, there and then.
 - A held plan's card survives a Lasagna restart.
 
-The **Planning** trigger, **A plan is ready**, gets teammates' takes on that plan. Say "when a plan is ready in billing-service, get Dana and Priya's take and show it with the plan".
+The **Planning** trigger, **A plan is ready**, gets review profiles' takes on that plan. Say "when a plan is ready in billing-service, get Dana and Priya's take and show it with the plan".
 
-- **Show them with the plan** (the default). The held plan's card fills in a **Teammates' takes** section as they come back ("Getting takes from Dana, Priya…" until then): each teammate with their concerns, each a checked box with the line of their profile it comes from, or "no concerns". Send the checked ones as feedback, or Start without them.
-- **Revise the plan first.** Lasagna's guard holds the plan back from you while it gets the takes, and sends them to the agent to address before it presents the plan again. One round: the revised plan comes to you, held, and its card says "Shaped by Dana's and Priya's takes", with what they raised under a disclosure.
+- **Show them with the plan** (the default). The held plan's card fills in a **Review profiles' takes** section as they come back ("Getting takes from Dana's and Priya's profiles…" until then): each profile with its concerns, each a checked box with the profile line it comes from, or "no concerns". Send the checked ones as feedback, or Start without them.
+- **Revise the plan first.** Lasagna's guard holds the plan back from you while it gets the takes, and sends them to the agent to address before it presents the plan again. One round: the revised plan comes to you, held, and its card says "Shaped by takes from Dana's and Priya's profiles", with what the profiles raised under a disclosure.
 - **Never stuck.** Takes that fail or run past three minutes leave the plan as it is, with a note. Starting never waits on them. Takes that come back after the plan started show on the card with their concerns checked and **Send to agent**, which types them in as a message.
 
 <img src="docs/images/plan-after-card-dark.png" width="60%" alt="Dana's two concerns, back after the plan was approved, with Send 2 concerns to agent and Dismiss">
 
-- Plan rules can't ask first, tell the agent (it waits on the plan; send feedback instead) or run steps that need a PR. For now they, and holding plans for Start, work for works on this Mac, where the teammates are. A joined machine's work shows Claude Code's own plan dialog, which its card answers with **Approve**.
+- Plan rules can't ask first, tell the agent (it waits on the plan; send feedback instead) or run steps that need a PR. For now they, and holding plans for Start, work for works on this Mac, where the review profiles are. A joined machine's work shows Claude Code's own plan dialog, which its card answers with **Approve**.
 
 ### Before a PR or a commit
 
@@ -254,27 +254,28 @@ The **Planning** trigger, **A plan is ready**, gets teammates' takes on that pla
   <img src="docs/images/workflows-before-rule-light.png" alt="A Before rule: When Before a PR is opened in api, get a take from Dana, Priya, fix, then open" width="100%">
 </p>
 
-The **Before** triggers, **Before a PR is opened** and **Before a commit**, run ahead of the moment instead of after it. Say "before I make a PR in api, have Dana and Priya review it" and Lasagna makes a rule that gets their takes on the diff before the PR goes up.
+The **Before** triggers, **Before a PR is opened** and **Before a commit**, run ahead of the moment instead of after it. Say "before I make a PR in api, have Dana and Priya review it" and Lasagna makes a rule that gets takes from their review profiles on the diff before the PR goes up.
 
-- **The hold.** Lasagna's guard sees the agent go to open a PR (`gh pr create`, also inside `zsh -lc '…'` and the other wrappers, or Lasagna's own `pr_create`) or commit (`git commit`; rewording the last commit with `--amend` and nothing new isn't a commit). It refuses that call and tells the agent why: "Before this PR opens, Lasagna is getting takes from Dana and Priya. Wait for their findings." The takes run side by side on the work's current diff.
-- **One round.** When they're back, the agent gets one message: what each teammate would flag, then "Fix these, then open the PR again." Its next try goes through. If no one would flag anything, the message says so and the next try goes through just the same. The rule holds again once the PR has opened, or once the diff has grown by 150 lines or more since the round. **Before a commit** works the same way, so a run of small commits gets one round, not one each.
+- **The hold.** Lasagna's guard sees the agent go to open a PR (`gh pr create`, also inside `zsh -lc '…'` and the other wrappers, or Lasagna's own `pr_create`) or commit (`git commit`; rewording the last commit with `--amend` and nothing new isn't a commit). It refuses that call and tells the agent why: "Before this PR opens, Lasagna is getting takes from Dana's and Priya's review profiles (simulated). Wait for the findings." The takes run side by side on the work's current diff.
+- **One round.** When they're back, the agent gets one message: what each profile suggests would come up, each labelled "From Dana Ortiz's review profile (simulated)", then "Fix these, then open the PR again." Its next try goes through. If no one would flag anything, the message says so and the next try goes through just the same. The rule holds again once the PR has opened, or once the diff has grown by 150 lines or more since the round. **Before a commit** works the same way, so a run of small commits gets one round, not one each.
 - **Never stuck.** Takes that fail or run past three minutes let the PR or commit through, and the card says so.
 - **The PR says it.** After a round with findings, the PR description gets a line like "Pre-reviewed against Dana's and Priya's usual asks: added a retry cap, logged the give-up path." The agent is asked to write it; if it doesn't, Lasagna adds "Pre-reviewed against Dana's and Priya's usual asks." to the PR it held as it opens it.
 - **The card.** Each round shows in the work's chat: "Before PR: Dana (2 findings, sent to the agent), Priya (no concerns)", then "Fixed, PR opened". Each take also has its own card with the findings.
 - A take with **report, don't hold** runs without holding anything. A **Tell the agent** step in a Before rule goes into the hold's reason, so "before each commit, tell the agent to run the linter" asks once per round. Before rules can't ask first, and they can't run steps that need a PR (another model's review, requesting a reviewer, marking the work complete).
-- For now, Before rules run for works on this Mac, where the teammates are. Works on a joined machine aren't held.
+- When the agent then opens the PR, Lasagna adds one line to its description: "Pre-reviewed against Dana's review profile (simulated)." It names the profile, never @mentions anyone, and nothing is posted as the person.
+- For now, Before rules run for works on this Mac, where the review profiles are. Works on a joined machine aren't held.
 
 <p align="center">
   <img src="docs/images/workflows-before-chat-dark.png" alt="Before PR cards in a work's chat: Dana 2 findings sent to the agent, Priya no concerns, then Fixed, PR opened" width="100%">
 </p>
 
-## Teammates
+## Review profiles
 
 <p align="center">
-  <img src="docs/images/teammates-page-dark.png" alt="The Teammates page: a card per teammate with their top review asks" width="100%">
+  <img src="docs/images/teammates-page-dark.png" alt="The Review profiles page: a card per profile with its top review asks, each avatar wearing a robot badge" width="100%">
 </p>
 
-Teammates are profiles of how the people you work with review and write code, so your agents can plan and write the way they'd want, and you can get their take before you ask for a review. Open **Teammates** at the foot of the sidebar and press **Add teammate**:
+Review profiles are simulations of how the people you work with review and write code, built from their GitHub history, so your agents can plan and write the way they'd want, and you can get a profile's take before you ask for a review. A profile is never the person: everywhere it appears its avatar wears a small robot badge, what it says reads as a report about the profile ("Dana usually asks for a cap on retry loops"), and nothing is posted anywhere as them. Open **Review profiles** at the foot of the sidebar and press **Add review profile**:
 
 - Type their GitHub username. Lasagna looks them up and shows how active they've been in the repos you have in Lasagna; those repos are picked to learn from, and you can add another (`owner/name`).
 - Choose what to learn from (their review comments on other people's PRs, their own PRs) and how far back (3 months, 6 months, a year or 2 years).
@@ -282,51 +283,51 @@ Teammates are profiles of how the people you work with review and write code, so
 - The profile page lets you edit, add or delete any line. Your edits are marked and kept apart from what was built, so they survive **Refresh…** and the automatic refresh every two weeks.
 - **Refresh…** can also change a profile's range or repos, say to go back 2 years; the new settings are kept for later refreshes. Option-click it, or use **Refresh now** in the **…** menu, to build it again as it is.
 
-**Built only from what your GitHub login can already see, and kept on this Mac. Profiles describe how someone reviews and writes code; they don't rate anyone.** Each profile is `~/.lasagna/teammates/<login>.md` (readable, with front matter) beside a JSON sidecar and their cached avatar.
+**Built only from what your GitHub login can already see, and kept on this Mac. Profiles describe how someone reviews and writes code; they don't rate anyone.** (In code, the CLI and the API they are still called teammates.) Each profile is `~/.lasagna/teammates/<login>.md` (readable, with front matter) beside a JSON sidecar and their cached avatar.
 
-**Get a teammate's take.** From a work's **Take** menu, its right-click menu in the sidebar, a teammate's profile, or a Workflows action, Lasagna reviews the work the way that person would, picking what to review from where the work is:
+**Get a review profile's take.** From a work's **Take** menu, its right-click menu in the sidebar, a profile's page, or a Workflows action, Lasagna reads the work against that profile, picking what to read from where the work is:
 
-- **No changes yet:** the agent's latest plan (or, without one, the work's summary and tickets): the concerns and questions they'd raise.
+- **No changes yet:** the agent's latest plan (or, without one, the work's summary and tickets): the concerns and questions the profile suggests would come up.
 - **Changes, no PR:** the diff.
-- **A PR open:** the PR's diff, plus a short "what they meant" for each comment they already left on it.
+- **A PR open:** the PR's diff, plus a short "what it likely means" for each comment the person already left on it, read with their profile.
 
 <table>
   <tr>
-    <td width="55%"><img src="docs/images/teammate-profile-dark.png" alt="Dana Ortiz's profile: what she asks for in reviews, ranked with links to her comments, how she writes code, and what she has blocked PRs for"></td>
-    <td width="45%"><img src="docs/images/teammate-take-dark.png" alt="Take cards in a work's chat: Dana's findings on a PR and on a plan, each tied to a line of her profile with a box to check"></td>
+    <td width="55%"><img src="docs/images/teammate-profile-dark.png" alt="Dana Ortiz's review profile, its avatar with a robot badge: what she asks for in reviews, ranked with links to her comments, how she writes code, and what she has blocked PRs for"></td>
+    <td width="45%"><img src="docs/images/teammate-take-dark.png" alt="Take cards in a work's chat headed From Dana Ortiz's review profile: findings on a PR and on a plan written in the third person, each tied to a profile line with a box to check"></td>
   </tr>
 </table>
 
-Right-click an agent message to get someone's take on exactly that message. The take is one headless Claude call, or a brigade helper if you pick one, and comes back as a card in the chat: each finding tied to a line of their profile, with a box to check, then **Fix the checked ones** (code) or **Send to the agent** (a plan), or **Dismiss**.
+Right-click an agent message to get a profile's take on exactly that message. The take is one headless Claude call, or a brigade helper if you pick one, and comes back as a card in the chat: each finding written in the third person and tied to a line of the profile, with a box to check, then **Fix the checked ones** (code) or **Send to the agent** (a plan), or **Dismiss**.
 
 Works on a joined machine get takes too. The take runs on this Mac, where the profiles are: it reads the work's chat and diff from that machine, the card shows in the work's chat here, and **Fix the checked ones** types into the agent there. That machine needs a Lasagna with takes; an older one says to update it. A Workflows take still runs only on works on this Mac, and so do Before rules. When a take can't run, the menu says why.
 
-**Who will review this.** Each work's details panel suggests reviewers whose areas match what the work changes, adds anyone asked to review its PR, and lets you add or remove people. Their top asks, style and blocks go into the work's `CLAUDE.md` under "Who will review this", a few short lines each, so the agent plans with them in mind.
+**Who will review this.** Each work's details panel suggests reviewers whose areas match what the work changes, adds anyone asked to review its PR, and lets you add or remove people. Their profiles' top asks, style and blocks go into the work's `CLAUDE.md` under "Who will review this", a few short lines each and marked as simulated, so the agent plans with them in mind; it is told never to name or @mention them in code, commits, PRs, tickets or comments.
 
 The web UI has the same page, menus and cards. From a terminal: `lasagna teammate list|show <login>|add <login> [--repo r]...|refresh <login> [--since 3m|6m|12m|24m] [--repo r]...|rm <login>` and `lasagna take <work> --as <login>` (or `lasagna prereview`).
 
-### Pair with a teammate
+### Pair with a review profile
 
 <table>
   <tr>
-    <td width="40%"><img src="docs/images/pair-new-work-dark.png" alt="The New work sheet with Pair with Dana chosen, explaining that Dana watches the work and chimes in"></td>
-    <td width="60%"><img src="docs/images/pair-chat-cards-dark.png" alt="An @Dana question in the chat and Dana's answer as a purple card marked simulated, with Send to agent and Reply to Dana"></td>
+    <td width="40%"><img src="docs/images/pair-new-work-dark.png" alt="The New work sheet with Pair with Dana's profile chosen, explaining that the profile watches the work and notes what Dana usually raises"></td>
+    <td width="60%"><img src="docs/images/pair-chat-cards-dark.png" alt="An @Dana question in the chat and the answer from Dana's profile as a purple card marked simulated, written in the third person, with Send to agent and Reply to Dana's profile"></td>
   </tr>
 </table>
 
-Pick **Pair with** in the New work sheet (or `lasagna work new "…" --pair <login>`), or **Pair with ▸** in a work's menu, and that teammate watches the work as it goes. The details panel gets a second tab with their name and an unread badge. They chime in at natural moments: when a plan forms, once a burst of edits settles (about a minute of quiet, or sooner after a lot of lines), before a commit or PR (only a comment: nothing is held), and when the same call fails twice. Each chime-in is one small headless Claude call with their profile, the diff since they last looked and the last few chat messages; at most one runs every three minutes per work, and none when nothing changed. **Quiet** shows only concerns they'd block a PR for, **Normal** concerns and questions, **Chatty** everything.
+Pick **Pair with** in the New work sheet (or `lasagna work new "…" --pair <login>`), or **Pair with ▸** in a work's menu, and that person's review profile watches the work as it goes. The details panel gets a second tab, "Dana's profile", with an unread badge. The profile adds notes at natural moments: when a plan forms, once a burst of edits settles (about a minute of quiet, or sooner after a lot of lines), before a commit or PR (only a comment: nothing is held), and when the same call fails twice. Each note is one small headless Claude call with the profile, the diff since it last looked and the last few chat messages, told to write in the third person ("Dana usually asks…", "Based on Dana's past reviews…"); at most one runs every three minutes per work, and none when nothing changed. **Quiet** shows only concerns the profile says they'd block a PR for, **Normal** concerns and questions, **Chatty** everything.
 
-Each item has **Send to agent**, **Ask why** (answered under it, with links from their profile) and **Ignore**. Ask them anything in the tab's box, or type `@Dana …` in the main composer: a message that starts with a teammate's name goes to them, not the agent, and the answer shows as a purple card in the chat with **Send to agent** and **Reply**. The agent can ask too, with the `ask_teammate` tool; the work's `CLAUDE.md` says so while someone pairs. **End pairing** is in the same menu.
+Each item has **Send to agent**, **Ask why** (answered under it, with links from the profile) and **Ignore**. Ask the profile anything in the tab's box, or type `@Dana …` in the main composer: a message that starts with a profile's name goes to it, not the agent, and the answer shows as a purple card in the chat with **Send to agent** and **Reply**. The agent can ask too, with the `ask_teammate` tool; the work's `CLAUDE.md` says so while a profile pairs. **End pairing** is in the same menu.
 
 <p align="center">
-  <img src="docs/images/pair-auto-send-dark.png" width="40%" alt="Dana's pairing tab with Auto-send on: a question already sent to the agent, and a concern about an uncapped retry loop marked Queued for the agent's next prompt">
+  <img src="docs/images/pair-auto-send-dark.png" width="40%" alt="The pairing tab for Dana's profile with Auto-send on: a question already sent to the agent, and a concern about an uncapped retry loop marked Queued for the agent's next prompt">
 </p>
 
-**Send all** at the top of the tab sends every concern and question of theirs that the tab shows and you haven't ignored or sent yet, as one checklist in one message; each item then shows how that message's delivery went. Nice points never go this way.
+**Send all** at the top of the tab sends every concern and question from the profile that the tab shows and you haven't ignored or sent yet, as one checklist in one message; each item then shows how that message's delivery went. Nice points never go this way.
 
 Turn on **Auto-send** and new concerns and questions go to the agent on their own. What comes while the agent works waits, marked "Queued for the agent's next prompt", and goes as one checklist at its next prompt. Turning it on offers to send what already waits. The switch is kept with the pairing.
 
-The pair is a simulation from their review history, labelled as one, and never posts anywhere as the person. Pairing runs on this Mac only for now: a joined machine's works can't have a pair yet.
+**Nothing leaves the machine under their name.** Whatever reaches the agent from a profile (a note, an answer, a take, a checklist) is labelled "From Dana Ortiz's review profile (simulated)", and the agent is told, there and in its `CLAUDE.md`, never to @mention the person, never to attribute the words to them, never to post anything to GitHub or Jira as them, and to keep that label on any point it puts into a PR description, commit message, ticket or comment. Pairing runs on this Mac only for now: a joined machine's works can't have a pair yet.
 
 ## More machines
 

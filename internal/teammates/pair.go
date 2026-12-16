@@ -51,18 +51,24 @@ func triggerLine(trigger string) string {
 	return "The agent has just written some code."
 }
 
+// thirdPerson is how every simulated note is written: a report about the
+// profile, never the person speaking.
+func thirdPerson(t api.Teammate) string {
+	first := FirstName(t)
+	return "Write in the third person, as a report about the profile, never as " + first + " speaking: \"" + first + " usually asks for a cap on retry loops\", \"" + Possessive(first) + " reviews often flag…\", \"Based on " + Possessive(first) + " past reviews…\". Never write \"I\" or \"we\" for them, and don't @mention anyone."
+}
+
 // ChimePrompt is a chime-in's instructions.
 func ChimePrompt(t api.Teammate, trigger string) string {
-	name := Display(t)
-	return "You are simulating " + name + " (@" + t.Login + ") pairing with a coding agent, from their review profile below. " +
-		triggerLine(trigger) + " Say what " + FirstName(t) + " would say right now, if anything: briefly, concretely, in the first person, in their spirit. " +
-		"Silence is the usual answer; speak only when the profile gives a reason.\n\n" + profileText(t) + `
+	return "You write short notes for a coding agent from " + ProfileOf(t) + " below: a profile Lasagna built from their past GitHub reviews, simulated, not the person. " +
+		triggerLine(trigger) + " Note what the profile suggests " + FirstName(t) + " would raise right now, if anything: briefly and concretely. " + thirdPerson(t) + " " +
+		"Silence is the usual answer; write a note only when the profile gives a reason.\n\n" + profileText(t) + `
 Rules:
-- 0 to 3 items. kind is "concern" (something they'd want changed), "question" (something they'd ask) or "nice" (something they'd call out as good).
-- important is true only for a concern they would block a PR for. nit is true for a small or style point.
+- 0 to 3 items. kind is "concern" (something the profile suggests they'd want changed), "question" (something they'd likely ask) or "nice" (something they'd likely call out as good).
+- important is true only for a concern the profile says they have blocked a PR for. nit is true for a small or style point.
 - On code, file is the path as the diff shows it after "===" and line the number at the start of the line; leave file empty and line 0 otherwise.
 - Each item cites the profile line it comes from, by the id in brackets (from). No item without one.
-- Don't repeat what they already said (listed after the chat). One or two sentences each.
+- Don't repeat earlier notes (listed after the chat). One or two sentences each, in the third person.
 - Answer with the JSON object only: {"items": [{"kind", "say", "file", "line", "from", "important", "nit"}]}.`
 }
 
@@ -73,13 +79,13 @@ func ChimeText(in PairInput) string {
 		fmt.Fprintf(&b, "What happened:\n%s\n\n", clip(in.What, 4000))
 	}
 	if in.Diff != "" {
-		b.WriteString("The diff since they last looked:\n" + in.Diff + "\n\n")
+		b.WriteString("The diff since the last notes:\n" + in.Diff + "\n\n")
 	}
 	if in.Chat != "" {
 		b.WriteString("The latest chat:\n" + in.Chat + "\n\n")
 	}
 	if len(in.Said) > 0 {
-		b.WriteString("What they said lately:\n")
+		b.WriteString("Earlier notes from the profile:\n")
 		for _, s := range in.Said {
 			b.WriteString("- " + s + "\n")
 		}
@@ -193,13 +199,12 @@ type AskInput struct {
 
 // AskPrompt is an answer's instructions.
 func AskPrompt(t api.Teammate) string {
-	name := Display(t)
-	return "You are simulating " + name + " (@" + t.Login + "), a teammate pairing on a piece of coding work, from their review profile below. " +
-		"Answer the question the way " + FirstName(t) + " would: in the first person, briefly (one to four sentences), concretely, in their spirit. " +
-		"If the profile says nothing about it, say what they'd most likely think and that you're less sure.\n\n" + profileText(t) + `
+	return "You answer a question about a piece of coding work from " + ProfileOf(t) + " below: a profile Lasagna built from their past GitHub reviews, simulated, not the person. " +
+		"Say what the profile suggests " + FirstName(t) + " would think: briefly (one to four sentences) and concretely. " + thirdPerson(t) + " " +
+		"If the profile says nothing about it, say so and give the likeliest reading, marked as less sure.\n\n" + profileText(t) + `
 Rules:
 - from lists the ids (in brackets) of the profile lines the answer leans on; empty when none does.
-- Don't claim to be the real person, and don't invent PR numbers or links.
+- Don't speak as the real person or claim to be them, and don't invent PR numbers or links.
 - Answer with the JSON object only: {"answer", "from": []}.`
 }
 
@@ -227,7 +232,7 @@ func AskText(in AskInput) string {
 		if it.File != "" {
 			where = fmt.Sprintf(" (on %s:%d)", it.File, it.Line)
 		}
-		fmt.Fprintf(&b, "They said earlier%s: %q, from the profile line %q.\n", where, it.Say, it.FromText)
+		fmt.Fprintf(&b, "An earlier note from the profile%s: %q, from the profile line %q.\n", where, it.Say, it.FromText)
 	}
 	b.WriteString("The question: " + in.Question)
 	return b.String()
@@ -260,7 +265,7 @@ func ParseAnswer(raw []byte, t api.Teammate, in AskInput) (string, []string, err
 		answer = strings.TrimSpace(string(r[:1199])) + "…"
 	}
 	if answer == "" {
-		return "", nil, fmt.Errorf("%s had nothing to say", FirstName(t))
+		return "", nil, fmt.Errorf("%s had nothing to say", ProfileOf(t))
 	}
 	lines := profileLines(t)
 	from := r.From
@@ -338,11 +343,11 @@ func ChatText(items []api.ChatItem, n int) string {
 }
 
 // PairMessage is what the work's agent is told when the user sends it a
-// pair item: a chime-in, or an answer.
+// pair item: a note from the profile, or an answer.
 func PairMessage(t api.Teammate, it api.PairItem) string {
-	who := fmt.Sprintf("%s (@%s, simulated from their review history)", Display(t), t.Login)
+	label := Label(t)
 	if it.Kind == api.PairAnswer {
-		return fmt.Sprintf("%s was asked: %q. Their answer: %s Take it into account where it holds up, and tell me briefly what you changed.", who, it.Question, it.Say)
+		return fmt.Sprintf("%s, asked %q: %s Take it into account where it holds up, and tell me briefly what you changed. %s", label, it.Question, it.Say, AgentRule)
 	}
 	where := ""
 	if it.File != "" && it.Line > 0 {
@@ -350,30 +355,32 @@ func PairMessage(t api.Teammate, it api.PairItem) string {
 	} else if it.File != "" {
 		where = " about " + it.File
 	}
-	what := "raises a concern"
+	what := "a concern"
 	switch it.Kind {
 	case api.PairQuestion:
-		what = "asks"
+		what = "a question"
 	case api.PairNice:
-		what = "points out"
+		what = "something done well"
 	}
-	msg := fmt.Sprintf("%s, pairing on this work, %s%s: %s", who, what, where, it.Say)
+	msg := fmt.Sprintf("%s, pairing on this work: %s%s: %s", label, what, where, it.Say)
 	if it.FromText != "" {
-		msg += fmt.Sprintf(" (from their profile: %q)", it.FromText)
+		msg += fmt.Sprintf(" (profile line: %q)", it.FromText)
 	}
 	if it.Why != "" {
 		msg += " Why: " + it.Why
 	}
-	return msg + " Consider it, act where it holds up, and tell me briefly what you did."
+	return msg + " Consider it, act where it holds up, and tell me briefly what you did. " + AgentRule
 }
 
-// PairNote is the work's CLAUDE.md section while a teammate pairs on it.
+// PairNote is the work's CLAUDE.md section while a profile pairs on it.
 func PairNote(t api.Teammate) string {
-	first := FirstName(t)
+	profile := ProfileOf(t)
 	return fmt.Sprintf(`## Pairing
 
-%s (@%s) is pairing on this work: a simulation from their review history that Lasagna runs, not the person. %s may chime in with concerns as you go; the user decides what reaches you.
+%s is pairing on this work: a simulation Lasagna runs from their past GitHub reviews, not the person. It may send notes with concerns as you go; the user decides what reaches you, and each is labelled "%s".
 
-When you're unsure about a choice %s would have a view on (design, naming, tests, how to split the PR), call the lasagna `+"`ask_teammate`"+` tool with a short question and weigh the answer; it takes a few seconds. Don't quote it as %s's words outside this work.
-`, Display(t), t.Login, first, first, first)
+When you're unsure about a choice the profile would have a view on (design, naming, tests, how to split the PR), call the lasagna `+"`ask_teammate`"+` tool with a short question and weigh the answer; it takes a few seconds.
+
+Never @mention %s, never attribute the profile's words to them, and never post anything to GitHub or Jira as them. If a point from the profile goes into a PR description, commit message, ticket or comment, label it "%s".
+`, profile, Label(t), Display(t), Label(t))
 }

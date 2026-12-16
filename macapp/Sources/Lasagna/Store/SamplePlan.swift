@@ -24,11 +24,11 @@ extension SampleData {
         why: "the agent presented a plan", state: RunState.done, created: Int64(now - 60),
         planning: PlanRound(mode: PlanOutcome.show, phase: PlanPhase.ready, plan: planText, takes: [
             PlanTake(login: "dortiz", name: "Dana Ortiz", avatar: true, state: "done", concerns: [
-                concern("f1", "Retrying forever has no cap. Stop after 5 tries with backoff, then flag the invoice.", "retries need a cap"),
-                concern("f2", "Step 4 only tests success. Plan a test for giving up.", "failure-path tests"),
+                concern("f1", "Retrying forever has no cap. Dana usually asks for a stop after 5 tries with backoff, then a flagged invoice.", "retries need a cap"),
+                concern("f2", "Step 4 only tests success. Dana's reviews usually ask for a test of giving up.", "failure-path tests"),
             ]),
             PlanTake(login: "pshah", name: "Priya Shah", avatar: true, state: "done", concerns: [
-                concern("f1", "Reuse the existing job queue instead of a new worker.", "reuse existing infrastructure"),
+                concern("f1", "Priya usually asks to reuse the existing job queue instead of a new worker.", "reuse existing infrastructure"),
             ]),
             PlanTake(login: "mlee", name: "Marcus Lee", state: "done", concerns: []),
         ]))
@@ -49,7 +49,7 @@ extension SampleData {
         4. Test a successful retry and giving up after 5 tries.
         """
         r.planning?.takes[0].sent = ["f1", "f2"]
-        r.planning?.takes[1].concerns = [concern("f2", "Flagged invoices need an alert, or nobody sees them.", "alerts on silent failures")]
+        r.planning?.takes[1].concerns = [concern("f2", "Priya's reviews often flag silent failures: flagged invoices need an alert, or nobody sees them.", "alerts on silent failures")]
         return r
     }()
 
@@ -60,8 +60,8 @@ extension SampleData {
         r.ruleName = ""
         r.planning?.phase = PlanPhase.after
         r.planning?.takes = [PlanTake(login: "dortiz", name: "Dana Ortiz", avatar: true, state: "done", concerns: [
-            concern("f1", "Retrying forever has no cap. Stop after 5 tries with backoff, then flag the invoice.", "retries need a cap"),
-            concern("f2", "Step 4 only tests success. Plan a test for giving up.", "failure-path tests"),
+            concern("f1", "Retrying forever has no cap. Dana usually asks for a stop after 5 tries with backoff, then a flagged invoice.", "retries need a cap"),
+            concern("f2", "Step 4 only tests success. Dana's reviews usually ask for a test of giving up.", "failure-path tests"),
         ])]
         return r
     }()
@@ -121,7 +121,7 @@ extension SampleData {
         return NewRuleDraft(workflow: w, parts: [
             WorkflowPart(text: "when a plan is ready", role: "trigger", mapped: true, as: "A plan is ready"),
             WorkflowPart(text: "in billing-service", role: "scope", mapped: true, as: "a repo billing-service"),
-            WorkflowPart(text: "get Dana and Priya's take and show it with the plan", role: "action", mapped: true, as: "Get a teammate's take"),
+            WorkflowPart(text: "get Dana and Priya's take and show it with the plan", role: "action", mapped: true, as: "Get a review profile's take"),
         ], notes: ["Plan rules run for works on this Mac, when the agent presents a plan in plan mode (turn on Plan mode when you start a work)."])
     }()
 }

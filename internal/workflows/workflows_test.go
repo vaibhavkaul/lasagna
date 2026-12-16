@@ -210,7 +210,7 @@ func TestTakeFromSeveralTeammates(t *testing.T) {
 	if p := Validate(rule(), h); len(p) != 1 {
 		t.Fatalf("no teammate: %v", p)
 	}
-	if got := RuleLine(ok); got != "When Before a PR is opened in any work → Get a take from dortiz, pshah → fix, then open" {
+	if got := RuleLine(ok); got != "When Before a PR is opened in any work → Get a take from dortiz's and pshah's profiles → fix, then open" {
 		t.Fatalf("line = %q", got)
 	}
 }
@@ -253,10 +253,10 @@ func TestParseBeforePRWithFakeClaude(t *testing.T) {
 // After a round that sent findings, the PR Lasagna held says so, once.
 func TestPRNote(t *testing.T) {
 	got := WithPRNote("Rate limit the export.\n", []string{"Dana", "Priya"})
-	if got != "Rate limit the export.\n\nPre-reviewed against Dana's and Priya's usual asks." {
+	if got != "Rate limit the export.\n\nPre-reviewed against Dana's and Priya's review profiles (simulated)." {
 		t.Fatalf("body = %q", got)
 	}
-	mine := "Pre-reviewed against Dana's usual asks: added a retry cap."
+	mine := "Pre-reviewed against Dana's review profile (simulated): added a retry cap."
 	if WithPRNote(mine, []string{"Dana"}) != mine || WithPRNote("x", nil) != "x" {
 		t.Fatal("added a second note, or one with no findings")
 	}
@@ -292,7 +292,7 @@ func TestParsePlanReadyWithFakeClaude(t *testing.T) {
 	if d.Parts[0].As != "A plan is ready" || len(d.Notes) != 1 || !strings.Contains(d.Notes[0], "this Mac") {
 		t.Fatalf("parts %+v notes %v", d.Parts, d.Notes)
 	}
-	if got := RuleLine(w); got != "When A plan is ready in billing-service → Get a take from dortiz, pshah → show with the plan" {
+	if got := RuleLine(w); got != "When A plan is ready in billing-service → Get a take from dortiz's and pshah's profiles → show with the plan" {
 		t.Fatalf("line = %q", got)
 	}
 	args, _ := os.ReadFile(filepath.Join(dir, "args"))

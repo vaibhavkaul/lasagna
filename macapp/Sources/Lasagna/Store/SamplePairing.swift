@@ -19,17 +19,17 @@ extension SampleData {
     /// Her thread: a nice, the agent's question, a concern with its why,
     /// a question from the tab, and one she's still answering.
     static let pairItems: [PairItem] = [
-        pairItem("pi-1", PairKind.nice, ago: 360, say: "Good call writing the failure-path test first.", from: "A test per branch, including the failure path."),
-        pairItem("pi-2", PairKind.answer, ago: 180, say: "The job queue. It already has backoff and dead-lettering.",
+        pairItem("pi-1", PairKind.nice, ago: 360, say: "Dana usually calls out a failure-path test written first, as here.", from: "A test per branch, including the failure path."),
+        pairItem("pi-2", PairKind.answer, ago: 180, say: "Based on Dana's past reviews, the job queue: her reviews favour reusing it, and it already has backoff and dead-lettering.",
                  question: "Job queue or a new worker for the retries?", via: AskVia.agent),
-        pairItem("pi-3", PairKind.question, ago: 150, say: "What does support see while an invoice waits for its next try?",
+        pairItem("pi-3", PairKind.question, ago: 150, say: "Dana usually asks what support sees while an invoice waits for its next try.",
                  from: "Say what support will notice in the PR", sent: true),
-        pairItem("pi-4", PairKind.answer, ago: 90, say: "5 is fine with exponential backoff: that's about 30 minutes. Past that, flag the invoice so support can see it.",
+        pairItem("pi-4", PairKind.answer, ago: 90, say: "Dana's reviews have accepted 5 with exponential backoff, about 30 minutes. Past that, she usually asks for the invoice to be flagged so support can see it.",
                  question: "Is a cap of 5 retries too low for this?", via: AskVia.tab,
                  evidence: ["https://github.com/acme/billing-service/pull/777#discussion_r1"]),
-        pairItem("pi-5", PairKind.concern, ago: 20, say: "That retry loop has no cap. I'd stop at 5 with backoff, then flag the invoice.",
+        pairItem("pi-5", PairKind.concern, ago: 20, say: "That retry loop has no cap. Dana usually asks for a stop at 5 with backoff, then a flagged invoice.",
                  file: "billing/webhooks/sender.go", line: 88, from: "Retries without a cap or backoff",
-                 why: "I've blocked PRs for this before: an uncapped retry hammers the provider during an outage and hides the failure from support.",
+                 why: "Dana has blocked PRs for this before: her reviews say an uncapped retry hammers the provider during an outage and hides the failure from support.",
                  evidence: ["https://github.com/acme/billing-service/pull/777#discussion_r1"]),
         pairItem("pi-6", PairKind.answer, ago: 5, question: "And should the flag notify anyone?", via: AskVia.tab, state: "thinking"),
     ]
@@ -41,7 +41,7 @@ extension SampleData {
     /// question, as chat items.
     static let pairChat: [ChatItem] = {
         let asked = pairItem("pi-7", PairKind.answer, ago: 40,
-                             say: "Split it. The rename of sendWebhook is a refactor; I'd want it in its own PR so the retry change reviews on its own.",
+                             say: "Dana's reviews usually ask for a split: the rename of sendWebhook is a refactor, and she prefers refactors in their own PR so the retry change reviews on its own.",
                              question: "would you ship this as one PR or split it?", via: AskVia.composer,
                              evidence: ["https://github.com/acme/api/pull/781#discussion_r2"])
         return [pairItems[1], asked].map { it in

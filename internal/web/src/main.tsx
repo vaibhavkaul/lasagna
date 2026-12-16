@@ -11,7 +11,7 @@ import {
 } from './common';
 import { Settings } from './settings';
 import { WorkflowsSheet, WorkflowCard } from './workflows';
-import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, firstName, takeBlocker, Avatar } from './teammates';
+import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, firstName, takeBlocker, Avatar, possessive, profileOf, profilesOf } from './teammates';
 const builtTm = (t: any) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0;
 import * as Look from './theme';
 import { workFromHash, workFromLocation, workHash, keepWork } from './route';
@@ -544,7 +544,7 @@ function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn,
       </div>
       <div class="side-foot">
         <button class="btn quiet" onClick={onWorkflows} title="Workflows">Workflows{wfOn !== null && <span class="faint" style="font-weight:400">{wfOn}</span>}</button>
-        <button class="btn quiet" onClick={onTeammates} title="Teammates">Teammates{tmCount !== null && <span class="faint" style="font-weight:400">{tmCount}</span>}</button>
+        <button class="btn quiet" onClick={onTeammates} title="Review profiles">Review profiles{tmCount !== null && <span class="faint" style="font-weight:400">{tmCount}</span>}</button>
         <button class="btn quiet" onClick={onHistory}>Completed{completed !== null && <span class="faint" style="font-weight:400">{completed}</span>} <span class="faint">›</span></button>
         <span class="grow" />
         <MachinesButton machines={machines} nodes={nodes} onOpen={onMachines} />
@@ -1145,7 +1145,7 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload, onBig, expanded }: a
       {!after && <div class={'md plan-md' + (expanded ? ' big' : '')} onClick={copyCode} dangerouslySetInnerHTML={{ __html: markdown(text || '') }} />}
       {pl && phase === 'revised' && (
         <div class="plan-shaped small">
-          {sentNames.length ? 'Shaped by ' + andNames(sentNames.map((x) => x + "'s")) + ' takes' : takes.length ? andNames(takes.map(firstOf)) + ' had no concerns' : 'Revised with your feedback'}
+          {sentNames.length ? 'Shaped by takes from ' + profilesOf(sentNames) : takes.length ? profilesOf(takes.map(firstOf)) + ' had no concerns' : 'Revised with your feedback'}
           {sentNames.length > 0 && <details><summary class="muted">What they raised</summary>
             <ul>{takes.flatMap((t) => (t.concerns || []).filter((c: any) => (t.sent || []).includes(c.id)).map((c: any) =>
               <li key={t.login + c.id}><b>{firstOf(t)}:</b> {c.say} {c.from_text && <span class="faint">({c.from_text})</span>}</li>))}</ul>
@@ -1154,17 +1154,17 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload, onBig, expanded }: a
       )}
       {showTakes && (
         <div class="plan-takes">
-          <div class="row small"><b>Teammates' takes</b>{round.rule_name && <span class="muted">from your rule "{round.rule_name}"</span>}</div>
-          {takes.some((t) => t.state === 'running') && <div class="small muted"><span class="spin" /> Getting takes from {takes.filter((t) => t.state === 'running').map(firstOf).join(', ')}…</div>}
+          <div class="row small"><b>Review profiles' takes</b>{round.rule_name && <span class="muted">from your rule "{round.rule_name}"</span>}</div>
+          {takes.some((t) => t.state === 'running') && <div class="small muted"><span class="spin" /> Getting takes from {profilesOf(takes.filter((t) => t.state === 'running').map(firstOf))}…</div>}
           {takes.filter((t) => t.state !== 'running').map((t) => {
             const cs = (t.concerns || []).filter((c: any) => !(after || held) || !(t.sent || []).includes(c.id));
-            if (t.state === 'failed') return <div key={t.login} class="plan-take small muted"><Avatar t={t} size={24} /> {t.name || t.login}: their take didn't finish{t.error ? ' (' + t.error + ')' : ''}</div>;
-            if (!cs.length) return <div key={t.login} class="plan-take small muted"><Avatar t={t} size={24} /> {t.name || t.login}: no {(t.concerns || []).length ? 'new ' : ''}concerns</div>;
+            if (t.state === 'failed') return <div key={t.login} class="plan-take small muted"><Avatar t={t} size={24} /> {profileOf(t.name || t.login)}: the take didn't finish{t.error ? ' (' + t.error + ')' : ''}</div>;
+            if (!cs.length) return <div key={t.login} class="plan-take small muted"><Avatar t={t} size={24} /> {profileOf(t.name || t.login)}: no {(t.concerns || []).length ? 'new ' : ''}concerns</div>;
             return (
               <div key={t.login} class="plan-take">
                 <Avatar t={t} size={24} />
                 <div class="grow" style="display:flex;flex-direction:column;gap:6px">
-                  <div class="small" style="font-weight:600">{t.name || t.login} <span class="c-warning" style="font-weight:400">· {cs.length} {cs.length === 1 ? 'concern' : 'concerns'}</span></div>
+                  <div class="small" style="font-weight:600">From {possessive(t.name || t.login)} review profile <span class="c-warning" style="font-weight:400">· {cs.length} {cs.length === 1 ? 'concern' : 'concerns'}</span></div>
                   {cs.map((c: any) => {
                     const k = t.login + '/' + c.id;
                     return (
@@ -1312,7 +1312,7 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
   const disabled = blocked || !!w.offline || w.status === 'ended' || w.status === 'queued';
   const placeholder = blocked ? 'Waiting for your answer above' : w.offline ? `${w.node || 'That machine'} is offline`
     : w.status === 'ended' ? 'The agent ended. Resume it from the ⋯ menu.' : w.status === 'queued' ? 'Queued: press Start above to begin'
-      : w.pair && !w.node ? `Ask anything. @${firstName(w.pair)} to ask your pair.`
+      : w.pair && !w.node ? `Ask anything. @${firstName(w.pair)} to ask ${profileOf(firstName(w.pair))}.`
         : 'Ask anything. Paste or drop a screenshot to attach it.';
   // "Reply to Dana" on a teammate's chat card fills the composer.
   useEffect(() => {
@@ -2659,10 +2659,10 @@ function Main({ onLogout }: { onLogout: () => void }) {
     return [
       { label: 'Pair with', heading: true },
       ...people.map(({ t, hint }) => ({
-        label: (t.name || t.login) + (hint ? ' · ' + hint : ''), disabled: !!x.offline,
+        label: profileOf(t.name || t.login) + (hint ? ' · ' + hint : ''), disabled: !!x.offline,
         run: async () => { await startPair(x.id, t.login, onPair(x.id)); ls.set('rightTab.' + x.id, 'pair'); pick(x.id); setDetails(true); window.dispatchEvent(new CustomEvent('lasagna:show-pair', { detail: x.id })); },
       })),
-      ...(x.pair ? [{ label: `End pairing with ${firstName(x.pair)}`, run: () => endPair(x.id, onPair(x.id)), disabled: !!x.offline }] : []),
+      ...(x.pair ? [{ label: `End pairing with ${profileOf(firstName(x.pair))}`, run: () => endPair(x.id, onPair(x.id)), disabled: !!x.offline }] : []),
     ];
   };
   const pin = (x: Work) => api(wpath(x.id), { method: 'PATCH', body: { pinned: !x.pinned } }).catch(fail);
@@ -2684,7 +2684,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
       { label: 'Show terminal', run: () => { pick(x.id); setTerm(true); }, disabled: !!x.offline },
       { label: 'Show diff', run: () => setSheet({ kind: 'diff', w: x }), disabled: !!x.offline },
       ...(x.status !== 'completed' && (tms || []).some(builtTm) ? ['-', ...(tms || []).filter(builtTm).slice(0, 6).map((t: any) => ({
-        label: `Get ${firstName(t)}'s take`, run: () => startTake(x, t), disabled: !!takeBlocker(x, nodes), title: takeBlocker(x, nodes) || undefined,
+        label: `Get a take from ${profileOf(firstName(t))}`, run: () => startTake(x, t), disabled: !!takeBlocker(x, nodes), title: takeBlocker(x, nodes) || undefined,
       }))] : []),
       ...(x.status === 'ended' ? [{ label: 'Resume agent', run: () => api(wpath(x.id) + '/resume', { method: 'POST' }).catch(fail), disabled: !!x.offline }] : []),
       ...(x.status === 'queued' ? [{ label: 'Start', run: () => startWork(x), disabled: !!x.offline }] : []),

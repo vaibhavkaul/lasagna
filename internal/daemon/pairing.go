@@ -127,7 +127,7 @@ func (p *pairState) watchLocked(id string) *pairWatch {
 // Errors pairing answers with.
 var (
 	errPairHere = errors.New("pairing runs on this Mac only for now: a joined machine's works can't have a pair yet")
-	errNoPair   = errors.New("no one is pairing on this work, so there's no teammate to ask; the user can pick one with Pair with in the work's menu")
+	errNoPair   = errors.New("no review profile is pairing on this work, so there's none to ask; the user can pick one with Pair with in the work's menu")
 )
 
 // pairDecorate puts the work's pair on it, for the sidebar and the menus.
@@ -805,7 +805,7 @@ func (s *Server) WhyPairItem(id, iid string) (api.PairItem, error) {
 		defer cancel()
 		in := s.askInput(ctx, w, t.Login)
 		in.Earlier = nil
-		in.Question = "Why do you say that? Say what's behind it, briefly."
+		in.Question = "Why does the profile point to that? Say what's behind it, briefly."
 		item := it
 		in.Item = &item
 		why, evidence, err := teammates.Answer(ctx, t, in)

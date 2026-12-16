@@ -160,7 +160,7 @@ func TestTakeOnOldNode(t *testing.T) {
 	restore := daemon.UseNodeFeatures([]string{api.FeatureUpdate, api.FeatureMove})
 	join(t, main, node)
 	restore()
-	want := "Update mini to use teammates' takes on its works"
+	want := "Update mini to use review profiles' takes on its works"
 	if _, err := main.StartPreReview("mini:w1", api.StartPreReview{Login: "dana"}); err == nil || err.Error() != want {
 		t.Fatalf("take on an old node: %v", err)
 	}

@@ -493,9 +493,9 @@ struct ActionValue: View {
             .font(.ui(size: 12))
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
-            MenuHeading(text: "Teammates")
+            MenuHeading(text: "Review profiles")
             if (catalog.teammates ?? []).isEmpty {
-                Text("No teammates yet. Add one on the Teammates page.")
+                Text("No review profiles yet. Add one on the Review profiles page.")
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                     .padding(.horizontal, 10).padding(.vertical, 4)
             } else {

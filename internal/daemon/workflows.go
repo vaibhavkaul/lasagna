@@ -415,7 +415,7 @@ func describe(a api.WorkflowAction, v workflows.Values) string {
 	case api.ActionReviewHelper:
 		return "Have " + a.Helper + " review the PR → " + workflows.OutcomeLabel(a.Outcome)
 	case api.ActionPreReview:
-		return "Get a take from " + strings.Join(workflows.TeammatesOf(a), ", ") + " → " + takeOutcome(a.Outcome)
+		return "Get a take from " + workflows.Profiles(workflows.TeammatesOf(a)) + " → " + takeOutcome(a.Outcome)
 	case api.ActionRequestReviewer:
 		return "Request a review from " + a.Reviewer
 	case api.ActionNotify:

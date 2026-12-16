@@ -127,7 +127,7 @@ extension AppStore {
         if w.isOffline { return "\(machine) is offline" }
         if w.isRemote, let n = nodes.first(where: { $0.name == w.node }) {
             if !n.connected { return "\(machine) is offline" }
-            if !n.has("takes") { return "Update \(machine) to use teammates' takes on its works" }
+            if !n.has("takes") { return "Update \(machine) to use review profiles' takes on its works" }
         }
         return nil
     }
@@ -137,7 +137,7 @@ extension AppStore {
     func takeBlocker(_ w: Work, _ t: Teammate) -> String? {
         if let why = takeBlocker(w) { return why }
         let running = runningTakes(w.id).contains(t.login.lowercased())
-        return running ? "\(t.firstName)'s take on this work is still running" : nil
+        return running ? "The take from \(Teammate.profile(t.firstName)) on this work is still running" : nil
     }
 
     /// Starts a teammate's take; its card comes in on the chat.
