@@ -172,7 +172,9 @@ struct LasagnaMachineCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
-            if let setup {
+            if box.isDestroying {
+                destroying
+            } else if let setup {
                 if !setup.ready || setup.failed != nil {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(setup.failed != nil ? "Becoming a Lasagna machine stopped" : "Becoming a Lasagna machine")
@@ -200,7 +202,7 @@ struct LasagnaMachineCard: View {
                 sleepSection(setup)
             }
             actions
-            if let error {
+            if let error = error ?? box.actionError, !error.isEmpty {
                 Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -242,7 +244,7 @@ struct LasagnaMachineCard: View {
                     .padding(.horizontal, 7).frame(height: 18).background(Palette.raised, in: Pill())
                 Spacer()
                 HStack(spacing: 6) {
-                    if waking || (setup.map { $0.current?.state == StageState.running } ?? false) {
+                    if waking || box.isDestroying || (setup.map { $0.current?.state == StageState.running } ?? false) {
                         ProgressView().controlSize(.mini)
                     } else {
                         Circle().fill(CloudMachineFormat.dot(box).color).frame(width: 7, height: 7)
@@ -266,6 +268,24 @@ struct LasagnaMachineCard: View {
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted)
             }
         }
+    }
+
+    /// While Destroy runs: what's happening, and that it carries on if you
+    /// leave this page.
+    private var destroying: some View {
+        HStack(alignment: .top, spacing: 10) {
+            ProgressView().controlSize(.small)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Destroying \(machine.name)")
+                    .font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("Signing it out of GitHub and Claude, then deleting the box at \(CloudMachineFormat.provider(box.provider)). This carries on if you leave this page; the machine disappears from the list when it's gone.")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surface(Palette.dangerSurface.opacity(0.5), radius: 10)
     }
 
     /// The first stage that failed: why, the end of its output, and Retry.
@@ -408,7 +428,7 @@ struct LasagnaMachineCard: View {
             if asking { ProgressView().controlSize(.small) }
             Spacer()
         }
-        .disabled(asking)
+        .disabled(asking || box.isDestroying)
     }
 
     private func sleepNow(force: Bool) {

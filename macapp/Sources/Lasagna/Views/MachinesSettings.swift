@@ -427,6 +427,7 @@ enum MachinesSelection {
     /// cloud machine.
     static func hint(_ m: Machine) -> String? {
         if let box = m.cloud, box.isLasagnaMachine {
+            if box.isDestroying { return "destroying…" }
             if box.isAsleep { return "asleep" }
             if let s = box.machine, !s.ready { return s.failed != nil ? "stopped" : "setting up" }
             if box.provider == "ssh" { return m.online ? m.stats.map { "room for \($0.room)" } : "offline" }

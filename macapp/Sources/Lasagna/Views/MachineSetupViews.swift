@@ -155,6 +155,7 @@ struct GitHubSignInCard: View {
     var busy = false
     let start: () -> Void
     let useToken: () -> Void
+    @State private var copied = false
 
     var body: some View {
         SignInFrame(title: "Sign in to GitHub", symbol: "person.badge.key", signedIn: signIn.isSignedIn, account: signIn.account) {
@@ -171,10 +172,18 @@ struct GitHubSignInCard: View {
                     .padding(.vertical, 14)
                     .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(10), style: .continuous))
                 HStack(spacing: 8) {
-                    Button("Copy and open github.com") {
+                    Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(code, forType: .string)
+                        copied = true
                         if let u = URL(string: signIn.url ?? "https://github.com/login/device") { NSWorkspace.shared.open(u) }
+                        Task {
+                            try? await Task.sleep(for: .seconds(4))
+                            copied = false
+                        }
+                    } label: {
+                        Label(copied ? "Code copied: paste it on github.com" : "Copy code and open github.com",
+                              systemImage: copied ? "checkmark" : "doc.on.doc")
                     }
                     .buttonStyle(LasagnaButton(kind: .primary))
                     Button("Use a token instead…", action: useToken).buttonStyle(LasagnaButton(kind: .quiet))

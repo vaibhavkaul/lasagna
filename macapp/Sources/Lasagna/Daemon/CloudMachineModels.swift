@@ -405,6 +405,9 @@ extension CloudBox {
     /// A Lasagna machine (agents run there), not only a build box.
     var isLasagnaMachine: Bool { role == MachineRole.machine }
     var isAsleep: Bool { asleep ?? machine?.asleep ?? false }
+    /// Destroy was pressed and the daemon is signing it out and deleting
+    /// it; it stays so until the box is gone, whichever page is open.
+    var isDestroying: Bool { pending == "deleting" || state == "deleting" }
 }
 
 /// Words and numbers for cloud machines, in one place.
@@ -454,6 +457,7 @@ enum CloudMachineFormat {
 
     /// "Asleep", "Waking…", "Becoming a Lasagna machine", "Ready".
     static func status(_ box: CloudBox, waking: Bool = false) -> String {
+        if box.isDestroying { return "Destroying…" }
         if waking { return "Waking…" }
         if box.isAsleep { return "Asleep" }
         guard let m = box.machine else { return BoxStatus.short(box) }
@@ -464,7 +468,7 @@ enum CloudMachineFormat {
     }
 
     static func dot(_ box: CloudBox, waking: Bool = false) -> Providers.Dot {
-        if waking { return .warn }
+        if waking || box.isDestroying { return .warn }
         if box.isAsleep { return .unknown }
         guard let m = box.machine else { return BoxStatus.dot(box) }
         if m.failed != nil || m.current?.state == StageState.waiting { return .warn }

@@ -386,6 +386,12 @@ final class SnapshotTests: XCTestCase {
             ("machines-cloud-failed", settings("sb-9"), tall),
             ("machines-cloud-ssh", settings("devbox"), wide),
             ("machines-cloud-build-box", settings("sb-1", cloud), wide),
+            ("machine-destroying", { () -> AnyView in
+                var m = SampleData.alDente
+                m.cloud!.pending = "deleting"
+                return AnyView(LasagnaMachineCard(machine: m, box: m.cloud!, live: false).padding(20)
+                    .frame(width: 820).background(Palette.card).environment(SampleData.cloudStore()))
+            }(), wide),
             ("machine-claude-signin", card(SampleData.alDente) { m in
                 m.signin.github = SampleData.signedIn.github
                 m.signin.claude = SignIn(state: SignInState.waiting, url: "https://claude.ai/oauth/authorize?code=true")
