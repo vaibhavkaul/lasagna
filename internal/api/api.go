@@ -1586,6 +1586,14 @@ type CloudBox struct {
 	Sync *BoxSync `json:"sync,omitempty"`
 	// Resize is a resize under way, or the last one that failed.
 	Resize *BoxResize `json:"resize,omitempty"`
+	// Role is RoleMachine for a Lasagna machine (agents run there: it's
+	// listed with the Lasagna machines) and RoleBuild otherwise. A machine
+	// made from a build box still builds for its works.
+	Role string `json:"role,omitempty"`
+	// Asleep is a machine Lasagna let sleep (stopped) until it has work.
+	Asleep bool `json:"asleep,omitempty"`
+	// Machine is a Lasagna machine's stages, connection and sign-ins.
+	Machine *MachineSetup `json:"machine,omitempty"`
 }
 
 // UpdateStatus is GET /updates: this machine's version, the newest one on

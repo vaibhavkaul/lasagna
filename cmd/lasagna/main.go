@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -92,7 +93,10 @@ for scripts and agents (the UI does all of this for you):
   lasagna work end [ID] [--remove]         stop the agent; --remove is work complete
                                            (--work and ID default to $LASAGNA_WORK)
 
-internal: hook, mcp
+  lasagna machine ...                      cloud Lasagna machines: boxes and SSH hosts agents run on
+                                           (lasagna machine help)
+
+internal: hook, mcp, relay
 `
 
 func main() {
@@ -162,6 +166,10 @@ func main() {
 		err = runTake(os.Args[2:])
 	case "mcp":
 		err = mcpserver.Run(context.Background())
+	case "relay":
+		err = runRelay(os.Args[2:])
+	case "machine", "machines":
+		err = runMachine(os.Args[2:])
 	default:
 		fmt.Print(usage)
 		os.Exit(2)
@@ -241,6 +249,8 @@ func runDaemon(args []string) error {
 	srv.ResetWindowSizes()
 	// Keep cloud build boxes' running-time meters current in the background.
 	go srv.MeterBoxes(context.Background())
+	// Cloud Lasagna machines: their way back here, and sleeping and waking.
+	go srv.KeepMachines(context.Background())
 	go srv.Watch(context.Background())
 	// Messages for agents that were still on their way when the daemon
 	// stopped, and approvals still waiting for the user.
@@ -330,8 +340,13 @@ func runDefault() error {
 func runSetup(args []string) error {
 	fs := flag.NewFlagSet("setup", flag.ExitOnError)
 	depth := fs.Int("depth", 2, "how many directory levels to look for repos")
+	checksJSON := fs.Bool("checks-json", false, "only run the checks, for the config's work dir, and print them as JSON (nothing is written)")
+	cloud := fs.Bool("cloud", false, "with --checks-json: this is a cloud Lasagna machine (Mutagen and Jira are optional)")
 	_ = fs.Parse(args)
 	dir := fs.Arg(0)
+	if *checksJSON {
+		return printChecks(dir, *depth, *cloud)
+	}
 	if dir == "" {
 		dir, _ = os.Getwd()
 	}
@@ -341,6 +356,28 @@ func runSetup(args []string) error {
 		In: os.Stdin, Out: os.Stdout, Interactive: tty,
 	})
 	return err
+}
+
+// printChecks runs setup's checks headless, as a Lasagna machine's Check
+// stage does over ssh, and prints them as JSON.
+func printChecks(dir string, depth int, cloud bool) error {
+	if dir == "" {
+		cfg, err := setup.Load(config.Home())
+		if err != nil {
+			return errors.New("no work dir: give one, or run `lasagna setup` first")
+		}
+		dir = cfg.Workdir
+	}
+	repos, err := setup.Discover(dir, depth)
+	if err != nil {
+		return err
+	}
+	checks := setup.ChecksWith(setup.Exec, repos, setup.CheckOptions{Cloud: cloud})
+	out := make([]api.MachineCheck, 0, len(checks))
+	for _, c := range checks {
+		out = append(out, api.MachineCheck{Name: c.Name, OK: c.OK, Optional: c.Optional, Detail: c.Detail, Fix: c.Fix})
+	}
+	return json.NewEncoder(os.Stdout).Encode(out)
 }
 
 // startsThings is true for the commands a person runs to set up or start

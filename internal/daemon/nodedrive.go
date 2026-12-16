@@ -102,6 +102,10 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, kind proxyKind) {
 		return
 	}
 	if !on {
+		// A sleeping Lasagna machine wakes for its work.
+		on = s.wakeForNode(r.Context(), name)
+	}
+	if !on {
 		http.Error(w, name+" is offline", http.StatusServiceUnavailable)
 		return
 	}
@@ -184,6 +188,9 @@ func (s *Server) createRemote(w http.ResponseWriter, r *http.Request, req api.Cr
 		return
 	}
 	if !on {
+		on = s.wakeForNode(r.Context(), req.Node)
+	}
+	if !on {
 		http.Error(w, req.Node+" is offline", http.StatusServiceUnavailable)
 		return
 	}
@@ -242,6 +249,9 @@ func (s *Server) remoteScreen(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
+	}
+	if !on {
+		on = s.wakeForNode(r.Context(), name)
 	}
 	h := s.hub()
 	h.mu.Lock()

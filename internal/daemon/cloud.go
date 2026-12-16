@@ -259,6 +259,10 @@ type boxRecord struct {
 	// Resize is a resize of this box under way, or the last one that
 	// failed.
 	Resize *api.BoxResize `json:"resize,omitempty"`
+	// Role is api.RoleMachine for a Lasagna machine; empty is a build box.
+	Role string `json:"role,omitempty"`
+	// Machine is a Lasagna machine's stages and state.
+	Machine *machineRecord `json:"machine,omitempty"`
 }
 
 // Docker says the box was set up with Docker.
@@ -633,6 +637,15 @@ func (s *Server) cloudBox(p cloud.Provider, m cloud.Machine, provider string) ap
 		box.Resize = &r
 	}
 	box.Sync = s.boxSync(m.ID)
+	box.Role = api.RoleBuild
+	if haveRec && rec.isMachine() {
+		box.Role = api.RoleMachine
+		box.Asleep = rec.Machine.Asleep && state != api.CloudRunning
+		ms := s.machineSetup(provider, m.ID)
+		box.Machine = &ms
+	} else if m.Labels[cloud.LabelRole] == cloud.RoleMachine {
+		box.Role = api.RoleMachine
+	}
 	return box
 }
 
@@ -661,14 +674,24 @@ func (s *Server) cloudMachines(ctx context.Context) []api.Machine {
 			out = append(out, api.Machine{Name: name, Kind: api.KindBuild, Online: box.State == api.CloudRunning, Cloud: &box})
 		}
 	}
-	return out
+	return append(out, s.sshMachines()...)
 }
 
 // cloudAction starts, stops or deletes a cloud machine.
 func (s *Server) cloudAction(ctx context.Context, provider, id, action string) error {
-	p := s.provider(provider)
+	p := s.machineProvider(provider)
 	if p == nil {
 		return errors.New(provider + " isn't set up")
+	}
+	if provider == cloud.SSHProviderName {
+		if action != "delete" {
+			return errors.New("Lasagna can't start or stop a host from ~/.ssh/config")
+		}
+		// Forgetting it: signed out, its node removed, its record gone.
+		s.signOutMachine(p, id)
+		_ = os.Remove(s.boxPath(id))
+		s.forgetMachines()
+		return nil
 	}
 	pending := map[string]string{"start": api.PendingStarting, "stop": api.PendingStopping, "delete": api.PendingDeleting}[action]
 	if pending == "" {
@@ -721,6 +744,8 @@ func (s *Server) settle(p cloud.Provider, id, action string) {
 	case "stop":
 		err = p.Stop(ctx, id)
 	case "delete":
+		// A Lasagna machine is signed out of GitHub and Claude first.
+		s.signOutMachine(p, id)
 		err = p.Delete(ctx, id)
 		if errors.Is(err, cloud.ErrNotFound) {
 			err = nil

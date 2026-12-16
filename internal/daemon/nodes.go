@@ -111,12 +111,8 @@ func (s *Server) nodesWant() bool {
 // web UI's link; without a network address the address is this daemon's
 // own, which only works from this machine.
 func (s *Server) Invite() (api.NodeInvite, error) {
-	code := randomHex(6)
+	code := s.newInvite()
 	exp := time.Now().Add(s.inviteTTL())
-	h := s.hub()
-	h.mu.Lock()
-	h.invites[code] = exp
-	h.mu.Unlock()
 
 	inv := api.NodeInvite{Code: code, Expires: exp.Unix()}
 	host, err := s.networkHost()
@@ -134,6 +130,18 @@ func (s *Server) Invite() (api.NodeInvite, error) {
 	}
 	inv.Command = "lasagna join " + inv.Main + " " + code
 	return inv, nil
+}
+
+// newInvite makes a one-time invite code without serving this daemon on
+// the network: a cloud Lasagna machine joins through its tunnel or relay to
+// this daemon's own loopback listener.
+func (s *Server) newInvite() string {
+	code := randomHex(6)
+	h := s.hub()
+	h.mu.Lock()
+	h.invites[code] = time.Now().Add(s.inviteTTL())
+	h.mu.Unlock()
+	return code
 }
 
 // takeInvite uses up an invite code.
