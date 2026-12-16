@@ -31,6 +31,27 @@ type Check struct {
 	// Value is what the check found, for setup to keep (the Jira check's
 	// way to Jira).
 	Value string
+	// Optional is a check that doesn't hold the machine back (Mutagen and
+	// Jira on a cloud machine).
+	Optional bool `json:",omitempty"`
+}
+
+// CheckOptions changes what Checks looks for.
+type CheckOptions struct {
+	// Cloud is a cloud Lasagna machine: Mutagen (build boxes are the
+	// Mac's business) and Jira are optional there.
+	Cloud bool
+	// GOOS picks the fixes' package manager; empty is runtime.GOOS.
+	GOOS string
+}
+
+// install is the command that installs a package on goos: Homebrew on a
+// Mac, apt elsewhere.
+func install(goos, brew, apt string) string {
+	if goos == "darwin" {
+		return "brew install " + brew
+	}
+	return "sudo apt-get install -y " + apt
 }
 
 // Runner runs a command and returns its output; tests replace it.
@@ -118,7 +139,14 @@ func atLeast(version, min string) bool {
 }
 
 // Checks runs every check for the machine and the repos.
-func Checks(run Runner, repos []Repo) []Check {
+func Checks(run Runner, repos []Repo) []Check { return ChecksWith(run, repos, CheckOptions{}) }
+
+// ChecksWith is Checks with options.
+func ChecksWith(run Runner, repos []Repo, o CheckOptions) []Check {
+	goos := o.GOOS
+	if goos == "" {
+		goos = runtime.GOOS
+	}
 	var checks []Check
 	tool := func(name, install string) bool {
 		if _, err := LookPath(name); err != nil {
@@ -128,12 +156,16 @@ func Checks(run Runner, repos []Repo) []Check {
 		return true
 	}
 
-	if tool("tmux", "brew install tmux") {
+	if tool("tmux", install(goos, "tmux", "tmux")) {
 		out, _ := run("", "tmux", "-V")
 		ok := atLeast(out, MinTmux)
-		checks = append(checks, Check{Name: "tmux", OK: ok, Detail: out + " (needs " + MinTmux + " or newer)", Fix: "brew upgrade tmux"})
+		fix := "brew upgrade tmux"
+		if goos != "darwin" {
+			fix = "sudo apt-get install -y -t \"$(. /etc/os-release && echo $VERSION_CODENAME)-backports\" tmux"
+		}
+		checks = append(checks, Check{Name: "tmux", OK: ok, Detail: out + " (needs " + MinTmux + " or newer)", Fix: fix})
 	}
-	if tool("git", "brew install git") {
+	if tool("git", install(goos, "git", "git")) {
 		checks = append(checks, Check{Name: "git", OK: true})
 	}
 	if tool("claude", "curl -fsSL https://claude.ai/install.sh | bash") {
@@ -151,16 +183,19 @@ func Checks(run Runner, repos []Repo) []Check {
 			checks = append(checks, Check{Name: "claude install", OK: true, Detail: in.Path + " " + in.Version})
 		}
 	}
-	if tool("gh", "brew install gh") {
+	if tool("gh", install(goos, "gh", "gh")) {
 		_, err := run("", "gh", "auth", "status")
 		checks = append(checks, Check{Name: "gh login", OK: err == nil, Detail: "GitHub CLI is not logged in", Fix: "gh auth login", Run: []string{"gh", "auth", "login"}})
 	}
-	// Build boxes sync a work's worktrees with Mutagen.
-	checks = append(checks, MutagenCheck())
+	// Build boxes sync a work's worktrees with Mutagen: the Mac's business,
+	// not a cloud machine's.
+	mc := MutagenCheck()
+	mc.Optional = o.Cloud
+	checks = append(checks, mc)
 	// Tickets go through acli when it's logged in, else through Claude's
 	// Atlassian connector; either will do.
 	via, acliInstalled := DetectJira(run)
-	jira := Check{Name: "Jira", OK: via != JiraNone, Value: via}
+	jira := Check{Name: "Jira", OK: via != JiraNone, Value: via, Optional: o.Cloud}
 	switch via {
 	case JiraACLI:
 		jira.Detail = "through acli"
@@ -169,6 +204,9 @@ func Checks(run Runner, repos []Repo) []Check {
 	default:
 		jira.Detail = "no way to reach Jira, so tickets can't be created and their status isn't shown"
 		jira.Fix = "connect the Atlassian connector in Claude (claude.ai → Settings → Connectors, or /mcp in Claude Code), or install acli: brew tap atlassian/homebrew-acli && brew install acli && acli jira auth login --web"
+		if goos != "darwin" {
+			jira.Fix = "connect the Atlassian connector in Claude (claude.ai → Settings → Connectors, or /mcp in Claude Code), or install acli (https://developer.atlassian.com/cloud/acli/guides/install-linux/) and run: acli jira auth login --web"
+		}
 		if acliInstalled {
 			jira.Fix = "acli jira auth login --web, or connect the Atlassian connector in Claude (claude.ai → Settings → Connectors, or /mcp in Claude Code)"
 			jira.Run = []string{"acli", "jira", "auth", "login", "--web"}
@@ -188,6 +226,9 @@ func Checks(run Runner, repos []Repo) []Check {
 			})
 		}
 		if repo, err := worktree.Open(r.Path); err == nil && repo.UsesGitCrypt() {
+			if _, err := LookPath("git-crypt"); err != nil {
+				checks = append(checks, Check{Name: "git-crypt", Detail: "not installed", Fix: install(goos, "git-crypt", "git-crypt")})
+			}
 			checks = append(checks, Check{
 				Name: "git-crypt (" + r.Name + ")", OK: repo.Unlocked(),
 				Detail: "its secrets are locked, so worktrees would get encrypted files",
