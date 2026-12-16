@@ -13,8 +13,8 @@ A machine goes through six stages, in order. Each is safe to run again, and `POS
 
 | Stage | What it does | Waits for the person |
 | --- | --- | --- |
-| `install` | apt tools (tmux, git, gh, curl, git-crypt, socat), Claude Code, Lasagna at this Mac's version, and what its repos need | no |
-| `connect` | starts the box's daemon (a systemd unit where it can), opens the way back to this Mac, and joins it as a node | no |
+| `install` | apt tools (git, gh, curl, git-crypt, socat), tmux 3.4 or newer (from backports, or built from source on older images such as Ubuntu 22.04), Claude Code, Lasagna at this Mac's version, and what its repos need | no |
+| `connect` | starts the box's daemon (a systemd unit where it can, which leaves the agents' tmux running when the daemon restarts), opens the way back to this Mac, and joins it as a node | no |
 | `signin` | GitHub and Claude on the box | yes, until both are signed in |
 | `repos` | clones the chosen repos into `~/work` | yes, until `POST .../repos` |
 | `claude` | copies the chosen parts of `~/.claude` | yes, until `POST .../claude-setup` |
@@ -22,7 +22,7 @@ A machine goes through six stages, in order. Each is safe to run again, and `POS
 
 Stage states: `pending`, `running`, `waiting` (needs the person), `done`, `failed`. A running stage's `step` says what it's doing; a failed one has `error` and `log_tail`.
 
-The way back to this Mac (`transport`) is `ssh-forward` (`ssh -R 7434:<this daemon>`) on hosts whose sshd allows it, and `relay` on Daytona, whose gateway refuses `-R`: `lasagna relay` on the box listens on `127.0.0.1:7434` and carries each connection over the ssh session's stdin and stdout. The relay is reopened before Daytona's ssh token expires (hourly).
+The way back to this Mac (`transport`) is `ssh-forward` (`ssh -R 7434:<this daemon>`) on hosts whose sshd allows it, and `relay` on Daytona, whose gateway refuses `-R`: `lasagna relay` on the box listens on `127.0.0.1:7434` and carries each connection over the ssh session's stdin and stdout. The relay is reopened before Daytona's ssh token expires (hourly). AWS boxes use `ssh-forward`; when an old forward still holds the port on the box (say, after this Mac's daemon restarted), it is cleared and the forward opened again.
 
 ## Endpoints
 
@@ -40,9 +40,10 @@ The way back to this Mac (`transport`) is `ssh-forward` (`ssh -R 7434:<this daem
 | `POST .../machine/resume` | | `MachineSetup`; failed stages go back to pending and run again |
 | `POST .../machine/wake` | | `MachineSetup` once the box runs, its daemon is up and it has rejoined |
 | `PUT .../machine/sleep` | `{sleep_minutes}` (1 or more) | `MachineSetup` |
+| `POST .../machine/sleep-now[?force=1]` | | `MachineSetup` once the box is stopped; 409 while a work there is busy unless `force=1`, 400 for an SSH host |
 | `GET .../machine/signin[?probe=1]` | | `MachineSignIns` (`github`, `claude`); `probe=1` asks the box first |
 | `POST .../machine/signin/github` | empty, or `{token}` | `SignIn`: `state` `waiting` with the device `code` and `url`, or `signed-in` |
-| `POST .../machine/signin/claude` | empty, or `{token}` (a `CLAUDE_CODE_OAUTH_TOKEN`), or `{token, token_kind: "api_key"}` | `SignIn`: `waiting` with the `url` to open, or `signed-in` |
+| `POST .../machine/signin/claude` | empty, or `{token}` (a `CLAUDE_CODE_OAUTH_TOKEN`), or `{token, token_kind: "api_key"}` | `SignIn`: `waiting` with the `url` to open, or `signed-in`. A token also reaches tmux sessions already open on the box, and idle agents there are restarted to pick it up |
 | `POST .../machine/signin/claude/code` | `{code}`: the code Claude's page showed | `SignIn` once Claude has it |
 | `POST .../machine/repos` | `MachineRepos`: `repos: [{name, git_crypt_key, env_files}]`; empty skips the stage | `MachineSetup` |
 | `POST .../machine/claude-setup` | `CopyClaude`: `items: [id...]`; empty skips the stage | `MachineSetup` |
@@ -54,6 +55,10 @@ Tokens, codes, git-crypt keys and `.env` contents go to the box only. They are n
 
 ## Sleep and wake
 
-This Mac decides. While any work on the machine is running or waiting on the person, it keeps the box awake (Daytona's idle timer is reset, and its lifetime countdown restarted, so there is no 24-hour cap). `sleep_minutes` (30 by default) after its last work goes idle, the box is stopped and `asleep` is set. Opening, messaging or approving in a work there, or making a new one on it, wakes it: the box starts, its daemon is restarted when there's no systemd unit, the transport reopens and the node rejoins. A provider idle stop of 4 hours stays on the box as a backstop in case this Mac is away.
+This Mac decides. While any work on the machine is running or waiting on the person, it keeps the box awake (Daytona's idle timer is reset, and its lifetime countdown restarted, so there is no 24-hour cap). `sleep_minutes` (30 by default) after its last work goes idle, the box is stopped (Daytona stop, EC2 stop) and `asleep` is set. Plain build boxes are left alone: they keep the provider's idle stop and lifetime. A Daytona provider idle stop of 4 hours stays on a machine as a backstop in case this Mac is away.
+
+These wake a sleeping machine: opening, messaging or approving in a work there, making a new one on it, moving a work to or from it, and a workflow whose rule now matches a work there (this Mac re-reads the PRs the works had when the box went to sleep, so a rule on, say, a merge still fires). Waking starts the box, restarts its daemon when there's no systemd unit, reopens the transport and rejoins the node. Then the agents of works that were running when it went to sleep are resumed, before the message or approval that woke it is passed on.
+
+`lasagna machine sleep <name> [--force]` sleeps a machine now.
 
 Settings > Machines can show each machine's provider and `role`, `asleep`, and the price per hour from `GET /machines/adoptable` or the existing `CloudBox` fields.
