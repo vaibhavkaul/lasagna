@@ -20,7 +20,9 @@ import (
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/boxsync"
+	"github.com/vaibhavkaul/lasagna/internal/claudesetup"
 	"github.com/vaibhavkaul/lasagna/internal/cloud"
+	"github.com/vaibhavkaul/lasagna/internal/work"
 	"github.com/vaibhavkaul/lasagna/internal/workflows"
 )
 
@@ -581,6 +583,11 @@ func (s *Server) machineConnect(p cloud.Provider, id string) error {
 	if _, err := s.boxSSH(ctx, p, id, cloud.MachineSetup, nil); err != nil {
 		return s.failStage(id, api.StageConnect, fmt.Errorf("setting up Lasagna on it: %w", err), "")
 	}
+	// Claude Code's first-run questions (theme, trust) would stop every
+	// agent's pane until someone answered them in a terminal.
+	if err := s.skipClaudeOnboarding(ctx, p, id); err != nil {
+		return s.failStage(id, api.StageConnect, fmt.Errorf("setting up Claude Code on it: %w", err), "")
+	}
 	step("starting its daemon")
 	out, err := s.boxSSH(ctx, p, id, cloud.DaemonScript(false), nil)
 	systemd, running := cloud.ParseDaemon(out)
@@ -995,4 +1002,17 @@ func (s *Server) needConnected(id string) error {
 		return errors.New("it isn't connected yet: wait for Install and Connect, or resume them")
 	}
 	return nil
+}
+
+// skipClaudeOnboarding marks the box's ~/.claude.json past Claude Code's
+// first run, with this Mac's theme.
+func (s *Server) skipClaudeOnboarding(ctx context.Context, p cloud.Provider, id string) error {
+	path := s.ClaudeConfig
+	if path == "" {
+		path = work.ClaudeConfigPath()
+	}
+	mac, _ := os.ReadFile(path)
+	return s.mergeRemoteJSON(ctx, p, id, `$HOME/.claude.json`, func(cur []byte) ([]byte, error) {
+		return claudesetup.SkipOnboarding(cur, mac)
+	})
 }
