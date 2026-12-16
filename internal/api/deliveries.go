@@ -5,7 +5,7 @@ package api
 // workflow's words, an attachment's note. It goes in when the agent is at
 // its prompt, and counts as delivered only once the agent's transcript
 // shows a user turn with it. The user's own composer sends are not
-// deliveries.
+// deliveries, except one to a machine that woke for it (DeliveryMessage).
 type Delivery struct {
 	ID   string `json:"id"`
 	Work string `json:"work"`
@@ -43,6 +43,10 @@ const (
 	DeliveryWorkflow   = "workflow"   // a workflow rule's words
 	DeliveryAttachment = "attachment" // a new screenshot's note
 	DeliveryApproval   = "approval"   // how an approval the agent stopped waiting on went
+	// DeliveryMessage is the person's own message, sent to a work on a
+	// Lasagna machine that had to wake for it: it goes in once the agent
+	// is back at its prompt, not onto whatever the screen shows first.
+	DeliveryMessage = "message"
 )
 
 // DeliveryStatus is how a card's latest delivery went: on workflow runs

@@ -356,32 +356,31 @@ func (s *Server) wakeBox(ctx context.Context, p cloud.Provider, id string, wait 
 // startAndWait starts a box (unless it's starting already) and waits until
 // it runs.
 func (s *Server) startAndWait(p cloud.Provider, id string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
-	m, err := p.Get(ctx, id)
-	cancel()
-	if err != nil {
-		return err
-	}
-	if m.State == cloud.Stopped || m.State == cloud.Stopping {
-		sctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		err := p.Start(sctx, id)
-		cancel()
-		if err != nil {
-			return err
-		}
-	}
 	deadline := time.Now().Add(wakeTimeout)
+	started := false
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
 		m, err := p.Get(ctx, id)
 		cancel()
 		switch {
+		case err != nil && !started:
+			return err
 		case err == nil && m.State == cloud.Running:
 			s.forgetMachines()
 			s.afterWake(p, id)
 			return nil
 		case err == nil && m.State == cloud.Failed:
 			return errors.New("the provider says it failed: " + m.Error)
+		case err == nil && m.State == cloud.Stopped && !started:
+			// One still stopping (put to sleep a moment ago) is started
+			// once it has stopped: EC2 refuses to start it before.
+			sctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			err := p.Start(sctx, id)
+			cancel()
+			if err != nil {
+				return err
+			}
+			started = true
 		case time.Now().After(deadline):
 			return fmt.Errorf("it didn't start within %s", wakeTimeout)
 		}
@@ -394,7 +393,7 @@ func (s *Server) startAndWait(p cloud.Provider, id string) error {
 func (s *Server) refreshSSH(ctx context.Context, p cloud.Provider, id string) error {
 	b := s.box(id)
 	b.mu.Lock()
-	fresh := b.login.User != "" && time.Until(b.login.Expires) > 10*time.Minute
+	fresh := b.login.Host != "" && time.Until(b.login.Expires) > 10*time.Minute
 	b.mu.Unlock()
 	if fresh {
 		return nil
@@ -413,8 +412,9 @@ func (s *Server) refreshSSH(ctx context.Context, p cloud.Provider, id string) er
 	var hosts []boxsync.Host
 	for bid, st := range bb.boxes {
 		st.mu.Lock()
-		if st.login.User != "" {
-			hosts = append(hosts, boxsync.Host{Alias: boxsync.Alias(bid), Name: st.login.Host, Port: st.login.Port, User: st.login.User})
+		if st.login.Host != "" {
+			hosts = append(hosts, boxsync.Host{Alias: boxsync.Alias(bid), Name: st.login.Host, Port: st.login.Port, User: st.login.User,
+				IdentityFile: st.login.IdentityFile, ProxyCommand: st.login.ProxyCommand})
 		}
 		st.mu.Unlock()
 	}
@@ -815,6 +815,12 @@ func (s *Server) boxProgressHandler(w http.ResponseWriter, r *http.Request) {
 // stopped), and on a box with Docker it waits for the engine, which the
 // provider starts at boot, so a Docker build doesn't race it.
 func (s *Server) afterWake(p cloud.Provider, id string) {
+	// A machine can come back at a new address (EC2 gives a new public
+	// IP on every start): mint its login afresh.
+	b := s.box(id)
+	b.mu.Lock()
+	b.login = cloud.SSHLogin{}
+	b.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
 	_ = p.KeepAlive(ctx, id)
 	cancel()

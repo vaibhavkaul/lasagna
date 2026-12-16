@@ -293,6 +293,9 @@ struct ChatView: View {
                         if loaded && work.isWorking && !work.isOffline {
                             WorkingFooter(workID: work.id, turnStart: turnStart)
                         }
+                        if let box = store.asleepMachine(for: work) {
+                            MachineWakeLine(name: work.node ?? "", box: box, waking: store.isWaking(work))
+                        }
                         if let e = error {
                             VStack(spacing: 12) {
                                 EmptyNote(symbol: "exclamationmark.bubble", title: "Can't read this chat", detail: e)

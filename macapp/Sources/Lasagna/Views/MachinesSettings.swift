@@ -13,6 +13,7 @@ struct MachinesSettings: View {
     var previewSelection: String?
     @AppStorage(MachinesSelection.key) private var stored = MachinesSelection.thisMac
     @State private var wizard = false
+    @State private var adopting = false
     @State private var invite: NodeInvite?
     @State private var removing: Node?
     @State private var error: String?
@@ -27,6 +28,8 @@ struct MachinesSettings: View {
                     ForEach(rows.filter { !$0.build }) { r in
                         MachineSidebarRow(row: r, selected: r.id == chosen) { stored = r.id }
                     }
+                    SidebarActionRow(symbol: "plus", title: "Add a sandbox you made",
+                                     help: "Make a sandbox you made in your provider's dashboard a Lasagna machine") { adopting = true }
                     let updatable = store.nodes.filter { $0.canUpdate && !$0.isUpdating }
                     if !updatable.isEmpty {
                         SidebarActionRow(symbol: "arrow.down.circle", title: updatable.count == 1 ? "Update \(updatable[0].name)" : "Update all (\(updatable.count))",
@@ -46,7 +49,7 @@ struct MachinesSettings: View {
                     SidebarHeading(text: "Providers").padding(.top, 10)
                     ForEach(store.providers) { p in
                         ProviderSidebarRow(title: p.title, dot: MachinesSelection.dot(p),
-                                           count: p.configured ? (p.ok ? "set up" : "key refused") : "not set up",
+                                           count: MachinesSelection.providerState(p),
                                            selected: chosen == MachinesSelection.provider(p.name)) {
                             stored = MachinesSelection.provider(p.name)
                         }
@@ -83,6 +86,13 @@ struct MachinesSettings: View {
             .frame(width: 640, height: 620)
             .background(Palette.card)
         }
+        .sheet(isPresented: $adopting) {
+            AdoptSandboxSheet(live: live) { id in
+                adopting = false
+                if let id { stored = MachinesSelection.cloud(id) }
+            }
+            .environment(store)
+        }
         .confirmationDialog("Remove \(removing?.name ?? "")?",
                             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("Remove", role: .destructive) { remove() }
@@ -94,6 +104,8 @@ struct MachinesSettings: View {
     @ViewBuilder private func detail(_ chosen: String) -> some View {
         if chosen == MachinesSelection.commands {
             BoxCommandsPanel(live: live)
+        } else if let name = MachinesSelection.providerName(chosen), name == "aws", let p = store.providers.first(where: { $0.name == name }) {
+            AWSProviderPanel(provider: p, live: live)
         } else if let name = MachinesSelection.providerName(chosen), let p = store.providers.first(where: { $0.name == name }) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Build boxes run your builds: commands only, no Claude or Lasagna on them. Lasagna makes them at \(p.title) with your own account.")
@@ -103,7 +115,9 @@ struct MachinesSettings: View {
             }
         } else if let m = MachinesSelection.machine(chosen, in: store.machines) {
             VStack(alignment: .leading, spacing: 14) {
-                if let box = m.cloud {
+                if let box = m.cloud, box.isLasagnaMachine {
+                    LasagnaMachineCard(machine: m, box: box, live: live)
+                } else if let box = m.cloud {
                     CloudMachineCard(machine: m, box: box)
                 } else {
                     MachineCard(machine: m, mainVersion: store.machines.first(where: \.isThis)?.version)
@@ -116,8 +130,10 @@ struct MachinesSettings: View {
                         joinedSection(m)
                     }
                 }
-                Text("Room is an estimate from free memory, CPU load and disk.")
-                    .font(.ui(size: 11)).foregroundStyle(Palette.faint)
+                if m.stats != nil {
+                    Text("Room is an estimate from free memory, CPU load and disk.")
+                        .font(.ui(size: 11)).foregroundStyle(Palette.faint)
+                }
                 if let error {
                     Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
                 }
@@ -308,7 +324,7 @@ struct NewMachineRow: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: "plus").font(.ui(size: 11, weight: .semibold)).frame(width: 7)
-                Text("New build box…")
+                Text("New machine…")
                 Spacer()
             }
             .foregroundStyle(Palette.accent)
@@ -319,7 +335,7 @@ struct NewMachineRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("Make a build box at a cloud provider: compute for builds, no Claude on it")
+        .help("Make a build box or a Lasagna machine at Daytona, at AWS, or on a box you can SSH to")
     }
 }
 
@@ -350,6 +366,8 @@ enum MachinesSelection {
         /// Something is under way: the row shows a spinner.
         var busy = false
         var symbol = "desktopcomputer"
+        /// A cloud Lasagna machine's provider: Daytona, AWS or SSH.
+        var chip: String?
     }
 
     static func id(_ m: Machine) -> String {
@@ -361,13 +379,14 @@ enum MachinesSelection {
     /// This Mac first, then joined machines, then cloud machines, each in
     /// the order the daemon lists them.
     static func rows(_ machines: [Machine]) -> [Row] {
-        let order: (Machine) -> Int = { $0.isThis ? 0 : $0.isBuildBox ? 2 : 1 }
+        let order: (Machine) -> Int = { $0.isThis ? 0 : $0.isBuildBox ? 3 : $0.isCloudMachine ? 2 : 1 }
         return machines.enumerated()
             .sorted { (order($0.element), $0.offset) < (order($1.element), $1.offset) }
             .map { _, m in
                 Row(id: id(m), title: m.name, dot: dot(m), hint: m.isThis ? "this Mac" : hint(m),
                     build: m.isBuildBox, busy: m.cloud.map { BoxStatus.busy($0) != nil || $0.isResizing } ?? false,
-                    symbol: m.isBuildBox ? "server.rack" : m.isThis ? "laptopcomputer" : "desktopcomputer")
+                    symbol: m.isBuildBox ? "server.rack" : m.isCloudMachine ? "cloud" : m.isThis ? "laptopcomputer" : "desktopcomputer",
+                    chip: m.isCloudMachine ? m.cloud?.provider : nil)
             }
     }
 
@@ -384,19 +403,36 @@ enum MachinesSelection {
     }
 
     static func dot(_ m: Machine) -> Providers.Dot {
+        if let box = m.cloud, box.isLasagnaMachine { return CloudMachineFormat.dot(box) }
         if let box = m.cloud { return BoxStatus.dot(box) }
         if !m.online { return .unknown }
         if let st = m.stats, st.room <= 0 { return .warn }
         return .ok
     }
 
+    /// "set up", "key refused", "sign in" (an AWS profile whose SSO ran
+    /// out), "not set up".
+    static func providerState(_ p: Provider) -> String {
+        if p.needsSignIn == true { return "sign in" }
+        if p.name == "aws", let profile = p.profile, p.configured { return p.ok ? profile : "refused" }
+        return p.configured ? (p.ok ? "set up" : "key refused") : "not set up"
+    }
+
     static func dot(_ p: Provider) -> Providers.Dot {
-        p.configured ? (p.ok ? .ok : .warn) : .unknown
+        if p.needsSignIn == true { return .warn }
+        return p.configured ? (p.ok ? .ok : .warn) : .unknown
     }
 
     /// The small hint beside a row: room for a Mac, price or state for a
     /// cloud machine.
     static func hint(_ m: Machine) -> String? {
+        if let box = m.cloud, box.isLasagnaMachine {
+            if box.isDestroying { return "destroying…" }
+            if box.isAsleep { return "asleep" }
+            if let s = box.machine, !s.ready { return s.failed != nil ? "stopped" : "setting up" }
+            if box.provider == "ssh" { return m.online ? m.stats.map { "room for \($0.room)" } : "offline" }
+            return CloudFormat.hourly(box.pricePerHour)
+        }
         if let box = m.cloud {
             if box.isResizing { return "resizing…" }
             if BoxStatus.busy(box) != nil { return BoxStatus.short(box).lowercased() }
@@ -429,7 +465,8 @@ struct MachineSidebarRow: View {
                 }
                 .frame(width: 12)
                 Image(systemName: row.symbol).font(.ui(size: 11)).foregroundStyle(.secondary).frame(width: 14)
-                Text(row.title).lineLimit(1).foregroundStyle(Palette.label)
+                Text(row.title).lineLimit(1).foregroundStyle(Palette.label).layoutPriority(1)
+                if let chip = row.chip { ProviderChip(provider: chip, small: true) }
                 Spacer(minLength: 4)
                 if let hint = row.hint { Text(hint).font(Theme.meta).foregroundStyle(.secondary).lineLimit(1) }
             }

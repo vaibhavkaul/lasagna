@@ -1393,7 +1393,8 @@ type Provider struct {
 	Name  string `json:"name"`
 	Title string `json:"title"`
 	// Configured says a key is set; Source is "file" (saved in Settings)
-	// or "env" (DAYTONA_API_KEY and the like, which wins).
+	// or "env" (DAYTONA_API_KEY and the like, which wins), or "profile"
+	// for AWS, which signs in through a profile in ~/.aws.
 	Configured bool   `json:"configured"`
 	Source     string `json:"source,omitempty"`
 	// OK says the provider accepted the key when last checked; Error is
@@ -1414,6 +1415,147 @@ type Provider struct {
 	FreeDiskGiB     int     `json:"free_disk_gib,omitempty"`
 	// KeyURL is where to get a key.
 	KeyURL string `json:"key_url,omitempty"`
+	// Profile and Region are an AWS provider's chosen profile (Source is
+	// "profile"); NeedsSignIn says its SSO sign-in has run out.
+	Profile     string `json:"profile,omitempty"`
+	Region      string `json:"region,omitempty"`
+	NeedsSignIn bool   `json:"needs_sign_in,omitempty"`
+}
+
+// AWSSettings is PUT /providers/aws: the profile Lasagna signs in with
+// and where and how it makes machines. No AWS secret is ever in it.
+type AWSSettings struct {
+	Profile string `json:"profile"`
+	// Region is empty for the profile's own (or us-east-1).
+	Region string `json:"region,omitempty"`
+	// SubnetID is empty for a default subnet of the default VPC.
+	SubnetID string `json:"subnet_id,omitempty"`
+	// AMI is empty for the latest Debian 13.
+	AMI string `json:"ami,omitempty"`
+	// Arch is amd64 (default) or arm64.
+	Arch string `json:"arch,omitempty"`
+	// SSM reaches machines through Session Manager instead of port 22;
+	// InstanceProfile is the role they run with for it (empty: the first
+	// instance profile with SSM in its name).
+	SSM             bool   `json:"ssm,omitempty"`
+	InstanceProfile string `json:"instance_profile,omitempty"`
+	// SSHUser is the image's login; empty is Debian's admin.
+	SSHUser string `json:"ssh_user,omitempty"`
+	// Tags go on everything Lasagna makes (a company's required tags).
+	Tags map[string]string `json:"tags,omitempty"`
+}
+
+// AWS profile kinds.
+const (
+	AWSKindSSO     = "sso"
+	AWSKindKeys    = "keys"
+	AWSKindRole    = "role"
+	AWSKindProcess = "process"
+	AWSKindUnknown = "unknown"
+)
+
+// AWSProfile is GET /providers/aws/profiles: one profile from ~/.aws.
+type AWSProfile struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Region string `json:"region,omitempty"`
+	// SSO: the session, the role it signs in as, and whether a cached
+	// sign-in is good (until Expires, Unix seconds).
+	SSOSession string `json:"sso_session,omitempty"`
+	SSORole    string `json:"sso_role,omitempty"`
+	SignedIn   bool   `json:"signed_in,omitempty"`
+	Expires    int64  `json:"expires,omitempty"`
+	// Role: its name and the profile it's assumed through.
+	RoleName string `json:"role_name,omitempty"`
+	Through  string `json:"through,omitempty"`
+}
+
+// AWSSignIn is POST /providers/aws/signin: run `aws sso login` for a
+// profile, which opens the browser.
+type AWSSignIn struct {
+	Profile string `json:"profile"`
+}
+
+// AWSSignInStarted is its answer: the CLI's first lines, which carry the
+// URL and code to use when no browser opens.
+type AWSSignInStarted struct {
+	Started bool   `json:"started"`
+	Output  string `json:"output,omitempty"`
+}
+
+// AWSSSOSetup is POST /providers/aws/sso: write an sso-session and a
+// profile using it to ~/.aws/config.
+type AWSSSOSetup struct {
+	Profile   string `json:"profile"`
+	Session   string `json:"session,omitempty"`
+	StartURL  string `json:"start_url"`
+	SSORegion string `json:"sso_region"`
+	AccountID string `json:"account_id"`
+	RoleName  string `json:"role_name"`
+	Region    string `json:"region,omitempty"`
+}
+
+// AWSKeys is POST /providers/aws/keys: access keys, written as the
+// lasagna profile to ~/.aws/credentials. They're never kept by Lasagna
+// or sent back.
+type AWSKeys struct {
+	AccessKeyID     string `json:"access_key_id"`
+	SecretAccessKey string `json:"secret_access_key"`
+	SessionToken    string `json:"session_token,omitempty"`
+	Region          string `json:"region,omitempty"`
+}
+
+// AWSIdentity is POST /providers/aws/check: who a profile acts as. The
+// account ID is shortened (1234…7890).
+type AWSIdentity struct {
+	Account   string `json:"account"`
+	Alias     string `json:"alias,omitempty"`
+	Principal string `json:"principal,omitempty"`
+	Region    string `json:"region"`
+}
+
+// AWS permission check outcomes.
+const (
+	PermOK      = "ok"
+	PermBlocked = "blocked"
+	PermWarn    = "warn"
+)
+
+// AWSPerm is one step of the permission check.
+type AWSPerm struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// AWSPermReport is POST /providers/aws/perms: what the profile may do,
+// the tags its organisation seems to require, whether to use Session
+// Manager, and the IAM policy listing exactly the actions Lasagna uses.
+type AWSPermReport struct {
+	Perms        []AWSPerm `json:"perms"`
+	RequiredTags []string  `json:"required_tags,omitempty"`
+	UseSSM       bool      `json:"use_ssm,omitempty"`
+	Policy       string    `json:"policy"`
+}
+
+// AWSVPC is GET /providers/aws/networks: a VPC and its subnets.
+type AWSVPC struct {
+	ID      string      `json:"id"`
+	Name    string      `json:"name,omitempty"`
+	CIDR    string      `json:"cidr"`
+	Default bool        `json:"default,omitempty"`
+	Subnets []AWSSubnet `json:"subnets"`
+}
+
+// AWSSubnet is a subnet; Public says it gives instances a public IP.
+type AWSSubnet struct {
+	ID      string `json:"id"`
+	Name    string `json:"name,omitempty"`
+	Zone    string `json:"zone"`
+	CIDR    string `json:"cidr"`
+	Public  bool   `json:"public,omitempty"`
+	Default bool   `json:"default,omitempty"`
 }
 
 // SetProviderKey is POST /providers/{name}.
@@ -1586,6 +1728,14 @@ type CloudBox struct {
 	Sync *BoxSync `json:"sync,omitempty"`
 	// Resize is a resize under way, or the last one that failed.
 	Resize *BoxResize `json:"resize,omitempty"`
+	// Role is RoleMachine for a Lasagna machine (agents run there: it's
+	// listed with the Lasagna machines) and RoleBuild otherwise. A machine
+	// made from a build box still builds for its works.
+	Role string `json:"role,omitempty"`
+	// Asleep is a machine Lasagna let sleep (stopped) until it has work.
+	Asleep bool `json:"asleep,omitempty"`
+	// Machine is a Lasagna machine's stages, connection and sign-ins.
+	Machine *MachineSetup `json:"machine,omitempty"`
 }
 
 // UpdateStatus is GET /updates: this machine's version, the newest one on

@@ -15,6 +15,11 @@ type Host struct {
 	Name  string // gateway host
 	Port  int
 	User  string
+	// IdentityFile is the key to log in with; empty leaves ssh's defaults.
+	IdentityFile string
+	// ProxyCommand reaches the host through something else (a bastion,
+	// AWS Session Manager); empty connects directly.
+	ProxyCommand string
 }
 
 // SSHDir is where Lasagna keeps its ssh setup, apart from the person's
@@ -30,6 +35,37 @@ func ConfigPath(stateDir string) string { return filepath.Join(SSHDir(stateDir),
 
 // Alias is a box's ssh host name in Lasagna's config.
 func Alias(boxID string) string { return "lasagna-box-" + clean(boxID) }
+
+// checkHost refuses a login that could break out of its config line.
+func checkHost(h Host) error {
+	if strings.ContainsAny(h.User, "\"\n\\") || strings.ContainsAny(h.Name, " \"\n") ||
+		strings.ContainsAny(h.IdentityFile, "\"\n") || strings.Contains(h.ProxyCommand, "\n") {
+		return fmt.Errorf("unsafe ssh login for %s", h.Alias)
+	}
+	return nil
+}
+
+// hostBlock is one host's entry in Lasagna's ssh config.
+// A key Lasagna made for the host (under stateDir) is the only one
+// offered; a key from the person's own ssh config leaves ssh's others too.
+func hostBlock(h Host, known, stateDir string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\nHost %s\n\tHostName %s\n\tPort %d\n", h.Alias, h.Name, h.Port)
+	if h.User != "" {
+		fmt.Fprintf(&b, "\tUser \"%s\"\n", h.User)
+	}
+	if h.IdentityFile != "" {
+		fmt.Fprintf(&b, "\tIdentityFile \"%s\"\n", h.IdentityFile)
+		if strings.HasPrefix(h.IdentityFile, filepath.Clean(stateDir)+string(filepath.Separator)) {
+			b.WriteString("\tIdentitiesOnly yes\n")
+		}
+	}
+	if h.ProxyCommand != "" {
+		fmt.Fprintf(&b, "\tProxyCommand %s\n", h.ProxyCommand)
+	}
+	fmt.Fprintf(&b, "\tStrictHostKeyChecking accept-new\n\tUserKnownHostsFile \"%s\"\n\tGlobalKnownHostsFile none\n\tServerAliveInterval 30\n\tServerAliveCountMax 4\n\tLogLevel ERROR\n", known)
+	return b.String()
+}
 
 // WriteSSH writes Lasagna's ssh config for hosts (0600, in a 0700 dir: the
 // logins hold tokens, which this way never appear in a process list) and
@@ -48,11 +84,12 @@ func WriteSSH(stateDir string, hosts []Host) error {
 	var b strings.Builder
 	b.WriteString("# Written by Lasagna for its build boxes. Rewritten as tokens are refreshed.\n")
 	for _, h := range hosts {
-		if strings.ContainsAny(h.User, "\"\n\\") || strings.ContainsAny(h.Name, " \"\n") {
-			return fmt.Errorf("unsafe ssh login for %s", h.Alias)
+		b.WriteString(hostBlock(h, known, stateDir))
+	}
+	for _, h := range hosts {
+		if err := checkHost(h); err != nil {
+			return err
 		}
-		fmt.Fprintf(&b, "\nHost %s\n\tHostName %s\n\tPort %d\n\tUser \"%s\"\n\tStrictHostKeyChecking accept-new\n\tUserKnownHostsFile \"%s\"\n\tGlobalKnownHostsFile none\n\tServerAliveInterval 30\n\tServerAliveCountMax 4\n\tLogLevel ERROR\n",
-			h.Alias, h.Name, h.Port, h.User, known)
 	}
 	cfg := ConfigPath(stateDir)
 	tmp := cfg + ".tmp"

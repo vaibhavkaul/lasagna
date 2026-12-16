@@ -3,11 +3,20 @@ import SwiftUI
 /// What a machine's room says at a glance: a short hint and a colour.
 struct RoomHint: Equatable {
     let room: Int?
+    /// In place of room: a cloud machine asleep, "asleep · wakes in about
+    /// 30s".
+    var note: String?
 
     init(_ stats: MachineStats?) { room = stats?.room }
 
+    init(note: String) {
+        room = nil
+        self.note = note
+    }
+
     /// "room for 3", "no room", or nothing when not known.
     var text: String {
+        if let note { return note }
         guard let room else { return "" }
         return room <= 0 ? "no room" : "room for \(room)"
     }

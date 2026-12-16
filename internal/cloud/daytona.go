@@ -181,6 +181,7 @@ type sandbox struct {
 	StartedAt       string            `json:"started_at"`
 	Error           string            `json:"error"`
 	ToolboxProxyURL string            `json:"toolbox_proxy_url"`
+	Persistent      *bool             `json:"persistent"`
 	LifecyclePolicy *struct {
 		IdleExpirySeconds int64 `json:"idle_expiry_seconds"`
 	} `json:"lifecycle_policy"`
@@ -188,7 +189,8 @@ type sandbox struct {
 
 func (s sandbox) machine() Machine {
 	m := Machine{ID: s.ID, Name: s.Name, State: daytonaState(s.Status), Labels: s.Labels,
-		VCPU: int(s.CPU * 2), MemoryGiB: int(s.MemoryMiB / 1024), DiskGiB: int(s.DiskMiB / 1024), Error: s.Error}
+		VCPU: int(s.CPU * 2), MemoryGiB: int(s.MemoryMiB / 1024), DiskGiB: int(s.DiskMiB / 1024), Error: s.Error,
+		Ephemeral: s.Persistent != nil && !*s.Persistent}
 	if v := s.Labels[LabelName]; v != "" {
 		m.Name = v
 	}
@@ -300,10 +302,24 @@ func (d *Daytona) Get(ctx context.Context, id string) (Machine, error) {
 
 // List searches for sandboxes carrying Lasagna's label, page by page.
 func (d *Daytona) List(ctx context.Context) ([]Machine, error) {
+	return d.search(ctx, `{"`+Label+`":"1"}`, nil)
+}
+
+// ListOthers is every sandbox in the project without Lasagna's label.
+func (d *Daytona) ListOthers(ctx context.Context) ([]Machine, error) {
+	return d.search(ctx, "", func(m Machine) bool { return m.Labels[Label] == "" })
+}
+
+// search lists sandboxes, those with labels when given, that keep passes
+// (all when nil), page by page.
+func (d *Daytona) search(ctx context.Context, labels string, keep func(Machine) bool) ([]Machine, error) {
 	var out []Machine
 	cursor := ""
 	for page := 0; page < 20; page++ {
-		q := url.Values{"labels": {`{"` + Label + `":"1"}`}, "limit": {"200"}}
+		q := url.Values{"limit": {"200"}}
+		if labels != "" {
+			q.Set("labels", labels)
+		}
 		if cursor != "" {
 			q.Set("cursor", cursor)
 		}
@@ -315,7 +331,7 @@ func (d *Daytona) List(ctx context.Context) ([]Machine, error) {
 			return nil, err
 		}
 		for _, s := range res.Sandboxes {
-			if m := s.machine(); m.State != Gone {
+			if m := s.machine(); m.State != Gone && (keep == nil || keep(m)) {
 				out = append(out, m)
 			}
 		}
@@ -340,6 +356,27 @@ func (d *Daytona) Start(ctx context.Context, id string) error {
 	_ = d.do(ctx, http.MethodPatch, d.base()+"/sandboxes/"+url.PathEscape(id)+"/lifecycle-policy",
 		map[string]any{"timeout_seconds": daytonaLifetime, "on_timeout": "stop"}, nil)
 	return nil
+}
+
+// SetLabels replaces a sandbox's labels (PUT /sandboxes/{id}/labels).
+func (d *Daytona) SetLabels(ctx context.Context, id string, labels map[string]string) error {
+	return d.do(ctx, http.MethodPut, d.base()+"/sandboxes/"+url.PathEscape(id)+"/labels",
+		map[string]any{"labels": labels}, nil)
+}
+
+// SetLifecycle sets a sandbox's idle stop and restarts its lifetime
+// countdown (PATCH /sandboxes/{id}/lifecycle-policy): supplying a timeout
+// restarts it, which is how a Lasagna machine runs past the plan's longest
+// lifetime while its works are busy.
+func (d *Daytona) SetLifecycle(ctx context.Context, id string, idleMinutes, lifetimeSeconds int) error {
+	body := map[string]any{"on_idle_timeout": "stop", "on_timeout": "stop"}
+	if idleMinutes > 0 {
+		body["idle_expiry_seconds"] = idleMinutes * 60
+	}
+	if lifetimeSeconds > 0 {
+		body["timeout_seconds"] = lifetimeSeconds
+	}
+	return d.do(ctx, http.MethodPatch, d.base()+"/sandboxes/"+url.PathEscape(id)+"/lifecycle-policy", body, nil)
 }
 
 func (d *Daytona) Stop(ctx context.Context, id string) error {
@@ -457,7 +494,8 @@ func (d *Daytona) SSH(ctx context.Context, id string) (SSHLogin, error) {
 	if err != nil {
 		exp = time.Now().Add(sshTokenTTL * time.Second)
 	}
-	return SSHLogin{Host: s.Host, Port: s.Port, User: id + "#" + tok.Token, Expires: exp}, nil
+	// The gateway refuses every remote forward (ssh -R).
+	return SSHLogin{Host: s.Host, Port: s.Port, User: id + "#" + tok.Token, Expires: exp, ReverseForward: false}, nil
 }
 
 // DockerImageName is Lasagna's image for boxes with Docker, registered once

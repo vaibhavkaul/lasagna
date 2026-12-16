@@ -38,7 +38,10 @@ func (s *Server) takesNode(id string) (api.Node, error) {
 	if err != nil {
 		return n, err
 	}
-	if !on {
+	if !on && s.wakeForNode(context.Background(), name) {
+		n, on, err = s.nodeNamed(name)
+	}
+	if err != nil || !on {
 		return n, fmt.Errorf("%s is offline", name)
 	}
 	if n = s.withLive(n); !n.HasFeature(api.FeatureTakes) {

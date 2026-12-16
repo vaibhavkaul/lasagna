@@ -125,7 +125,8 @@ struct SidebarRow: View {
     }
 
     private func row(_ w: Work) -> some View {
-            WorkRow(work: w, lastActive: store.slot(id).lastActiveUntracked, selected: selected, inWindow: inWindow)
+            WorkRow(work: w, lastActive: store.slot(id).lastActiveUntracked, selected: selected, inWindow: inWindow,
+                    cloud: WorkRow.cloudLine(w, store: store))
                 .onTapGesture {
                     // ⌘-click opens it in a window of its own;
                     // one already in its own window comes forward.
@@ -135,7 +136,8 @@ struct SidebarRow: View {
                         store.select(w.id)
                     }
                 }
-                .help(w.isOffline ? "\(w.node ?? "That machine") is offline" : "")
+                .help(store.asleepMachine(for: w) != nil ? "\(w.node ?? "Its machine") is asleep: sending it a message wakes it"
+                      : w.isOffline ? "\(w.node ?? "That machine") is offline" : "")
                 .contextMenu { WorkMenu(work: w) }
     }
 }

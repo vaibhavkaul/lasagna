@@ -340,6 +340,109 @@ final class SnapshotTests: XCTestCase {
         }
     }
 
+    /// Cloud Lasagna machines: their pages in Settings > Machines, the
+    /// sign-in cards, the repos and Claude setup steps, the New machine
+    /// wizard's new steps, AWS's screens, the SSH host picker, and a
+    /// sleeping machine in New work, the sidebar and the chat.
+    func testRenderCloudMachines() throws {
+        _ = NSApplication.shared
+        ThemeFixture.use("lasagna")
+        let cloud = SampleData.cloudStore()
+        func settings(_ id: String, _ s: AppStore? = nil) -> AnyView {
+            AnyView(MachinesSettings(live: false, previewSelection: MachinesSelection.cloud(id)).environment(s ?? SampleData.cloudStore()))
+        }
+        func card(_ m: Machine, _ change: (inout MachineSetup) -> Void) -> AnyView {
+            var m = m
+            change(&m.cloud!.machine!)
+            return AnyView(ScrollView {
+                LasagnaMachineCard(machine: m, box: m.cloud!, live: false,
+                                   previewRepos: SampleData.repoOptions, previewClaude: SampleData.claudeItems)
+                    .padding(20)
+            }
+            .background(Palette.card).environment(SampleData.cloudStore()))
+        }
+        func wizard(_ d: NewMachineDraft) -> AnyView {
+            AnyView(NewMachineWizard(draft: d, repos: SampleData.repoNames, live: false, preview: SampleData.wizardPreview) { _ in }
+                .padding(22).frame(width: 640, height: 620).background(Palette.card).environment(SampleData.cloudStore()))
+        }
+        let wide = CGSize(width: 860, height: 760)
+        let tall = CGSize(width: 860, height: 1000)
+        let sheet = CGSize(width: 640, height: 620)
+        var awsWhere = SampleData.machineDraft(.size, provider: "aws")
+        awsWhere.aws.subnetId = nil
+        var where_ = NewMachineDraft()
+        where_.provider = "aws"
+        var purpose = NewMachineDraft()
+        purpose.provider = "daytona"
+        purpose.role = MachineRole.machine
+        purpose.step = .purpose
+        var access = SampleData.machineDraft(.access, provider: "aws")
+        access.awsChecked = false
+        var account = SampleData.machineDraft(.account, provider: "aws")
+        account.aws.tags = nil
+        let shots: [(String, AnyView, CGSize)] = [
+            ("machines-cloud-asleep", settings("sb-7"), wide),
+            ("machines-cloud-signin", settings("i-0a1b2c3d4e5f60718"), tall),
+            ("machines-cloud-failed", settings("sb-9"), tall),
+            ("machines-cloud-ssh", settings("devbox"), wide),
+            ("machines-cloud-build-box", settings("sb-1", cloud), wide),
+            ("machine-destroying", { () -> AnyView in
+                var m = SampleData.alDente
+                m.cloud!.pending = "deleting"
+                return AnyView(LasagnaMachineCard(machine: m, box: m.cloud!, live: false).padding(20)
+                    .frame(width: 820).background(Palette.card).environment(SampleData.cloudStore()))
+            }(), wide),
+            ("machine-claude-signin", card(SampleData.alDente) { m in
+                m.signin.github = SampleData.signedIn.github
+                m.signin.claude = SignIn(state: SignInState.waiting, url: "https://claude.ai/oauth/authorize?code=true")
+            }, CGSize(width: 820, height: 900)),
+            ("machine-signin-expired", card(SampleData.devbox) { m in
+                m.signin.claude = SignIn(state: SignInState.signedOut)
+            }, CGSize(width: 820, height: 900)),
+            ("machine-repos", card(SampleData.alDente) { m in
+                m.stages = SampleData.stages(done: 3)
+                m.signin = SampleData.signedIn
+            }, CGSize(width: 820, height: 1000)),
+            ("machine-claude-setup", card(SampleData.alDente) { m in
+                m.stages = SampleData.stages(done: 4)
+                m.signin = SampleData.signedIn
+            }, CGSize(width: 820, height: 1000)),
+            ("make-machine", AnyView(MakeMachineSheet(name: "crispy-rigatoni", provider: "daytona", id: "sb-1", works: 1, live: false) { _ in }
+                .environment(cloud)), CGSize(width: 560, height: 520)),
+            ("adopt-sandbox", AnyView(AdoptSandboxSheet(live: false, preview: SampleData.adoptable) { _ in }
+                .environment(cloud)), CGSize(width: 560, height: 360)),
+            ("new-machine-where", wizard(where_), sheet),
+            ("new-machine-what-for", wizard(purpose), sheet),
+            ("new-machine-aws-access", wizard(access), sheet),
+            ("new-machine-aws-account", wizard(account), sheet),
+            ("new-machine-aws-where", wizard(awsWhere), sheet),
+            ("new-machine-ssh-host", wizard(SampleData.machineDraft(.host, provider: "ssh")), sheet),
+            ("new-machine-machine-repos", wizard(SampleData.machineDraft(.repos)), sheet),
+            ("new-machine-claude", wizard(SampleData.machineDraft(.claude)), sheet),
+            ("new-machine-machine-review", wizard(SampleData.machineDraft(.review)), sheet),
+            ("new-machine-aws-review", wizard(SampleData.machineDraft(.review, provider: "aws")), sheet),
+            ("aws-sso", AnyView(AWSSSOSheet(live: false) { _ in }.environment(cloud)), CGSize(width: 520, height: 520)),
+            ("aws-keys", AnyView(AWSKeysSheet(live: false) { _ in }.environment(cloud)), CGSize(width: 480, height: 500)),
+            ("aws-provider", AnyView(ScrollView {
+                AWSProviderPanel(provider: SampleData.aws, live: false, preview: SampleData.wizardPreview).padding(20)
+            }.background(Palette.card).environment(cloud)), CGSize(width: 600, height: 860)),
+            ("token-sheet", AnyView(TokenSheet(tool: "claude", machine: "al-dente") { _, _ in }.environment(cloud)), CGSize(width: 480, height: 360)),
+            ("new-work-cloud", AnyView(NewWorkSheet(previewNode: "zesty-orzo").environment(cloud)), CGSize(width: 520, height: 500)),
+            ("sidebar-waking", AnyView(Sidebar().environment(SampleData.cloudStore(waking: true))), CGSize(width: 300, height: 660)),
+            ("chat-waking", AnyView(RootView().environment(SampleData.cloudStore(selected: SampleData.orzoWork.id, waking: true))),
+             CGSize(width: 1440, height: 900)),
+            ("chat-asleep", AnyView(RootView().environment(SampleData.cloudStore(selected: SampleData.orzoWork.id))),
+             CGSize(width: 1440, height: 900)),
+        ]
+        for (name, view, size) in shots {
+            for dark in [true, false] {
+                let png = try render(view, size: size, dark: dark)
+                XCTAssertGreaterThan(png.count, 10_000, name)
+                try keep(png, "cloud/\(name)-\(dark ? "dark" : "light")")
+            }
+        }
+    }
+
     /// Pairing: the right panel's two tabs, asking in the tab, the @ list,
     /// the chat's cards and the New work chip.
     func testRenderPairing() throws {
@@ -601,6 +704,17 @@ final class SnapshotTests: XCTestCase {
                 .environment(autoSend)), CGSize(width: 400, height: 700), true),
             ("quick-new-work", AnyView(GlassStandIn(dark: true, radius: QuickMetrics.radius) { QuickNewWorkView(model: quick) }
                 .environment(quickStore)), CGSize(width: 780, height: 300), true),
+            ("cloud-machine-signin", AnyView(MachinesSettings(live: false, previewSelection: MachinesSelection.cloud("i-0a1b2c3d4e5f60718"))
+                .environment(SampleData.cloudStore())), CGSize(width: 860, height: 1000), true),
+            ("new-machine-where", AnyView(NewMachineWizard(draft: {
+                var d = NewMachineDraft()
+                d.provider = "aws"
+                return d
+            }(), repos: SampleData.repoNames, live: false, preview: SampleData.wizardPreview) { _ in }
+                .padding(22).frame(width: 640, height: 620).background(Palette.card)
+                .environment(SampleData.cloudStore())), CGSize(width: 640, height: 620), true),
+            ("new-work-cloud", AnyView(NewWorkSheet(previewNode: "zesty-orzo").environment(SampleData.cloudStore())),
+             CGSize(width: 520, height: 500), true),
             ("phone-sheet", AnyView(PhoneSheet(workID: SampleData.pairID, preview: phone)
                 .frame(maxHeight: .infinity, alignment: .top).background(Palette.card.ignoresSafeArea())
                 .environment(SampleData.store())), CGSize(width: 420, height: 548), true),

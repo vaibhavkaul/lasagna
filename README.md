@@ -52,7 +52,7 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 - [Works](#works): tickets, links, hand-offs, finishing · [approvals](#approvals) · [messages to the agent](#messages-to-the-agent)
 - [Workflows](#workflows)
 - [Review profiles](#review-profiles): profiles, takes, [pairing](#pair-with-a-review-profile)
-- [More machines](#more-machines)
+- [More machines](#more-machines) · [cloud machines](#cloud-machines)
 - [Build boxes](#build-boxes)
 - [Web and phone](#web-and-phone)
 - [Themes](#themes)
@@ -363,6 +363,32 @@ lasagna join 192.168.1.20:7433 3f9a1c2b7d04
 - Settings > Machines shows each machine's version. When one is behind, **Update** runs `lasagna update` on it from here (the same as running it there: it restarts that machine's daemon, and its agents keep running), and **Update all** does every machine that's behind. One update runs at a time on a machine. A machine on a release from before this was added says to update it on that machine.
 - **Move a work to another machine** with **Move to mini…** in the work's menu, while its agent is idle or ended. Its branches are pushed, the work is made again there with the same summary, tickets, docs, pin and build box (when that machine has the provider), on the same branches, and a fresh agent starts with a note in its CLAUDE.md saying where the work came from. The copy it left is completed, its folder and worktrees kept. Uncommitted changes stop the move: commit them first. If the other machine already has a branch of the same name with commits that were never pushed, the move sheet shows them before anything happens, and **Replace its branch and move** keeps those commits on a local `lasagna/backup/<branch>-<date>-<time>` branch there, removes a stale worktree it's checked out in (unless that has uncommitted changes), and moves; nothing but the work's own branches is pushed. Both machines need the repos, and a Lasagna with this feature.
 
+### Cloud machines
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/cloud-machine-signin-dark.png" alt="Settings > Machines with the AWS machine al-dente selected: its setup stages, waiting on a GitHub sign-in with a device code to approve"></td>
+    <td width="50%"><img src="docs/images/new-machine-where-dark.png" alt="The New machine wizard asking where the machine should come from: Daytona, AWS or a box you can SSH to"><br><img src="docs/images/new-work-cloud-dark.png" alt="New work on the sleeping machine zesty-orzo: it wakes in about 30s when you Create, and what it costs an hour while awake"></td>
+  </tr>
+</table>
+
+A Lasagna machine doesn't have to be a Mac. It can be a box at Daytona, an EC2 instance in your AWS account, or any host in your `~/.ssh/config`, and this Mac sets it up for you.
+
+In the app, **New machine…** in Settings > Machines asks where it comes from and what it's for (a build box, or a Lasagna machine that runs agents). AWS goes through a profile in `~/.aws` (SSO, keys, a role or a credential helper; **Set up SSO…** and **Paste access keys…** write one for you), checks with dry runs what that access may do, and asks for the network, size, image and tags. A box you can SSH to is picked from `~/.ssh/config`, with whether it answers. Then you choose the repos to clone (each git-crypt key and `.env` file only if you tick it) and the parts of your Claude setup to bring. The machine's page shows each stage as it runs, with Retry when one fails, and cards for its GitHub and Claude sign-ins: a device code to copy, a link and a code to paste back, or a token. The same cards come back if a sign-in there runs out. **Make it a Lasagna machine…** on a build box's page, and **Add a sandbox you made**, start from a box you already have.
+
+From the command line:
+
+```sh
+lasagna machine new daytona --vcpu 4 --memory 8   # a new box
+lasagna machine make daytona <box-id>             # a build box, or a sandbox you made elsewhere
+lasagna machine add-ssh devbox                    # a host from ~/.ssh/config
+lasagna machine status <name> --wait
+```
+
+It goes through Install (tmux, git, gh, Claude Code, this Mac's Lasagna version, what its repos need), Connect (its daemon joins this Mac, back over ssh, so the box never needs a public address), Sign in, Repos, Claude setup and Check, and each step can be run again. Signing in is yours to do: `lasagna machine signin <name> github` prints GitHub's device code, and `... claude` a link whose code you send back with `lasagna machine claude-code`. A token works too (`--token-file`). Repos are cloned from their origins; a repo's git-crypt key and each `.env` file go along only when you pick them, and so do parts of `~/.claude` (skills, agents, commands, plugins, permissions, MCP servers, hooks; ones holding a secret or a Mac path are never picked for you).
+
+A box sleeps 30 minutes after its last work goes idle (`lasagna machine sleep-after <name> <minutes>`) and stays up while any agent there is working or waiting on you. Opening or messaging one of its works, approving there, or starting a new one on it wakes it. `lasagna machine destroy <name>` signs it out of GitHub and Claude before deleting the box. The daemon API for this is in [docs/cloud-machines.md](docs/cloud-machines.md).
+
 ## Build boxes
 
 <p align="center">
@@ -372,7 +398,7 @@ lasagna join 192.168.1.20:7433 3f9a1c2b7d04
 Need more room for builds? A **build box** is a machine at a cloud provider (Daytona for now) that only runs commands: no Claude, no Lasagna and no secrets on it. Claude stays on your Lasagna machine. Each box gets a pasta name, like `crispy-rigatoni`.
 
 1. **Set up the provider.** In Settings > Machines, choose **Daytona** under Providers, paste an API key ("Get a key" opens the Daytona dashboard) and Save. Lasagna checks the key with Daytona, then keeps it in `~/.lasagna/providers`, readable only by you. A `DAYTONA_API_KEY` environment variable works too, and wins.
-2. **Make a box.** Choose **+ New build box…**:
+2. **Make a box.** Choose **+ New machine…**, where it comes from, and **A build box**:
    - which repos it's for;
    - what they need, read from their version files, `package.json`, Gradle and compose files;
    - how many vCPUs and how much memory, with a suggestion from the repos, the price per hour while it runs and per month while it's stopped (its disk);

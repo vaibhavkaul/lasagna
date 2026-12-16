@@ -240,6 +240,11 @@ func (s *Server) agentPane(w api.Work) (string, error) {
 type Send struct {
 	Text  string `json:"text"`
 	Enter bool   `json:"enter"`
+	// Deliver sends it as a delivery instead of typing it in now: the main
+	// asks for it when the work's machine just woke, and its agent may not
+	// be at its prompt yet (still starting, or at Claude's login). The
+	// answer waits for how it went.
+	Deliver bool `json:"deliver,omitempty"`
 }
 
 // sendHandler types text into a work's agent as a paste, so several lines
@@ -253,6 +258,10 @@ func (s *Server) sendHandler(w http.ResponseWriter, r *http.Request) {
 	var req Send
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.Deliver && req.Enter && strings.TrimSpace(req.Text) != "" {
+		s.sendAsDelivery(w, wk.ID, req.Text)
 		return
 	}
 	pane, err := s.agentPane(wk)

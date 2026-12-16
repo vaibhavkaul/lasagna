@@ -141,6 +141,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	s.planRoutes(mux, guard)
 	s.deliveryRoutes(mux, guard)
 	s.updateRoutes(mux, guard)
+	s.machineRoutes(mux, guard)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "socket": s.Tmux.Socket,
 			"version": s.Version, "latest_version": s.LatestVersion(),
@@ -203,6 +204,15 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /providers", guard(s.providersHandler))
 	mux.HandleFunc("POST /providers/{name}", guard(s.setProviderHandler))
 	mux.HandleFunc("DELETE /providers/{name}", guard(s.removeProviderHandler))
+	mux.HandleFunc("GET /providers/aws", guard(s.awsGetHandler))
+	mux.HandleFunc("PUT /providers/aws", guard(s.awsSetHandler))
+	mux.HandleFunc("GET /providers/aws/profiles", guard(s.awsProfilesHandler))
+	mux.HandleFunc("POST /providers/aws/signin", guard(s.awsSignInHandler))
+	mux.HandleFunc("POST /providers/aws/sso", guard(s.awsSSOHandler))
+	mux.HandleFunc("POST /providers/aws/keys", guard(s.awsKeysHandler))
+	mux.HandleFunc("POST /providers/aws/check", guard(s.awsCheckHandler))
+	mux.HandleFunc("POST /providers/aws/perms", guard(s.awsPermsHandler))
+	mux.HandleFunc("GET /providers/aws/networks", guard(s.awsNetworksHandler))
 	mux.HandleFunc("GET /appearance", guard(s.appearanceHandler))
 	mux.HandleFunc("PUT /appearance", guard(s.setAppearanceHandler))
 	mux.HandleFunc("GET /settings/approvals", guard(s.approvalSettingsHandler))

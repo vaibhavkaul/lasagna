@@ -28,13 +28,19 @@ import (
 // knownProviders are the providers Lasagna can make machines at.
 var knownProviders = []struct{ name, title, keyURL string }{
 	{"daytona", "Daytona", cloud.DaytonaKeyURL},
+	{"aws", "AWS", ""},
 }
 
-// newProvider makes a provider client for a key; tests point it at a fake.
+// newProvider makes a provider client for a key (for AWS, its settings as
+// JSON); tests point it at a fake.
 var newProvider = func(name, key string) cloud.Provider {
 	switch name {
 	case "daytona":
 		return &cloud.Daytona{Key: key}
+	case "aws":
+		var set api.AWSSettings
+		_ = json.Unmarshal([]byte(key), &set)
+		return newAWS(set)
 	}
 	return nil
 }
@@ -55,6 +61,7 @@ type providerCheck struct {
 	account cloud.Account
 	key     string // the key it was checked with, to notice a change
 	at      time.Time
+	signIn  bool // an AWS profile whose sign-in has run out
 }
 
 type cloudState struct {
@@ -73,19 +80,38 @@ func (s *Server) keys() cloud.Keys {
 	return cloud.Keys{Dir: filepath.Join(s.StateDir, "providers")}
 }
 
+// providerKey is what a provider signs in with and where it's from: a
+// saved or environment key, or, for AWS, its settings (a profile name, no
+// secret) as JSON.
+func (s *Server) providerKey(name string) (key, source string) {
+	if name == "aws" {
+		set, ok := s.awsSettings()
+		if !ok {
+			return "", ""
+		}
+		b, _ := json.Marshal(set)
+		return string(b), "profile"
+	}
+	return s.keys().Load(name)
+}
+
 // provider is a configured provider's client, or nil without a key.
 func (s *Server) provider(name string) cloud.Provider {
-	key, _ := s.keys().Load(name)
+	key, _ := s.providerKey(name)
 	if key == "" {
 		return nil
 	}
-	return newProvider(name, key)
+	p := newProvider(name, key)
+	if a, ok := p.(*cloud.AWS); ok {
+		a.KeyDir = s.awsKeyDir()
+	}
+	return p
 }
 
 // check asks the provider whether its key works, at most once a minute per
 // key, and remembers the answer.
 func (s *Server) check(ctx context.Context, name string, force bool) providerCheck {
-	key, _ := s.keys().Load(name)
+	key, _ := s.providerKey(name)
 	cs := s.cloudState()
 	cs.mu.Lock()
 	c, ok := cs.checks[name]
@@ -100,6 +126,8 @@ func (s *Server) check(ctx context.Context, name string, force bool) providerChe
 		cancel()
 		if err != nil {
 			c.err = err.Error()
+			var si *cloud.AWSSignInError
+			c.signIn = errors.As(err, &si)
 		} else {
 			c.ok, c.account = true, acct
 		}
@@ -116,7 +144,7 @@ func (s *Server) Providers(ctx context.Context) []api.Provider {
 	out := []api.Provider{}
 	for _, kp := range knownProviders {
 		p := api.Provider{Name: kp.name, Title: kp.title, KeyURL: kp.keyURL}
-		key, src := s.keys().Load(kp.name)
+		key, src := s.providerKey(kp.name)
 		if c := newProvider(kp.name, "x"); c != nil {
 			p.PricePerVCPU, p.PricePerGiBMem = c.UnitPrices()
 			p.PricePerGiBDisk, p.FreeDiskGiB = c.DiskPrice()
@@ -124,8 +152,12 @@ func (s *Server) Providers(ctx context.Context) []api.Provider {
 		if key != "" {
 			p.Configured, p.Source = true, src
 			c := s.check(ctx, kp.name, false)
-			p.OK, p.Error = c.ok, c.err
+			p.OK, p.Error, p.NeedsSignIn = c.ok, c.err, c.signIn
 			p.Account, p.MaxVCPU, p.MaxMemoryGiB = c.account.Name, c.account.MaxVCPU, c.account.MaxMemoryGiB
+			if kp.name == "aws" {
+				set, _ := s.awsSettings()
+				p.Profile, p.Region = set.Profile, set.Region
+			}
 		}
 		out = append(out, p)
 	}
@@ -151,6 +183,9 @@ func knownProvider(name string) bool {
 func (s *Server) SetProviderKey(ctx context.Context, name, key string) (api.Provider, error) {
 	if !knownProvider(name) {
 		return api.Provider{}, errors.New("unknown provider " + name)
+	}
+	if name == "aws" {
+		return api.Provider{}, errors.New("AWS uses a profile, not a key: PUT /providers/aws")
 	}
 	key = strings.TrimSpace(key)
 	if key == "" {
@@ -196,7 +231,11 @@ func (s *Server) removeProviderHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown provider "+name, http.StatusNotFound)
 		return
 	}
-	if err := s.keys().Remove(name); err != nil {
+	remove := s.keys().Remove
+	if name == "aws" {
+		remove = func(string) error { return s.removeAWSSettings() }
+	}
+	if err := remove(name); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -259,6 +298,10 @@ type boxRecord struct {
 	// Resize is a resize of this box under way, or the last one that
 	// failed.
 	Resize *api.BoxResize `json:"resize,omitempty"`
+	// Role is api.RoleMachine for a Lasagna machine; empty is a build box.
+	Role string `json:"role,omitempty"`
+	// Machine is a Lasagna machine's stages and state.
+	Machine *machineRecord `json:"machine,omitempty"`
 }
 
 // Docker says the box was set up with Docker.
@@ -348,7 +391,19 @@ func (s *Server) boxRecord(id string) (boxRecord, bool) {
 	return r, json.Unmarshal(b, &r) == nil
 }
 
+// saveBox saves a box's record, keeping the machine role and state on disk:
+// build-box flows hold a copy for minutes, and only updateBox changes
+// those.
 func (s *Server) saveBox(id string, r boxRecord) {
+	machineMu.Lock()
+	defer machineMu.Unlock()
+	if old, ok := s.boxRecord(id); ok {
+		r.Role, r.Machine = old.Role, old.Machine
+	}
+	s.writeBox(id, r)
+}
+
+func (s *Server) writeBox(id string, r boxRecord) {
 	_ = os.MkdirAll(filepath.Dir(s.boxPath(id)), 0o700)
 	_ = writeJSONFile(s.boxPath(id), r)
 	s.forgetMachines()
@@ -377,6 +432,12 @@ func (s *Server) saveBoxMeter(id string, m boxMeter) {
 // boot and installs what it needs. It returns once the provider accepts
 // it; GET /machines shows the rest.
 func (s *Server) NewMachine(ctx context.Context, req api.NewMachine) (api.CloudBox, error) {
+	return s.newBox(ctx, req, nil)
+}
+
+// newBox makes a box: a build box, set up in the background, or with
+// machine set, a Lasagna machine, whose own stages install it.
+func (s *Server) newBox(ctx context.Context, req api.NewMachine, machine *machineRecord) (api.CloudBox, error) {
 	p := s.provider(req.Provider)
 	if p == nil {
 		return api.CloudBox{}, errors.New(req.Provider + " isn't set up: add its API key in Settings > Providers")
@@ -387,6 +448,9 @@ func (s *Server) NewMachine(ctx context.Context, req api.NewMachine) (api.CloudB
 	labels := map[string]string{}
 	if len(req.Repos) > 0 {
 		labels[cloud.LabelRepos] = strings.Join(req.Repos, ",")
+	}
+	if machine != nil {
+		labels[cloud.LabelRole] = cloud.RoleMachine
 	}
 	name := cloud.CleanName(req.Name)
 	if strings.TrimSpace(req.Name) != "" && name == "" {
@@ -410,6 +474,13 @@ func (s *Server) NewMachine(ctx context.Context, req api.NewMachine) (api.CloudB
 	cancel()
 	if err != nil {
 		return api.CloudBox{}, err
+	}
+	if machine != nil {
+		machine.Name = name
+		s.updateBox(m.ID, func(r *boxRecord) {
+			*r = boxRecord{Provider: req.Provider, Phase: api.PhaseCreating, Needs: req.Needs, Role: api.RoleMachine, Machine: machine}
+		})
+		return s.cloudBox(p, m, req.Provider), nil
 	}
 	s.saveBox(m.ID, boxRecord{Provider: req.Provider, Phase: api.PhaseCreating, Needs: req.Needs})
 	go s.bringUp(p, m.ID, req.Needs)
@@ -633,6 +704,15 @@ func (s *Server) cloudBox(p cloud.Provider, m cloud.Machine, provider string) ap
 		box.Resize = &r
 	}
 	box.Sync = s.boxSync(m.ID)
+	box.Role = api.RoleBuild
+	if haveRec && rec.isMachine() {
+		box.Role = api.RoleMachine
+		box.Asleep = rec.Machine.Asleep && state != api.CloudRunning
+		ms := s.machineSetup(provider, m.ID)
+		box.Machine = &ms
+	} else if m.Labels[cloud.LabelRole] == cloud.RoleMachine {
+		box.Role = api.RoleMachine
+	}
 	return box
 }
 
@@ -661,14 +741,24 @@ func (s *Server) cloudMachines(ctx context.Context) []api.Machine {
 			out = append(out, api.Machine{Name: name, Kind: api.KindBuild, Online: box.State == api.CloudRunning, Cloud: &box})
 		}
 	}
-	return out
+	return append(out, s.sshMachines()...)
 }
 
 // cloudAction starts, stops or deletes a cloud machine.
 func (s *Server) cloudAction(ctx context.Context, provider, id, action string) error {
-	p := s.provider(provider)
+	p := s.machineProvider(provider)
 	if p == nil {
 		return errors.New(provider + " isn't set up")
+	}
+	if provider == cloud.SSHProviderName {
+		if action != "delete" {
+			return errors.New("Lasagna can't start or stop a host from ~/.ssh/config")
+		}
+		// Forgetting it: signed out, its node removed, its record gone.
+		s.signOutMachine(p, id)
+		_ = os.Remove(s.boxPath(id))
+		s.forgetMachines()
+		return nil
 	}
 	pending := map[string]string{"start": api.PendingStarting, "stop": api.PendingStopping, "delete": api.PendingDeleting}[action]
 	if pending == "" {
@@ -721,6 +811,8 @@ func (s *Server) settle(p cloud.Provider, id, action string) {
 	case "stop":
 		err = p.Stop(ctx, id)
 	case "delete":
+		// A Lasagna machine is signed out of GitHub and Claude first.
+		s.signOutMachine(p, id)
 		err = p.Delete(ctx, id)
 		if errors.Is(err, cloud.ErrNotFound) {
 			err = nil

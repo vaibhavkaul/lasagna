@@ -178,7 +178,12 @@ final class DaemonClient: @unchecked Sendable {
         try await call("POST", work(id) + "/move/check", ["machine": machine])
     }
 
-    func create(_ req: CreateWork) async throws -> Work { try await call("POST", "/works", req) }
+    func create(_ req: CreateWork) async throws -> Work {
+        var r = request("POST", "/works", body: try JSON.encoder.encode(req))
+        // A sleeping cloud machine wakes first, which can take a minute.
+        if req.node?.isEmpty == false { r.timeoutInterval = 330 }
+        return try JSON.decoder.decode(Work.self, from: try await send(r))
+    }
     func start(_ id: String) async throws -> Work { try await call("POST", work(id) + "/start", [String: String]()) }
     func resume(_ id: String) async throws -> Work { try await call("POST", work(id) + "/resume", [String: String]()) }
     func setSummary(_ id: String, _ summary: String) async throws -> Work {
@@ -213,10 +218,14 @@ final class DaemonClient: @unchecked Sendable {
         try await callNoResult("POST", "/approvals/" + Self.escape(approvalID), ["approve": approve])
     }
 
-    /// Types text into the work's agent as one paste, then Enter.
+    /// Types text into the work's agent as one paste, then Enter. A work on
+    /// a sleeping Lasagna machine wakes it first, and the message waits for
+    /// its agent's prompt, so this may take a few minutes.
     func sendText(_ id: String, _ text: String) async throws {
         struct Send: Encodable { var text: String; var enter: Bool }
-        try await callNoResult("POST", work(id) + "/send", Send(text: text, enter: true))
+        var req = request("POST", work(id) + "/send", body: try JSON.encoder.encode(Send(text: text, enter: true)))
+        req.timeoutInterval = 330
+        _ = try await send(req)
     }
 
     func keys(_ id: String, _ keys: [String]) async throws {

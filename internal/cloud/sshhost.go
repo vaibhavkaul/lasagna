@@ -1,0 +1,250 @@
+package cloud
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// SSHHost is the provider-neutral "a box you can SSH to": any host alias in
+// the person's ~/.ssh/config. Lasagna can't make, start, stop or delete
+// these; it only logs in, with the person's own ssh setup (bastions,
+// proxies and keys keep working). Its sshd allows ssh -R.
+type SSHHost struct {
+	// Hosts is the aliases added as Lasagna machines, by machine id.
+	Hosts func() map[string]string
+	// Program is the ssh program; empty is /usr/bin/ssh.
+	Program string
+	// ConfigPath is the person's ssh config, for the host list; empty is
+	// ~/.ssh/config.
+	ConfigPath string
+}
+
+// SSHProviderName is the SSH host provider's name in machine records and
+// API paths.
+const SSHProviderName = "ssh"
+
+// SSHHostID is the machine id of an SSH host alias.
+func SSHHostID(alias string) string { return "ssh-" + CleanName(alias) }
+
+func (h *SSHHost) Name() string { return SSHProviderName }
+
+func (h *SSHHost) ssh() string {
+	if h.Program != "" {
+		return h.Program
+	}
+	return "/usr/bin/ssh"
+}
+
+func (h *SSHHost) alias(id string) (string, error) {
+	if h.Hosts != nil {
+		if a, ok := h.Hosts()[id]; ok {
+			return a, nil
+		}
+	}
+	return "", fmt.Errorf("%w: no SSH host %s", ErrNotFound, id)
+}
+
+func (h *SSHHost) Check(context.Context) (Account, error) { return Account{Name: "~/.ssh/config"}, nil }
+
+func (h *SSHHost) Create(context.Context, Spec) (Machine, error) {
+	return Machine{}, fmt.Errorf("%w: add a host from ~/.ssh/config instead", ErrUnsupported)
+}
+
+// Get says an added host runs: Lasagna can't start or stop it, so whether
+// it answers is the transport's business.
+func (h *SSHHost) Get(_ context.Context, id string) (Machine, error) {
+	a, err := h.alias(id)
+	if err != nil {
+		return Machine{}, err
+	}
+	return Machine{ID: id, Name: CleanName(a), State: Running, Labels: map[string]string{Label: "1", LabelRole: RoleMachine}}, nil
+}
+
+func (h *SSHHost) List(ctx context.Context) ([]Machine, error) {
+	var out []Machine
+	if h.Hosts == nil {
+		return nil, nil
+	}
+	for id := range h.Hosts() {
+		if m, err := h.Get(ctx, id); err == nil {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+func (h *SSHHost) Start(context.Context, string) error  { return ErrUnsupported }
+func (h *SSHHost) Stop(context.Context, string) error   { return ErrUnsupported }
+func (h *SSHHost) Delete(context.Context, string) error { return nil }
+
+// Run runs command on the host over the person's own ssh setup.
+func (h *SSHHost) Run(ctx context.Context, id, command string, timeout time.Duration) (Result, error) {
+	a, err := h.alias(id)
+	if err != nil {
+		return Result{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, h.ssh(), HostArgs(a, command)...).CombinedOutput()
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+		return Result{ExitCode: 0, Output: string(out)}, nil
+	case errors.As(err, &ee) && ee.ExitCode() != 255:
+		return Result{ExitCode: ee.ExitCode(), Output: string(out)}, nil
+	}
+	return Result{}, fmt.Errorf("ssh %s: %w: %s", a, err, strings.TrimSpace(string(out)))
+}
+
+// HostArgs is ssh's arguments to run command on alias without a terminal
+// or a password prompt.
+func HostArgs(alias, command string) []string {
+	return []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-T", alias, command}
+}
+
+func (h *SSHHost) Price(int, int, int) float64             { return 0 }
+func (h *SSHHost) UnitPrices() (float64, float64)          { return 0, 0 }
+func (h *SSHHost) DiskPrice() (float64, int)               { return 0, 0 }
+func (h *SSHHost) KeepAlive(context.Context, string) error { return nil }
+
+// SSH resolves the alias with `ssh -G`, so Lasagna's own ssh config reaches
+// it the same way the person's does.
+func (h *SSHHost) SSH(ctx context.Context, id string) (SSHLogin, error) {
+	a, err := h.alias(id)
+	if err != nil {
+		return SSHLogin{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, h.ssh(), "-G", a).Output()
+	if err != nil {
+		return SSHLogin{}, fmt.Errorf("ssh -G %s: %w", a, err)
+	}
+	home, _ := os.UserHomeDir()
+	return ParseSSHG(string(out), home, fileExists), nil
+}
+
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// ParseSSHG reads `ssh -G` output into a login: the host name, port and
+// user it resolves to, the first identity file that exists, and a proxy
+// command (a ProxyJump made one). The login never ends; its sshd takes -R.
+func ParseSSHG(out, home string, exists func(string) bool) SSHLogin {
+	l := SSHLogin{Port: 22, ReverseForward: true, Expires: time.Now().AddDate(10, 0, 0)}
+	var jump string
+	sc := bufio.NewScanner(strings.NewReader(out))
+	for sc.Scan() {
+		k, v, ok := strings.Cut(strings.TrimSpace(sc.Text()), " ")
+		if !ok {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		switch strings.ToLower(k) {
+		case "hostname":
+			l.Host = v
+		case "user":
+			l.User = v
+		case "port":
+			if p, err := strconv.Atoi(v); err == nil {
+				l.Port = p
+			}
+		case "identityfile":
+			p := v
+			if strings.HasPrefix(p, "~/") {
+				p = filepath.Join(home, p[2:])
+			}
+			if l.IdentityFile == "" && exists(p) {
+				l.IdentityFile = p
+			}
+		case "proxycommand":
+			if v != "none" {
+				l.ProxyCommand = v
+			}
+		case "proxyjump":
+			if v != "none" {
+				jump = v
+			}
+		}
+	}
+	if l.ProxyCommand == "" && jump != "" {
+		hops := strings.Split(jump, ",")
+		last := hops[len(hops)-1]
+		cmd := "/usr/bin/ssh"
+		if len(hops) > 1 {
+			cmd += " -J " + strings.Join(hops[:len(hops)-1], ",")
+		}
+		l.ProxyCommand = cmd + " -W [%h]:%p " + last
+	}
+	return l
+}
+
+// SSHConfigHosts lists the host aliases in an ssh config (and the files it
+// includes), skipping patterns with wildcards or negations.
+func SSHConfigHosts(path string) []string {
+	seen := map[string]bool{}
+	var out []string
+	var read func(p string, depth int)
+	read = func(p string, depth int) {
+		if depth > 5 {
+			return
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			f := strings.Fields(strings.ReplaceAll(line, "=", " "))
+			if len(f) < 2 {
+				continue
+			}
+			switch strings.ToLower(f[0]) {
+			case "host":
+				for _, a := range f[1:] {
+					if strings.ContainsAny(a, "*?!") || seen[a] {
+						continue
+					}
+					seen[a] = true
+					out = append(out, a)
+				}
+			case "include":
+				for _, pat := range f[1:] {
+					if strings.HasPrefix(pat, "~/") {
+						home, _ := os.UserHomeDir()
+						pat = filepath.Join(home, pat[2:])
+					} else if !filepath.IsAbs(pat) {
+						pat = filepath.Join(filepath.Dir(path), pat)
+					}
+					matches, _ := filepath.Glob(pat)
+					for _, m := range matches {
+						read(m, depth+1)
+					}
+				}
+			}
+		}
+	}
+	read(path, 0)
+	return out
+}
+
+// HostsPath is the person's ssh config for SSHConfigHosts.
+func (h *SSHHost) HostsPath() string {
+	if h.ConfigPath != "" {
+		return h.ConfigPath
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".ssh", "config")
+}

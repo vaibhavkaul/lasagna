@@ -1,0 +1,245 @@
+package daemon
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/cloud"
+	"github.com/vaibhavkaul/lasagna/internal/store"
+	"github.com/vaibhavkaul/lasagna/internal/workflows"
+)
+
+// countingBox is a provider with one running box that counts the commands
+// run on it.
+type countingBox struct {
+	cloud.Provider
+	runs *atomic.Int32
+}
+
+func (b countingBox) Name() string { return "daytona" }
+func (b countingBox) Get(_ context.Context, id string) (cloud.Machine, error) {
+	return cloud.Machine{ID: id, Name: "zesty-orzo", State: cloud.Running}, nil
+}
+func (b countingBox) Run(context.Context, string, string, time.Duration) (cloud.Result, error) {
+	b.runs.Add(1)
+	return cloud.Result{}, nil
+}
+
+// A machine whose Install is done doesn't install again when its stages
+// run after a failure: the runner picks up at Connect, and stops there.
+func TestMachineStagesResumeAfterTheDoneOnes(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "lasagna.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := &Server{Store: db, StateDir: dir, Version: "dev"}
+	var runs atomic.Int32
+	oldProvider, oldBinary := newProvider, machineBinary
+	newProvider = func(string, string) cloud.Provider { return countingBox{runs: &runs} }
+	machineBinary = func() string { return "" }
+	t.Cleanup(func() { newProvider, machineBinary = oldProvider, oldBinary })
+	if err := s.keys().Save("daytona", "sample-key"); err != nil {
+		t.Fatal(err)
+	}
+
+	m := newMachineRecord("zesty-orzo", 30)
+	m.stage(api.StageInstall).State = api.StageDone
+	m.stage(api.StageConnect).State = api.StageFailed
+	s.saveBox("sb-1", boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: m})
+
+	s.runMachine("sb-1")
+
+	if n := runs.Load(); n != 0 {
+		t.Fatalf("the install ran again (%d commands)", n)
+	}
+	got := s.machineSetup("daytona", "sb-1")
+	states := map[string]api.MachineStage{}
+	for _, st := range got.Stages {
+		states[st.Name] = st
+	}
+	if states[api.StageInstall].State != api.StageDone {
+		t.Errorf("install = %+v", states[api.StageInstall])
+	}
+	if c := states[api.StageConnect]; c.State != api.StageFailed || !strings.Contains(c.Error, "test build") {
+		t.Errorf("connect = %+v", c)
+	}
+	if states[api.StageSignIn].State != api.StagePending {
+		t.Errorf("sign in ran past a failed connect: %+v", states[api.StageSignIn])
+	}
+}
+
+// The tunnel's ssh asks for the box's 127.0.0.1:7434 to reach this
+// daemon, and gives up rather than living on without the forward.
+func TestForwardArgs(t *testing.T) {
+	args := ForwardArgs("/tmp/cfg", "lasagna-box-x", "127.0.0.1:7433")
+	if !slices.Contains(args, "127.0.0.1:7434:127.0.0.1:7433") || !slices.Contains(args, "ExitOnForwardFailure=yes") ||
+		!slices.Contains(args, "-N") || args[len(args)-1] != "lasagna-box-x" {
+		t.Fatalf("args = %v", args)
+	}
+	if r := RelayArgs("/tmp/cfg", "lasagna-box-x"); r[len(r)-1] != cloud.RelayCommand || slices.Contains(r, "-R") {
+		t.Fatalf("relay args = %v", r)
+	}
+}
+
+// A build-box flow saving the copy it read before the box became a
+// machine keeps the machine's role and stages (it used to wipe them).
+func TestSaveBoxKeepsTheMachine(t *testing.T) {
+	s := &Server{StateDir: t.TempDir()}
+	stale := boxRecord{Provider: "daytona", Phase: api.PhaseCreating}
+	s.saveBox("sb-1", stale)
+	s.updateBox("sb-1", func(r *boxRecord) { r.Role, r.Machine = api.RoleMachine, newMachineRecord("zesty-orzo", 30) })
+	stale.Phase = api.PhaseReady
+	s.saveBox("sb-1", stale)
+	if r, _ := s.boxRecord("sb-1"); !r.isMachine() || r.Phase != api.PhaseReady {
+		t.Fatalf("record = %+v", r)
+	}
+}
+
+// lifeBox records what the lifecycle loop asks of the provider.
+type lifeBox struct {
+	countingBox
+	calls []string
+}
+
+func (b *lifeBox) Get(_ context.Context, id string) (cloud.Machine, error) {
+	return cloud.Machine{ID: id, State: cloud.Running}, nil
+}
+func (b *lifeBox) Stop(context.Context, string) error {
+	b.calls = append(b.calls, "stop")
+	return nil
+}
+func (b *lifeBox) KeepAlive(context.Context, string) error {
+	b.calls = append(b.calls, "keepalive")
+	return nil
+}
+func (b *lifeBox) SetLifecycle(context.Context, string, int, int) error {
+	b.calls = append(b.calls, "lifecycle")
+	return nil
+}
+
+// The Mac's idle rule is for machines only: a build box keeps the
+// provider's own idle stop and lifetime, untouched.
+func TestLifecycleLeavesBuildBoxesAlone(t *testing.T) {
+	s := &Server{StateDir: t.TempDir()}
+	box := &lifeBox{}
+	old := newProvider
+	newProvider = func(string, string) cloud.Provider { return box }
+	t.Cleanup(func() { newProvider = old })
+	if err := s.keys().Save("daytona", "sample-key"); err != nil {
+		t.Fatal(err)
+	}
+	long := time.Now().Add(-48 * time.Hour)
+	s.saveBox("build-1", boxRecord{Provider: "daytona", Phase: api.PhaseReady})
+	s.lifeTick("build-1", time.Now())
+	if len(box.calls) != 0 {
+		t.Fatalf("build box: %v", box.calls)
+	}
+	m := newMachineRecord("zesty-orzo", 30)
+	m.LastBusy = long.Unix()
+	s.updateBox("mach-1", func(r *boxRecord) { *r = boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: m} })
+	s.lifeTick("mach-1", time.Now())
+	if !slices.Contains(box.calls, "stop") {
+		t.Fatalf("idle machine: %v", box.calls)
+	}
+}
+
+// While a machine sleeps the Mac watches its works' PRs: a change a
+// workflow acts on wakes it, and nothing else does.
+func TestAsleepMachineWakesForAWorkflow(t *testing.T) {
+	s := &Server{StateDir: t.TempDir()}
+	if err := workflows.Save(s.rulesPath(), []api.Workflow{{ID: "r1", Name: "after a merge", On: true,
+		Trigger: api.WorkflowTrigger{Kind: api.TriggerMerged}}}); err != nil {
+		t.Fatal(err)
+	}
+	url := "https://github.com/example/api/pull/7"
+	nodeWorksMu.Lock()
+	s.nodeWorksLocked()["n1"] = &nodeWorks{name: "zesty-orzo", offline: true, works: []api.Work{{
+		ID: "zesty-orzo:w-1a2b", Status: api.StatusIdle,
+		Repos: []api.WorkRepo{{Name: "api", Branch: "fix", PRs: []api.PR{{Number: 7, State: "OPEN", URL: url}}}}}}}
+	nodeWorksMu.Unlock()
+	t.Cleanup(func() { nodeWorksMu.Lock(); delete(nodeWorksBy, s); nodeWorksMu.Unlock() })
+	s.updateBox("mach-1", func(r *boxRecord) {
+		*r = boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: newMachineRecord("zesty-orzo", 30)}
+	})
+	s.markAsleep("mach-1", "zesty-orzo")
+	rec, _ := s.boxRecord("mach-1")
+	if !slices.Equal(rec.Machine.Resume, []string{"w-1a2b"}) {
+		t.Fatalf("resume = %v", rec.Machine.Resume)
+	}
+
+	state := "OPEN"
+	old := prState
+	prState = func(string) (api.PR, error) { return api.PR{Number: 7, State: state, URL: url}, nil }
+	t.Cleanup(func() { prState = old })
+	if why := s.changedWhileAsleep(rec.Machine); why != "" {
+		t.Fatalf("nothing changed, yet: %s", why)
+	}
+	state = "MERGED"
+	if why := s.changedWhileAsleep(rec.Machine); !strings.Contains(why, "after a merge") {
+		t.Fatalf("merged: %q", why)
+	}
+}
+
+// A machine whose Claude isn't signed in sleeps once idle even though its
+// works sit starting (at Claude's login); signed in, a starting work keeps
+// it awake.
+func TestStartingWorksBlockedOnSignInDontKeepAMachineAwake(t *testing.T) {
+	s := &Server{StateDir: t.TempDir()}
+	box := &lifeBox{}
+	old := newProvider
+	newProvider = func(string, string) cloud.Provider { return box }
+	t.Cleanup(func() { newProvider = old })
+	if err := s.keys().Save("daytona", "sample-key"); err != nil {
+		t.Fatal(err)
+	}
+	nodeWorksMu.Lock()
+	s.nodeWorksLocked()["n1"] = &nodeWorks{name: "zesty-orzo", works: []api.Work{{ID: "zesty-orzo:w-1a2b", Status: api.StatusStarting}}}
+	nodeWorksMu.Unlock()
+	t.Cleanup(func() { nodeWorksMu.Lock(); delete(nodeWorksBy, s); nodeWorksMu.Unlock() })
+
+	for _, c := range []struct {
+		claude string
+		sleeps bool
+	}{{api.SignInDone, false}, {api.SignInNone, true}, {api.SignInFailed, true}} {
+		box.calls = nil
+		m := newMachineRecord("zesty-orzo", 30)
+		m.LastBusy = time.Now().Add(-2 * time.Hour).Unix()
+		m.SignIn.Claude.State = c.claude
+		s.updateBox("mach-1", func(r *boxRecord) { *r = boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: m} })
+		s.lifeTick("mach-1", time.Now())
+		if got := slices.Contains(box.calls, "stop"); got != c.sleeps {
+			t.Errorf("claude %s: stopped = %v (%v)", c.claude, got, box.calls)
+		}
+	}
+}
+
+// The sign-in probe trusts claude auth status only as far as the token
+// works: a 401 from Claude's API is a refused token, not a sign-in.
+func TestReadSignInProbe(t *testing.T) {
+	ok := "GH:yes:dana\nCLAUDE:{\"loggedIn\":true,\"authMethod\":\"oauth_token\"}\nCLAUDE_CHECK:200\n"
+	gh, cl := readSignInProbe(ok)
+	if gh.State != api.SignInDone || gh.Account != "dana" || cl.State != api.SignInDone {
+		t.Fatalf("good token: %+v %+v", gh, cl)
+	}
+	_, cl = readSignInProbe("GH:no\nCLAUDE:{\"loggedIn\":true}\nCLAUDE_CHECK:401\n")
+	if cl.State != api.SignInFailed || cl.Error == "" {
+		t.Fatalf("refused token: %+v", cl)
+	}
+	// No answer from the API (offline, timed out) isn't a refusal.
+	_, cl = readSignInProbe("GH:no\nCLAUDE:{\"loggedIn\":true}\nCLAUDE_CHECK:000\n")
+	if cl.State != api.SignInDone {
+		t.Fatalf("unreachable: %+v", cl)
+	}
+	_, cl = readSignInProbe("GH:no\nCLAUDE:{\"loggedIn\":false}\n")
+	if cl.State != api.SignInNone {
+		t.Fatalf("signed out: %+v", cl)
+	}
+}

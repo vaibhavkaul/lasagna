@@ -39,3 +39,10 @@ func UseHelperFinder(f func() helpers.Finder) (restore func()) {
 	helperFinder = f
 	return func() { helperFinder = old }
 }
+
+// UseAWS points the AWS provider at f.
+func UseAWS(f func(set api.AWSSettings) cloud.Provider) (restore func()) {
+	old := newAWS
+	newAWS = f
+	return func() { newAWS = old }
+}

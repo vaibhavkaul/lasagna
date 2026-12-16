@@ -116,8 +116,8 @@ final class NewMachineDraftTests: XCTestCase {
         big.vcpu = 64
         big.memoryGib = 512
         d.apply(big, provider: p)
-        XCTAssertEqual(d.vcpu, 16, "kept within the provider's CPU limit")
-        XCTAssertEqual(d.memoryGib, 32, "kept within the provider's memory limit")
+        XCTAssertEqual(d.vcpu, 64, "no plan limit of Lasagna's own: the provider refuses what it won't make")
+        XCTAssertEqual(d.memoryGib, NewMachineDraft.maxMemory, "kept within the size menu")
         XCTAssertEqual(d.name, "", "the daemon suggests a pasta name, not the repos")
 
         d.skipped = ["service/postgres"]
