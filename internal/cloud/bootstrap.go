@@ -41,7 +41,18 @@ var safe = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
 // file, and it ends by writing the installed versions and ReadyMarker. No
 // repos are cloned and no secrets are written: the repos arrive by sync
 // later. It's idempotent.
-func Bootstrap(needs []api.Need) string {
+func Bootstrap(needs []api.Need) string { return BootstrapWith(needs, nil) }
+
+// Step is one extra step of a first-boot install: what the step file says
+// while it runs, and its shell.
+type Step struct {
+	What   string
+	Script string
+}
+
+// BootstrapWith is Bootstrap with extra steps run after the tools and
+// services, before the versions are read.
+func BootstrapWith(needs []api.Need, extra []Step) string {
 	var tools, skipped []string
 	var pkgs, services []string
 	for _, n := range needs {
@@ -70,7 +81,7 @@ func Bootstrap(needs []api.Need) string {
 			// the versions check below reports it.
 		}
 	}
-	total := 3 + len(tools) // base packages, mise, each tool, versions
+	total := 3 + len(tools) + len(extra) // base packages, mise, each tool, extras, versions
 	if len(pkgs) > 0 {
 		total++
 	}
@@ -107,6 +118,10 @@ grep -q 'mise/shims' "$HOME/.profile" 2>/dev/null || echo 'export PATH="$HOME/.l
 		for _, s := range services {
 			fmt.Fprintf(&b, "$SUDO service %s start || echo \"could not start %s\"\n", s, s)
 		}
+	}
+	for _, e := range extra {
+		step(&b, e.What)
+		b.WriteString(strings.TrimRight(e.Script, "\n") + "\n")
 	}
 	if len(skipped) > 0 {
 		fmt.Fprintf(&b, "echo \"skipped (not installed automatically): %s\"\n", strings.Join(skipped, " "))

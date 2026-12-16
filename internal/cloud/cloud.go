@@ -70,6 +70,9 @@ type Machine struct {
 	CreatedAt       time.Time
 	StartedAt       time.Time
 	Error           string
+	// Ephemeral is a machine that loses its disk when it stops, so it can
+	// never sleep.
+	Ephemeral bool
 }
 
 // Account is who a key acts as, and the largest machine it may make (0
@@ -122,6 +125,18 @@ type SSHLogin struct {
 	Port    int
 	User    string
 	Expires time.Time
+	// IdentityFile is the private key to log in with, when the machine
+	// needs one of its own (empty: ssh's defaults, or none for a gateway
+	// that takes a token in the login).
+	IdentityFile string
+	// ProxyCommand reaches the machine through something else (a bastion,
+	// AWS Session Manager); empty connects directly.
+	ProxyCommand string
+	// ReverseForward says the machine's sshd allows remote forwards
+	// (ssh -R), so a Lasagna machine reaches its main through one. Without
+	// it (Daytona's gateway refuses them) Lasagna relays over the ssh
+	// session's stdin and stdout instead.
+	ReverseForward bool
 }
 
 // StoppedPrice is what a stopped machine with diskGiB of disk costs an
@@ -133,6 +148,39 @@ func StoppedPrice(p Provider, diskGiB int) float64 {
 	}
 	return float64(diskGiB-free) * per
 }
+
+// Machines Lasagna turns into Lasagna machines (agents run there) carry
+// LabelRole; build boxes have none.
+const (
+	LabelRole   = "lasagna.role"
+	RoleMachine = "machine"
+)
+
+// Others is a provider that can list the account's machines Lasagna didn't
+// make, so one made in the provider's own dashboard can be adopted.
+type Others interface {
+	// ListOthers is every machine in the account without Label.
+	ListOthers(ctx context.Context) ([]Machine, error)
+}
+
+// Labeler is a provider that can replace a machine's labels.
+type Labeler interface {
+	SetLabels(ctx context.Context, id string, labels map[string]string) error
+}
+
+// Lifecycle is a provider whose machines stop themselves: after an idle
+// time, and at the end of a lifetime counted from their start. Lasagna
+// machines set both so the Mac decides when they sleep, with the
+// provider's idle stop only a backstop.
+type Lifecycle interface {
+	// SetLifecycle sets the idle stop (minutes) and restarts the lifetime
+	// countdown (seconds).
+	SetLifecycle(ctx context.Context, id string, idleMinutes, lifetimeSeconds int) error
+}
+
+// ErrUnsupported is an action a provider can't take on its machines (an
+// SSH host can't be started, stopped or deleted).
+var ErrUnsupported = errors.New("this machine's provider can't do that")
 
 // ErrNotFound is a machine the provider doesn't have.
 var ErrNotFound = errors.New("no such machine at the provider")

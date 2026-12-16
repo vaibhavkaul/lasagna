@@ -394,7 +394,7 @@ func (s *Server) startAndWait(p cloud.Provider, id string) error {
 func (s *Server) refreshSSH(ctx context.Context, p cloud.Provider, id string) error {
 	b := s.box(id)
 	b.mu.Lock()
-	fresh := b.login.User != "" && time.Until(b.login.Expires) > 10*time.Minute
+	fresh := b.login.Host != "" && time.Until(b.login.Expires) > 10*time.Minute
 	b.mu.Unlock()
 	if fresh {
 		return nil
@@ -413,8 +413,9 @@ func (s *Server) refreshSSH(ctx context.Context, p cloud.Provider, id string) er
 	var hosts []boxsync.Host
 	for bid, st := range bb.boxes {
 		st.mu.Lock()
-		if st.login.User != "" {
-			hosts = append(hosts, boxsync.Host{Alias: boxsync.Alias(bid), Name: st.login.Host, Port: st.login.Port, User: st.login.User})
+		if st.login.Host != "" {
+			hosts = append(hosts, boxsync.Host{Alias: boxsync.Alias(bid), Name: st.login.Host, Port: st.login.Port, User: st.login.User,
+				IdentityFile: st.login.IdentityFile, ProxyCommand: st.login.ProxyCommand})
 		}
 		st.mu.Unlock()
 	}
