@@ -101,6 +101,9 @@ const (
 	// environment file, replacing any earlier one.
 	claudeEnv = `umask 077 && mkdir -p "$HOME/.lasagna" && f="$HOME/.lasagna/env" && touch "$f" && ` +
 		`grep -v -e '^CLAUDE_CODE_OAUTH_TOKEN=' -e '^ANTHROPIC_API_KEY=' "$f" > "$f.new"; cat >> "$f.new" && mv "$f.new" "$f"`
+	// tmuxEnv sets the NAME=value line from stdin in the agents' tmux
+	// server's global environment, when it runs.
+	tmuxEnv = `IFS= read -r line; tmux -L lasagna set-environment -g "${line%%=*}" "${line#*=}" 2>/dev/null; true`
 	// signInProbe prints whether gh and claude are signed in, and as whom.
 	signInProbe = `if gh auth status -h github.com >/dev/null 2>&1; then echo "GH:yes:$(gh api user -q .login 2>/dev/null)"; else echo GH:no; fi
 ( set -a; [ -f "$HOME/.lasagna/env" ] && . "$HOME/.lasagna/env"; set +a; printf 'CLAUDE:'; claude auth status --json 2>/dev/null | tr -d '\n'; echo )`
@@ -292,9 +295,13 @@ func (s *Server) tokenSignIn(ctx context.Context, p cloud.Provider, id, tool, to
 		if _, err := s.boxSSH(ctx, p, id, claudeEnv, strings.NewReader(name+"="+token+"\n")); err != nil {
 			return api.SignIn{}, errors.New("couldn't write the token on the box")
 		}
+		// The tmux server keeps the environment it started with: new
+		// agents get the token from it too.
+		_, _ = s.boxSSH(ctx, p, id, tmuxEnv, strings.NewReader(name+"="+token+"\n"))
 		if out, err := s.boxSSH(ctx, p, id, cloud.DaemonScript(true), nil); err != nil {
 			return api.SignIn{}, fmt.Errorf("the box's daemon didn't restart with the token: %s", tail(out, 5))
 		}
+		go s.restartIdleAgents(id)
 	default:
 		return api.SignIn{}, errors.New("sign in to github or claude")
 	}
@@ -419,4 +426,48 @@ func (s *Server) claudeCodeHandler(w http.ResponseWriter, r *http.Request) {
 	out, err := s.SendClaudeCode(r.Context(), r.PathValue("provider"), r.PathValue("id"), req.Code)
 	req.Code = ""
 	reply(w, http.StatusOK, out, err)
+}
+
+// restartIdleAgents starts again, after a Claude token sign-in, the agents
+// on a machine that aren't in the middle of something (idle, or stuck
+// starting at Claude's login): their processes kept the old environment.
+// Each carries on its conversation, as resuming an ended work does.
+func (s *Server) restartIdleAgents(id string) {
+	rec, ok := s.boxRecord(id)
+	if !ok || !rec.isMachine() {
+		return
+	}
+	p := s.machineProvider(rec.Provider)
+	n, on, err := s.nodeNamed(rec.Machine.Name)
+	if p == nil || err != nil || !on {
+		return
+	}
+	var restart []api.Work
+	for _, w := range s.lastNodeWorks(rec.Machine.Name) {
+		if w.Status == api.StatusIdle || w.Status == api.StatusStarting {
+			restart = append(restart, w)
+		}
+	}
+	if len(restart) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	var kill []string
+	for _, w := range restart {
+		_, local := splitRemote(w.ID)
+		kill = append(kill, "tmux -L lasagna kill-session -t "+shellQuote("="+local)+" 2>/dev/null")
+	}
+	_, _ = s.boxSSH(ctx, p, id, strings.Join(kill, "; ")+"; true", nil)
+	time.Sleep(resumeSettle / 2)
+	for _, w := range restart {
+		_, local := splitRemote(w.ID)
+		for try := 0; try < 5; try++ {
+			res, err := s.callHTTP(ctx, n, api.NodeHTTP{Method: http.MethodPost, Path: "/works/" + local + "/resume"})
+			if err == nil && res.Status < 300 {
+				break
+			}
+			time.Sleep(2 * time.Second)
+		}
+	}
 }
