@@ -180,7 +180,8 @@ func TestCloudMachines(t *testing.T) {
 	dir := stateDir[c.Base]
 
 	ps, err := c.Providers()
-	if err != nil || len(ps) != 1 || ps[0].Name != "daytona" || ps[0].Configured || ps[0].KeyURL == "" {
+	if err != nil || len(ps) != 2 || ps[0].Name != "daytona" || ps[0].Configured || ps[0].KeyURL == "" ||
+		ps[1].Name != "aws" || ps[1].Configured {
 		t.Fatalf("providers before: %+v %v", ps, err)
 	}
 	if _, err := c.SetProviderKey("daytona", "wrong"); err == nil || !strings.Contains(err.Error(), "invalid API key") {

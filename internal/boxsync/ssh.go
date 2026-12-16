@@ -46,7 +46,9 @@ func checkHost(h Host) error {
 }
 
 // hostBlock is one host's entry in Lasagna's ssh config.
-func hostBlock(h Host, known string) string {
+// A key Lasagna made for the host (under stateDir) is the only one
+// offered; a key from the person's own ssh config leaves ssh's others too.
+func hostBlock(h Host, known, stateDir string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\nHost %s\n\tHostName %s\n\tPort %d\n", h.Alias, h.Name, h.Port)
 	if h.User != "" {
@@ -54,6 +56,9 @@ func hostBlock(h Host, known string) string {
 	}
 	if h.IdentityFile != "" {
 		fmt.Fprintf(&b, "\tIdentityFile \"%s\"\n", h.IdentityFile)
+		if strings.HasPrefix(h.IdentityFile, filepath.Clean(stateDir)+string(filepath.Separator)) {
+			b.WriteString("\tIdentitiesOnly yes\n")
+		}
 	}
 	if h.ProxyCommand != "" {
 		fmt.Fprintf(&b, "\tProxyCommand %s\n", h.ProxyCommand)
@@ -79,7 +84,7 @@ func WriteSSH(stateDir string, hosts []Host) error {
 	var b strings.Builder
 	b.WriteString("# Written by Lasagna for its build boxes. Rewritten as tokens are refreshed.\n")
 	for _, h := range hosts {
-		b.WriteString(hostBlock(h, known))
+		b.WriteString(hostBlock(h, known, stateDir))
 	}
 	for _, h := range hosts {
 		if err := checkHost(h); err != nil {

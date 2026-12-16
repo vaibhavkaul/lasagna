@@ -816,6 +816,12 @@ func (s *Server) boxProgressHandler(w http.ResponseWriter, r *http.Request) {
 // stopped), and on a box with Docker it waits for the engine, which the
 // provider starts at boot, so a Docker build doesn't race it.
 func (s *Server) afterWake(p cloud.Provider, id string) {
+	// A machine can come back at a new address (EC2 gives a new public
+	// IP on every start): mint its login afresh.
+	b := s.box(id)
+	b.mu.Lock()
+	b.login = cloud.SSHLogin{}
+	b.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
 	_ = p.KeepAlive(ctx, id)
 	cancel()

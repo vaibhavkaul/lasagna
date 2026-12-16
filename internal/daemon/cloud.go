@@ -28,13 +28,19 @@ import (
 // knownProviders are the providers Lasagna can make machines at.
 var knownProviders = []struct{ name, title, keyURL string }{
 	{"daytona", "Daytona", cloud.DaytonaKeyURL},
+	{"aws", "AWS", ""},
 }
 
-// newProvider makes a provider client for a key; tests point it at a fake.
+// newProvider makes a provider client for a key (for AWS, its settings as
+// JSON); tests point it at a fake.
 var newProvider = func(name, key string) cloud.Provider {
 	switch name {
 	case "daytona":
 		return &cloud.Daytona{Key: key}
+	case "aws":
+		var set api.AWSSettings
+		_ = json.Unmarshal([]byte(key), &set)
+		return newAWS(set)
 	}
 	return nil
 }
@@ -55,6 +61,7 @@ type providerCheck struct {
 	account cloud.Account
 	key     string // the key it was checked with, to notice a change
 	at      time.Time
+	signIn  bool // an AWS profile whose sign-in has run out
 }
 
 type cloudState struct {
@@ -73,19 +80,38 @@ func (s *Server) keys() cloud.Keys {
 	return cloud.Keys{Dir: filepath.Join(s.StateDir, "providers")}
 }
 
+// providerKey is what a provider signs in with and where it's from: a
+// saved or environment key, or, for AWS, its settings (a profile name, no
+// secret) as JSON.
+func (s *Server) providerKey(name string) (key, source string) {
+	if name == "aws" {
+		set, ok := s.awsSettings()
+		if !ok {
+			return "", ""
+		}
+		b, _ := json.Marshal(set)
+		return string(b), "profile"
+	}
+	return s.keys().Load(name)
+}
+
 // provider is a configured provider's client, or nil without a key.
 func (s *Server) provider(name string) cloud.Provider {
-	key, _ := s.keys().Load(name)
+	key, _ := s.providerKey(name)
 	if key == "" {
 		return nil
 	}
-	return newProvider(name, key)
+	p := newProvider(name, key)
+	if a, ok := p.(*cloud.AWS); ok {
+		a.KeyDir = s.awsKeyDir()
+	}
+	return p
 }
 
 // check asks the provider whether its key works, at most once a minute per
 // key, and remembers the answer.
 func (s *Server) check(ctx context.Context, name string, force bool) providerCheck {
-	key, _ := s.keys().Load(name)
+	key, _ := s.providerKey(name)
 	cs := s.cloudState()
 	cs.mu.Lock()
 	c, ok := cs.checks[name]
@@ -100,6 +126,8 @@ func (s *Server) check(ctx context.Context, name string, force bool) providerChe
 		cancel()
 		if err != nil {
 			c.err = err.Error()
+			var si *cloud.AWSSignInError
+			c.signIn = errors.As(err, &si)
 		} else {
 			c.ok, c.account = true, acct
 		}
@@ -116,7 +144,7 @@ func (s *Server) Providers(ctx context.Context) []api.Provider {
 	out := []api.Provider{}
 	for _, kp := range knownProviders {
 		p := api.Provider{Name: kp.name, Title: kp.title, KeyURL: kp.keyURL}
-		key, src := s.keys().Load(kp.name)
+		key, src := s.providerKey(kp.name)
 		if c := newProvider(kp.name, "x"); c != nil {
 			p.PricePerVCPU, p.PricePerGiBMem = c.UnitPrices()
 			p.PricePerGiBDisk, p.FreeDiskGiB = c.DiskPrice()
@@ -124,8 +152,12 @@ func (s *Server) Providers(ctx context.Context) []api.Provider {
 		if key != "" {
 			p.Configured, p.Source = true, src
 			c := s.check(ctx, kp.name, false)
-			p.OK, p.Error = c.ok, c.err
+			p.OK, p.Error, p.NeedsSignIn = c.ok, c.err, c.signIn
 			p.Account, p.MaxVCPU, p.MaxMemoryGiB = c.account.Name, c.account.MaxVCPU, c.account.MaxMemoryGiB
+			if kp.name == "aws" {
+				set, _ := s.awsSettings()
+				p.Profile, p.Region = set.Profile, set.Region
+			}
 		}
 		out = append(out, p)
 	}
@@ -151,6 +183,9 @@ func knownProvider(name string) bool {
 func (s *Server) SetProviderKey(ctx context.Context, name, key string) (api.Provider, error) {
 	if !knownProvider(name) {
 		return api.Provider{}, errors.New("unknown provider " + name)
+	}
+	if name == "aws" {
+		return api.Provider{}, errors.New("AWS uses a profile, not a key: PUT /providers/aws")
 	}
 	key = strings.TrimSpace(key)
 	if key == "" {
@@ -196,7 +231,11 @@ func (s *Server) removeProviderHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown provider "+name, http.StatusNotFound)
 		return
 	}
-	if err := s.keys().Remove(name); err != nil {
+	remove := s.keys().Remove
+	if name == "aws" {
+		remove = func(string) error { return s.removeAWSSettings() }
+	}
+	if err := remove(name); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

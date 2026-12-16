@@ -54,6 +54,9 @@ const usage = `lasagna
                                            holds changes found nowhere else
   lasagna history [--json]                 completed works, most recent first
   lasagna box exec --work <id> -- <cmd>    run a heavy command on the work's build box (the guard does this for you)
+  lasagna aws profiles|check|perms [--profile p] [--region r]
+                                           what the AWS provider sees: your ~/.aws profiles, who one
+                                           signs in as, and what it may do
   lasagna box cat [--work <id>] <path>     print a file from the work's build box (build output stays there)
   lasagna web [on|off|open]                the web UI: its links, on for other devices or not, open in Chrome
   lasagna theme [list|<name>]              the colour theme every Lasagna UI on this machine uses
@@ -144,6 +147,8 @@ func main() {
 		err = runHistory(os.Args[2:])
 	case "box":
 		err = runBox(os.Args[2:])
+	case "aws":
+		err = runAWS(os.Args[2:])
 	case "web":
 		err = runWeb(os.Args[2:])
 	case "update":

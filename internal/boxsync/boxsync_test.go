@@ -99,7 +99,8 @@ func TestMutagenIsolation(t *testing.T) {
 // and the wrappers Mutagen uses point at it.
 func TestWriteSSH(t *testing.T) {
 	dir := t.TempDir()
-	if err := WriteSSH(dir, []Host{{Alias: Alias("sbx_9"), Name: "ssh.example.test", Port: 2222, User: "sbx_9#secret"}}); err != nil {
+	if err := WriteSSH(dir, []Host{{Alias: Alias("sbx_9"), Name: "ssh.example.test", Port: 2222, User: "sbx_9#secret"},
+		{Alias: Alias("i-0a"), Name: "i-0a", Port: 22, User: "admin", IdentityFile: "/keys/lasagna-sample", ProxyCommand: "aws ssm start-session --target %h"}}); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(ConfigPath(dir))
@@ -107,7 +108,8 @@ func TestWriteSSH(t *testing.T) {
 		t.Fatalf("config: %v %v", info, err)
 	}
 	cfg, _ := os.ReadFile(ConfigPath(dir))
-	if !strings.Contains(string(cfg), `User "sbx_9#secret"`) || !strings.Contains(string(cfg), "Host lasagna-box-sbx-9") {
+	if !strings.Contains(string(cfg), `User "sbx_9#secret"`) || !strings.Contains(string(cfg), "Host lasagna-box-sbx-9") ||
+		!strings.Contains(string(cfg), "IdentityFile \"/keys/lasagna-sample\"") || !strings.Contains(string(cfg), "ProxyCommand aws ssm start-session --target %h") {
 		t.Fatalf("config:\n%s", cfg)
 	}
 	for _, p := range []string{"ssh", "scp"} {

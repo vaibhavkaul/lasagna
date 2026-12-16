@@ -549,6 +549,72 @@ func (c *Client) RemoveProviderKey(name string) (api.Provider, error) {
 	return out, err
 }
 
+// AWSSettings is GET /providers/aws: the saved profile and where
+// machines go (empty when AWS isn't set up).
+func (c *Client) AWSSettings() (api.AWSSettings, error) {
+	var out api.AWSSettings
+	err := c.do(http.MethodGet, "/providers/aws", nil, &out)
+	return out, err
+}
+
+// SetAWS is PUT /providers/aws: the daemon checks the profile signs in
+// and saves the settings.
+func (c *Client) SetAWS(set api.AWSSettings) (api.Provider, error) {
+	var out api.Provider
+	err := c.do(http.MethodPut, "/providers/aws", set, &out)
+	return out, err
+}
+
+// AWSProfiles is GET /providers/aws/profiles.
+func (c *Client) AWSProfiles() ([]api.AWSProfile, error) {
+	var out []api.AWSProfile
+	err := c.do(http.MethodGet, "/providers/aws/profiles", nil, &out)
+	return out, err
+}
+
+// AWSSignIn is POST /providers/aws/signin: starts `aws sso login`.
+func (c *Client) AWSSignIn(profile string) (api.AWSSignInStarted, error) {
+	var out api.AWSSignInStarted
+	err := c.do(http.MethodPost, "/providers/aws/signin", api.AWSSignIn{Profile: profile}, &out)
+	return out, err
+}
+
+// AWSSetupSSO is POST /providers/aws/sso.
+func (c *Client) AWSSetupSSO(req api.AWSSSOSetup) (api.AWSProfile, error) {
+	var out api.AWSProfile
+	err := c.do(http.MethodPost, "/providers/aws/sso", req, &out)
+	return out, err
+}
+
+// AWSPasteKeys is POST /providers/aws/keys.
+func (c *Client) AWSPasteKeys(req api.AWSKeys) (api.AWSProfile, error) {
+	var out api.AWSProfile
+	err := c.do(http.MethodPost, "/providers/aws/keys", req, &out)
+	return out, err
+}
+
+// AWSCheck is POST /providers/aws/check.
+func (c *Client) AWSCheck(set api.AWSSettings) (api.AWSIdentity, error) {
+	var out api.AWSIdentity
+	err := c.do(http.MethodPost, "/providers/aws/check", set, &out)
+	return out, err
+}
+
+// AWSPermissions is POST /providers/aws/perms.
+func (c *Client) AWSPermissions(set api.AWSSettings) (api.AWSPermReport, error) {
+	var out api.AWSPermReport
+	err := c.do(http.MethodPost, "/providers/aws/perms", set, &out)
+	return out, err
+}
+
+// AWSNetworks is GET /providers/aws/networks.
+func (c *Client) AWSNetworks(profile, region string) ([]api.AWSVPC, error) {
+	var out []api.AWSVPC
+	q := url.Values{"profile": {profile}, "region": {region}}
+	err := c.do(http.MethodGet, "/providers/aws/networks?"+q.Encode(), nil, &out)
+	return out, err
+}
+
 // ScanRepos is GET /machines/scan.
 func (c *Client) ScanRepos(repos []string) (api.ScanResult, error) {
 	var out api.ScanResult
