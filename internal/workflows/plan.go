@@ -43,13 +43,13 @@ func PlanMode(r api.Workflow) string {
 // PlanHoldReason is why the guard held a plan: whose takes Lasagna is
 // getting, and to present it again once they're back.
 func PlanHoldReason(names []string) string {
-	return fmt.Sprintf("Lasagna is getting teammates' takes on this plan (from %s); wait for them, then present it again. They come as your next message. Don't try another way past this.", And(names))
+	return fmt.Sprintf("Lasagna is getting takes on this plan from %s (simulated); wait for them, then present it again. They come as your next message. Don't try another way past this.", Profiles(names))
 }
 
 // PlanStillHolding is the answer to presenting the plan again while the
 // takes still run.
 func PlanStillHolding(names []string) string {
-	return fmt.Sprintf("Lasagna is still getting takes on this plan from %s. Wait for them: they come as your next message.", And(names))
+	return fmt.Sprintf("Lasagna is still getting takes on this plan from %s (simulated). Wait for them: they come as your next message.", Profiles(names))
 }
 
 // PlanConcern is one concern of a take, with whose it is.
@@ -58,20 +58,18 @@ type PlanConcern struct {
 	Finding  api.PreReviewFinding
 }
 
-func who(t api.Teammate) string {
-	return fmt.Sprintf("%s (@%s)", teammates.Display(t), t.Login)
-}
+func who(t api.Teammate) string { return teammates.Label(t) }
 
 // PlanReviseMessage is what the agent is told when a revise round's
 // takes are back: what each teammate would raise, to address it in the
 // plan and present it again.
 func PlanReviseMessage(results []TakeResult) string {
 	var b strings.Builder
-	b.WriteString("Before you present your plan, here is what your teammates would likely raise about it.\n")
+	b.WriteString("Before you present your plan, here is what your likely reviewers' review profiles (simulated) suggest would come up.\n")
 	for _, r := range results {
 		switch {
 		case r.Failed != "":
-			fmt.Fprintf(&b, "\n%s: their take didn't finish (%s).\n", who(r.Teammate), r.Failed)
+			fmt.Fprintf(&b, "\n%s: the take didn't finish (%s).\n", who(r.Teammate), r.Failed)
 		case len(r.Findings) == 0:
 			fmt.Fprintf(&b, "\n%s: no concerns.\n", who(r.Teammate))
 		default:
@@ -81,17 +79,13 @@ func PlanReviseMessage(results []TakeResult) string {
 			}
 		}
 	}
-	b.WriteString("\nAddress these, then present your plan again with ExitPlanMode: this time it goes to the user. Leave out what doesn't hold up and say why.")
+	b.WriteString("\nAddress these, then present your plan again with ExitPlanMode: this time it goes to the user. Leave out what doesn't hold up and say why. " + teammates.AgentRule)
 	return b.String()
 }
 
 // PlanClearMessage is what the agent is told when no one raised anything.
 func PlanClearMessage(names []string) string {
-	verb := "has"
-	if len(names) > 1 {
-		verb = "have"
-	}
-	return fmt.Sprintf("%s %s no concerns with this plan. Present it again with ExitPlanMode: it goes to the user.", And(names), verb)
+	return fmt.Sprintf("%s (simulated) raised no concerns with this plan. Present it again with ExitPlanMode: it goes to the user.", Profiles(names))
 }
 
 // PlanGaveUpMessage is what the agent is told when a revise round's takes
@@ -104,13 +98,13 @@ func PlanGaveUpMessage(why string) string {
 // these": one line, since the dialog's feedback row takes one.
 func SendBackFeedback(concerns []PlanConcern) string {
 	var b strings.Builder
-	b.WriteString("Revise the plan for these concerns from your teammates, then present it again.")
+	b.WriteString("Revise the plan for these concerns from review profiles (simulated, not the people; don't @mention or quote them), then present it again.")
 	last := ""
 	n := 0
 	for _, c := range concerns {
 		if c.Teammate.Login != last {
 			last = c.Teammate.Login
-			fmt.Fprintf(&b, " %s:", teammates.Display(c.Teammate))
+			fmt.Fprintf(&b, " %s:", teammates.Label(c.Teammate))
 		}
 		n++
 		fmt.Fprintf(&b, " (%d) %s", n, strings.TrimSpace(strings.ReplaceAll(c.Finding.Say, "\n", " ")))
@@ -121,15 +115,15 @@ func SendBackFeedback(concerns []PlanConcern) string {
 // AddressMessage is what the agent is told after "Approve and address":
 // the plan is approved, and the checked concerns go into the work.
 func AddressMessage(concerns []PlanConcern) string {
-	return teammates.Checklist("Your plan is approved. As you implement it, work in these concerns from your teammates:",
-		concernChecks(concerns), "When you're done, say briefly how you handled each.")
+	return teammates.Checklist("Your plan is approved. As you implement it, work in these concerns from review profiles:",
+		concernChecks(concerns), "When you're done, say briefly how you handled each. "+teammates.AgentRule)
 }
 
 // concernChecks are concerns as checklist points, each with who raised it.
 func concernChecks(concerns []PlanConcern) []teammates.CheckItem {
 	out := make([]teammates.CheckItem, 0, len(concerns))
 	for _, c := range concerns {
-		out = append(out, teammates.CheckItem{Who: teammates.Display(c.Teammate), Say: c.Finding.Say, From: c.Finding.FromText})
+		out = append(out, teammates.CheckItem{Who: teammates.Label(c.Teammate), Say: c.Finding.Say, From: c.Finding.FromText})
 	}
 	return out
 }
@@ -155,8 +149,9 @@ func FeedbackMessage(text string, concerns []PlanConcern) string {
 		if strings.TrimSpace(text) != "" {
 			b.WriteString("\n")
 		}
-		b.WriteString("Concerns from your teammates' takes to work in:\n")
+		b.WriteString("Concerns from review profiles to work in:\n")
 		b.WriteString(teammates.CheckLines(concernChecks(concerns)))
+		b.WriteString(teammates.AgentRule + "\n")
 	}
 	b.WriteString("\nRevise the plan for this, then present it again with ExitPlanMode. You're still planning: don't start the work.")
 	return b.String()

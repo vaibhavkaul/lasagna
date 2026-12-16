@@ -183,14 +183,14 @@ func ClaudeSection(tms []api.Teammate, r api.WorkReviewers) string {
 	}
 	var b strings.Builder
 	b.WriteString("## Who will review this\n\n")
-	b.WriteString("These teammates will likely review this work. Plan and write it the way they'd want. Don't name them in code, commits or PRs.\n\n")
+	b.WriteString("These people will likely review this work. Below is what their review profiles (simulated by Lasagna from their past GitHub reviews, not the people) suggest they look for; plan and write it the way they'd want. Don't name or @mention them in code, commits, PRs, tickets or comments, never attribute these points to them, and never post anything as them.\n\n")
 	for _, t := range people {
-		fmt.Fprintf(&b, "- %s (@%s)\n", Display(t), t.Login)
+		fmt.Fprintf(&b, "- %s\n", ProfileOf(t))
 		if s := join(t.Asks, mdAsks); s != "" {
-			b.WriteString("  - Asks for: " + s + ".\n")
+			b.WriteString("  - Usually asks for: " + s + ".\n")
 		}
 		if s := join(t.Style, mdStyle); s != "" {
-			b.WriteString("  - Writes: " + s + ".\n")
+			b.WriteString("  - Usually writes: " + s + ".\n")
 		}
 		if s := join(t.Blocks, mdBlocks); s != "" {
 			b.WriteString("  - Has blocked PRs for: " + s + ".\n")

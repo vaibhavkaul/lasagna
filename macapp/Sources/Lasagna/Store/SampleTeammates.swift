@@ -61,27 +61,27 @@ extension SampleData {
         login: "dortiz", name: "Dana Ortiz", avatar: true, state: "done",
         findings: [
             PreReviewFinding(id: "f1", file: "billing/webhooks/retry.go", line: 42,
-                             say: "Log the failure before you retry, with the invoice id, so support can find it.",
+                             say: "Dana usually asks for the failure to be logged before a retry, with the invoice id, so support can find it.",
                              from: "a-1", fromText: "Log every new error path, with the invoice id"),
             PreReviewFinding(id: "f2", file: "billing/webhooks/retry.go", line: 58,
-                             say: "This retries forever. Cap it at five tries and back off between them.",
+                             say: "This retries forever. Dana's reviews ask for a cap of about five tries with backoff between them.",
                              from: "b-1", fromText: "Retries without a cap or backoff"),
             PreReviewFinding(id: "f3", file: "billing/webhooks/retry_test.go", line: 12,
-                             say: "Add a test for the provider timing out, not just the happy path.",
+                             say: "Dana usually asks for a test of the provider timing out, not just the happy path.",
                              from: "a-3", fromText: "Tests for the unhappy path"),
         ],
         explains: [TakeExplain(url: "https://github.com/acme/billing-service/pull/815#discussion_r9", file: "billing/webhooks/retry.go",
                                comment: "What happens on the sixth try?",
-                               means: "She wants a hard cap on attempts and a clear failure state once it's reached.")],
+                               means: "Read with her profile: a hard cap on attempts and a clear failure state once it's reached.")],
         created: Int64(now - 120))
 
     static let takeOnPlan = PreReview(
         id: "pr-2", work: "w-324c", stage: "plan", excerpt: "Plan: 1. Add a retry table. 2. A worker that resends failed webhooks. 3. Tests.",
         login: "pshah", name: "Priya Shah", avatar: true, state: "done",
         findings: [
-            PreReviewFinding(id: "f1", say: "Where will the retry queries live? Keep them in the repository layer.", from: "a-7",
+            PreReviewFinding(id: "f1", say: "Priya usually asks where queries live, and keeps them in the repository layer.", from: "a-7",
                              fromText: "Query in the repository layer"),
-            PreReviewFinding(id: "f2", say: "What will support see while a webhook is waiting to be resent?", from: "a-8",
+            PreReviewFinding(id: "f2", say: "Priya's reviews often ask what support will see while a webhook waits to be resent.", from: "a-8",
                              fromText: "PR says what support will see"),
         ],
         created: Int64(now - 60))

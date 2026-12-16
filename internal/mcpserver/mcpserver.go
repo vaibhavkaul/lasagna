@@ -15,6 +15,7 @@ import (
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/client"
+	"github.com/vaibhavkaul/lasagna/internal/teammates"
 	"github.com/vaibhavkaul/lasagna/internal/work"
 )
 
@@ -147,7 +148,7 @@ type newTicketIn struct {
 }
 
 type askIn struct {
-	Question string `json:"question" jsonschema:"a short, self-contained question for the teammate pairing on this work, such as: Job queue or a new worker for the retries?"`
+	Question string `json:"question" jsonschema:"a short, self-contained question for the review profile pairing on this work, such as: Job queue or a new worker for the retries?"`
 }
 
 type boxReadIn struct {
@@ -320,7 +321,7 @@ func New(b Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "ask_teammate", Annotations: readOnly,
-		Description: "Ask the teammate pairing on this work a question, when you're unsure about a choice they'd have a view on (design, naming, tests, how to split the PR). The answer is a simulation from their review history that Lasagna runs, not the person; weigh it, don't quote it as theirs. Takes a few seconds. When no one is pairing on the work, it says so."},
+		Description: "Ask the review profile pairing on this work a question, when you're unsure about a choice it would have a view on (design, naming, tests, how to split the PR). The answer is a simulation Lasagna runs from someone's past GitHub reviews, not the person: weigh it, never attribute it to them or @mention them, and never post anything as them. If it goes into a PR description, commit message, ticket or comment, label it \"From <name>'s review profile (simulated)\". Takes a few seconds. When no profile is pairing on the work, it says so."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in askIn) (*mcp.CallToolResult, any, error) {
 			it, err := b.AskTeammate(workID, api.AskPair{Question: in.Question, Via: api.AskAgent})
 			if err != nil {
@@ -334,14 +335,11 @@ func New(b Backend, workID string) *mcp.Server {
 			if it.State == api.PairFailed {
 				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "No answer: " + it.Error}}}, nil, nil
 			}
-			who := it.Name
-			if who == "" {
-				who = it.Login
-			}
-			text := who + " (simulated from their review history): " + it.Say
+			text := teammates.Label(api.Teammate{Login: it.Login, Name: it.Name}) + ": " + it.Say
 			if len(it.Evidence) > 0 {
 				text += "\nWhere this comes from: " + strings.Join(it.Evidence, ", ")
 			}
+			text += "\n" + teammates.AgentRule
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
 		})
 

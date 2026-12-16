@@ -377,7 +377,7 @@ enum SampleData {
         w.sentence = "before a PR opens on api, get Dana and Priya's take and fix what they find"
         return NewRuleDraft(workflow: w, parts: [
             WorkflowPart(text: "before a PR opens on api", role: "trigger", mapped: true, as: "Before a PR is opened"),
-            WorkflowPart(text: "get Dana and Priya's take", role: "action", mapped: true, as: "Get a teammate's take"),
+            WorkflowPart(text: "get Dana and Priya's take", role: "action", mapped: true, as: "Get a review profile's take"),
         ], notes: ["Before-PR rules run for works on this Mac."])
     }()
 

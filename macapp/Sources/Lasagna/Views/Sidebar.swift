@@ -83,8 +83,8 @@ struct Sidebar: View {
                         help: "Workflows · \(store.workflowsOn) on", active: store.showWorkflows) {
                     Text(store.workflowsOn == 0 ? "" : "\(store.workflowsOn) on").foregroundStyle(Palette.faint)
                 } action: { store.openWorkflows() }
-                FootRow(symbol: TeammateSymbol.name, title: "Teammates",
-                        help: "Teammates · how the people you work with review", active: store.showTeammates) {
+                FootRow(symbol: TeammateSymbol.name, title: "Review profiles",
+                        help: "Review profiles · simulations of how the people you work with review", active: store.showTeammates) {
                     Text(store.teammates.isEmpty ? "" : "\(store.teammates.count)").foregroundStyle(Palette.faint)
                 } action: { store.openTeammates() }
                 MachinesButton()
@@ -177,7 +177,7 @@ struct WorkMenu: View {
         .disabled(work.isOffline)
         Button("Open Folder in Finder") { store.openFolder(work) }
             .disabled(work.isRemote || (work.folder ?? "").isEmpty)
-        Menu("Get a teammate's take") { TakeMenuItems(work: work) }
+        Menu("Get a review profile's take") { TakeMenuItems(work: work) }
         PairMenuItems(work: work)
         Divider()
         MoveMenuItems(work: work)

@@ -1107,7 +1107,7 @@ function CopyLine({ cmd }: any) {
 
 // What Lasagna may approve without asking: opening PRs (drafts only, or
 // all) and creating Jira tickets, optionally only in some repos and Jira
-// spaces. Before-PR teammate rules still run first. A joined machine uses
+// spaces. Before-PR review-profile rules still run first. A joined machine uses
 // its main's, which are changed there.
 function ApprovalsSettings() {
   const [a, setA] = useState<any>(null);
@@ -1138,7 +1138,7 @@ function ApprovalsSettings() {
       {a.from_main && <div class="small muted">This machine joined a main machine, and its works use the main's Approvals settings. Change them there.</div>}
       {seg('Open pull requests', a.prs, [['ask', 'Ask me'], ['drafts', 'Auto-approve drafts only'], ['all', 'Auto-approve all']], (v) => save({ ...a, prs: v }))}
       {seg('Create Jira tickets', a.tickets, [['ask', 'Ask me'], ['all', 'Auto-approve']], (v) => save({ ...a, tickets: v }))}
-      <div class="small muted">Before-PR teammate rules still run first: auto-approve only skips the yes or no. Each auto-approved action leaves a card in the work's chat.</div>
+      <div class="small muted">Before-PR review-profile rules still run first: auto-approve only skips the yes or no. Each auto-approved action leaves a card in the work's chat.</div>
       <div class="set-sub">
         <div class="set-sh">Auto-approve PRs only in these repos</div>
         {all.length === 0 && <div class="small muted">No repos yet: run lasagna setup.</div>}

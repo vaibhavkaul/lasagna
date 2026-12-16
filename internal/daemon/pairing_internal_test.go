@@ -41,14 +41,14 @@ func pairSetup(t *testing.T) (ws *wfServer, id, repo string, calls func() int) {
 		system := strings.Join(args, " ")
 		var out any
 		switch {
-		case strings.Contains(system, "pairing with a coding agent"):
+		case strings.Contains(system, "You write short notes for a coding agent"):
 			mu.Lock()
 			n++
 			say := fmt.Sprintf("That retry loop has no cap (%d).", n)
 			mu.Unlock()
 			out = map[string]any{"items": []any{map[string]any{"kind": "concern", "say": say,
 				"file": "webhook/sender.go", "line": 2, "from": "a-cap", "important": true, "nit": false}}}
-		case strings.Contains(system, "Answer the question"):
+		case strings.Contains(system, "You answer a question"):
 			out = map[string]any{"answer": "The job queue. It already has backoff.", "from": []string{"a-cap"}}
 		default:
 			return nil, errors.New("fake claude: unexpected call")
@@ -128,7 +128,7 @@ func TestPairStartStopAndChattiness(t *testing.T) {
 	}
 	w, _ := ws.Store.Get(id)
 	md, _ := os.ReadFile(filepath.Join(w.Folder, "CLAUDE.md"))
-	if !strings.Contains(string(md), "Dana Ortiz (@dortiz) is pairing") || !strings.Contains(string(md), "ask_teammate") {
+	if !strings.Contains(string(md), "Dana Ortiz's review profile is pairing") || !strings.Contains(string(md), "ask_teammate") {
 		t.Fatalf("CLAUDE.md doesn't name the pair:\n%s", md)
 	}
 	if works, _ := ws.Works(); len(works) != 1 || works[0].Pair == nil || works[0].Pair.Name != "Dana Ortiz" {
@@ -239,7 +239,7 @@ func TestPairItemActions(t *testing.T) {
 	sent, err := ws.SendPairItem(id, it.ID)
 	waitFor(t, "the agent told", func() bool { return len(ws.told()) > 0 })
 	told := ws.told()
-	if err != nil || !sent.Sent || len(told) != 1 || !strings.Contains(told[0], "Dana Ortiz (@dortiz, simulated from their review history)") ||
+	if err != nil || !sent.Sent || len(told) != 1 || !strings.Contains(told[0], "From Dana Ortiz's review profile (simulated)") ||
 		!strings.Contains(told[0], "webhook/sender.go:2: That retry loop has no cap.") {
 		t.Fatalf("sent %+v %v, told %q", sent, err, told)
 	}
@@ -332,9 +332,9 @@ func TestPairSendAllIsOneChecklist(t *testing.T) {
 	}
 	waitFor(t, "the agent told", func() bool { return len(ws.told()) > 0 })
 	told := ws.told()
-	want := "Dana Ortiz (@dortiz, simulated from their reviews) raised these; work through each and say what you changed or why not:\n" +
-		"1. webhook/sender.go:2: That retry loop has no cap. (from their profile: \"Caps every retry loop\")\n" +
-		"2. Asks: What does support see while it waits?"
+	want := "From Dana Ortiz's review profile (simulated), pairing on this work, raised these; work through each and say what you changed or why not:\n" +
+		"1. webhook/sender.go:2: That retry loop has no cap. (profile line: \"Caps every retry loop\")\n" +
+		"2. Asks: What does support see while it waits?\n" + teammates.AgentRule
 	if len(told) != 1 || told[0] != want {
 		t.Fatalf("told %q", told)
 	}

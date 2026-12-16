@@ -65,8 +65,9 @@ const usage = `lasagna
   lasagna workflow [list|add "<sentence>"|on <name>|off <name>|rm <name>]
                                            your workflows: "when X happens to a work, do Y"
   lasagna teammate [list|show|add <login> [--repo r]...|refresh <login> [--since 24m]|rm <login>]
-                                           profiles of how your teammates review and write code
-  lasagna take <work> --as <login>         a teammate's take on a work's plan, changes or PR
+                                           review profiles: simulations of how the people you work
+                                           with review and write code
+  lasagna take <work> --as <login>         a review profile's take on a work's plan, changes or PR
                                            (also: lasagna prereview)
   lasagna join <host[:port]> <code> [--name N] | --leave
                                            join this machine to a main; it keeps a connection open
@@ -89,7 +90,7 @@ for scripts and agents (the UI does all of this for you):
                                            add screenshots to a work; its agent is told once idle
                                            (work new takes --attach <image>, more than once, and
                                            --plan to start the agent in plan mode, and --pair LOGIN
-                                           to pair a teammate on it)
+                                           to pair that person's review profile on it)
   lasagna work complete [ID] [--discard]   stop the agent, remove its worktrees, local branches and
                                            folder, and keep a record; refuses while it holds unsaved
                                            work unless --discard

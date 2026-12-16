@@ -15,14 +15,15 @@ import (
 
 // CheckItem is one point on a checklist.
 type CheckItem struct {
-	// Who, when set, starts the line ("Dana Ortiz: ...").
+	// Who, when set, starts the line ("From Dana Ortiz's review profile
+	// (simulated): ...").
 	Who string
 	// Ask marks a question ("Asks: ...").
 	Ask  bool
 	File string
 	Line int
 	Say  string
-	// From is the profile line it comes from, in their words.
+	// From is the profile line it comes from.
 	From string
 	// Why is what they said when asked why.
 	Why string
@@ -52,7 +53,7 @@ func CheckLine(n int, c CheckItem) string {
 	}
 	b.WriteString(c.Say)
 	if c.From != "" {
-		fmt.Fprintf(&b, " (from their profile: %q)", c.From)
+		fmt.Fprintf(&b, " (profile line: %q)", c.From)
 	}
 	if c.Why != "" {
 		b.WriteString(" Why: " + c.Why)
@@ -87,7 +88,6 @@ func PairChecklist(t api.Teammate, items []api.PairItem) string {
 		checks = append(checks, CheckItem{Ask: it.Kind == api.PairQuestion, File: it.File, Line: it.Line, Say: it.Say,
 			From: it.FromText, Why: it.Why})
 	}
-	intro := fmt.Sprintf("%s (@%s, simulated from their reviews) raised these; work through each and say what you changed or why not:",
-		Display(t), t.Login)
-	return Checklist(intro, checks, "")
+	intro := Label(t) + ", pairing on this work, raised these; work through each and say what you changed or why not:"
+	return Checklist(intro, checks, AgentRule)
 }

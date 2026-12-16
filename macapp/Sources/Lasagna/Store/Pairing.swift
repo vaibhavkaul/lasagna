@@ -18,7 +18,7 @@ extension AppStore {
     /// where the teammates are.
     func pairBlocker(_ w: Work) -> String? {
         if w.isRemote { return "Pairing runs on this Mac only for now" }
-        if !hasTakePeople { return teammates.isEmpty ? "Add a teammate first" : "No teammate's profile is built yet" }
+        if !hasTakePeople { return teammates.isEmpty ? "Add a review profile first" : "No review profile is built yet" }
         return nil
     }
 

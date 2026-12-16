@@ -170,7 +170,7 @@ struct PlanCard: View {
     @ViewBuilder private func takes(_ r: PlanRound) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text("Teammates' takes").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("Review profiles' takes").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
                 if let name = run?.ruleName, !name.isEmpty {
                     Text("from your rule “\(name)”").font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 }
@@ -181,7 +181,7 @@ struct PlanCard: View {
             } else if r.takes.allSatisfy(\.isRunning) {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Getting takes from \(r.takes.map(\.firstName).joined(separator: ", "))…")
+                    Text("Getting takes from \(Teammate.profiles(r.takes.map(\.firstName)))…")
                         .font(.ui(size: 13)).foregroundStyle(Palette.muted)
                 }
             } else {
@@ -210,26 +210,26 @@ struct PlanCard: View {
         if t.isRunning {
             HStack(spacing: 10) {
                 TeammateAvatar(login: t.login, name: t.name, has: t.avatar ?? false, size: 24)
-                Text(t.fullName).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+                Text(Teammate.profile(t.fullName)).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
                 ProgressView().controlSize(.mini)
-                Text("getting their take…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                Text("getting its take…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
             }
         } else if t.failed {
             HStack(spacing: 10) {
                 TeammateAvatar(login: t.login, name: t.name, has: t.avatar ?? false, size: 24)
-                Text("\(t.fullName): their take didn't finish (\(t.error ?? "no answer"))")
+                Text("\(Teammate.profile(t.fullName)): the take didn't finish (\(t.error ?? "no answer"))")
                     .font(.ui(size: 13)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             }
         } else if cs.isEmpty {
             HStack(spacing: 10) {
                 TeammateAvatar(login: t.login, name: t.name, has: t.avatar ?? false, size: 24)
-                Text("\(t.fullName): no \(t.concerns.isEmpty ? "" : "new ")concerns").font(.ui(size: 13)).foregroundStyle(Palette.muted)
+                Text("\(Teammate.profile(t.fullName)): no \(t.concerns.isEmpty ? "" : "new ")concerns").font(.ui(size: 13)).foregroundStyle(Palette.muted)
             }
         } else {
             HStack(alignment: .top, spacing: 10) {
                 TeammateAvatar(login: t.login, name: t.name, has: t.avatar ?? false, size: 24)
                 VStack(alignment: .leading, spacing: 6) {
-                    (Text(t.fullName).font(.ui(size: 13, weight: .semibold)).foregroundColor(Palette.text)
+                    (Text("From " + Teammate.possessive(t.fullName) + " review profile").font(.ui(size: 13, weight: .semibold)).foregroundColor(Palette.text)
                         + Text(" · \(cs.count) \(cs.count == 1 ? "concern" : "concerns")")
                         .font(.ui(size: 13)).foregroundColor(Palette.warning))
                     ForEach(cs) { c in concern(c, of: t, open: r.phase != PlanPhase.sent && r.phase != PlanPhase.starting) }
@@ -263,10 +263,10 @@ struct PlanCard: View {
                 .font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
             let sent = r.takes.flatMap { t in t.concerns.filter { (t.sent ?? []).contains($0.id) }.map { (t, $0) } }
             if !sent.isEmpty {
-                DisclosureGroup("What they raised") {
+                DisclosureGroup("What the profiles raised") {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(sent, id: \.1.id) { t, c in
-                            Text("\(t.firstName): \(c.say)").font(.ui(size: 12)).foregroundStyle(Palette.text2)
+                            Text("\(Teammate.profile(t.firstName)): \(c.say)").font(.ui(size: 12)).foregroundStyle(Palette.text2)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }

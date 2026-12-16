@@ -5,7 +5,7 @@
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { api, enc, wpath, fail, showToast, Sheet, Switch, HttpError, SentLine } from './common';
-import { firstName } from './teammates';
+import { firstName, profileOf, profilesOf } from './teammates';
 
 type Rule = any;
 type Catalog = any;
@@ -62,7 +62,7 @@ function withLogins(a: any, logins: string[]) {
 export function tmName(login: string, names?: Record<string, string>) {
   return firstName({ login, name: names?.[login] || '' });
 }
-const tmNames = (logins: string[], cat: Catalog) => logins.map((l) => tmName(l, cat?.teammate_names)).join(', ');
+const tmNames = (logins: string[], cat: Catalog) => profilesOf(logins.map((l) => tmName(l, cat?.teammate_names)));
 
 // What a take ends with, as the trigger names it.
 function takeOutcomeLabel(trigger: string, outcome: string) {
@@ -110,8 +110,8 @@ function TeammatesPick({ a, cat, onChange }: any) {
         {logins.length ? 'Get a take from ' + tmNames(logins, cat) : 'Get a take from…'} ▾
       </button>
       {open && (
-        <div class="menu wf-tm-menu" role="group" aria-label="Teammates">
-          {list.length === 0 && <div class="small muted wf-tm-none">No teammates yet</div>}
+        <div class="menu wf-tm-menu" role="group" aria-label="Review profiles">
+          {list.length === 0 && <div class="small muted wf-tm-none">No review profiles yet</div>}
           {list.map((l) => (
             <label key={l} class="check-row">
               <input type="checkbox" checked={logins.includes(l)} onChange={() => flip(l)} />
@@ -298,7 +298,7 @@ function useCheck(r: Rule, draft: any, start: Rule, active: boolean) {
   const parts = openParts(draft, start, r);
   // A take needs someone to take it.
   const local = (r.actions || []).some((a: any) => a.kind === 'prereview' && takeLogins(a).length === 0)
-    ? ['Choose at least one teammate for the take.'] : [];
+    ? ['Choose at least one review profile for the take.'] : [];
   const all = [...local, ...(problems || []).filter((p) => !local.length || !/teammate/i.test(p))];
   const ok = !checking && problems !== null && all.length === 0 && parts.length === 0;
   // A rejected save answers with problems and, maybe, notes.
@@ -551,9 +551,9 @@ export function editWorkflow(id: string) {
 
 // ---- in the chat ----------------------------------------------------------
 
-// One take in a Before round: "Dana (2 findings, sent to the agent)".
+// One take in a Before round: "Dana's profile (2 findings, sent to the agent)".
 function takeText(t: any, sent: boolean) {
-  const who = firstName({ login: t.login, name: t.name || '' });
+  const who = profileOf(firstName({ login: t.login, name: t.name || '' }));
   if (t.state === 'running') return who + ' (still looking…)';
   if (t.state === 'failed') return who + " (couldn't finish)";
   if (!t.findings) return who + ' (no concerns)';
@@ -624,7 +624,7 @@ export function WorkflowCard({ it, workId, ro }: { it: any; workId: string; ro?:
     const pl = r.planning;
     const takes = pl.takes || [];
     const n = takes.reduce((k: number, t: any) => k + (t.concerns || []).length, 0);
-    const who = takes.map((t: any) => firstName({ login: t.login, name: t.name || '' })).join(', ');
+    const who = profilesOf(takes.map((t: any) => firstName({ login: t.login, name: t.name || '' })));
     return (
       <div class="surface wf-ran wf-plan-line small">
         <b>{r.rule_name || 'Plan takes'}</b>

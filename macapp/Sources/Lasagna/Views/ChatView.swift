@@ -199,7 +199,7 @@ struct WorkHeader: View, Equatable {
                 AutoApproveMenu(work: work)
                 Button("Show Diff") { store.sheet = .diff(work.id) }
                     .disabled(work.isOffline)
-                Menu("Get a teammate's take") { TakeMenuItems(work: work) }
+                Menu("Get a review profile's take") { TakeMenuItems(work: work) }
                 PairMenuItems(work: work)
                 Button("Open Folder in Finder") { store.openFolder(work) }
                     .disabled(work.isRemote || (work.folder ?? "").isEmpty)

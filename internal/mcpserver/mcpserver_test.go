@@ -30,7 +30,7 @@ type fake struct {
 func (f *fake) AskTeammate(_ string, req api.AskPair) (api.PairItem, error) {
 	if f.pair == "" {
 		return api.PairItem{}, &client.StatusError{Method: "POST", Path: "/works/w-1/pair/ask", Status: "400 Bad Request",
-			Msg: "no one is pairing on this work, so there's no teammate to ask"}
+			Msg: "no review profile is pairing on this work, so there's none to ask"}
 	}
 	f.asked = append(f.asked, req)
 	return api.PairItem{Login: f.pair, Name: "Dana Ortiz", Kind: api.PairAnswer, Question: req.Question,
@@ -243,13 +243,13 @@ func TestAskTeammate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text := res.Content[0].(*mcp.TextContent).Text; !res.IsError || text != "no one is pairing on this work, so there's no teammate to ask" {
+	if text := res.Content[0].(*mcp.TextContent).Text; !res.IsError || text != "no review profile is pairing on this work, so there's none to ask" {
 		t.Fatalf("unpaired: error %v %q", res.IsError, text)
 	}
 
 	f.pair = "dortiz"
 	out := call(t, cs, "ask_teammate", map[string]any{"question": "Job queue or a new worker?"})
-	if !strings.HasPrefix(out, "Dana Ortiz (simulated from their review history): The job queue.") || !strings.Contains(out, "pull/640") {
+	if !strings.HasPrefix(out, "From Dana Ortiz's review profile (simulated): The job queue.") || !strings.Contains(out, "never @mention") || !strings.Contains(out, "pull/640") {
 		t.Fatalf("answer = %q", out)
 	}
 	if len(f.asked) != 1 || f.asked[0].Via != api.AskAgent || f.asked[0].Question != "Job queue or a new worker?" {

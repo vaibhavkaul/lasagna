@@ -21,7 +21,7 @@ final class PlanTests: XCTestCase {
         """
         let items = try XCTUnwrap(JSON.decoder.decode(Event.self, from: Data(ev.utf8)).items)
         let run = try XCTUnwrap(StoreState.planRound(in: items))
-        XCTAssertEqual(run.planning?.shapedLine, "Shaped by Dana's takes")
+        XCTAssertEqual(run.planning?.shapedLine, "Shaped by takes from Dana's profile")
         XCTAssertEqual(run.planning?.takes[0].key(run.planning!.takes[0].concerns[0]), "dortiz/f1")
         var done = items[0]
         done.workflow?.planning?.phase = PlanPhase.approved

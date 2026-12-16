@@ -6,7 +6,7 @@
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { api, enc, wpath, fail, ls, Sheet, Switch, SentLine } from './common';
-import { Avatar, firstName, display } from './teammates';
+import { Avatar, firstName, display, possessive, profileOf } from './teammates';
 import {
   pairSendable, pairLabel, pairPlace, pairReading, CHATTINESS, shortLink, mergePairItem, pairNewest, pairUnread,
   hasProfile, mentionCandidates,
@@ -22,7 +22,7 @@ const remote = (w: any) => !!w?.node || (w?.id || '').includes(':');
 // teammates are, this machine.
 export function pairBlocker(w: any, tms: any[] | null): string {
   if (remote(w)) return 'Pairing runs on this Mac only for now';
-  if (!(tms || []).some(hasProfile)) return (tms || []).length ? "No teammate's profile is built yet" : 'Add a teammate first';
+  if (!(tms || []).some(hasProfile)) return (tms || []).length ? 'No review profile is built yet' : 'Add a review profile first';
   return '';
 }
 
@@ -78,7 +78,7 @@ export function PairTabs({ w, tab, setTab, unread, onPair, tms }: any) {
     <div class="pair-tabs" role="tablist" aria-label="Details or pair">
       <button role="tab" aria-selected={tab === 'details'} class={'tabb' + (tab === 'details' ? ' on' : '')} onClick={() => setTab('details')}>Details</button>
       <button role="tab" aria-selected={tab === 'pair'} class={'tabb' + (tab === 'pair' ? ' on' : '')} onClick={() => setTab('pair')}>
-        <PairFace p={pair} size={16} /> {firstName(pair)}
+        <PairFace p={pair} size={16} /> {profileOf(firstName(pair))}
         {unread > 0 && <span class="unread" aria-label={unread + ' new'}>{unread}</span>}
       </button>
       <span class="grow" />
@@ -89,11 +89,11 @@ export function PairTabs({ w, tab, setTab, unread, onPair, tms }: any) {
             {others.length > 0 && <div class="pop-h">Pair with</div>}
             {others.map(({ t, hint }) => (
               <button key={t.login} role="menuitem" onClick={() => { setMenu(false); startPair(w.id, t.login, onPair); }}>
-                <Avatar t={t} size={18} />{display(t)}{hint && <span class="faint small">· {hint}</span>}</button>
+                <Avatar t={t} size={18} />{profileOf(display(t))}{hint && <span class="faint small">· {hint}</span>}</button>
             ))}
             {others.length > 0 && <hr />}
-            <button role="menuitem" onClick={() => { setMenu(false); endPair(w.id, onPair); setTab('details'); }}>End pairing with {firstName(pair)}</button>
-            <button role="menuitem" onClick={() => { setMenu(false); window.dispatchEvent(new CustomEvent('lasagna:open-teammate', { detail: pair.login })); }}>{firstName(pair)}'s profile</button>
+            <button role="menuitem" onClick={() => { setMenu(false); endPair(w.id, onPair); setTab('details'); }}>End pairing with {profileOf(firstName(pair))}</button>
+            <button role="menuitem" onClick={() => { setMenu(false); window.dispatchEvent(new CustomEvent('lasagna:open-teammate', { detail: pair.login })); }}>Open {possessive(firstName(pair))} review profile</button>
           </div>
         )}
       </span>
@@ -138,7 +138,7 @@ export function PairTab({ w, p, onPair }: { w: any; p: Pairing | null | undefine
   return (
     <div class="pair-tab">
       <div class="pair-head">
-        <span class="small muted" title={`${who} is simulated from their review history. Nothing is posted anywhere as them.`}>Pairing · simulated from {who}'s reviews</span>
+        <span class="small muted" title={`A simulation from ${possessive(who)} GitHub reviews, not ${who}. Nothing is posted anywhere as them.`}>Pairing · {possessive(who)} review profile (simulated)</span>
         <span class="seg pair-chat" role="radiogroup" aria-label="How much they say">
           {CHATTINESS.map(([k, l, help]) => (
             <button key={k} role="radio" aria-checked={chat === k} class={'tabb' + (chat === k ? ' on' : '')} title={help} disabled={ro}
@@ -156,14 +156,14 @@ export function PairTab({ w, p, onPair }: { w: any; p: Pairing | null | undefine
       </div>
       <div class="pair-list" ref={list}>
         {!p && <div class="empty"><span class="spin" /></div>}
-        {p && items.length === 0 && <div class="small faint">{who} watches the work as it goes and chimes in: on the plan, as code lands, before commits and PRs, and when the agent looks stuck. Ask anything below.</div>}
+        {p && items.length === 0 && <div class="small faint">{possessive(who)} review profile watches the work as it goes and notes what {who} usually raises: on the plan, as code lands, before commits and PRs, and when the agent looks stuck. Ask it anything below.</div>}
         {items.map((it) => it.kind !== 'answer' ? <PairNoteCard key={it.id} it={it} w={w} newest={it.id === newest} onPair={onPair} p={p} />
           : it.via === 'agent' ? <PairAgentCard key={it.id} it={it} /> : <PairQA key={it.id} it={it} w={w} pair={pair} />)}
-        {p?.watching && <div class="row small muted"><PairFace p={pair} size={22} /> {who} is {pairReading(p.watching)}…</div>}
+        {p?.watching && <div class="row small muted"><PairFace p={pair} size={22} /> {profileOf(who)} is {pairReading(p.watching)}…</div>}
       </div>
       <form class="pair-ask" onSubmit={ask}>
-        <label for="pair-q" class="sr">Ask {who}</label>
-        <input id="pair-q" class="field" value={q} disabled={ro} placeholder={`Ask ${who}…`} enterkeyhint="send" onInput={(e: any) => setQ(e.target.value)} />
+        <label for="pair-q" class="sr">Ask {profileOf(who)}</label>
+        <input id="pair-q" class="field" value={q} disabled={ro} placeholder={`Ask ${profileOf(who)}…`} enterkeyhint="send" onInput={(e: any) => setQ(e.target.value)} />
         <button class="btn" type="submit" disabled={!q.trim() || ro}>Ask</button>
       </form>
       {offer > 0 && (
@@ -222,8 +222,8 @@ function PairNoteCard({ it, w, newest, p, onPair }: any) {
       <div class="small ell"><b class={color}>{pairLabel(it)}</b>
         {place && <span class="muted" title={it.file}> · {place}</span>}<span class="muted"> · {itemAgo(it.at)}</span></div>
       <div class="pair-say">{it.say}</div>
-      {it.from_text && <div class="small faint">From {who}'s profile: “{it.from_text}”</div>}
-      {it.why_state === 'thinking' ? <div class="small muted"><span class="spin" /> {who} is thinking…</div>
+      {it.from_text && <div class="small faint">From {profileOf(who)}: “{it.from_text}”</div>}
+      {it.why_state === 'thinking' ? <div class="small muted"><span class="spin" /> {profileOf(who)} is thinking…</div>
         : it.why ? <div class="pair-why small"><div>{it.why}</div><Evidence list={it.evidence} /></div>
           : it.why_state === 'failed' ? <div class="small c-danger">Couldn't get an answer. Try again.</div> : null}
       <div class="row">
@@ -241,7 +241,7 @@ function PairQA({ it, w, pair }: any) {
   return (
     <div class="pair-qa">
       <div class="bubble-row"><div class="bubble">{it.question}</div></div>
-      {it.state === 'thinking' ? <div class="row small muted"><PairFace p={{ ...it, avatar: pair.avatar }} size={22} /> {who} is thinking…</div> : (
+      {it.state === 'thinking' ? <div class="row small muted"><PairFace p={{ ...it, avatar: pair.avatar }} size={22} /> {profileOf(who)} is thinking…</div> : (
         <div class="row" style="align-items:flex-start;flex-wrap:nowrap">
           <PairFace p={{ ...it, avatar: pair.avatar }} size={22} />
           <div class="grow" style="display:flex;flex-direction:column;gap:6px">
@@ -266,7 +266,7 @@ function PairAgentCard({ it }: any) {
     <div class="surface pair-note">
       <div class="small"><b class="c-primary">{pairLabel(it)}</b><span class="muted"> · {itemAgo(it.at)}</span></div>
       <div class="small muted">Asked: “{it.question}”</div>
-      {it.state === 'thinking' ? <div class="small muted">{who} is thinking…</div>
+      {it.state === 'thinking' ? <div class="small muted">{profileOf(who)} is thinking…</div>
         : it.state === 'failed' ? <div class="small c-danger">{it.error || 'No answer came.'}</div>
           : <div class="pair-say" style="color:var(--text2)">“{it.say}”</div>}
     </div>
@@ -281,13 +281,13 @@ export function PairChatCard({ it, w, tms, onReply }: { it: any; w: any; tms: an
   const who = firstName(q);
   const t = (tms || []).find((x) => x.login.toLowerCase() === (q.login || '').toLowerCase());
   const face = { login: q.login, name: q.name, avatar: t ? t.avatar : w.pair?.avatar };
-  const answer = q.state === 'thinking' ? <span class="muted">{who} is thinking…</span>
+  const answer = q.state === 'thinking' ? <span class="muted">{profileOf(who)} is thinking…</span>
     : q.state === 'failed' ? <span class="c-danger">{q.error || 'No answer came.'}</span> : null;
   if (q.via === 'agent') {
     return (
-      <div class="pair-agent" title={`${who} is simulated from their review history`}>
-        <div class="row muted" style="flex-wrap:nowrap;align-items:flex-start"><PairFace p={face} size={18} /><span>Asked {who}: “{q.question}”</span></div>
-        <div class="pair-agent-a">{answer || <span style="color:var(--text2)">{who}: “{q.say}”</span>}</div>
+      <div class="pair-agent" title={`A simulation from ${possessive(who)} GitHub reviews, not ${who}`}>
+        <div class="row muted" style="flex-wrap:nowrap;align-items:flex-start"><PairFace p={face} size={18} /><span>Asked {profileOf(who)}: “{q.question}”</span></div>
+        <div class="pair-agent-a">{answer || <span style="color:var(--text2)">{profileOf(who)}: “{q.say}”</span>}</div>
       </div>
     );
   }
@@ -295,15 +295,15 @@ export function PairChatCard({ it, w, tms, onReply }: { it: any; w: any; tms: an
     <Fragment>
       <div class="bubble-row"><div class="bubble"><b class="pair-at">@{who}</b> {q.question}</div></div>
       <div class="pair-card">
-        <div class="row" style="flex-wrap:nowrap"><PairFace p={face} size={22} /><b>{who}</b>
-          <span class="small muted" title={`Simulated from ${who}'s review history. Nothing is posted anywhere as them.`}>simulated</span></div>
+        <div class="row" style="flex-wrap:nowrap"><PairFace p={face} size={22} /><b>{profileOf(who)}</b>
+          <span class="small muted" title={`A simulation from ${possessive(who)} GitHub reviews. Nothing is posted anywhere as them.`}>simulated</span></div>
         {answer || (
           <Fragment>
             <div class="pair-say">{q.say}</div>
             <Evidence list={q.evidence} />
             <div class="row">
               <SendToAgent it={q} w={w} />
-              <button class="btn" disabled={!!w.offline} onClick={() => onReply('@' + who + ' ')}>Reply to {who}</button>
+              <button class="btn" disabled={!!w.offline} onClick={() => onReply('@' + who + ' ')}>Reply to {profileOf(who)}</button>
             </div>
           </Fragment>
         )}
@@ -319,7 +319,7 @@ export function MentionList({ people, pair, pick, onPick }: { people: any[]; pai
     <div class="pop slash mention" role="listbox" aria-label="Mentions">
       {people.map((t, i) => (
         <button key={t.login} role="option" aria-selected={i === pick} class={i === pick ? 'on' : ''} onMouseDown={(e: any) => { e.preventDefault(); onPick(t); }}>
-          <Avatar t={t} size={18} /><span class="grow">{display(t)}</span>
+          <Avatar t={t} size={18} /><span class="grow">{profileOf(display(t))}</span>
           <span class="small muted">{t.login.toLowerCase() === (pair || '').toLowerCase() ? 'pairing' : 'one question'}</span>
         </button>
       ))}
@@ -345,9 +345,9 @@ export function PairPicker({ tms, repo, login, setLogin }: { tms: any[] | null; 
       <label class="lbl" for="nw-pair">Pair with</label>
       <select id="nw-pair" class="field" value={login} onChange={(e: any) => setLogin(e.target.value)}>
         <option value="">No one</option>
-        {people.map(({ t, hint }) => <option key={t.login} value={t.login}>{display(t)}{hint ? ' · ' + hint : ''}</option>)}
+        {people.map(({ t, hint }) => <option key={t.login} value={t.login}>{profileOf(display(t))}{hint ? ' · ' + hint : ''}</option>)}
       </select>
-      {picked && <div class="small muted helpers-t" style="display:block">{firstName(picked)} watches the work as it goes and chimes in: on the plan, as code lands, before commits and PRs. You and the agent can ask {firstName(picked)} anything. Simulated from {firstName(picked)}'s review history; nothing is posted anywhere as them.</div>}
+      {picked && <div class="small muted helpers-t" style="display:block">{possessive(firstName(picked))} review profile watches the work as it goes and notes what {firstName(picked)} usually raises: on the plan, as code lands, before commits and PRs. You and the agent can ask it anything. Simulated from {possessive(firstName(picked))} GitHub reviews; nothing is posted anywhere as them.</div>}
     </div>
   );
 }
