@@ -95,7 +95,7 @@ func BootstrapWith(needs []api.Need, extra []Step) string {
 	b.WriteString(`set -eu
 export DEBIAN_FRONTEND=noninteractive
 if [ "$(id -u)" = 0 ]; then SUDO=""; else SUDO="sudo -n"; fi
-mkdir -p ` + SetupDir + "\n")
+mkdir -p ` + SetupDir + "\n" + aptWait)
 	step(&b, "installing base packages")
 	b.WriteString(`$SUDO apt-get update -qq
 $SUDO apt-get install -y -qq curl ca-certificates git build-essential unzip xz-utils >/dev/null
@@ -189,3 +189,16 @@ func ParseSetup(out string) SetupStatus {
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// aptWait lets a fresh machine finish its own first boot before Lasagna
+// installs anything: cloud images (EC2's Debian and Ubuntu among them) run
+// cloud-init and unattended upgrades right after boot, which hold apt's
+// lock, and apt-get fails at once on a held lock ("Could not get lock
+// /var/lib/dpkg/lock-frontend"). So wait for cloud-init, then have every
+// apt-get wait up to 10 minutes for the lock instead of failing.
+const aptWait = `if command -v cloud-init >/dev/null 2>&1; then
+  echo "==> waiting for the machine's first boot to finish"
+  $SUDO cloud-init status --wait >/dev/null 2>&1 || true
+fi
+echo 'DPkg::Lock::Timeout "600";' | $SUDO tee /etc/apt/apt.conf.d/90lasagna-lock-wait >/dev/null 2>&1 || true
+`
