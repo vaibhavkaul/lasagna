@@ -52,7 +52,7 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 - [Works](#works): tickets, links, hand-offs, finishing · [approvals](#approvals) · [messages to the agent](#messages-to-the-agent)
 - [Workflows](#workflows)
 - [Teammates](#teammates): profiles, takes, [pairing](#pair-with-a-teammate)
-- [More machines](#more-machines)
+- [More machines](#more-machines) · [cloud machines](#cloud-machines)
 - [Build boxes](#build-boxes)
 - [Web and phone](#web-and-phone)
 - [Themes](#themes)
@@ -361,6 +361,21 @@ lasagna join 192.168.1.20:7433 3f9a1c2b7d04
 - `lasagna node ls` lists machines, `lasagna node remove <name>` cuts one off, and `lasagna join --leave` disconnects a machine from its side.
 - Settings > Machines shows each machine's version. When one is behind, **Update** runs `lasagna update` on it from here (the same as running it there: it restarts that machine's daemon, and its agents keep running), and **Update all** does every machine that's behind. One update runs at a time on a machine. A machine on a release from before this was added says to update it on that machine.
 - **Move a work to another machine** with **Move to mini…** in the work's menu, while its agent is idle or ended. Its branches are pushed, the work is made again there with the same summary, tickets, docs, pin and build box (when that machine has the provider), on the same branches, and a fresh agent starts with a note in its CLAUDE.md saying where the work came from. The copy it left is completed, its folder and worktrees kept. Uncommitted changes stop the move: commit them first. If the other machine already has a branch of the same name with commits that were never pushed, the move sheet shows them before anything happens, and **Replace its branch and move** keeps those commits on a local `lasagna/backup/<branch>-<date>-<time>` branch there, removes a stale worktree it's checked out in (unless that has uncommitted changes), and moves; nothing but the work's own branches is pushed. Both machines need the repos, and a Lasagna with this feature.
+
+### Cloud machines
+
+A Lasagna machine doesn't have to be a Mac. It can be a box at a provider (Daytona for now) or any host in your `~/.ssh/config`, and this Mac sets it up for you:
+
+```sh
+lasagna machine new daytona --vcpu 4 --memory 8   # a new box
+lasagna machine make daytona <box-id>             # a build box, or a sandbox you made elsewhere
+lasagna machine add-ssh devbox                    # a host from ~/.ssh/config
+lasagna machine status <name> --wait
+```
+
+It goes through Install (tmux, git, gh, Claude Code, this Mac's Lasagna version, what its repos need), Connect (its daemon joins this Mac, back over ssh, so the box never needs a public address), Sign in, Repos, Claude setup and Check, and each step can be run again. Signing in is yours to do: `lasagna machine signin <name> github` prints GitHub's device code, and `... claude` a link whose code you send back with `lasagna machine claude-code`. A token works too (`--token-file`). Repos are cloned from their origins; a repo's git-crypt key and each `.env` file go along only when you pick them, and so do parts of `~/.claude` (skills, agents, commands, plugins, permissions, MCP servers, hooks; ones holding a secret or a Mac path are never picked for you).
+
+A box sleeps 30 minutes after its last work goes idle (`lasagna machine sleep-after <name> <minutes>`) and stays up while any agent there is working or waiting on you. Opening or messaging one of its works, approving there, or starting a new one on it wakes it. `lasagna machine destroy <name>` signs it out of GitHub and Claude before deleting the box. The daemon API for this is in [docs/cloud-machines.md](docs/cloud-machines.md).
 
 ## Build boxes
 
