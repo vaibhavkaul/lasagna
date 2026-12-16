@@ -103,10 +103,12 @@ var awsTypes = []awsType{
 	{"t3.large", "amd64", 2, 8, 0.0832}, {"t3.xlarge", "amd64", 4, 16, 0.1664}, {"t3.2xlarge", "amd64", 8, 32, 0.3328},
 	{"m7i.large", "amd64", 2, 8, 0.1008}, {"m7i.xlarge", "amd64", 4, 16, 0.2016}, {"m7i.2xlarge", "amd64", 8, 32, 0.4032},
 	{"m7i.4xlarge", "amd64", 16, 64, 0.8064}, {"m7i.8xlarge", "amd64", 32, 128, 1.6128},
+	{"m7i.12xlarge", "amd64", 48, 192, 2.4192}, {"m7i.16xlarge", "amd64", 64, 256, 3.2256},
 	{"t4g.micro", "arm64", 2, 1, 0.0084}, {"t4g.small", "arm64", 2, 2, 0.0168}, {"t4g.medium", "arm64", 2, 4, 0.0336},
 	{"t4g.large", "arm64", 2, 8, 0.0672}, {"t4g.xlarge", "arm64", 4, 16, 0.1344}, {"t4g.2xlarge", "arm64", 8, 32, 0.2688},
 	{"m7g.large", "arm64", 2, 8, 0.0816}, {"m7g.xlarge", "arm64", 4, 16, 0.1632}, {"m7g.2xlarge", "arm64", 8, 32, 0.3264},
 	{"m7g.4xlarge", "arm64", 16, 64, 0.6528}, {"m7g.8xlarge", "arm64", 32, 128, 1.3056},
+	{"m7g.12xlarge", "arm64", 48, 192, 1.9584}, {"m7g.16xlarge", "arm64", 64, 256, 2.6112},
 }
 
 // gp3 storage, about $0.08 a GiB-month, by the hour. Billed stopped too.

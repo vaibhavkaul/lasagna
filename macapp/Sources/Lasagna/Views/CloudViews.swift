@@ -46,16 +46,6 @@ enum CloudFormat {
 }
 
 /// A size shortcut that fills the CPU and memory fields.
-struct SizeShortcut: Hashable {
-    let title: String
-    let vcpu: Int
-    let memoryGib: Int
-
-    static let all = [SizeShortcut(title: "Small", vcpu: 2, memoryGib: 4),
-                      SizeShortcut(title: "Medium", vcpu: 4, memoryGib: 8),
-                      SizeShortcut(title: "Large", vcpu: 8, memoryGib: 16)]
-}
-
 // MARK: - Provider setup
 
 /// Setting up a provider: a link to get a key, a secure field to paste it,
@@ -176,35 +166,83 @@ struct BoxSizePicker: View {
     @Binding var memoryGib: Int
     let provider: Provider?
     let diskGib: Int
+    /// AWS: sizes are instance types, so each size names one and the
+    /// price is that type's.
+    var aws = false
+
+    private var maxVCPU: Int { aws ? AWSFormat.maxVCPU : NewMachineDraft.maxVCPU(provider) }
+    private var maxMemory: Int { aws ? AWSFormat.maxMemory : NewMachineDraft.maxMemory(provider) }
+
+    private func fits(_ s: SizePreset) -> Bool { s.vcpu <= maxVCPU && s.memoryGib <= maxMemory }
+
+    private func price(vcpu: Int, memoryGib: Int) -> Double {
+        aws ? AWSFormat.price(vcpu: vcpu, memoryGib: memoryGib) : CloudFormat.price(provider, vcpu: vcpu, memoryGib: memoryGib)
+    }
+
+    private func label(_ s: SizePreset) -> String {
+        let base = "\(s.vcpu) vCPU · \(s.memoryGib) GiB"
+        let type = aws ? AWSFormat.pick(vcpu: s.vcpu, memoryGib: s.memoryGib).name + " · " : ""
+        return type + base + " · " + CloudFormat.hourly(price(vcpu: s.vcpu, memoryGib: s.memoryGib))
+    }
+
+    private var current: SizePreset? { SizePreset.all.first { $0.vcpu == vcpu && $0.memoryGib == memoryGib } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                ForEach(SizeShortcut.all, id: \.self) { s in
-                    Chip(title: "\(s.title) · \(s.vcpu) vCPU / \(s.memoryGib) GiB", on: vcpu == s.vcpu && memoryGib == s.memoryGib) {
-                        vcpu = min(max(s.vcpu, 1), NewMachineDraft.maxVCPU(provider))
-                        memoryGib = min(max(s.memoryGib, 1), NewMachineDraft.maxMemory(provider))
+            HStack(spacing: 10) {
+                Text("Size").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text).frame(width: 70, alignment: .leading)
+                Menu {
+                    ForEach(SizePreset.all, id: \.self) { s in
+                        Button(fits(s) ? label(s) : label(s) + " (over your limit)") {
+                            vcpu = s.vcpu
+                            memoryGib = s.memoryGib
+                        }
+                        .disabled(!fits(s))
                     }
+                } label: {
+                    Text(current.map(label) ?? "Custom · \(vcpu) vCPU · \(memoryGib) GiB")
+                        .font(.ui(size: 13))
                 }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .surface(Palette.canvas, radius: 8, stroke: Palette.input)
+                Spacer()
             }
             VStack(spacing: 12) {
-                SizeStepper(label: "CPU", unit: "vCPU", value: $vcpu, range: 1...NewMachineDraft.maxVCPU(provider))
-                SizeStepper(label: "Memory", unit: "GiB", value: $memoryGib, range: 1...NewMachineDraft.maxMemory(provider))
+                SizeStepper(label: "CPU", unit: "vCPU", value: $vcpu, range: 1...maxVCPU)
+                SizeStepper(label: "Memory", unit: "GiB", value: $memoryGib, range: 1...maxMemory)
             }
             .padding(14)
             .surface(Palette.canvas, radius: 12)
+            if !aws, provider?.maxMemoryGib != nil || provider?.maxVcpu != nil {
+                Text("\(provider?.title ?? "This provider") allows up to \(maxVCPU) vCPU and \(maxMemory) GiB per box on your plan.")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.faint)
+            }
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("About \(CloudFormat.hourly(CloudFormat.price(provider, vcpu: vcpu, memoryGib: memoryGib))) while it runs")
+                    Text((aws ? AWSFormat.instanceType(vcpu: vcpu, memoryGib: memoryGib) + " · about " : "About ")
+                         + "\(CloudFormat.hourly(price(vcpu: vcpu, memoryGib: memoryGib))) while it runs")
                         .font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
-                    Text("and " + CloudFormat.whileStopped(provider, diskGib: diskGib))
-                        .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                    if !aws {
+                        Text("and " + CloudFormat.whileStopped(provider, diskGib: diskGib))
+                            .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                    }
                 }
                 Spacer()
-                Text("Disk: \(diskGib) GiB").font(.ui(size: 12)).foregroundStyle(Palette.faint)
+                if !aws { Text("Disk: \(diskGib) GiB").font(.ui(size: 12)).foregroundStyle(Palette.faint) }
             }
         }
     }
+}
+
+/// The sizes the Size menu offers; the sliders pick anything in between.
+struct SizePreset: Hashable {
+    let vcpu: Int
+    let memoryGib: Int
+
+    static let all: [SizePreset] = [(2, 4), (2, 8), (4, 8), (4, 16), (8, 16), (8, 32), (16, 32), (16, 64),
+                                    (32, 64), (32, 128), (48, 192), (64, 256)].map { SizePreset(vcpu: $0.0, memoryGib: $0.1) }
 }
 
 /// Resize… on a build box: the new size, with the wizard's sliders and
@@ -291,7 +329,7 @@ struct SizeStepper: View {
         HStack(spacing: 12) {
             Text(label).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text).frame(width: 70, alignment: .leading)
             Slider(value: Binding(get: { Double(value) }, set: { value = Int($0.rounded()) }),
-                   in: Double(range.lowerBound)...Double(max(range.upperBound, range.lowerBound + 1)), step: 1)
+                   in: Double(range.lowerBound)...Double(max(range.upperBound, range.lowerBound + 1)))
             Stepper("", value: $value, in: range).labelsHidden()
             Text("\(value) \(unit)").font(.ui(size: 13, weight: .semibold).monospacedDigit())
                 .foregroundStyle(Palette.text).frame(width: 70, alignment: .trailing)

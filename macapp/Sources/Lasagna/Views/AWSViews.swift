@@ -347,18 +347,7 @@ struct AWSWhereStep: View {
                 }
             }
             VStack(alignment: .leading, spacing: 6) {
-                SectionLabel(text: "Size")
-                HStack(spacing: 8) {
-                    ForEach(SizeShortcut.all, id: \.self) { s in
-                        Chip(title: "\(s.vcpu) vCPU · \(s.memoryGib) GiB", on: vcpu == s.vcpu && memoryGib == s.memoryGib) {
-                            vcpu = s.vcpu
-                            memoryGib = s.memoryGib
-                        }
-                    }
-                    Chip(title: "4 vCPU · 16 GiB", on: vcpu == 4 && memoryGib == 16) { vcpu = 4; memoryGib = 16 }
-                }
-                Text("\(AWSFormat.instanceType(vcpu: vcpu, memoryGib: memoryGib)) · about \(CloudFormat.hourly(AWSFormat.price(vcpu: vcpu, memoryGib: memoryGib))) while it runs")
-                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                BoxSizePicker(vcpu: $vcpu, memoryGib: $memoryGib, provider: provider, diskGib: 0, aws: true)
             }
             VStack(alignment: .leading, spacing: 6) {
                 SectionLabel(text: "Image")
@@ -444,7 +433,10 @@ enum AWSFormat {
         ("t3.small", 2, 2, 0.0208), ("t3.medium", 2, 4, 0.0416), ("t3.large", 2, 8, 0.0832),
         ("t3.xlarge", 4, 16, 0.1664), ("t3.2xlarge", 8, 32, 0.3328),
         ("m7i.4xlarge", 16, 64, 0.8064), ("m7i.8xlarge", 32, 128, 1.6128),
+        ("m7i.12xlarge", 48, 192, 2.4192), ("m7i.16xlarge", 64, 256, 3.2256),
     ]
+    static let maxVCPU = 64
+    static let maxMemory = 256
 
     static func pick(vcpu: Int, memoryGib: Int) -> (name: String, vcpu: Int, mem: Int, price: Double) {
         table.first { $0.vcpu >= vcpu && $0.mem >= memoryGib } ?? table.last!
