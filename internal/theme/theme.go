@@ -1,5 +1,5 @@
 // Package theme holds Lasagna's built-in colour themes, the one source of
-// truth for the Mac app, the web UI and the TUI. The daemon serves them
+// truth for the Mac app and the web UI. The daemon serves them
 // resolved (every token, for light and dark) over GET /appearance; each UI
 // applies the theme the machine's config names and keeps a copy of Lasagna
 // to draw with when the daemon is old or out of reach.

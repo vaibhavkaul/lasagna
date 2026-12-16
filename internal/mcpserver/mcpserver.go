@@ -257,7 +257,7 @@ func New(b Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "work_create",
-		Description: "Spin off a separate piece of work from this one: it shows on the user's rail as its own work, with this work as its parent. Use it when the user asks to split off, queue or hand off something. Give a clear summary and a self-contained handoff (what's known, files, links, open questions), since its agent starts without this conversation. Its agent starts at once; pass queue: true only when the user asked to queue it or start it later. copy_attachments names this work's images to copy into it."},
+		Description: "Spin off a separate piece of work from this one: it shows in the user's list of works as its own work, with this work as its parent. Use it when the user asks to split off, queue or hand off something. Give a clear summary and a self-contained handoff (what's known, files, links, open questions), since its agent starts without this conversation. Its agent starts at once; pass queue: true only when the user asked to queue it or start it later. copy_attachments names this work's images to copy into it."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in createIn) (*mcp.CallToolResult, any, error) {
 			w, err := b.Create(api.CreateWork{Summary: in.Summary, Handoff: in.Handoff, JiraSpace: in.JiraSpace,
 				ParentID: workID, Queue: in.Queue && !in.Start, CopyAttachments: in.CopyAttachments, Node: in.Node})

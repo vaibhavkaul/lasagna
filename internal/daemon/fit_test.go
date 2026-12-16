@@ -70,14 +70,6 @@ func TestWebFitGivesTheWindowBack(t *testing.T) {
 	b := view(90, 25)
 	waitSize(t, srv, w.Session, "manual")
 
-	// Switching to it leaves a window a browser is fitting alone.
-	if err := c.FitWindow(w.Session, false); err != nil {
-		t.Fatal(err)
-	}
-	if got := windowSize(t, srv, w.Session); got != "manual" {
-		t.Fatalf("after a switch: window-size = %q", got)
-	}
-
 	a.CloseNow()
 	time.Sleep(300 * time.Millisecond)
 	if got := windowSize(t, srv, w.Session); got != "manual" {
@@ -87,9 +79,9 @@ func TestWebFitGivesTheWindowBack(t *testing.T) {
 	waitSize(t, srv, w.Session, "")
 }
 
-// The TUI's f takes a window back from a browser, and a daemon that starts
-// gives back windows a stopped one left sized by hand.
-func TestFitWindowTakesItBack(t *testing.T) {
+// A daemon that starts gives back windows a stopped one left sized by
+// hand.
+func TestResetWindowSizes(t *testing.T) {
 	c, _, srv := startServer(t)
 	w, err := c.Create(api.CreateWork{Summary: "fit", Command: "sh"})
 	if err != nil {
@@ -100,13 +92,5 @@ func TestFitWindowTakesItBack(t *testing.T) {
 	}
 	waitSize(t, srv, w.Session, "manual")
 	srv.ResetWindowSizes()
-	waitSize(t, srv, w.Session, "")
-
-	if _, err := srv.Tmux.Run("resize-window", "-t", "="+w.Session+":", "-x", "220", "-y", "60"); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.FitWindow(w.Session, true); err != nil {
-		t.Fatal(err)
-	}
 	waitSize(t, srv, w.Session, "")
 }

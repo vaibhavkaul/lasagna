@@ -70,7 +70,7 @@ type Work struct {
 	// Offline is set on another machine's work while that machine isn't
 	// connected: what's shown is what it last said.
 	Offline bool `json:"offline,omitempty"`
-	// Pinned keeps the work at the top of the rail and the app's sidebar.
+	// Pinned keeps the work at the top of the app's sidebar.
 	Pinned bool `json:"pinned,omitempty"`
 	// AutoApprove is the work's own Approvals setting: AutoOn approves its
 	// PRs and tickets without asking, AutoOff always asks, and empty
@@ -197,7 +197,7 @@ type Approval struct {
 	Work    string `json:"work"`
 	Kind    string `json:"kind"`
 	Summary string `json:"summary"` // what will happen, in a line
-	// Detail is what the rail says the work waits on while this is held.
+	// Detail is what the UIs say the work waits on while this is held.
 	Detail  string `json:"detail,omitempty"`
 	Created int64  `json:"created"`
 	// Repo and Title are a PR's repo and title (Draft for a draft PR);
@@ -384,8 +384,8 @@ type CreateWork struct {
 	// ParentID and Handoff spin the work off from another one.
 	ParentID string `json:"parent_id,omitempty"`
 	Handoff  string `json:"handoff,omitempty"`
-	// Queue makes the work without starting it: it waits on the rail as
-	// queued until the user starts it.
+	// Queue makes the work without starting it: it waits in the list of
+	// works as queued until the user starts it.
 	Queue bool `json:"queue,omitempty"`
 	// CopyAttachments names images of the parent work to copy into this
 	// one.
@@ -1237,7 +1237,7 @@ type JoinMain struct {
 	Name string `json:"name,omitempty"`
 }
 
-// NodeCount is "connected/total" for the joined nodes, as the rail shows
+// NodeCount is "connected/total" for the joined nodes, as the UIs show
 // it, or empty when there are none.
 func NodeCount(nodes []Node) string {
 	if len(nodes) == 0 {
@@ -1293,19 +1293,6 @@ type TermMsg struct {
 	Lines  int             `json:"lines,omitempty"`
 	Frame  json.RawMessage `json:"frame,omitempty"`
 	Reason string          `json:"reason,omitempty"`
-}
-
-// Mirror is POST /works/{id}/mirror on the main: the local tmux session that
-// shows another machine's work beside the main's rail.
-type Mirror struct {
-	Session string `json:"session"`
-}
-
-// FitWindow on POST /windows/fit gives a session's window back to the
-// terminal looking at it. Force also takes it from a web viewer fitting it.
-type FitWindow struct {
-	Session string `json:"session"`
-	Force   bool   `json:"force,omitempty"`
 }
 
 // Command is a slash command a work's agent knows: Claude Code's own, a

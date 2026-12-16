@@ -259,7 +259,7 @@ struct StoreState: Equatable {
         }
     }
 
-    /// The sidebar's order: pinned works first, then the rest in the rail's
+    /// The sidebar's order: pinned works first, then the rest in the daemon's
     /// order. A work's status doesn't move it, so the list stays put.
     static func sidebarOrder(_ works: [Work]) -> [Work] {
         works.filter(\.isPinned) + works.filter { !$0.isPinned }

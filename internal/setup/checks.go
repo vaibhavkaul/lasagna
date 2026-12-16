@@ -101,7 +101,7 @@ var ClaudeInstall = func() api.ClaudeInstall { return claudebin.New().Check() }
 
 var tmuxVersion = regexp.MustCompile(`(\d+)\.(\d+)`)
 
-// MinTmux is the oldest tmux whose popups and options the UI relies on.
+// MinTmux is the oldest tmux whose options Lasagna relies on.
 const MinTmux = "3.4"
 
 func atLeast(version, min string) bool {

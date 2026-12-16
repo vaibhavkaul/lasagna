@@ -6,7 +6,7 @@ This is the plan for a native macOS app for Lasagna, written in SwiftUI. Its lay
 - the agent's conversation as a chat in the middle,
 - the work's details on the right.
 
-The app is another client of the daemon, alongside the TUI and the web UI. The TUI keeps working as it does now.
+The app is another client of the daemon, alongside the web UI. (When this plan was written Lasagna also had a terminal UI on tmux; it has since been removed, and the notes about it below are history.)
 
 The plan is meant to be detailed enough to build from directly: by a Lasagna work on any machine, without access to the conversation that produced it.
 
@@ -18,11 +18,11 @@ There is also a visual version, with mock-ups of each iteration: https://claude.
 - **Agents stay real Claude Code sessions in tmux.**
   - The chat is built from Claude's transcript JSONL.
   - The composer sends text through the daemon's existing `send` API.
-  - Plugins, hooks, MCP and the TUI agent pane are untouched.
+  - Plugins, hooks, MCP and the agent's tmux pane are untouched.
   - There is no headless mode and no Agent SDK.
 - **No new blocking hook.**
   - To answer one of Claude's permission or question dialogs, a client asks the daemon. The daemon checks that this dialog is on the agent's screen, then presses its keys.
-  - A `PermissionRequest` hook that waits for a decision is the fallback only if pressing keys proves unreliable. It would be opt-in, because a wait inside every prompt would also slow down the TUI.
+  - A `PermissionRequest` hook that waits for a decision is the fallback only if pressing keys proves unreliable. It would be opt-in, because a wait inside every prompt would also slow down every other client.
 - **Unsigned.**
   - The app is ad-hoc signed and shipped as `Lasagna.app.zip` on GitHub Releases.
   - `install.sh` and `lasagna update` fetch it with curl. curl doesn't set the quarantine flag, so Gatekeeper doesn't prompt.
@@ -40,7 +40,7 @@ There is also a visual version, with mock-ups of each iteration: https://claude.
   - Existing routes, payloads, hooks, the tmux layout and the status logic keep their behaviour.
   - The whole Go suite passes. New logic gets table tests built from real transcript samples, trimmed and anonymised, under `internal/chat/testdata/`.
 - **Old clients ignore new event types.**
-  - Check that the rail, work pane, web UI and `lasagna attach` skip unknown `type` values. Add a test if one doesn't.
+  - Check that the web UI skips unknown `type` values. Add a test if one doesn't.
   - Nodes on an older version answer new requests with an error that the app shows. They never crash.
 - **The app's terminal view uses the screen stream's existing fit and unfit, with its viewer counting.** It must not leave a tmux window at the wrong size. That bug was fixed in v0.1.11 (#33); don't reintroduce it.
 - **A broken app build can't block a CLI release.**
@@ -50,7 +50,7 @@ There is also a visual version, with mock-ups of each iteration: https://claude.
   - Swift build and tests run on `macos-latest`, only when `macapp/**` or the release workflow changes.
   - The Go job is unchanged and stays fast.
 - **Before handing over a PR:**
-  - Run the TUI and the app against a throwaway daemon: `HOME=$(mktemp -d)`, `LASAGNA_SOCKET`, `LASAGNA_ADDR` on another port.
+  - Run the app against a throwaway daemon: `HOME=$(mktemp -d)`, `LASAGNA_SOCKET`, `LASAGNA_ADDR` on another port.
   - Never touch the user's running install or `~/.claude/settings.json`.
   - Fill in the PR's by-hand checklist.
 - **Commits.** Plain commit messages, with no AI attribution and no em dashes.
@@ -197,7 +197,7 @@ The prompt routes go through to nodes and join the node allow-list.
   - Done: green.
   - Error: red.
   - Offline: grey.
-- **Order:** works waiting on you first, then working, then the rest. Within each group, the same order as the rail.
+- **Order:** works waiting on you first, then working, then the rest. Within each group, the daemon's order.
 - **Top:** a search field (filters by summary, ticket and PR) and a new-work button.
 - **Bottom:** "Completed N ›" opens History. The node status (`nodes 1/1`) turns amber when a node has a login warning.
 
@@ -231,7 +231,7 @@ The prompt routes go through to nodes and join the node allow-list.
 **Details (right, 260pt, ⌘⌥0 to toggle):**
 - **Tickets:** with their status.
 - **Repos:** each with its branch.
-- **PRs grouped by repo:** with the same glyphs as the work pane. Merged is a purple ◆, closed a grey ✕, draft ◌, and anything else shows its CI glyph.
+- **PRs grouped by repo:** with the same glyphs everywhere. Merged is a purple ◆, closed a grey ✕, draft ◌, and anything else shows its CI glyph.
 - **Docs and attachments:** clicking opens them.
 - **Actions:** "+ Link" (URL, optional title) and right-click → Remove.
 - **Run on:** read-only.
@@ -283,16 +283,15 @@ The user runs these on the real machines after release:
 1. `lasagna update` on both Macs. `~/Applications/Lasagna.app` exists and opens with no Gatekeeper prompt.
 2. **Sidebar:** shows every work, the second Mac's with `⇢`, with status changing live as an agent works.
 3. **Chat:** a busy work's chat grows live, tool groups collapse, and the PR table renders.
-4. **Composer:** send a message, and it appears in the TUI's agent pane too.
-5. **Permission prompt:** trigger one (a Bash command outside the allow list). The card appears, Allow works, and the TUI shows the dialog gone.
+4. **Composer:** send a message, and it appears in the terminal (⌘T) too.
+5. **Permission prompt:** trigger one (a Bash command outside the allow list). The card appears, Allow works, and the terminal shows the dialog gone.
 6. **Question:** an AskUserQuestion appears as buttons, and choosing one answers it.
 7. **Screenshot:** paste one into the composer. The agent receives the path and reads the image.
-8. **Terminal:** ⌘T shows the terminal. Type in it, resize the window, switch back. Then check that the TUI window for that work fits its terminal, with no dotted filler.
+8. **Terminal:** ⌘T shows the terminal. Type in it, resize the window, switch back.
 9. **New work:** ⌘N with Run on: mini creates the work there and opens it.
-10. **Links and complete:** add a link, remove it, then complete a work. It disappears from the app and the TUI, and doesn't come back.
+10. **Links and complete:** add a link, remove it, then complete a work. It disappears from the app and the web UI, and doesn't come back.
 11. **History:** lists the completed work.
 12. **Daemon down and back:** quit the daemon (`lasagna stop`). The app shows its offline state, and Start brings it back.
-13. **TUI regression pass:** `n`, `e`, `a`, `l`, `x`, `h`, `w` and `f` on the rail all behave as before.
 
 ## PR B: Mac extras and polish
 
@@ -351,7 +350,7 @@ Built on PR A and PR B, with the same no-regression rules.
 - A tool call has `at` (when it was made); a file edit has `path`, `added` and `removed` (from the patch Claude Code keeps in `toolUseResult`). A Task or Agent call has `agent`: the subagent's type, task, latest 50 calls, how long it ran and whether it still runs, read from `<session>/subagents/agent-*.jsonl` and its `.meta.json`.
 - `GET /works/{id}/mode`: `{"model":"claude-opus-5-5","mode":"plan"}`. The model is the transcript's latest assistant message's; the mode is read from the footer under Claude's input box (`internal/chat/dialog.go`), and is empty while a dialog covers it.
 - `GET /works/{id}/diff`: each worktree against origin's default branch (then origin/main, origin/master, main, master), from the merge base, committed or not, with untracked files, per file and hunk, capped. It also counts uncommitted files and unpushed commits. Read-only, on the node allow-list.
-- `works.pinned` (a migration that only adds the column), set with `PATCH /works/{id}` `{"pinned":true}`. The rail puts pinned works first.
+- `works.pinned` (a migration that only adds the column), set with `PATCH /works/{id}` `{"pinned":true}`. The sidebar puts pinned works first.
 - `POST /works/{id}/prs` takes an optional `commit` message: after the user's OK, the worktree's changes are committed with it before the push.
 
 **App:**
@@ -382,4 +381,4 @@ Built on PR A and PR B, with the same no-regression rules.
 - Install and Relaunch runs `lasagna update --json` and shows its stages in the same window: Downloading (MB of MB), Verifying, Installing, Relaunching. On a failure it shows the error and Try Again; nothing was replaced. The new app waits beside the running one as `.Lasagna-next.app`, and a small helper swaps it in once the app quits, then opens it. Quitting instead leaves the swap for the next start.
 - With automatic installs on, the daemon downloads and checks new versions in the background; the sidebar foot shows **Restart to update** and the app menu **Restart to Update**. Nothing restarts by itself.
 - Joined machines older than the version being installed are listed with **Update it too** (or "update it on that machine" for ones too old to ask). After this Mac updates, the window offers to update the ones still behind.
-- Settings > General > Updates: check automatically, download and install automatically, the channel (Stable or Beta), Last checked with Check Now, and Revert to the previous version. They live in the daemon's config, so the web UI and the TUI agree.
+- Settings > General > Updates: check automatically, download and install automatically, the channel (Stable or Beta), Last checked with Check Now, and Revert to the previous version. They live in the daemon's config, so the web UI agrees.

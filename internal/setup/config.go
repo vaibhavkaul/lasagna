@@ -28,8 +28,8 @@ type Config struct {
 	Workdir string `yaml:"workdir"`
 	Repos   []Repo `yaml:"repos"`
 	Jira    Jira   `yaml:"jira,omitempty"`
-	// Mouse turns tmux's mouse mode on for Lasagna's server: a click
-	// focuses a pane or picks a work, and the wheel scrolls. Unset means on.
+	// Mouse turns tmux's mouse mode on for Lasagna's server. Unset means
+	// on.
 	Mouse *bool `yaml:"mouse,omitempty"`
 	// Web is the web UI served to your other devices.
 	Web Web `yaml:"web,omitempty"`
@@ -100,7 +100,7 @@ func (c Config) HelpersOn() bool { return c.Helpers.Enabled == nil || *c.Helpers
 
 // Web says whether the daemon serves the web UI on every interface, on
 // which port, and which host its link names. Enabled is changed with
-// `lasagna web on|off` or w on the rail.
+// `lasagna web on|off` or from the Mac app or web UI.
 type Web struct {
 	Enabled bool `yaml:"enabled,omitempty"`
 	// Port is the port it listens on; zero means the daemon's own, or the

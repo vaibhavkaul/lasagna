@@ -46,8 +46,8 @@ type pendingApproval struct {
 }
 
 // Ask holds an outward action until the user approves or declines it in
-// Lasagna: the work shows as needing input, and the work pane lists what
-// will happen. It returns nil once approved. This is Lasagna's own check,
+// Lasagna: the work shows as needing input, and the app and web UI show
+// what will happen. It returns nil once approved. This is Lasagna's own check,
 // so it holds whatever permission mode Claude runs in.
 func (s *Server) Ask(workID, kind, summary, detail string) error {
 	return s.ask(api.Approval{Work: workID, Kind: kind, Summary: summary, Detail: detail}, approvalAction{})

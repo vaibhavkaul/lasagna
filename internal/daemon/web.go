@@ -182,7 +182,6 @@ func (s *Server) webRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http
 	mux.HandleFunc("POST /works/{id}/send", guard(s.remoteOr(answerRaw, s.sendHandler)))
 	mux.HandleFunc("POST /works/{id}/keys", guard(s.remoteOr(answerRaw, s.keysHandler)))
 	mux.HandleFunc("GET /works/{id}/screen", guard(s.screenHandler))
-	mux.HandleFunc("POST /windows/fit", guard(s.fitWindowHandler))
 }
 
 // page serves the app. A link with ?token= signs the browser in and is
@@ -516,8 +515,9 @@ func (v *paneView) fit(cols, rows int) {
 	if cols < 20 || rows < 5 {
 		return
 	}
-	// The window also holds the rail and the work pane, so it is made
-	// wider than the agent pane by their width.
+	// A window made by an older version can still hold other panes
+	// beside the agent's, so it is made bigger than the agent pane by
+	// what they take.
 	geo, err := v.s.Tmux.Run("display-message", "-p", "-t", v.pane, "#{window_width} #{pane_width} #{window_height} #{pane_height}")
 	if err != nil {
 		return
@@ -549,8 +549,7 @@ func (v *paneView) unfit() {
 
 // A viewer that fits a work's window sets its size by hand (tmux makes the
 // window's window-size "manual"). The window goes back to following its
-// clients when the last such viewer leaves, when the TUI's f takes it
-// back, and when the daemon starts.
+// clients when the last such viewer leaves, and when the daemon starts.
 
 // holdFit records that v is fitting its window.
 func (s *Server) holdFit(v *paneView) {
@@ -595,26 +594,6 @@ func (s *Server) followClients(session string) {
 	_, _ = s.Tmux.Run("set-option", "-w", "-u", "-t", "="+session+":", "window-size")
 }
 
-// FitWindow gives a session's window back to the terminal looking at it.
-// force takes it back from web viewers fitting it too (the TUI's f);
-// otherwise a window a viewer is fitting is left alone (switching to it).
-func (s *Server) FitWindow(session string, force bool) {
-	s.fmu.Lock()
-	views := s.fits[session]
-	if len(views) > 0 && !force {
-		s.fmu.Unlock()
-		return
-	}
-	delete(s.fits, session)
-	s.fmu.Unlock()
-	for v := range views {
-		v.mu.Lock()
-		v.fitted = false
-		v.mu.Unlock()
-	}
-	s.followClients(session)
-}
-
 // ResetWindowSizes makes every window on the socket follow its clients
 // again. At start no viewer is fitting one, so a window still sized by
 // hand was left so by a daemon that stopped first.
@@ -626,16 +605,6 @@ func (s *Server) ResetWindowSizes() {
 	for _, name := range strings.Fields(out) {
 		s.followClients(name)
 	}
-}
-
-func (s *Server) fitWindowHandler(w http.ResponseWriter, r *http.Request) {
-	var req api.FitWindow
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Session == "" {
-		http.Error(w, "which session?", http.StatusBadRequest)
-		return
-	}
-	s.FitWindow(req.Session, req.Force)
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // frame is what the pane shows now: while it is scrolled back, the part
@@ -696,11 +665,9 @@ func (v *paneView) frames(ctx context.Context, send func([]byte) error) error {
 // errPaneGone means a work's agent pane closed: its agent ended.
 var errPaneGone = errors.New("the agent's pane is gone")
 
-// screenHandler streams the agent pane alone, not the whole window the TUI
-// shows it in, by reading the pane's contents and sending what the browser
-// types as keys. Reading beats attaching a client here: an attached client
-// gets the rail and the work pane too. Another machine's work streams the
-// same way, from that machine.
+// screenHandler streams the agent pane by reading the pane's contents and
+// sending what the browser types as keys. Another machine's work streams
+// the same way, from that machine.
 func (s *Server) screenHandler(w http.ResponseWriter, r *http.Request) {
 	if isRemote(r.PathValue("id")) {
 		s.remoteScreen(w, r)

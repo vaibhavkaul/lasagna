@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -18,7 +17,6 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/release"
 	"github.com/vaibhavkaul/lasagna/internal/selfupdate"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
-	"github.com/vaibhavkaul/lasagna/internal/tmux"
 	"github.com/vaibhavkaul/lasagna/internal/uninstall"
 	"github.com/vaibhavkaul/lasagna/internal/update"
 )
@@ -30,24 +28,15 @@ func runUpdate(args []string) error {
 	fs := flag.NewFlagSet("update", flag.ExitOnError)
 	var o updateOpts
 	fs.BoolVar(&o.force, "force", false, "install even from a dev build, or with approvals waiting")
-	fs.BoolVar(&o.restartOnly, "restart-only", false, "don't download: restart the daemon and Lasagna's panes on this binary")
+	fs.BoolVar(&o.restartOnly, "restart-only", false, "don't download: restart the daemon on this binary")
 	fs.BoolVar(&o.downloadOnly, "download-only", false, "download and check the latest release, ready to install, and stop there")
 	fs.BoolVar(&o.revert, "revert", false, "go back to the version the last update replaced")
 	fs.BoolVar(&o.json, "json", false, "report progress as JSON, one event per line (for the Mac app)")
-	popup := fs.Bool("popup", false, "wait for Enter at the end (the rail's U popup)")
 	_ = fs.Parse(args)
 	r := &reporter{out: os.Stdout, json: o.json}
 	err := doUpdate(o, r)
 	if err != nil && o.json {
 		r.event(selfupdate.Event{Stage: selfupdate.StageError, Error: err.Error()})
-	}
-	if *popup {
-		if err != nil {
-			fmt.Println("\nlasagna:", err)
-		}
-		fmt.Print("\nPress Enter to close.")
-		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
-		return nil
 	}
 	return err
 }
@@ -111,8 +100,7 @@ func updatePaths(exe string) selfupdate.Paths {
 }
 
 // doUpdate installs the latest release on this machine's channel over this
-// binary and restarts Lasagna's own parts on it: the daemon, and every
-// rail, work pane and welcome pane. Agents keep running. The release is
+// binary and restarts the daemon on it. Agents keep running. The release is
 // downloaded and checked in full before anything is replaced.
 func doUpdate(o updateOpts, r *reporter) error {
 	unlock, err := updateLock(config.Home())
@@ -234,27 +222,18 @@ func doUpdate(o updateOpts, r *reporter) error {
 	}
 
 	r.event(selfupdate.Event{Stage: selfupdate.StageRestarting, Version: tag, Message: "Restarting the daemon; agents keep running"})
-	t := tmux.Tmux{Socket: config.Socket()}
-	panes, err := update.Panes(t)
-	if err != nil {
-		return err
-	}
 	stopped, err := uninstall.StopDaemon(config.Home())
 	if err != nil {
 		return fmt.Errorf("stopping the daemon: %w", err)
 	}
 	restarted := false
-	if stopped || len(panes) > 0 {
+	if stopped {
 		// The new daemon reads the same database and socket, and finds the
 		// works' sessions where the old one left them.
 		if _, err := ensureDaemon(); err != nil {
 			return err
 		}
 		restarted = true
-	}
-	n, err := update.Respawn(t, func(role string) string { return tmux.Quote(exe) + " " + role })
-	if err != nil {
-		return fmt.Errorf("restarting Lasagna's panes: %w", err)
 	}
 
 	msg := fmt.Sprintf("lasagna %s.", tag)
@@ -264,7 +243,7 @@ func doUpdate(o updateOpts, r *reporter) error {
 	if restarted {
 		msg += " Daemon restarted."
 	}
-	msg += fmt.Sprintf(" %d Lasagna pane%s refreshed; agents untouched.", n, plural(n))
+	msg += " Agents untouched."
 	if r.json {
 		if res.AppWaiting {
 			r.event(selfupdate.Event{Stage: selfupdate.StageRelaunch, Version: tag, Message: "Lasagna.app waits beside the running app"})
@@ -277,7 +256,7 @@ func doUpdate(o updateOpts, r *reporter) error {
 }
 
 // updateLock makes sure one update runs at a time on this machine, whether
-// it was started here, from the rail or from the main machine: it holds an
+// it was started here, from the Mac app or from the main machine: it holds an
 // exclusive lock on <home>/update.lock until the update ends.
 func updateLock(home string) (func(), error) {
 	if err := os.MkdirAll(home, 0o700); err != nil {

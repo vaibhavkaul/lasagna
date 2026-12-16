@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
-	"github.com/vaibhavkaul/lasagna/internal/dialog"
+	"github.com/vaibhavkaul/lasagna/internal/client"
 )
 
 func pngBytes(t *testing.T) []byte {
@@ -28,8 +28,8 @@ func pngBytes(t *testing.T) []byte {
 // first prompt names them and CLAUDE.md lists them.
 func TestNewWorkWithImagesFirstPrompt(t *testing.T) {
 	c, _ := start(t)
-	w, err := dialog.CreateWithImages(c, api.CreateWork{Summary: "Login button is cut off", Command: "claude"},
-		[]dialog.Image{{Name: "my shot.png", Data: pngBytes(t)}})
+	w, err := client.CreateWithImages(c, api.CreateWork{Summary: "Login button is cut off", Command: "claude"},
+		[]client.Image{{Name: "my shot.png", Data: pngBytes(t)}})
 	if err != nil {
 		t.Fatal(err)
 	}

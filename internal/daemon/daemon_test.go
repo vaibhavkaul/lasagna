@@ -186,29 +186,19 @@ func TestWorksCreateListDelete(t *testing.T) {
 	}
 }
 
-// A UI with no work lands on the home session: the rail and the welcome,
-// with no work made for it. Asking again leaves it as it is.
-func TestHomeSessionMakesNoWork(t *testing.T) {
+// A work's session holds the agent's pane alone.
+func TestSessionHoldsOnlyTheAgent(t *testing.T) {
 	c, _, srv := startServer(t)
-	srv.RailCommand, srv.WelcomeCommand = "sh", "sh"
-	for range 2 {
-		session, err := c.Home()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if session != daemon.HomeSession {
-			t.Fatalf("session = %q, want %q", session, daemon.HomeSession)
-		}
-	}
-	panes, err := srv.Tmux.Run("list-panes", "-t", "="+daemon.HomeSession+":", "-F", "#{pane_id}")
+	w, err := c.Create(api.CreateWork{Summary: "one pane", Command: "sh"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(strings.Fields(panes)); n != 2 {
-		t.Fatalf("home has %d panes, want the rail and the welcome", n)
+	panes, err := srv.Tmux.Run("list-panes", "-t", "="+w.Session+":", "-F", "#{pane_id}")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if works, _ := c.List(); len(works) != 0 {
-		t.Fatalf("works = %+v, want none", works)
+	if n := len(strings.Fields(panes)); n != 1 {
+		t.Fatalf("session has %d panes, want the agent's alone", n)
 	}
 	if v, _ := srv.Tmux.Run("show-options", "-gv", "detach-on-destroy"); strings.TrimSpace(v) != "off" {
 		t.Fatalf("detach-on-destroy = %q, want off", strings.TrimSpace(v))
@@ -601,8 +591,7 @@ func checkMouse(t *testing.T, mouse *bool, want string) {
 	if err := setup.Save(srv.StateDir, setup.Config{Mouse: mouse}); err != nil {
 		t.Fatal(err)
 	}
-	srv.RailCommand, srv.WelcomeCommand = "sh", "sh"
-	if _, err := c.Home(); err != nil {
+	if _, err := c.Create(api.CreateWork{Summary: "mouse", Command: "sh"}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := srv.Tmux.Run("show-options", "-gv", "mouse")

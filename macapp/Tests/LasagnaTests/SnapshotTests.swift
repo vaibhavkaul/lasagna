@@ -501,6 +501,35 @@ final class SnapshotTests: XCTestCase {
         let profile = SampleData.withTeammates(SampleData.store())
         profile.showTeammates = true
         profile.openTeammate = "dortiz"
+        let approvals = SampleData.approvalStore(3)
+        let autoSend = SampleData.withPairing(SampleData.store())
+        autoSend.slot(SampleData.pairID).pair?.autoSend = true
+        autoSend.slot(SampleData.pairID).pair?.items?[4].queued = true
+        let deliveryWork = SampleData.works.first { $0.id == "w-324c" }!
+        let deliveries: [WorkflowRun] = [
+            ("wr-21", DeliveryStatus(id: "dl-1", state: DeliveryState.sending, attempts: 1)),
+            ("wr-22", DeliveryStatus(id: "dl-2", state: DeliveryState.delivered, attempts: 1)),
+            ("wr-23", DeliveryStatus(id: "dl-3", state: DeliveryState.failed,
+                                         error: "it was typed in, but no turn with it appeared", attempts: 3)),
+        ].map { id, d in
+            var r = SampleData.beforeRun(id, phase: "sent", ago: 120)
+            r.delivery = d
+            return r
+        }
+        let quickStore = SampleData.withTeammates(SampleData.store())
+        let quick = QuickNewWork(store: quickStore, draft: NewWorkDraft(planMemory: PlanModeMemory(defaults: {
+            let d = UserDefaults(suiteName: "readme-quick-new-work")!
+            d.removePersistentDomain(forName: "readme-quick-new-work")
+            return d
+        }())))
+        quick.draft.summary = "Add retries with backoff to the billing-service webhook client, and a test for the 503 case"
+        quick.draft.setPlanMode(true)
+        quick.draft.pair = "dortiz"
+        quick.draft.images = [("screenshot.png", Data())]
+        let phone = WebStatus(enabled: true, listening: "0.0.0.0:7433", addresses: [
+            WebAddress(interface: "en0", host: "192.0.2.10", url: "http://192.0.2.10:7433/?token=sample-token"),
+            WebAddress(interface: "utun4", host: "100.101.102.103", url: "http://100.101.102.103:7433/?token=sample-token"),
+        ])
         let shots: [(String, AnyView, CGSize, Bool)] = [
             ("hero-pair", root(hero), window, true),
             ("chat", root(SampleData.withTeammates(SampleData.store())), window, false),
@@ -555,6 +584,26 @@ final class SnapshotTests: XCTestCase {
                 .environment(SampleData.store())), CGSize(width: 820, height: 640), true),
             ("update-available", AnyView(UpdateWindow().environment(updateStore(.available))), CGSize(width: 640, height: 500), true),
             ("settings-general", AnyView(GeneralSettings().environment(SampleData.store())), CGSize(width: 620, height: 688), false),
+            ("approval-bar", AnyView(ApprovalBar(open: true)
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .background(Palette.canvas)
+                .ignoresSafeArea()
+                .environment(approvals)), CGSize(width: 860, height: 136), true),
+            ("settings-approvals", AnyView(ApprovalsSettings(live: false, settings: SampleData.approvalSettings,
+                                                             repos: SampleData.repoNames.map(\.name))
+                .environment(approvals)), CGSize(width: 820, height: 520), true),
+            ("delivery", chatColumn(SampleData.store()) {
+                ForEach(deliveries, id: \.id) { WorkflowChatCard(run: $0, work: deliveryWork) }
+            }, CGSize(width: 760, height: 548), true),
+            ("pair-auto-send", AnyView(PairTab(work: paired, pair: SampleData.danaPair).frame(width: 400)
+                .frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.canvas)
+                .environment(autoSend)), CGSize(width: 400, height: 700), true),
+            ("quick-new-work", AnyView(GlassStandIn(dark: true, radius: QuickMetrics.radius) { QuickNewWorkView(model: quick) }
+                .environment(quickStore)), CGSize(width: 780, height: 300), true),
+            ("phone-sheet", AnyView(PhoneSheet(workID: SampleData.pairID, preview: phone)
+                .frame(maxHeight: .infinity, alignment: .top).background(Palette.card.ignoresSafeArea())
+                .environment(SampleData.store())), CGSize(width: 420, height: 548), true),
         ]
         for (name, view, size, dark) in shots {
             let png = try render(view, size: size, dark: dark)
@@ -704,6 +753,7 @@ private struct GlassStandIn<Content: View>: View {
             LinearGradient(colors: dark ? [Color(red: 0.12, green: 0.16, blue: 0.30), Color(red: 0.35, green: 0.18, blue: 0.30)]
                                         : [Color(red: 0.62, green: 0.76, blue: 0.95), Color(red: 0.95, green: 0.78, blue: 0.70)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
+                .ignoresSafeArea()
             content()
                 .background(RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(dark ? Color(white: 0.13, opacity: 0.82) : Color(white: 0.96, opacity: 0.78)))

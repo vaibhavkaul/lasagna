@@ -5,14 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
-
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/attach"
 	"github.com/vaibhavkaul/lasagna/internal/client"
-	"github.com/vaibhavkaul/lasagna/internal/dialog"
 )
 
 // workArgs splits a work subcommand's arguments into positional words and
@@ -47,8 +46,8 @@ func workArgs(args []string, valued ...string) (pos []string, flags map[string]s
 }
 
 // readImages reads image files for upload, checking each one first.
-func readImages(paths []string) ([]dialog.Image, error) {
-	var images []dialog.Image
+func readImages(paths []string) ([]client.Image, error) {
+	var images []client.Image
 	for _, p := range paths {
 		if p == "" {
 			continue
@@ -60,7 +59,7 @@ func readImages(paths []string) ([]dialog.Image, error) {
 		if err := attach.Check(data); err != nil {
 			return nil, fmt.Errorf("%s: %w", p, err)
 		}
-		images = append(images, dialog.Image{Name: filepath.Base(p), Data: data})
+		images = append(images, client.Image{Name: filepath.Base(p), Data: data})
 	}
 	return images, nil
 }
@@ -122,7 +121,7 @@ func runWork(args []string) error {
 		if req.Queue {
 			w, err = c.Create(req)
 		} else {
-			w, err = dialog.CreateWithImages(c, req, images)
+			w, err = client.CreateWithImages(c, req, images)
 		}
 		if err != nil {
 			return err
@@ -292,7 +291,29 @@ func runHistory(args []string) error {
 		fmt.Println("No completed works yet.")
 	}
 	for _, w := range works {
-		fmt.Println(dialog.HistoryLine(w))
+		fmt.Println(historyLine(w))
 	}
 	return nil
+}
+
+// historyLine is one completed work: when, the summary, its tickets and PRs.
+func historyLine(w api.Work) string {
+	line := time.Unix(w.Completed, 0).Format("2006-01-02") + "  " + w.Summary
+	var refs []string
+	for _, t := range w.Tickets {
+		refs = append(refs, t.Key)
+	}
+	for _, r := range w.Repos {
+		for _, p := range r.PRs {
+			refs = append(refs, fmt.Sprintf("%s#%d %s", r.Name, p.Number, strings.ToLower(p.State)))
+		}
+	}
+	for _, p := range w.LinkedPRs {
+		name := p.Repo[strings.LastIndex(p.Repo, "/")+1:]
+		refs = append(refs, fmt.Sprintf("%s#%d %s", name, p.Number, strings.ToLower(p.State)))
+	}
+	if len(refs) > 0 {
+		line += "  (" + strings.Join(refs, ", ") + ")"
+	}
+	return line
 }

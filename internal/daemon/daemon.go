@@ -28,7 +28,6 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/store"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
-	"github.com/vaibhavkaul/lasagna/internal/update"
 	"github.com/vaibhavkaul/lasagna/internal/work"
 	"github.com/vaibhavkaul/lasagna/internal/worktree"
 )
@@ -45,22 +44,9 @@ type Server struct {
 	// HookSocket is the unix socket hooks post to. Empty means agents are
 	// started without hooks.
 	HookSocket string
-	// RailCommand and WorkpaneCommand, when set, are the shell commands of
-	// the narrow panes left and right of every work's agent. Empty means no
-	// pane (tests, remote-only nodes).
-	RailCommand     string
-	WorkpaneCommand string
-	// AttachCommand is the shell command that streams another machine's
-	// work's agent pane into a pane here, given its id. Empty means this
-	// daemon doesn't show other machines' works in tmux.
-	AttachCommand string
 	// Version is the daemon's own version, compared with the latest
-	// release for the rail's update hint.
+	// release for the UIs' update hint.
 	Version string
-	// WelcomeCommand is the shell command beside the rail in the home
-	// session, the screen a UI shows when there is no work. Empty means a
-	// plain shell.
-	WelcomeCommand string
 	// PaneEnv is extra NAME=value environment for every pane.
 	PaneEnv []string
 	// ClaudeConfig is Claude Code's ~/.claude.json, where work folders are
@@ -193,7 +179,6 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("POST /works/{id}/linked-prs", guard(s.remoteOr(answerWork, s.linkPRHandler)))
 	mux.HandleFunc("DELETE /works/{id}/linked-prs", guard(s.remoteOr(answerWork, s.unlinkPRHandler)))
 	mux.HandleFunc("DELETE /works/{id}/links/{n}", guard(s.remoteOr(answerWork, s.deleteLinkHandler)))
-	mux.HandleFunc("POST /works/{id}/mirror", guard(s.mirrorHandler))
 	mux.HandleFunc("POST /hooks", guard(s.hookHandler))
 	mux.HandleFunc("GET /events", guard(s.eventsHandler))
 	mux.HandleFunc("GET /works/{id}/attach", guard(s.attachHandler))
@@ -234,13 +219,6 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /remote", guard(s.remoteHandler))
 	mux.HandleFunc("POST /remote", guard(s.joinMainHandler))
 	mux.HandleFunc("DELETE /remote", guard(s.leaveMainHandler))
-	mux.HandleFunc("POST /home", guard(func(w http.ResponseWriter, _ *http.Request) {
-		if err := s.EnsureHome(); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]string{"session": HomeSession})
-	}))
 	return mux
 }
 
@@ -714,8 +692,8 @@ func repoRefs(cfg setup.Config) []work.RepoRef {
 	return refs
 }
 
-// start opens the work's tmux session with the lead agent, then the rail
-// and work panes beside it. Claude is given prompt as its first message.
+// start opens the work's tmux session with the lead agent, its only pane.
+// Claude is given prompt as its first message.
 func (s *Server) start(w api.Work, command, prompt string) error {
 	var env []string
 	if isClaude(command) && s.HookSocket != "" {
@@ -778,45 +756,6 @@ func (s *Server) start(w api.Work, command, prompt string) error {
 		return err
 	}
 	s.setup.Do(s.serverOptions)
-	split := func(pane string, extra ...string) (string, error) {
-		a := []string{"split-window", "-h", "-t", "=" + w.Session + ":", "-c", w.Folder, "-P", "-F", "#{pane_id}"}
-		a = append(a, extra...)
-		for _, kv := range env {
-			a = append(a, "-e", kv)
-		}
-		return s.Tmux.Run(append(a, pane)...)
-	}
-	// The rail and work pane keep their widths whatever the terminal's size:
-	// a client attaching or resizing changes only the agent pane.
-	var fixed []string
-	if s.WorkpaneCommand != "" {
-		pane, err := split(s.WorkpaneCommand, "-l", "46")
-		if err != nil {
-			return err
-		}
-		s.markPane(pane, update.RoleWorkpane)
-		fixed = append(fixed, "resize-pane -t "+pane+" -x 46")
-		// Back to the agent, so the rail splits off its left side.
-		if _, err := s.Tmux.Run("select-pane", "-t", "="+w.Session+":.0"); err != nil {
-			return err
-		}
-	}
-	if s.RailCommand != "" {
-		pane, err := split(s.RailCommand, "-b", "-l", "34")
-		if err != nil {
-			return err
-		}
-		s.markPane(pane, update.RoleRail)
-		fixed = append(fixed, "resize-pane -t "+pane+" -x 34")
-		if _, err := s.Tmux.Run("select-pane", "-t", pane); err != nil {
-			return err
-		}
-	}
-	if len(fixed) > 0 {
-		if _, err := s.Tmux.Run("set-hook", "-w", "-t", "="+w.Session+":", "window-resized", strings.Join(fixed, " ; ")); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
@@ -849,7 +788,7 @@ func (s *Server) SetSummary(id, summary string) (api.Work, error) {
 	return s.changed(id)
 }
 
-// SetPinned pins a work to the top of the rail and the app's sidebar, or
+// SetPinned pins a work to the top of the app's sidebar, or
 // unpins it.
 func (s *Server) SetPinned(id string, pinned bool) (api.Work, error) {
 	s.changing.Lock()
@@ -930,7 +869,7 @@ func (s *Server) LinkTicket(id string, req api.LinkTicket) (api.Work, error) {
 		return s.changed(id)
 	}
 	// Without acli the agent read the ticket with its own tools: keep what
-	// it says, and when, so the work pane can show how old the status is.
+	// it says, and when, so the UIs can show how old the status is.
 	t.Title, t.Status, t.URL = strings.TrimSpace(req.Title), strings.TrimSpace(req.Status), strings.TrimSpace(req.URL)
 	if t.Status != "" || t.Title != "" {
 		t.Checked = time.Now().Unix()
@@ -1029,7 +968,7 @@ func StatusOf(h api.Hook) (status, detail string) {
 const NeedsAnswer = "needs your answer"
 
 // NotificationDetail turns Claude Code's notification text into what the
-// rail says the work waits on.
+// UIs say the work waits on.
 func NotificationDetail(msg string) string {
 	msg = strings.TrimSpace(msg)
 	const permission = "Claude needs your permission to use "
@@ -1208,74 +1147,20 @@ func (s *Server) setStatus(id, status, detail string) error {
 	return nil
 }
 
-// serverOptions sets what every UI on this socket relies on: no delay on
-// Escape, no status line (the rail shows the works), and the mouse.
+// serverOptions sets what every viewer of the agents' panes relies on: no
+// delay on Escape, no status line, and the mouse.
 func (s *Server) serverOptions() {
 	_, _ = s.Tmux.Run("set-option", "-s", "escape-time", "0")
 	_, _ = s.Tmux.Run("set-option", "-g", "status", "off")
-	// Ending the work a client is looking at moves the client to another
-	// session (another work, or home) instead of detaching it.
+	// Ending the work a tmux client is looking at moves the client to
+	// another session instead of detaching it.
 	_, _ = s.Tmux.Run("set-option", "-g", "detach-on-destroy", "off")
-	// Clicks focus a pane or pick a work in the rail, and the wheel
-	// scrolls, unless the config turns it off (`mouse: false`).
+	// The mouse is on, unless the config turns it off (`mouse: false`).
 	mouse := "on"
 	if !s.config().MouseOn() {
 		mouse = "off"
 	}
 	_, _ = s.Tmux.Run("set-option", "-g", "mouse", mouse)
-	s.tmuxTheme(s.appearance().Theme)
-}
-
-// markPane records what one of Lasagna's own panes is, so `lasagna update`
-// can restart it on a new binary and never the agent's pane.
-func (s *Server) markPane(pane, role string) {
-	_, _ = s.Tmux.Run("set-option", "-p", "-t", strings.TrimSpace(pane), update.RoleOption, role)
-}
-
-// HomeSession is the session a UI shows when there is no work to show: the
-// rail beside a short welcome, with no agent and no work behind it.
-const HomeSession = "home"
-
-// EnsureHome makes the home session if it isn't there.
-func (s *Server) EnsureHome() error {
-	s.changing.Lock()
-	defer s.changing.Unlock()
-	if _, err := s.Tmux.Run("has-session", "-t", "="+HomeSession); err == nil {
-		return nil
-	}
-	args := []string{"new-session", "-d", "-s", HomeSession, "-x", "220", "-y", "60", "-P", "-F", "#{pane_id}"}
-	for _, kv := range s.PaneEnv {
-		args = append(args, "-e", kv)
-	}
-	if s.WelcomeCommand != "" {
-		args = append(args, s.WelcomeCommand)
-	}
-	welcome, err := s.Tmux.Run(args...)
-	if err != nil {
-		return err
-	}
-	if s.WelcomeCommand != "" {
-		s.markPane(welcome, update.RoleWelcome)
-	}
-	s.setup.Do(s.serverOptions)
-	if s.RailCommand == "" {
-		return nil
-	}
-	a := []string{"split-window", "-h", "-b", "-l", "34", "-t", "=" + HomeSession + ":", "-P", "-F", "#{pane_id}"}
-	for _, kv := range s.PaneEnv {
-		a = append(a, "-e", kv)
-	}
-	rail, err := s.Tmux.Run(append(a, s.RailCommand)...)
-	if err != nil {
-		return err
-	}
-	rail = strings.TrimSpace(rail)
-	s.markPane(rail, update.RoleRail)
-	if _, err := s.Tmux.Run("select-pane", "-t", rail); err != nil {
-		return err
-	}
-	_, err = s.Tmux.Run("set-hook", "-w", "-t", "="+HomeSession+":", "window-resized", "resize-pane -t "+rail+" -x 34")
-	return err
 }
 
 // Delete ends a work's session and forgets it. Its folder and worktrees
@@ -1320,7 +1205,7 @@ func (s *Server) reap() {
 	for _, n := range strings.Split(out, "\n") {
 		alive[n] = true
 	}
-	// A session outlives its agent's pane (the rail and work pane stay),
+	// A session made before the agent was its only pane can outlive it,
 	// so an agent that died, even before any hook, or whose pane was
 	// killed, is found by its pane.
 	panes := map[string]bool{}

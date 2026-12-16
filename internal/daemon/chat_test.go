@@ -69,7 +69,7 @@ func TestChatEventOnHook(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	events := listen(t, ctx, c)
-	// A client that didn't ask for chat events, as the rail and the web UI.
+	// A client that didn't ask for chat events, as the web UI.
 	plain := make(chan api.Event, 256)
 	go func() { _ = c.Events(ctx, func(ev api.Event) { plain <- ev }) }()
 	if ev := <-plain; ev.Type != "snapshot" {
