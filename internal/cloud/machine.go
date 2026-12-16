@@ -25,7 +25,9 @@ const LasagnaBin = "$HOME/.local/bin/lasagna"
 // or API key the person chose), readable by the box's user only.
 const MachineEnvFile = "$HOME/.lasagna/env"
 
-var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?$`)
+// Only published releases (v1.2.3); test builds (v1.2.3-dev.4) aren't on
+// GitHub.
+var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 
 // IsRelease reports whether v is a release tag install.sh can fetch, as
 // opposed to a development build ("dev").

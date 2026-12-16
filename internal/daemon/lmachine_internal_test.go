@@ -68,7 +68,7 @@ func TestMachineStagesResumeAfterTheDoneOnes(t *testing.T) {
 	if states[api.StageInstall].State != api.StageDone {
 		t.Errorf("install = %+v", states[api.StageInstall])
 	}
-	if c := states[api.StageConnect]; c.State != api.StageFailed || !strings.Contains(c.Error, "development build") {
+	if c := states[api.StageConnect]; c.State != api.StageFailed || !strings.Contains(c.Error, "test build") {
 		t.Errorf("connect = %+v", c)
 	}
 	if states[api.StageSignIn].State != api.StagePending {

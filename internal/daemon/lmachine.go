@@ -645,9 +645,9 @@ func (s *Server) boxLogin(id string) cloud.SSHLogin {
 }
 
 // ensureBinary makes sure the box has this daemon's lasagna. A release was
-// installed by the bootstrap; a development build is uploaded from
-// LASAGNA_MACHINE_BINARY (a Linux build of the same source) when the box's
-// copy differs.
+// installed by the bootstrap; a test build is uploaded when the box's copy
+// differs, from LASAGNA_MACHINE_BINARY or else
+// <state>/machine-bin/lasagna-linux-<arch> (Linux builds of the same source).
 func (s *Server) ensureBinary(ctx context.Context, p cloud.Provider, id string) error {
 	if cloud.IsRelease(s.Version) {
 		out, err := s.boxSSH(ctx, p, id, cloud.LasagnaBin+" version", nil)
@@ -657,8 +657,17 @@ func (s *Server) ensureBinary(ctx context.Context, p cloud.Provider, id string) 
 		return nil
 	}
 	path := machineBinary()
+	dir := filepath.Join(s.StateDir, "machine-bin")
+	if ents, _ := os.ReadDir(dir); path == "" && len(ents) > 0 {
+		arch, _ := s.boxSSH(ctx, p, id, "uname -m", nil)
+		goarch := map[string]string{"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}[strings.TrimSpace(arch)]
+		name := filepath.Join(dir, "lasagna-linux-"+goarch)
+		if _, err := os.Stat(name); goarch != "" && err == nil {
+			path = name
+		}
+	}
 	if path == "" {
-		return fmt.Errorf("this Mac runs a development build of Lasagna (%s), which install.sh can't fetch: set LASAGNA_MACHINE_BINARY to a Linux build of it", s.Version)
+		return fmt.Errorf("this Mac runs a test build of Lasagna (%s), which isn't on GitHub: put a Linux build of it in %s, or set LASAGNA_MACHINE_BINARY", s.Version, dir)
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
