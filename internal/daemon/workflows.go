@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/cloud"
 	"github.com/vaibhavkaul/lasagna/internal/helpers"
 	"github.com/vaibhavkaul/lasagna/internal/links"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
@@ -51,10 +52,27 @@ type wfState struct {
 var wfStates sync.Map // *Server -> *wfState
 
 func (s *Server) wf() *wfState {
-	v, _ := wfStates.LoadOrStore(s, &wfState{prev: map[string]workflows.Snapshot{},
-		remoteLast: map[string]api.WorkflowRun{}, running: map[string]bool{}})
+	if v, ok := wfStates.Load(s); ok {
+		return v.(*wfState)
+	}
+	st := &wfState{prev: map[string]workflows.Snapshot{},
+		remoteLast: map[string]api.WorkflowRun{}, running: map[string]bool{}}
+	if cloudMachineDaemon() {
+		// A cloud machine restarts on every wake: what its works' PRs and
+		// tickets were before it slept is the baseline, so a change while
+		// it slept still fires.
+		if b, err := os.ReadFile(s.wfPrevPath()); err == nil {
+			_ = json.Unmarshal(b, &st.prev)
+		}
+	}
+	v, _ := wfStates.LoadOrStore(s, st)
 	return v.(*wfState)
 }
+
+// cloudMachineDaemon says this daemon runs on a cloud Lasagna machine.
+func cloudMachineDaemon() bool { return os.Getenv(cloud.CloudMachineEnv) == "1" }
+
+func (s *Server) wfPrevPath() string { return filepath.Join(s.StateDir, "workflow-prev.json") }
 
 func (s *Server) rulesPath() string { return workflows.File(s.StateDir) }
 
@@ -353,6 +371,9 @@ func (s *Server) evalWorkflows(works []api.Work) {
 		if !seen[id] {
 			delete(st.prev, id)
 		}
+	}
+	if cloudMachineDaemon() {
+		_ = writeJSONFile(s.wfPrevPath(), st.prev)
 	}
 	st.mu.Unlock()
 	for _, f := range fire {

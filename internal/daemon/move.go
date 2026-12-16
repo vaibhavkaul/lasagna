@@ -489,7 +489,10 @@ func (s *Server) moveSideFor(name string) (moveSide, error) {
 	if err != nil {
 		return moveSide{}, err
 	}
-	if !on {
+	if !on && s.wakeForNode(context.Background(), name) {
+		n, on, err = s.nodeNamed(name)
+	}
+	if err != nil || !on {
 		return moveSide{}, fmt.Errorf("%s is offline", name)
 	}
 	n = s.withLive(n)

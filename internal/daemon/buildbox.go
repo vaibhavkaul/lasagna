@@ -356,32 +356,31 @@ func (s *Server) wakeBox(ctx context.Context, p cloud.Provider, id string, wait 
 // startAndWait starts a box (unless it's starting already) and waits until
 // it runs.
 func (s *Server) startAndWait(p cloud.Provider, id string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
-	m, err := p.Get(ctx, id)
-	cancel()
-	if err != nil {
-		return err
-	}
-	if m.State == cloud.Stopped || m.State == cloud.Stopping {
-		sctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		err := p.Start(sctx, id)
-		cancel()
-		if err != nil {
-			return err
-		}
-	}
 	deadline := time.Now().Add(wakeTimeout)
+	started := false
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
 		m, err := p.Get(ctx, id)
 		cancel()
 		switch {
+		case err != nil && !started:
+			return err
 		case err == nil && m.State == cloud.Running:
 			s.forgetMachines()
 			s.afterWake(p, id)
 			return nil
 		case err == nil && m.State == cloud.Failed:
 			return errors.New("the provider says it failed: " + m.Error)
+		case err == nil && m.State == cloud.Stopped && !started:
+			// One still stopping (put to sleep a moment ago) is started
+			// once it has stopped: EC2 refuses to start it before.
+			sctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			err := p.Start(sctx, id)
+			cancel()
+			if err != nil {
+				return err
+			}
+			started = true
 		case time.Now().After(deadline):
 			return fmt.Errorf("it didn't start within %s", wakeTimeout)
 		}

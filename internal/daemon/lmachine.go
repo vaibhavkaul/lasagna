@@ -20,6 +20,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/boxsync"
 	"github.com/vaibhavkaul/lasagna/internal/cloud"
+	"github.com/vaibhavkaul/lasagna/internal/workflows"
 )
 
 // Cloud Lasagna machines: a box at a provider, or any host in
@@ -50,6 +51,13 @@ type machineRecord struct {
 	// LifecycleAt is when the provider's lifetime countdown was last
 	// restarted (Unix seconds).
 	LifecycleAt int64 `json:"lifecycle_at,omitempty"`
+	// Resume are the works (the node's own ids) whose agents were alive
+	// when it went to sleep: their agents are started again once it's
+	// back, as Enter on a work does.
+	Resume []string `json:"resume,omitempty"`
+	// Seen is each of its works' PR states when it went to sleep, which
+	// the Mac watches while it sleeps.
+	Seen map[string]workflows.Snapshot `json:"seen,omitempty"`
 }
 
 // Hooks for tests and the end-to-end run.
@@ -347,7 +355,8 @@ func (s *Server) runMachine(id string) {
 		return
 	}
 	p := s.machineProvider(rec.Provider)
-	if p == nil {
+	if p == nil || rec.Machine.Asleep {
+		// An asleep machine's stages run again once something wakes it.
 		return
 	}
 	if err := s.waitRunning(p, id); err != nil {
@@ -425,6 +434,12 @@ func (s *Server) failStage(id, name string, err error, logTail string) error {
 // machineInstall runs the machine's first-boot install through the
 // provider (Daytona's toolbox, or ssh for an SSH host): the build box
 // bootstrap with a Lasagna machine's steps added.
+// installPoll is PollSetup, first saying whether the install still runs
+// ("ALIVE:1"), looked at before its exit file so an install ending
+// between the two isn't taken for a lost one.
+// The pattern's [h] keeps pgrep from matching the shell running this.
+const installPoll = `if pgrep -f "bash ` + cloud.SetupDir + `/setup.s[h]" >/dev/null; then echo ALIVE:1; else echo ALIVE:0; fi; ` + cloud.PollSetup
+
 func (s *Server) machineInstall(p cloud.Provider, id string) error {
 	rec, _ := s.boxRecord(id)
 	s.setStage(id, api.StageInstall, func(st *api.MachineStage) {
@@ -457,7 +472,7 @@ func (s *Server) machineInstall(p cloud.Provider, id string) error {
 	last := ""
 	for {
 		time.Sleep(pollEvery)
-		res, err := run(cloud.PollSetup, time.Minute)
+		res, err := run(installPoll, time.Minute)
 		if err != nil {
 			if time.Now().After(deadline) {
 				return s.failStage(id, api.StageInstall, fmt.Errorf("lost touch with the install: %w", err), "")
@@ -470,6 +485,10 @@ func (s *Server) machineInstall(p cloud.Provider, id string) error {
 			s.setStage(id, api.StageInstall, func(ms *api.MachineStage) { ms.Step = st.Step })
 		}
 		if !st.Done {
+			if strings.Contains(res.Output, "ALIVE:0") {
+				// The box restarted (put to sleep, say) mid-install.
+				return s.failStage(id, api.StageInstall, errors.New("the install stopped before it finished: run it again"), logTail())
+			}
 			if time.Now().After(deadline) {
 				return s.failStage(id, api.StageInstall, fmt.Errorf("the install didn't finish within %s", installTimeout), logTail())
 			}
@@ -766,6 +785,7 @@ func (s *Server) machineRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) 
 	mux.HandleFunc("GET "+base, guard(s.machineSetupHandler))
 	mux.HandleFunc("POST "+base+"/resume", guard(s.machineResumeHandler))
 	mux.HandleFunc("POST "+base+"/wake", guard(s.machineWakeHandler))
+	mux.HandleFunc("POST "+base+"/sleep-now", guard(s.machineSleepNowHandler))
 	mux.HandleFunc("PUT "+base+"/sleep", guard(s.machineSleepHandler))
 	mux.HandleFunc("GET "+base+"/signin", guard(s.signInStatusHandler))
 	mux.HandleFunc("POST "+base+"/signin/github", guard(s.signInHandler("github")))
@@ -812,6 +832,28 @@ func (s *Server) machineResumeHandler(w http.ResponseWriter, r *http.Request) {
 	})
 	s.kickMachine(id)
 	writeJSON(w, http.StatusOK, s.machineSetup(provider, id))
+}
+
+// machineSleepNowHandler is POST .../machine/sleep-now[?force=1]: sleep
+// now rather than after the idle time. A machine with a work running or
+// waiting on the person is refused unless forced.
+func (s *Server) machineSleepNowHandler(w http.ResponseWriter, r *http.Request) {
+	provider, id := r.PathValue("provider"), r.PathValue("id")
+	_, rec, err := s.findMachine(provider, id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if provider == cloud.SSHProviderName {
+		http.Error(w, "Lasagna can't stop a host from ~/.ssh/config", http.StatusBadRequest)
+		return
+	}
+	if s.machineBusy(rec.Machine.Name) && r.URL.Query().Get("force") != "1" {
+		http.Error(w, rec.Machine.Name+" has a work running or waiting on you", http.StatusConflict)
+		return
+	}
+	err = s.SleepMachine(id)
+	reply(w, http.StatusOK, s.machineSetup(provider, id), err)
 }
 
 func (s *Server) machineWakeHandler(w http.ResponseWriter, r *http.Request) {

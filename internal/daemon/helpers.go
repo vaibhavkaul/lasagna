@@ -110,6 +110,9 @@ func (s *Server) helpersHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
 		}
+		if !on && s.wakeForNode(r.Context(), name) {
+			n, on, _ = s.nodeNamed(name)
+		}
 		if !on {
 			http.Error(w, name+" is offline", http.StatusServiceUnavailable)
 			return

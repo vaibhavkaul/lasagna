@@ -90,11 +90,18 @@ func (s *Server) lifeTick(id string, now time.Time) {
 		return
 	}
 	mr := rec.Machine
+	if m.State == cloud.Stopped && mr.Asleep {
+		if why := s.changedWhileAsleep(mr); why != "" {
+			debugf("machine %s: waking: %s", mr.Name, why)
+			go func() { _ = s.WakeMachine(context.Background(), id) }()
+		}
+		return
+	}
 	if m.State != cloud.Running {
 		if m.State == cloud.Stopped && !mr.Asleep {
 			// Stopped by the provider's backstop, or by hand.
 			s.stopTransport(id)
-			s.updateBox(id, func(r *boxRecord) { r.Machine.Asleep = true })
+			s.markAsleep(id, mr.Name)
 		}
 		return
 	}
@@ -138,7 +145,7 @@ func (s *Server) SleepMachine(id string) error {
 	if err := p.Stop(ctx, id); err != nil {
 		return err
 	}
-	s.updateBox(id, func(r *boxRecord) { r.Machine.Asleep = true })
+	s.markAsleep(id, rec.Machine.Name)
 	s.forgetMachines()
 	return nil
 }
@@ -167,8 +174,19 @@ func (s *Server) WakeMachine(ctx context.Context, id string) error {
 	if _, on := s.machineNode(rec.Machine.Name); on && s.transportUp(id) {
 		return nil
 	}
-	if out, err := s.boxSSH(ctx, p, id, cloud.DaemonScript(false), nil); err != nil {
-		return fmt.Errorf("its daemon didn't start: %s", tail(out, 5))
+	// sshd comes up a little after the box reads as running.
+	for try := 0; ; try++ {
+		out, err := s.boxSSH(ctx, p, id, cloud.DaemonScript(false), nil)
+		if err == nil {
+			break
+		}
+		if try >= 12 || ctx.Err() != nil {
+			return fmt.Errorf("its daemon didn't start: %s", tail(out, 5))
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+		}
 	}
 	if err := s.startTransport(p, id, time.Minute); err != nil {
 		return err
@@ -177,6 +195,8 @@ func (s *Server) WakeMachine(ctx context.Context, id string) error {
 	for time.Now().Before(deadline) {
 		if _, on := s.machineNode(rec.Machine.Name); on {
 			s.forgetMachines()
+			// Before returning, so a message that woke it finds its agent.
+			s.resumeAfterWake(id)
 			return nil
 		}
 		select {
