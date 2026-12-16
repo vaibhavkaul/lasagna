@@ -73,7 +73,7 @@ func (s *Server) updateBox(id string, f func(r *boxRecord)) boxRecord {
 	defer machineMu.Unlock()
 	rec, _ := s.boxRecord(id)
 	f(&rec)
-	s.saveBox(id, rec)
+	s.writeBox(id, rec)
 	return rec
 }
 
@@ -191,15 +191,11 @@ func (s *Server) MakeMachine(ctx context.Context, req api.MakeMachine) (api.Mach
 	if req.New != nil {
 		n := *req.New
 		n.Provider = req.Provider
-		box, err := s.NewMachine(ctx, n)
+		box, err := s.newBox(ctx, n, newMachineRecord("", sleep))
 		if err != nil {
 			return api.MachineSetup{}, err
 		}
-		name := firstNonEmpty(cloud.CleanName(n.Name), box.ID)
-		if m, err := p.Get(ctx, box.ID); err == nil && m.Name != "" {
-			name = m.Name
-		}
-		s.markMachine(p, box.ID, name, sleep)
+		s.markMachine(p, box.ID, "", sleep)
 		return s.machineSetup(req.Provider, box.ID), nil
 	}
 	if req.ID == "" {

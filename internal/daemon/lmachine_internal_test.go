@@ -87,3 +87,17 @@ func TestForwardArgs(t *testing.T) {
 		t.Fatalf("relay args = %v", r)
 	}
 }
+
+// A build-box flow saving the copy it read before the box became a
+// machine keeps the machine's role and stages (it used to wipe them).
+func TestSaveBoxKeepsTheMachine(t *testing.T) {
+	s := &Server{StateDir: t.TempDir()}
+	stale := boxRecord{Provider: "daytona", Phase: api.PhaseCreating}
+	s.saveBox("sb-1", stale)
+	s.updateBox("sb-1", func(r *boxRecord) { r.Role, r.Machine = api.RoleMachine, newMachineRecord("zesty-orzo", 30) })
+	stale.Phase = api.PhaseReady
+	s.saveBox("sb-1", stale)
+	if r, _ := s.boxRecord("sb-1"); !r.isMachine() || r.Phase != api.PhaseReady {
+		t.Fatalf("record = %+v", r)
+	}
+}

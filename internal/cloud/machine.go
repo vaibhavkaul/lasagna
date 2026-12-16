@@ -105,8 +105,10 @@ else
   pid="$(cat "$HOME/.lasagna/daemon.pid" 2>/dev/null)"
   if [ -n "$RESTART" ] && [ -n "$pid" ]; then kill "$pid" 2>/dev/null; sleep 1; pid=""; fi
   if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
-    ( cd "$HOME" && set -a && { [ -f "$HOME/.lasagna/env" ] && . "$HOME/.lasagna/env"; true; } && set +a && \
-      setsid nohup "$HOME/.local/bin/lasagna" daemon >> "$HOME/.lasagna/daemon.log" 2>&1 < /dev/null & )
+    # exec, and nothing left on the ssh session's output: a shell waiting
+    # on the daemon would hold the session open.
+    ( cd "$HOME"; set -a; [ -f "$HOME/.lasagna/env" ] && . "$HOME/.lasagna/env"; set +a
+      exec setsid nohup "$HOME/.local/bin/lasagna" daemon >> "$HOME/.lasagna/daemon.log" 2>&1 < /dev/null ) > /dev/null 2>&1 < /dev/null &
   fi
   echo NOHUP
 fi

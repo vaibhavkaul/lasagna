@@ -352,7 +352,19 @@ func (s *Server) boxRecord(id string) (boxRecord, bool) {
 	return r, json.Unmarshal(b, &r) == nil
 }
 
+// saveBox saves a box's record, keeping the machine role and state on disk:
+// build-box flows hold a copy for minutes, and only updateBox changes
+// those.
 func (s *Server) saveBox(id string, r boxRecord) {
+	machineMu.Lock()
+	defer machineMu.Unlock()
+	if old, ok := s.boxRecord(id); ok {
+		r.Role, r.Machine = old.Role, old.Machine
+	}
+	s.writeBox(id, r)
+}
+
+func (s *Server) writeBox(id string, r boxRecord) {
 	_ = os.MkdirAll(filepath.Dir(s.boxPath(id)), 0o700)
 	_ = writeJSONFile(s.boxPath(id), r)
 	s.forgetMachines()
@@ -381,6 +393,12 @@ func (s *Server) saveBoxMeter(id string, m boxMeter) {
 // boot and installs what it needs. It returns once the provider accepts
 // it; GET /machines shows the rest.
 func (s *Server) NewMachine(ctx context.Context, req api.NewMachine) (api.CloudBox, error) {
+	return s.newBox(ctx, req, nil)
+}
+
+// newBox makes a box: a build box, set up in the background, or with
+// machine set, a Lasagna machine, whose own stages install it.
+func (s *Server) newBox(ctx context.Context, req api.NewMachine, machine *machineRecord) (api.CloudBox, error) {
 	p := s.provider(req.Provider)
 	if p == nil {
 		return api.CloudBox{}, errors.New(req.Provider + " isn't set up: add its API key in Settings > Providers")
@@ -391,6 +409,9 @@ func (s *Server) NewMachine(ctx context.Context, req api.NewMachine) (api.CloudB
 	labels := map[string]string{}
 	if len(req.Repos) > 0 {
 		labels[cloud.LabelRepos] = strings.Join(req.Repos, ",")
+	}
+	if machine != nil {
+		labels[cloud.LabelRole] = cloud.RoleMachine
 	}
 	name := cloud.CleanName(req.Name)
 	if strings.TrimSpace(req.Name) != "" && name == "" {
@@ -414,6 +435,13 @@ func (s *Server) NewMachine(ctx context.Context, req api.NewMachine) (api.CloudB
 	cancel()
 	if err != nil {
 		return api.CloudBox{}, err
+	}
+	if machine != nil {
+		machine.Name = name
+		s.updateBox(m.ID, func(r *boxRecord) {
+			*r = boxRecord{Provider: req.Provider, Phase: api.PhaseCreating, Needs: req.Needs, Role: api.RoleMachine, Machine: machine}
+		})
+		return s.cloudBox(p, m, req.Provider), nil
 	}
 	s.saveBox(m.ID, boxRecord{Provider: req.Provider, Phase: api.PhaseCreating, Needs: req.Needs})
 	go s.bringUp(p, m.ID, req.Needs)

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/boxsync"
 	"github.com/vaibhavkaul/lasagna/internal/cloud"
 	"github.com/vaibhavkaul/lasagna/internal/relay"
@@ -142,6 +143,7 @@ func (s *Server) stopTransport(id string) {
 		t.cancel()
 		t.cancel = nil
 	}
+	t.err = ""
 	t.mu.Unlock()
 	t.setUp(false, "")
 }
@@ -156,6 +158,20 @@ func (s *Server) RestoreMachines() {
 		}
 		if p := s.machineProvider(rec.Provider); p != nil {
 			_ = s.startTransport(p, id, 0)
+		}
+		// Sign-in flows don't outlive the daemon: a waiting stage says
+		// what's left, not the flow that was under way.
+		if st := rec.Machine.stage(api.StageSignIn); st.State == api.StageWaiting {
+			var missing []string
+			if rec.Machine.SignIn.GitHub.State != api.SignInDone {
+				missing = append(missing, "GitHub")
+			}
+			if rec.Machine.SignIn.Claude.State != api.SignInDone {
+				missing = append(missing, "Claude")
+			}
+			if len(missing) > 0 {
+				s.setStage(id, api.StageSignIn, func(st *api.MachineStage) { st.Step = "sign in to " + strings.Join(missing, " and ") })
+			}
 		}
 	}
 }
@@ -191,6 +207,9 @@ func (s *Server) superviseTransport(ctx context.Context, p cloud.Provider, id st
 			continue
 		}
 		if err := s.refreshSSH(ctx, p, id); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
 			t.setUp(false, err.Error())
 			if !wait(backoff) {
 				return
@@ -204,6 +223,11 @@ func (s *Server) superviseTransport(ctx context.Context, p cloud.Provider, id st
 			err = s.forwardOnce(ctx, id, t)
 		} else {
 			err = s.relayOnce(ctx, p, id, t)
+		}
+		if ctx.Err() != nil {
+			// Stopped on purpose (asleep, destroyed): not an error.
+			t.setUp(false, "")
+			return
 		}
 		msg := "the connection ended"
 		if err != nil {
