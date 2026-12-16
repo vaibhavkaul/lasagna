@@ -435,8 +435,6 @@ enum AWSFormat {
         ("m7i.4xlarge", 16, 64, 0.8064), ("m7i.8xlarge", 32, 128, 1.6128),
         ("m7i.12xlarge", 48, 192, 2.4192), ("m7i.16xlarge", 64, 256, 3.2256),
     ]
-    static let maxVCPU = 64
-    static let maxMemory = 256
 
     static func pick(vcpu: Int, memoryGib: Int) -> (name: String, vcpu: Int, mem: Int, price: Double) {
         table.first { $0.vcpu >= vcpu && $0.mem >= memoryGib } ?? table.last!

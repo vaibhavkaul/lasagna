@@ -170,10 +170,10 @@ struct BoxSizePicker: View {
     /// price is that type's.
     var aws = false
 
-    private var maxVCPU: Int { aws ? AWSFormat.maxVCPU : NewMachineDraft.maxVCPU(provider) }
-    private var maxMemory: Int { aws ? AWSFormat.maxMemory : NewMachineDraft.maxMemory(provider) }
-
-    private func fits(_ s: SizePreset) -> Bool { s.vcpu <= maxVCPU && s.memoryGib <= maxMemory }
+    // No limits of Lasagna's own: you pick, and if the provider refuses a
+    // size its error says why.
+    private var maxVCPU: Int { NewMachineDraft.maxVCPU }
+    private var maxMemory: Int { NewMachineDraft.maxMemory }
 
     private func price(vcpu: Int, memoryGib: Int) -> Double {
         aws ? AWSFormat.price(vcpu: vcpu, memoryGib: memoryGib) : CloudFormat.price(provider, vcpu: vcpu, memoryGib: memoryGib)
@@ -193,11 +193,10 @@ struct BoxSizePicker: View {
                 Text("Size").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text).frame(width: 70, alignment: .leading)
                 Menu {
                     ForEach(SizePreset.all, id: \.self) { s in
-                        Button(fits(s) ? label(s) : label(s) + " (over your limit)") {
+                        Button(label(s)) {
                             vcpu = s.vcpu
                             memoryGib = s.memoryGib
                         }
-                        .disabled(!fits(s))
                     }
                 } label: {
                     Text(current.map(label) ?? "Custom · \(vcpu) vCPU · \(memoryGib) GiB")
@@ -215,10 +214,6 @@ struct BoxSizePicker: View {
             }
             .padding(14)
             .surface(Palette.canvas, radius: 12)
-            if !aws, provider?.maxMemoryGib != nil || provider?.maxVcpu != nil {
-                Text("\(provider?.title ?? "This provider") allows up to \(maxVCPU) vCPU and \(maxMemory) GiB per box on your plan.")
-                    .font(.ui(size: 12)).foregroundStyle(Palette.faint)
-            }
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text((aws ? AWSFormat.instanceType(vcpu: vcpu, memoryGib: memoryGib) + " · about " : "About ")

@@ -69,9 +69,10 @@ struct NewMachineDraft: Equatable {
     var nextStep: Step? { steps.firstIndex(of: step).flatMap { $0 + 1 < steps.count ? steps[$0 + 1] : nil } }
     var previousStep: Step? { steps.firstIndex(of: step).flatMap { $0 > 0 ? steps[$0 - 1] : nil } }
 
-    /// The limits the provider allows, or sensible ones when it doesn't say.
-    static func maxVCPU(_ p: Provider?) -> Int { max(p?.maxVcpu ?? 16, 1) }
-    static func maxMemory(_ p: Provider?) -> Int { max(p?.maxMemoryGib ?? 64, 1) }
+    /// How far the size controls go. Lasagna doesn't hold you to the
+    /// provider's plan limits: a size it refuses fails with its own error.
+    static let maxVCPU = 64
+    static let maxMemory = 256
 
     func canContinue(_ providers: [Provider]) -> Bool {
         switch step {
@@ -101,10 +102,10 @@ struct NewMachineDraft: Equatable {
         setSize(vcpu: scan.vcpu, memoryGib: scan.memoryGib, provider: p)
     }
 
-    /// Sets the size, kept within the provider's limits.
+    /// Sets the size, kept within what the controls offer.
     mutating func setSize(vcpu: Int, memoryGib: Int, provider p: Provider?) {
-        self.vcpu = min(max(vcpu, 1), Self.maxVCPU(p))
-        self.memoryGib = min(max(memoryGib, 1), Self.maxMemory(p))
+        self.vcpu = min(max(vcpu, 1), Self.maxVCPU)
+        self.memoryGib = min(max(memoryGib, 1), Self.maxMemory)
     }
 
     /// A Lasagna machine's repos come from its ticked choices.
