@@ -8,7 +8,22 @@ struct WorkRow: View {
     var selected = false
     /// The work is open in a window of its own; clicking brings it forward.
     var inWindow = false
+    /// Set for a work on a cloud Lasagna machine: its provider and whether
+    /// it sleeps or is waking.
+    var cloud: CloudWorkLine?
     @State private var hovering = false
+
+    /// A work's cloud machine as its row shows it.
+    struct CloudWorkLine: Equatable {
+        var provider: String
+        var asleep: Bool
+        var waking: Bool
+    }
+
+    @MainActor static func cloudLine(_ w: Work, store: AppStore) -> CloudWorkLine? {
+        guard w.isRemote, let box = store.cloudMachine(named: w.node) else { return nil }
+        return CloudWorkLine(provider: box.provider, asleep: store.asleepMachine(for: w) != nil, waking: store.isWaking(w))
+    }
 
     /// The selected row's text, when the theme gives it a colour of its
     /// own (a navy highlight with white text); nil keeps each line's.
@@ -45,7 +60,11 @@ struct WorkRow: View {
                         .rotationEffect(.degrees(45))
                         .help("Pinned")
                 }
-                StatusPill(work: work, age: Self.age(work, last: lastActive))
+                if let c = cloud, c.asleep || c.waking {
+                    CloudSleepPill(waking: c.waking)
+                } else {
+                    StatusPill(work: work, age: Self.age(work, last: lastActive))
+                }
             }
             .font(.ui(size: 12))
 
@@ -61,6 +80,10 @@ struct WorkRow: View {
                 Text(Self.secondLine(work))
                     .lineLimit(1)
                     .truncationMode(.tail)
+                if let c = cloud {
+                    ProviderChip(provider: c.provider, small: true)
+                    if c.waking { Text("· waking").foregroundStyle(Palette.warning) }
+                }
             }
             .font(.ui(size: 12))
             .foregroundStyle(selectedText ?? (work.isRemote ? Palette.node : Palette.faint))
@@ -77,7 +100,7 @@ struct WorkRow: View {
                 RoundedRectangle(cornerRadius: Theme.r(10), style: .continuous).strokeBorder(Palette.border)
             }
         }
-        .opacity(work.isOffline ? 0.6 : 1)
+        .opacity(work.isOffline && !(cloud?.asleep ?? false) ? 0.6 : 1)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
     }
@@ -185,5 +208,24 @@ struct StatusPill: View {
             Text(text).font(.ui(size: 12, weight: .medium))
         }
         .foregroundStyle(color)
+    }
+}
+
+/// The status at a row's top right for a work whose cloud machine sleeps,
+/// or is waking for it.
+struct CloudSleepPill: View {
+    let waking: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if waking {
+                ProgressView().controlSize(.mini).scaleEffect(0.8)
+                Text("Waking").font(.ui(size: 12, weight: .medium))
+            } else {
+                Image(systemName: "moon.zzz").font(.ui(size: 11, weight: .semibold))
+                Text("Asleep").font(.ui(size: 12, weight: .medium))
+            }
+        }
+        .foregroundStyle(waking ? Palette.warning : Palette.faint)
     }
 }

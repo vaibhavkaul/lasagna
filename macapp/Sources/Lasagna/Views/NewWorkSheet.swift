@@ -15,10 +15,13 @@ struct NewWorkSheet: View {
     var previewPlanMode: Bool?
     /// Set by the snapshot test.
     var previewPair: String?
+    /// Set by the snapshot test: the Run on choice.
+    var previewNode: String?
     @FocusState private var summaryFocused: Bool
 
-    init(previewHelpers: Helpers? = nil, previewPlanMode: Bool? = nil, previewPair: String? = nil,
+    init(previewHelpers: Helpers? = nil, previewPlanMode: Bool? = nil, previewPair: String? = nil, previewNode: String? = nil,
          planMemory: PlanModeMemory = PlanModeMemory()) {
+        self.previewNode = previewNode
         _draft = State(initialValue: NewWorkDraft(planMemory: planMemory))
         self.previewHelpers = previewHelpers
         self.previewPlanMode = previewPlanMode
@@ -65,17 +68,26 @@ struct NewWorkSheet: View {
             if !store.nodes.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     SectionLabel(text: "Run on")
-                    HStack(alignment: .top, spacing: 6) {
-                        RoomChip(hint: store.roomHint(node: "")) {
-                            Chip(title: "This Mac", symbol: "laptopcomputer", on: draft.node.isEmpty) { draft.node = "" }
-                        }
-                        ForEach(store.nodes) { n in
-                            RoomChip(hint: n.connected ? store.roomHint(node: n.name) : RoomHint(nil)) {
-                                Chip(title: n.connected ? n.name : "\(n.name) (offline)", symbol: "desktopcomputer",
-                                     on: draft.node == n.name) { draft.node = n.name }
-                                    .disabled(!n.connected)
+                    // Many machines scroll sideways rather than squeeze their names.
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 6) {
+                            RoomChip(hint: store.roomHint(node: "")) {
+                                Chip(title: "This Mac", symbol: "laptopcomputer", on: draft.node.isEmpty) { draft.node = "" }
+                            }
+                            ForEach(store.nodes) { n in
+                                let box = store.cloudMachine(named: n.name)
+                                let asleep = !n.connected && box?.isAsleep == true
+                                RoomChip(hint: n.connected ? store.roomHint(node: n.name) : asleep ? RoomHint(note: "asleep") : RoomHint(nil)) {
+                                    Chip(title: n.connected || asleep ? n.name : "\(n.name) (offline)", symbol: box != nil ? "cloud" : "desktopcomputer",
+                                         on: draft.node == n.name) { draft.node = n.name }
+                                        .disabled(!n.connected && !asleep)
+                                }
                             }
                         }
+                        .fixedSize()
+                    }
+                    if let box = store.cloudMachine(named: draft.node) {
+                        CloudRunsOnLine(name: draft.node, box: box, asleep: !(store.nodes.first { $0.name == draft.node }?.connected ?? false))
                     }
                 }
             }
@@ -113,7 +125,7 @@ struct NewWorkSheet: View {
                 Button("Cancel") { dismiss() }
                     .buttonStyle(LasagnaButton())
                     .keyboardShortcut(.cancelAction)
-                Button(draft.busy ? "Creating…" : "Create") { create() }
+                Button(draft.busy ? (store.wakingMachines.contains(draft.node) ? "Waking…" : "Creating…") : "Create") { create() }
                     .buttonStyle(LasagnaButton(kind: .primary))
                     .keyboardShortcut(.defaultAction)
                     .disabled(!draft.canCreate)
@@ -129,6 +141,7 @@ struct NewWorkSheet: View {
             summaryFocused = true
             if let p = previewPlanMode { draft.presetPlanMode(p) } else { draft.followPlanMemory(repos: store.catalog.repos) }
             if let p = previewPair { draft.pair = p }
+            if let n = previewNode { draft.node = n }
         }
         .onChange(of: draft.summary) {
             if previewPlanMode == nil { draft.followPlanMemory(repos: store.catalog.repos) }
@@ -149,9 +162,37 @@ struct NewWorkSheet: View {
     private var planRepo: String? { draft.repo(in: store.catalog.repos) }
 
     private func create() {
+        let node = draft.node
+        let waking = store.cloudMachine(named: node)?.isAsleep == true && !(store.nodes.first { $0.name == node }?.connected ?? true)
+        if waking { store.wakingMachines.insert(node) }
         Task {
-            if await draft.create(in: store) != nil { dismiss() }
+            let made = await draft.create(in: store)
+            if waking { store.wakingMachines.remove(node) }
+            if made != nil { dismiss() }
         }
+    }
+}
+
+/// Under Run on, for a cloud Lasagna machine: its provider, that it's
+/// asleep and how long waking takes, and what it costs while awake.
+struct CloudRunsOnLine: View {
+    let name: String
+    let box: CloudBox
+    let asleep: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ProviderChip(provider: box.provider)
+            Text(text).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+    }
+
+    private var text: String {
+        var parts: [String] = []
+        if asleep { parts.append("asleep · wakes in \(CloudMachineFormat.wakeTime(box.provider)) when you Create") }
+        if box.provider != "ssh" { parts.append(CloudMachineFormat.perHourAwake(box.pricePerHour)) }
+        return parts.isEmpty ? name : parts.joined(separator: " · ")
     }
 }
 

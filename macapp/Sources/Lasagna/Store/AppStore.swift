@@ -505,6 +505,12 @@ final class AppStore {
     var machines: [Machine] = []
     /// Cloud providers and whether each is set up (Settings > Providers).
     var providers: [Provider] = []
+    /// Cloud Lasagna machines being woken from here, by name, until they're
+    /// back: their works say "waking".
+    var wakingMachines: Set<String> = []
+    /// What the New machine wizard chose for a Lasagna machine still coming
+    /// up, by box id: sent when its Repos and Claude setup stages wait.
+    var machinePlans: [String: MachinePlan] = [:]
     var completedCount = 0
     var search = ""
     /// The main window's chat-or-terminal, summary editing and details
@@ -1056,7 +1062,10 @@ final class AppStore {
     }
 
     func refreshMachines() async {
-        if let m = try? await client.machines() { machines = m }
+        if let m = try? await client.machines() {
+            machines = m
+            wakingMachines = wakingMachines.filter { name in m.contains { $0.name == name && !$0.online } }
+        }
     }
 
     /// The room hint for running on a machine: by name, or this Mac for "".
@@ -1124,7 +1133,11 @@ final class AppStore {
         guard id != selectedID else { return }
         selectedID = id
         editingSummary = false
-        if let id { Task { await opened(id) } }
+        if let id {
+            // Opening a work on a sleeping machine wakes it at the daemon.
+            noteWaking(for: id)
+            Task { await opened(id) }
+        }
     }
 
     /// ⌘1 to ⌘9: the nth work in the sidebar, as it shows now.
@@ -1192,6 +1205,7 @@ final class AppStore {
     /// transcript shows it; a command that opens its own screen doesn't
     /// wait there, as the terminal shows it.
     func send(_ text: String, to id: String) {
+        noteWaking(for: id)
         let opens = SlashMenu.opensTerminal(text, commands: commands[id] ?? [])
         guard !opens else {
             run {
@@ -1371,7 +1385,7 @@ final class AppStore {
     }
 
     /// The cloud build boxes a work can build on.
-    var buildBoxes: [Machine] { machines.filter { $0.cloud != nil } }
+    var buildBoxes: [Machine] { machines.filter { $0.cloud != nil && !$0.isCloudMachine } }
 
     /// Where the work's heavy commands run: a box, or this Mac with nil.
     func setBuildBox(_ id: String, _ m: Machine?) {

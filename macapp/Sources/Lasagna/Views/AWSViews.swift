@@ -1,0 +1,664 @@
+import AppKit
+import SwiftUI
+
+// Connecting AWS: Lasagna uses a profile from ~/.aws, so keys, SSO, roles
+// and credential helpers all work and no AWS secret is kept by Lasagna.
+// The screens: which profile (with Sign in for SSO), setting one up, what
+// the account lets it do, and where its machines go.
+
+/// AWS › Which access?: the profiles in ~/.aws, how each signs in, and Sign
+/// in for an SSO one that's signed out.
+struct AWSProfileList: View {
+    let profiles: [AWSProfile]
+    @Binding var chosen: String?
+    var signingIn: String?
+    let signIn: (String) -> Void
+    let setUpSSO: () -> Void
+    let pasteKeys: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("From ~/.aws/config. Lasagna uses the profile; it never sees your keys.")
+                .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+            VStack(spacing: 0) {
+                ForEach(profiles) { p in
+                    row(p)
+                    if p.id != profiles.last?.id { Divider().overlay(Palette.border) }
+                }
+                if profiles.isEmpty {
+                    Text("No profiles in ~/.aws yet. Set up SSO or paste access keys to add one.")
+                        .font(.ui(size: 12)).foregroundStyle(Palette.muted).padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .surface(Palette.canvas, radius: 10)
+            HStack(spacing: 8) {
+                Button("Set up SSO…", action: setUpSSO).buttonStyle(LasagnaButton())
+                Button("Paste access keys…", action: pasteKeys).buttonStyle(LasagnaButton())
+            }
+        }
+    }
+
+    private func row(_ p: AWSProfile) -> some View {
+        let on = chosen == p.name
+        return Button { chosen = p.name } label: {
+            HStack(spacing: 10) {
+                Image(systemName: on ? "largecircle.fill.circle" : "circle")
+                    .foregroundStyle(on ? Palette.primary : Palette.muted)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(p.name).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
+                    Text(CloudMachineFormat.awsLine(p)).font(.ui(size: 12))
+                        .foregroundStyle(CloudMachineFormat.needsSignIn(p) ? Palette.warning : Palette.muted)
+                }
+                Spacer()
+                if CloudMachineFormat.needsSignIn(p) {
+                    Button(signingIn == p.name ? "Signing in…" : "Sign in") { signIn(p.name) }
+                        .buttonStyle(LasagnaButton())
+                        .disabled(signingIn != nil)
+                        .help("Runs aws sso login --profile \(p.name), which opens your browser")
+                }
+                TagChip(text: CloudMachineFormat.awsKind(p.kind), color: p.kind == "sso" ? Palette.primary : Palette.muted)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .background(on ? Palette.primary.opacity(0.07) : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Set up SSO…: the start URL and the account and role to sign in as,
+/// written as a profile to ~/.aws/config.
+struct AWSSSOSheet: View {
+    @Environment(AppStore.self) private var store
+    var live = true
+    let done: (AWSProfile?) -> Void
+    @State private var req = AWSSSOSetup(profile: "", startUrl: "", ssoRegion: "us-east-1", accountId: "", roleName: "", region: "us-east-1")
+    @State private var asking = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Set up AWS SSO").font(.ui(size: 16, weight: .semibold)).foregroundStyle(Palette.text)
+            Text("Your company's IAM Identity Center start URL and the account and role to use. Lasagna writes an sso-session and a profile to ~/.aws/config, then you sign in.")
+                .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            field("Profile name", $req.profile, "experiments")
+            field("Start URL", $req.startUrl, "https://example.awsapps.com/start")
+            HStack(spacing: 10) {
+                field("SSO region", $req.ssoRegion, "us-east-1")
+                field("Machines' region", Binding(get: { req.region ?? "" }, set: { req.region = $0 }), "us-east-1")
+            }
+            HStack(spacing: 10) {
+                field("Account ID", $req.accountId, "123456789012")
+                field("Role", $req.roleName, "Admin")
+            }
+            if let error { Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true) }
+            HStack {
+                Button("Cancel") { done(nil) }.buttonStyle(LasagnaButton(kind: .quiet))
+                Spacer()
+                if asking { ProgressView().controlSize(.small) }
+                Button("Add profile") { save() }
+                    .buttonStyle(LasagnaButton(kind: .primary))
+                    .disabled(asking || [req.profile, req.startUrl, req.accountId, req.roleName].contains { $0.trimmingCharacters(in: .whitespaces).isEmpty })
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 520)
+        .background(Palette.card)
+    }
+
+    private func save() {
+        guard live else { return }
+        asking = true
+        error = nil
+        Task {
+            do { done(try await store.client.awsSetupSSO(req)) } catch { self.error = error.localizedDescription }
+            asking = false
+        }
+    }
+}
+
+/// Paste access keys…: written as the lasagna profile to
+/// ~/.aws/credentials, where the CLI expects keys.
+struct AWSKeysSheet: View {
+    @Environment(AppStore.self) private var store
+    var live = true
+    let done: (AWSProfile?) -> Void
+    @State private var keyID = ""
+    @State private var secret = ""
+    @State private var session = ""
+    @State private var region = "us-east-1"
+    @State private var asking = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Paste AWS access keys").font(.ui(size: 16, weight: .semibold)).foregroundStyle(Palette.text)
+            Text("They're written as the lasagna profile to ~/.aws/credentials, readable only by you. Lasagna itself keeps only the profile's name.")
+                .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            field("Access key ID", $keyID, "AKIA…")
+            VStack(alignment: .leading, spacing: 4) {
+                SectionLabel(text: "Secret access key")
+                SecureField("", text: $secret, prompt: Text("Secret access key").foregroundStyle(Palette.faint)).lasagnaField()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                SectionLabel(text: "Session token (only for temporary keys)")
+                SecureField("", text: $session, prompt: Text("Optional").foregroundStyle(Palette.faint)).lasagnaField()
+            }
+            field("Region", $region, "us-east-1")
+            if let error { Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true) }
+            HStack {
+                Button("Cancel") { done(nil) }.buttonStyle(LasagnaButton(kind: .quiet))
+                Spacer()
+                if asking { ProgressView().controlSize(.small) }
+                Button("Save keys") { save() }
+                    .buttonStyle(LasagnaButton(kind: .primary))
+                    .disabled(asking || keyID.trimmingCharacters(in: .whitespaces).isEmpty || secret.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 480)
+        .background(Palette.card)
+    }
+
+    private func save() {
+        guard live else { return }
+        asking = true
+        error = nil
+        let req = AWSKeys(accessKeyId: keyID.trimmingCharacters(in: .whitespacesAndNewlines),
+                          secretAccessKey: secret.trimmingCharacters(in: .whitespacesAndNewlines),
+                          sessionToken: session.isEmpty ? nil : session.trimmingCharacters(in: .whitespacesAndNewlines),
+                          region: region.isEmpty ? nil : region)
+        Task {
+            do {
+                let p = try await store.client.awsPasteKeys(req)
+                secret = ""
+                session = ""
+                done(p)
+            } catch {
+                self.error = error.localizedDescription
+            }
+            asking = false
+        }
+    }
+}
+
+/// A labelled text field for the AWS sheets.
+private func field(_ label: String, _ text: Binding<String>, _ prompt: String) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+        SectionLabel(text: label)
+        TextField("", text: text, prompt: Text(prompt).foregroundStyle(Palette.faint)).lasagnaField()
+    }
+}
+
+/// AWS › <profile>: the account it reaches, and what it lets Lasagna do,
+/// checked with dry runs before anything is made: each action ok, a
+/// warning or blocked (with why), the tags the organisation requires with
+/// Add them, and the IAM policy to hand an admin.
+struct AWSAccountCheck: View {
+    let profile: String
+    let identity: AWSIdentity?
+    let report: AWSPermReport?
+    /// Tags already chosen, so a required one shows as added.
+    var tags: [String: String] = [:]
+    var checking = false
+    let addTags: ([String]) -> Void
+    var changeRegion: (() -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let id = identity {
+                VStack(alignment: .leading, spacing: 6) {
+                    fact("Account", (id.alias.map { "\($0) " } ?? "") + "(\(id.account))")
+                    fact("Signed in as", id.principal ?? profile)
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text("Region").foregroundStyle(Palette.muted).frame(width: 110, alignment: .leading)
+                        Text(id.region).foregroundStyle(Palette.text)
+                        if let changeRegion {
+                            Button("change", action: changeRegion).buttonStyle(.plain).foregroundStyle(Palette.primary)
+                        }
+                    }
+                }
+                .font(.ui(size: 13))
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .surface(Palette.canvas, radius: 10)
+            }
+            SectionLabel(text: "What this access can do")
+            if checking && report == nil {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Checking with dry runs. Nothing is made or changed.").font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                }
+            }
+            if let r = report {
+                VStack(spacing: 0) {
+                    ForEach(r.perms) { p in
+                        permRow(p)
+                        Divider().overlay(Palette.border)
+                    }
+                    tagsRow(r.requiredTags ?? [])
+                }
+                .surface(Palette.canvas, radius: 10)
+                HStack(spacing: 8) {
+                    Button("Copy IAM policy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(r.policy, forType: .string)
+                    }
+                    .buttonStyle(LasagnaButton())
+                    Text("Exactly the actions Lasagna uses, for an admin to grant.")
+                        .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                }
+            }
+        }
+    }
+
+    private func fact(_ k: String, _ v: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(k).foregroundStyle(Palette.muted).frame(width: 110, alignment: .leading)
+            Text(v).foregroundStyle(Palette.text).textSelection(.enabled)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func permRow(_ p: AWSPerm) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: p.status == PermStatus.ok ? "checkmark.circle.fill"
+                  : p.status == PermStatus.warn ? "exclamationmark.circle.fill" : "xmark.octagon.fill")
+                .foregroundStyle(p.status == PermStatus.ok ? Palette.success : p.status == PermStatus.warn ? Palette.warning : Palette.danger)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(p.title).font(.ui(size: 13)).foregroundStyle(Palette.text)
+                if let d = p.detail, !d.isEmpty {
+                    Text(d).font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            if p.status != PermStatus.ok {
+                TagChip(text: p.status == PermStatus.warn ? "warning" : "blocked",
+                        color: p.status == PermStatus.warn ? Palette.warning : Palette.danger)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+    }
+
+    @ViewBuilder private func tagsRow(_ required: [String]) -> some View {
+        let missing = required.filter { (tags[$0] ?? "").isEmpty }
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: required.isEmpty ? "checkmark.circle.fill" : missing.isEmpty ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                .foregroundStyle(missing.isEmpty ? Palette.success : Palette.warning)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(required.isEmpty ? "Tag what it makes" : "Required tags: " + required.joined(separator: ", "))
+                    .font(.ui(size: 13)).foregroundStyle(Palette.text)
+                Text(required.isEmpty ? "Everything is tagged lasagna=1, so its rules can be limited to Lasagna's machines."
+                     : missing.isEmpty ? "Every machine will carry them." : "Your organisation wants every instance to carry them.")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+            }
+            Spacer(minLength: 8)
+            if !missing.isEmpty {
+                Button("Add them") { addTags(missing) }.buttonStyle(LasagnaButton())
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+    }
+}
+
+/// AWS › Where it lives: network, size, image and tags. Only what a company
+/// commonly locks down; everything else is Lasagna's default.
+struct AWSWhereStep: View {
+    let vpcs: [AWSVPC]
+    @Binding var settings: AWSSettings
+    @Binding var vcpu: Int
+    @Binding var memoryGib: Int
+    let provider: Provider?
+    var requiredTags: [String] = []
+    @State private var pickSubnet = false
+    @State private var newTagKey = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                SectionLabel(text: "Network")
+                choice(on: settings.subnetId == nil && !pickSubnet, title: "Default VPC, public subnet",
+                       detail: "Simplest. Personal accounts usually have this.") {
+                    pickSubnet = false
+                    settings.subnetId = nil
+                }
+                choice(on: settings.subnetId != nil || pickSubnet, title: "Pick a VPC and subnet",
+                       detail: "For accounts that only allow private subnets. Session Manager still reaches it.") {
+                    pickSubnet = true
+                }
+                if settings.subnetId != nil || pickSubnet {
+                    Picker("", selection: Binding(get: { settings.subnetId ?? "" }, set: { settings.subnetId = $0.isEmpty ? nil : $0 })) {
+                        Text("Choose a subnet").tag("")
+                        ForEach(vpcs) { v in
+                            ForEach(v.subnets) { s in
+                                Text("\(v.name ?? v.id) · \(s.name ?? s.id) · \(s.zone)\(s.public == true ? " · public" : " · private")").tag(s.id)
+                            }
+                        }
+                    }
+                    .labelsHidden()
+                    .padding(.leading, 26)
+                    Toggle("Reach it through Session Manager (no open port)", isOn: Binding(get: { settings.ssm ?? false }, set: { settings.ssm = $0 }))
+                        .toggleStyle(.checkbox).font(.ui(size: 12)).padding(.leading, 26)
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                SectionLabel(text: "Size")
+                HStack(spacing: 8) {
+                    ForEach(SizeShortcut.all, id: \.self) { s in
+                        Chip(title: "\(s.vcpu) vCPU · \(s.memoryGib) GiB", on: vcpu == s.vcpu && memoryGib == s.memoryGib) {
+                            vcpu = s.vcpu
+                            memoryGib = s.memoryGib
+                        }
+                    }
+                    Chip(title: "4 vCPU · 16 GiB", on: vcpu == 4 && memoryGib == 16) { vcpu = 4; memoryGib = 16 }
+                }
+                Text("\(AWSFormat.instanceType(vcpu: vcpu, memoryGib: memoryGib)) · about \(CloudFormat.hourly(AWSFormat.price(vcpu: vcpu, memoryGib: memoryGib))) while it runs")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                SectionLabel(text: "Image")
+                HStack(spacing: 8) {
+                    Chip(title: "Debian 13 (latest, from AWS)", on: (settings.ami ?? "").isEmpty) { settings.ami = nil }
+                    TextField("", text: Binding(get: { settings.ami ?? "" }, set: { settings.ami = $0.isEmpty ? nil : $0 }),
+                              prompt: Text("or your company's AMI (ami-…)").foregroundStyle(Palette.faint))
+                        .lasagnaField()
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                SectionLabel(text: "Tags")
+                FlowTags(tags: settings.tags ?? [:], required: requiredTags) { k, v in
+                    var t = settings.tags ?? [:]
+                    t[k] = v
+                    settings.tags = t
+                } remove: { k in
+                    settings.tags?[k] = nil
+                }
+                HStack(spacing: 8) {
+                    TextField("", text: $newTagKey, prompt: Text("Add a tag").foregroundStyle(Palette.faint)).lasagnaField().frame(width: 180)
+                    Button("Add") {
+                        let k = newTagKey.trimmingCharacters(in: .whitespaces)
+                        guard !k.isEmpty else { return }
+                        var t = settings.tags ?? [:]
+                        t[k] = t[k] ?? ""
+                        settings.tags = t
+                        newTagKey = ""
+                    }
+                    .buttonStyle(LasagnaButton())
+                    Text("lasagna=1 is always added.").font(.ui(size: 12)).foregroundStyle(Palette.faint)
+                }
+            }
+        }
+    }
+
+    private func choice(on: Bool, title: String, detail: String, pick: @escaping () -> Void) -> some View {
+        Button(action: pick) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: on ? "largecircle.fill.circle" : "circle").foregroundStyle(on ? Palette.primary : Palette.muted)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
+                    Text(detail).font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                }
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Tags as editable key: value pairs, required ones marked.
+struct FlowTags: View {
+    let tags: [String: String]
+    var required: [String] = []
+    let set: (String, String) -> Void
+    let remove: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(tags.keys.sorted(), id: \.self) { k in
+                HStack(spacing: 8) {
+                    Text(k + ":").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text).frame(width: 110, alignment: .leading)
+                    TextField("", text: Binding(get: { tags[k] ?? "" }, set: { set(k, $0) }),
+                              prompt: Text("value").foregroundStyle(Palette.faint))
+                        .lasagnaField()
+                    if required.contains(k) {
+                        TagChip(text: "required", color: (tags[k] ?? "").isEmpty ? Palette.warning : Palette.muted)
+                    } else {
+                        Button { remove(k) } label: { Image(systemName: "xmark") }.buttonStyle(.plain).foregroundStyle(Palette.muted)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// EC2 sizes and prices as Lasagna's daemon picks them: the cheapest t3 or
+/// m7i that fits, us-east-1 on-demand estimates.
+enum AWSFormat {
+    static let table: [(name: String, vcpu: Int, mem: Int, price: Double)] = [
+        ("t3.small", 2, 2, 0.0208), ("t3.medium", 2, 4, 0.0416), ("t3.large", 2, 8, 0.0832),
+        ("t3.xlarge", 4, 16, 0.1664), ("t3.2xlarge", 8, 32, 0.3328),
+        ("m7i.4xlarge", 16, 64, 0.8064), ("m7i.8xlarge", 32, 128, 1.6128),
+    ]
+
+    static func pick(vcpu: Int, memoryGib: Int) -> (name: String, vcpu: Int, mem: Int, price: Double) {
+        table.first { $0.vcpu >= vcpu && $0.mem >= memoryGib } ?? table.last!
+    }
+
+    /// "t3.xlarge · 4 vCPU · 16 GiB".
+    static func instanceType(vcpu: Int, memoryGib: Int) -> String {
+        let t = pick(vcpu: vcpu, memoryGib: memoryGib)
+        return "\(t.name) · \(t.vcpu) vCPU · \(t.mem) GiB"
+    }
+
+    static func price(vcpu: Int, memoryGib: Int) -> Double { pick(vcpu: vcpu, memoryGib: memoryGib).price }
+}
+
+// MARK: - SSH hosts
+
+/// A box you can SSH to: the hosts in ~/.ssh/config, whether each answers,
+/// and which is already a machine.
+struct SSHHostPicker: View {
+    let hosts: [SSHHostOption]
+    @Binding var chosen: String?
+    var loading = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Hosts from ~/.ssh/config. Your bastions and proxies keep working.")
+                .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+            if loading && hosts.isEmpty {
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Reading ~/.ssh/config…").foregroundStyle(Palette.muted) }
+                    .font(.ui(size: 13))
+            }
+            VStack(spacing: 0) {
+                ForEach(hosts) { h in
+                    row(h)
+                    if h.id != hosts.last?.id { Divider().overlay(Palette.border) }
+                }
+                if hosts.isEmpty && !loading {
+                    Text("No hosts in ~/.ssh/config. Add one there, then look again.")
+                        .font(.ui(size: 12)).foregroundStyle(Palette.muted).padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .surface(Palette.canvas, radius: 10)
+            Text("Lasagna can't start, stop or resize these, so it never sleeps them. Everything from Install onwards is the same.")
+                .font(.ui(size: 12)).foregroundStyle(Palette.faint)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func row(_ h: SSHHostOption) -> some View {
+        let on = chosen == h.alias
+        let usable = h.added != true && h.reachable != false
+        return Button { if usable { chosen = h.alias } } label: {
+            HStack(spacing: 10) {
+                Image(systemName: on ? "largecircle.fill.circle" : "circle")
+                    .foregroundStyle(on ? Palette.primary : usable ? Palette.muted : Palette.faint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(h.alias).font(.ui(size: 13, weight: .medium)).foregroundStyle(usable ? Palette.text : Palette.muted)
+                    Text(CloudMachineFormat.sshLine(h)).font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                }
+                Spacer()
+                if h.added == true {
+                    TagChip(text: "already a machine")
+                } else if let r = h.reachable {
+                    TagChip(text: r ? "reachable" : "offline", color: r ? Palette.success : Palette.faint)
+                } else {
+                    TagChip(text: "through a proxy")
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .background(on ? Palette.primary.opacity(0.07) : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(h.reachable == false ? "Nothing answered on port \(h.port) just now" : "")
+    }
+}
+
+// MARK: - Settings › Machines › AWS
+
+/// The AWS provider's page: which profile Lasagna uses, its account and
+/// what it can do, and changing the profile.
+struct AWSProviderPanel: View {
+    @Environment(AppStore.self) private var store
+    let provider: Provider
+    var live = true
+    var preview: NewMachinePreview?
+    @State private var profiles: [AWSProfile] = []
+    @State private var chosen: String?
+    @State private var identity: AWSIdentity?
+    @State private var report: AWSPermReport?
+    @State private var settings = AWSSettings(profile: "")
+    @State private var checking = false
+    @State private var signingIn: String?
+    @State private var sheet: NewMachineWizard.AWSSheet?
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Lasagna makes AWS machines as EC2 instances in your own account, through a profile on this Mac. It never stores an AWS secret.")
+                .font(.ui(size: 13)).foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if provider.needsSignIn == true, let p = provider.profile {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Palette.warning)
+                    Text("The sign-in for \(p) ran out. Sleeping machines can't wake until you sign in again.")
+                        .font(.ui(size: 12)).foregroundStyle(Palette.text2)
+                    Spacer()
+                    Button("Sign in") { signIn(p) }.buttonStyle(LasagnaButton(kind: .primary)).disabled(signingIn != nil)
+                }
+                .padding(10)
+                .surface(Palette.canvas, radius: 10)
+            }
+            SectionLabel(text: "Which access")
+            AWSProfileList(profiles: profiles, chosen: $chosen, signingIn: signingIn, signIn: signIn,
+                           setUpSSO: { sheet = .sso }, pasteKeys: { sheet = .keys })
+            HStack(spacing: 8) {
+                Button(provider.profile == chosen && provider.configured ? "Check again" : "Use \(chosen ?? "this profile")") { use() }
+                    .buttonStyle(LasagnaButton(kind: .primary))
+                    .disabled(chosen == nil || checking)
+                if checking { ProgressView().controlSize(.small) }
+            }
+            if identity != nil || report != nil {
+                AWSAccountCheck(profile: chosen ?? "", identity: identity, report: report, tags: settings.tags ?? [:],
+                                checking: checking) { keys in
+                    var t = settings.tags ?? [:]
+                    for k in keys where t[k] == nil { t[k] = "" }
+                    settings.tags = t
+                    save()
+                }
+            }
+            if let error {
+                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .task {
+            if let p = preview {
+                profiles = p.profiles
+                identity = p.identity
+                report = p.perms
+                chosen = provider.profile
+                return
+            }
+            guard live else { return }
+            if let p = try? await store.client.awsProfiles() { profiles = p }
+            if let s = try? await store.client.awsSettings(), !s.profile.isEmpty {
+                settings = s
+                chosen = s.profile
+            }
+        }
+        .sheet(item: $sheet) { s in
+            Group {
+                switch s {
+                case .sso: AWSSSOSheet(live: live) { p in took(p) }
+                case .keys: AWSKeysSheet(live: live) { p in took(p) }
+                }
+            }
+            .environment(store)
+        }
+    }
+
+    private func took(_ p: AWSProfile?) {
+        sheet = nil
+        guard let p else { return }
+        profiles.removeAll { $0.name == p.name }
+        profiles.append(p)
+        chosen = p.name
+    }
+
+    private func signIn(_ profile: String) {
+        guard live else { return }
+        signingIn = profile
+        Task {
+            do {
+                _ = try await store.client.awsSignIn(profile: profile)
+                for _ in 0..<60 {
+                    try? await Task.sleep(for: .seconds(3))
+                    if let p = try? await store.client.awsProfiles() {
+                        profiles = p
+                        if p.first(where: { $0.name == profile })?.signedIn == true { break }
+                    }
+                }
+                await store.refreshProviders()
+            } catch {
+                self.error = error.localizedDescription
+            }
+            signingIn = nil
+        }
+    }
+
+    /// Checks the chosen profile, then keeps it as AWS's.
+    private func use() {
+        guard live, let chosen else { return }
+        if settings.profile != chosen { settings = AWSSettings(profile: chosen) }
+        checking = true
+        error = nil
+        Task {
+            do {
+                identity = try await store.client.awsCheck(settings)
+                report = try await store.client.awsPermissions(settings)
+                _ = try await store.client.setAWS(settings)
+                await store.refreshProviders()
+            } catch {
+                self.error = error.localizedDescription
+            }
+            checking = false
+        }
+    }
+
+    private func save() {
+        guard live else { return }
+        Task {
+            do { _ = try await store.client.setAWS(settings) } catch { self.error = error.localizedDescription }
+        }
+    }
+}

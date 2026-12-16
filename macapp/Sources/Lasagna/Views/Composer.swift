@@ -37,10 +37,19 @@ struct Composer: View {
     @State private var draftWrite: Task<Void, Never>?
     static let draftDelay: Duration = .milliseconds(400)
 
-    var disabled: Bool { blocked || work.isOffline || work.status == Status.ended || work.status == Status.queued }
+    /// The work's cloud machine sleeps: a message wakes it, so the
+    /// composer stays open.
+    private var asleep: CloudBox? { store.asleepMachine(for: work) }
+    private var offline: Bool { work.isOffline && asleep == nil }
+
+    var disabled: Bool { blocked || offline || work.status == Status.ended || work.status == Status.queued }
 
     var placeholder: String {
         if blocked { return "Waiting for your answer above" }
+        if let box = asleep {
+            return store.isWaking(work) ? "\(work.node ?? "Its machine") is waking…"
+                : "\(work.node ?? "Its machine") is asleep. Sending wakes it (\(CloudMachineFormat.wakeTime(box.provider)))."
+        }
         if work.isOffline { return "\(work.node ?? "That machine") is offline" }
         if work.status == Status.ended { return "The agent ended. Resume it from the ⋯ menu." }
         if work.status == Status.queued { return "Queued: press Start above to begin" }
@@ -265,6 +274,7 @@ struct Composer: View {
 
     /// What the agent is doing, beside the send button.
     private var agentLine: String {
+        if asleep != nil { return store.isWaking(work) ? "Waking" : "Asleep" }
         if work.isOffline { return "Offline" }
         switch work.status {
         case Status.working, Status.starting: return "Claude is working"

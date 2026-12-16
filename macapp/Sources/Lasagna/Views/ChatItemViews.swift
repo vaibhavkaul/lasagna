@@ -107,6 +107,12 @@ struct PendingBubble: View {
     let message: OutgoingMessage
     let workID: String
 
+    /// "Sending…", or that its machine is waking first.
+    private var sendingLabel: String {
+        guard let w = store.work(workID), store.isWaking(w) else { return "Sending…" }
+        return "Waking \(w.node ?? "its machine"), then sending…"
+    }
+
     var body: some View {
         HStack {
             Spacer(minLength: 120)
@@ -126,7 +132,7 @@ struct PendingBubble: View {
                             .font(Theme.meta)
                             .foregroundStyle(Palette.danger)
                             .lineLimit(2)
-                        Button("Retry") { store.retrySend(message.id, to: workID) }
+                        Button("Send again") { store.retrySend(message.id, to: workID) }
                             .buttonStyle(LasagnaButton(kind: .secondary))
                             .controlSize(.small)
                         Button("Discard") { store.discardSend(message.id, to: workID) }
@@ -134,7 +140,7 @@ struct PendingBubble: View {
                             .controlSize(.small)
                     }
                 } else {
-                    Text(message.delivered ? "Sent" : "Sending…")
+                    Text(message.delivered ? "Sent" : sendingLabel)
                         .font(Theme.meta)
                         .foregroundStyle(Palette.muted)
                 }

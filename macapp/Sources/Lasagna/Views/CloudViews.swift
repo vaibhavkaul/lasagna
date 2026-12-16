@@ -56,71 +56,6 @@ struct SizeShortcut: Hashable {
                       SizeShortcut(title: "Large", vcpu: 8, memoryGib: 16)]
 }
 
-/// The New machine wizard's state, kept apart from its views so it can be
-/// tested: the step, the choices so far, and what each step needs before
-/// it can go on.
-struct NewMachineDraft: Equatable {
-    enum Step: Int, CaseIterable {
-        case provider, repos, needs, size, review
-
-        var title: String {
-            switch self {
-            case .provider: "Where"
-            case .repos: "Repos"
-            case .needs: "Needs"
-            case .size: "Size"
-            case .review: "Review"
-            }
-        }
-    }
-
-    var step: Step = .provider
-    var provider: String?
-    var repos: Set<String> = []
-    var needs: [Need] = []
-    var skipped: Set<String> = []
-    var scanned: ScanResult?
-    var vcpu = 2
-    var memoryGib = 4
-    var name = ""
-    var autoStopMinutes = 60
-
-    /// The limits the provider allows, or sensible ones when it doesn't say.
-    static func maxVCPU(_ p: Provider?) -> Int { max(p?.maxVcpu ?? 16, 1) }
-    static func maxMemory(_ p: Provider?) -> Int { max(p?.maxMemoryGib ?? 64, 1) }
-
-    func canContinue(_ providers: [Provider]) -> Bool {
-        switch step {
-        case .provider: return providers.first { $0.name == provider }?.ready == true
-        case .repos: return !repos.isEmpty
-        case .needs: return true
-        case .size: return vcpu >= 1 && memoryGib >= 1
-        case .review: return true
-        }
-    }
-
-    /// Takes in a scan: its needs, and its size suggestion, within the
-    /// provider's limits.
-    mutating func apply(_ scan: ScanResult, provider p: Provider?) {
-        scanned = scan
-        needs = scan.needs
-        skipped = []
-        setSize(vcpu: scan.vcpu, memoryGib: scan.memoryGib, provider: p)
-    }
-
-    /// Sets the size, kept within the provider's limits.
-    mutating func setSize(vcpu: Int, memoryGib: Int, provider p: Provider?) {
-        self.vcpu = min(max(vcpu, 1), Self.maxVCPU(p))
-        self.memoryGib = min(max(memoryGib, 1), Self.maxMemory(p))
-    }
-
-    func request() -> NewMachineRequest {
-        NewMachineRequest(provider: provider ?? "", name: name.trimmingCharacters(in: .whitespaces),
-                          repos: repos.sorted(), needs: needs.filter { !skipped.contains($0.id) },
-                          vcpu: vcpu, memoryGib: memoryGib, autoStopMinutes: autoStopMinutes)
-    }
-}
-
 // MARK: - Provider setup
 
 /// Setting up a provider: a link to get a key, a secure field to paste it,
@@ -232,288 +167,6 @@ struct ProviderSetupPanel: View {
 }
 
 // MARK: - New machine wizard
-
-/// + New machine: where, which repos, what they need (scanned), how big,
-/// and a review with the price, then Create.
-struct NewMachineWizard: View {
-    @Environment(AppStore.self) private var store
-    @State var draft: NewMachineDraft
-    var live = true
-    let done: (CloudBox?) -> Void
-    @State private var repoList: [RepoName] = []
-    @State private var scanning = false
-    @State private var creating = false
-    @State private var error: String?
-
-    init(draft: NewMachineDraft = NewMachineDraft(), repos: [RepoName] = [], live: Bool = true, done: @escaping (CloudBox?) -> Void) {
-        _draft = State(initialValue: draft)
-        _repoList = State(initialValue: repos)
-        self.live = live
-        self.done = done
-    }
-
-    private var provider: Provider? { store.providers.first { $0.name == draft.provider } }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("New build box").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
-                Spacer()
-                StepDots(step: draft.step)
-            }
-            VStack(alignment: .leading, spacing: 12) {
-                switch draft.step {
-                case .provider: providerStep
-                case .repos: reposStep
-                case .needs: needsStep
-                case .size: sizeStep
-                case .review: reviewStep
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            if let error {
-                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(spacing: 8) {
-                Button("Cancel") { done(nil) }.buttonStyle(LasagnaButton(kind: .quiet))
-                Spacer()
-                if draft.step != .provider {
-                    Button("Back") { back() }.buttonStyle(LasagnaButton())
-                }
-                if draft.step == .review {
-                    Button(creating ? "Creating…" : "Create build box") { create() }
-                        .buttonStyle(LasagnaButton(kind: .primary))
-                        .disabled(creating || !draft.canContinue(store.providers))
-                } else {
-                    Button(scanning ? "Scanning…" : "Continue") { next() }
-                        .buttonStyle(LasagnaButton(kind: .primary))
-                        .disabled(scanning || !draft.canContinue(store.providers))
-                        .keyboardShortcut(.defaultAction)
-                }
-            }
-        }
-        .task(id: draft.step) {
-            // Reaching Review with no name: suggest one.
-            if draft.step == .review && draft.name.isEmpty { shuffleName() }
-        }
-        .task {
-            guard live else { return }
-            await store.refreshProviders()
-            if draft.provider == nil { draft.provider = store.providers.first(where: \.ready)?.name }
-            if let r = try? await store.client.repos() { repoList = r }
-        }
-    }
-
-    // Where: the providers set up, or how to set one up.
-    @ViewBuilder private var providerStep: some View {
-        Text("Where should it run?").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
-        let ready = store.providers.filter(\.ready)
-        if ready.isEmpty {
-            Text("Set up a provider first. Your key stays on this Mac.")
-                .font(.ui(size: 12)).foregroundStyle(Palette.muted)
-            ForEach(store.providers) { p in ProviderSetupPanel(provider: p) }
-        } else {
-            HStack(spacing: 8) {
-                ForEach(ready) { p in
-                    Chip(title: p.title, symbol: "cloud", on: draft.provider == p.name) { draft.provider = p.name }
-                }
-            }
-            if let p = provider, let account = p.account {
-                Text("Using \(p.title) as \(account).").font(.ui(size: 12)).foregroundStyle(Palette.faint)
-            }
-        }
-    }
-
-    // Repos: which of the work dir's repos it's for.
-    @ViewBuilder private var reposStep: some View {
-        Text("Which repos will you build there?").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(repoList) { r in
-                    Button {
-                        if draft.repos.contains(r.name) { draft.repos.remove(r.name) } else { draft.repos.insert(r.name) }
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: draft.repos.contains(r.name) ? "checkmark.square.fill" : "square")
-                                .foregroundStyle(draft.repos.contains(r.name) ? Palette.primary : Palette.muted)
-                            RepoBadge(name: r.name)
-                            Text(r.name).foregroundStyle(Palette.text)
-                            Spacer()
-                        }
-                        .font(.ui(size: 13))
-                        .padding(.vertical, 6).padding(.horizontal, 8)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                if repoList.isEmpty {
-                    Text("No repos found in the work dir. Run lasagna setup in it first.")
-                        .font(.ui(size: 12)).foregroundStyle(Palette.muted)
-                }
-            }
-        }
-    }
-
-    // Needs: what the scan found, each one on or off.
-    @ViewBuilder private var needsStep: some View {
-        Text("It will install these at first boot").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
-        Text("Read from the repos' version files, package.json, Gradle, compose files and Dockerfiles. Untick what you don't want.")
-            .font(.ui(size: 12)).foregroundStyle(Palette.muted)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(draft.needs) { n in
-                    Toggle(isOn: Binding(get: { !draft.skipped.contains(n.id) },
-                                         set: { on in if on { draft.skipped.remove(n.id) } else { draft.skipped.insert(n.id) } })) {
-                        HStack(spacing: 8) {
-                            Image(systemName: n.kind == "service" ? "server.rack" : n.kind == "docker" ? "shippingbox" : "wrench.and.screwdriver")
-                                .font(.ui(size: 11)).foregroundStyle(Palette.muted).frame(width: 14)
-                            Text(n.kind == "docker" ? "Docker (for compose, Testcontainers and image builds)" : n.name + (n.version.map { " \($0)" } ?? "")).foregroundStyle(Palette.text)
-                            Text((n.from ?? []).joined(separator: ", ")).foregroundStyle(Palette.faint).lineLimit(1)
-                        }
-                        .font(.ui(size: 13))
-                    }
-                    .toggleStyle(.checkbox)
-                    .padding(.vertical, 4)
-                }
-                if draft.needs.isEmpty {
-                    Text("Nothing to install beyond the base image.").font(.ui(size: 12)).foregroundStyle(Palette.muted)
-                }
-            }
-        }
-    }
-
-    // Size: CPU and memory, within the provider's limits, with a price.
-    @ViewBuilder private var sizeStep: some View {
-        Text("How big?").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
-        if let why = draft.scanned?.why {
-            Text("Suggested from the repos: \(why).").font(.ui(size: 12)).foregroundStyle(Palette.muted)
-        }
-        BoxSizePicker(vcpu: $draft.vcpu, memoryGib: $draft.memoryGib, provider: provider, diskGib: Self.diskGib)
-    }
-
-    // Review: name, auto-stop and the price.
-    @ViewBuilder private var reviewStep: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                SectionLabel(text: "Name")
-                HStack(spacing: 8) {
-                    TextField("", text: $draft.name, prompt: Text("crispy-rigatoni").foregroundStyle(Palette.faint)).lasagnaField()
-                    Button { shuffleName() } label: {
-                        Image(systemName: "dice").font(.ui(size: 15))
-                            .frame(width: 34, height: 34)
-                    }
-                    .buttonStyle(.plain)
-                    .surface(Palette.canvas, radius: 9, stroke: Palette.input)
-                    .help("Another name")
-                }
-                Text("For " + draft.repos.sorted().joined(separator: ", ")).font(.ui(size: 12)).foregroundStyle(Palette.muted)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                reviewRow("Where", provider?.title ?? "")
-
-                reviewRow("Installs", draft.request().needs.map { $0.name + ($0.version.map { " \($0)" } ?? "") }.joined(separator: ", "))
-                reviewRow("Size", "\(draft.vcpu) vCPU · \(draft.memoryGib) GiB memory · \(Self.diskGib) GiB disk")
-                reviewRow("Cost", "about \(CloudFormat.hourly(CloudFormat.price(provider, vcpu: draft.vcpu, memoryGib: draft.memoryGib))) while it runs, "
-                          + CloudFormat.whileStopped(provider, diskGib: Self.diskGib))
-                HStack {
-                    Text("Stops itself after").font(.ui(size: 13)).foregroundStyle(Palette.muted).frame(width: 110, alignment: .leading)
-                    Picker("", selection: $draft.autoStopMinutes) {
-                        Text("15 minutes idle").tag(15)
-                        Text("30 minutes idle").tag(30)
-                        Text("1 hour idle").tag(60)
-                        Text("2 hours idle").tag(120)
-                        Text("4 hours idle").tag(240)
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                    Spacer()
-                }
-            }
-            .padding(14)
-            .surface(Palette.canvas, radius: 12)
-            Text("No agent and no secrets go to the machine. Its tools install at first boot, which takes a few minutes.")
-                .font(.ui(size: 12)).foregroundStyle(Palette.faint)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func reviewRow(_ k: String, _ v: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(k).font(.ui(size: 13)).foregroundStyle(Palette.muted).frame(width: 110, alignment: .leading)
-            Text(v.isEmpty ? "None" : v).font(.ui(size: 13)).foregroundStyle(Palette.text).textSelection(.enabled)
-            Spacer()
-        }
-    }
-
-    /// The disk every new machine gets.
-    static let diskGib = 20
-
-    /// Another pasta name from the daemon, which knows the names in use.
-    private func shuffleName() {
-        guard live else { return }
-        Task {
-            if let n = try? await store.client.machineName() { draft.name = n }
-        }
-    }
-
-    private func back() {
-        error = nil
-        if let prev = NewMachineDraft.Step(rawValue: draft.step.rawValue - 1) { draft.step = prev }
-    }
-
-    private func next() {
-        error = nil
-        if draft.step == .repos {
-            scanning = true
-            Task {
-                do {
-                    let scan = try await store.client.scan(repos: draft.repos.sorted())
-                    draft.apply(scan, provider: provider)
-                    draft.step = .needs
-                } catch {
-                    self.error = error.localizedDescription
-                }
-                scanning = false
-            }
-            return
-        }
-        if let n = NewMachineDraft.Step(rawValue: draft.step.rawValue + 1) { draft.step = n }
-    }
-
-    private func create() {
-        creating = true
-        error = nil
-        Task {
-            do {
-                let box = try await store.client.newMachine(draft.request())
-                await store.refreshMachines()
-                done(box)
-            } catch {
-                // The provider's own answer, e.g. a size over the plan's limits.
-                self.error = error.localizedDescription
-            }
-            creating = false
-        }
-    }
-}
-
-/// The wizard's steps as dots, the current one lit.
-struct StepDots: View {
-    let step: NewMachineDraft.Step
-
-    var body: some View {
-        HStack(spacing: 10) {
-            ForEach(NewMachineDraft.Step.allCases, id: \.self) { s in
-                HStack(spacing: 4) {
-                    Circle().fill(s.rawValue <= step.rawValue ? Palette.primary : Palette.raised).frame(width: 7, height: 7)
-                    Text(s.title).font(.ui(size: 11, weight: s == step ? .semibold : .regular))
-                        .foregroundStyle(s == step ? Palette.text : Palette.faint)
-                }
-            }
-        }
-    }
-}
 
 /// A build box's size: the size shortcuts, CPU and memory sliders within
 /// the provider's limits, and what it costs, running and stopped. The New
@@ -744,6 +397,7 @@ struct CloudMachineCard: View {
     let box: CloudBox
     @State private var confirmDestroy = false
     @State private var resizing = false
+    @State private var making = false
     @State private var asking = false
     @State private var error: String?
 
@@ -753,7 +407,7 @@ struct CloudMachineCard: View {
             HStack(spacing: 8) {
                 Image(systemName: "server.rack").font(.ui(size: 13)).foregroundStyle(Palette.primary)
                 Text(machine.name).font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
-                Text("Build box · " + box.provider.capitalized)
+                Text("Build box · " + CloudMachineFormat.provider(box.provider))
                     .font(.ui(size: 11, weight: .medium)).foregroundStyle(Palette.muted)
                     .padding(.horizontal, 7).frame(height: 18)
                     .background(Palette.raised, in: Pill())
@@ -858,6 +512,15 @@ struct CloudMachineCard: View {
                     Spacer()
                 }
                 .disabled(asking || !BoxStatus.canAct(box))
+                if box.state == "running" || box.state == "stopped" {
+                    HStack(spacing: 10) {
+                        Button("Make it a Lasagna machine…") { making = true }.buttonStyle(LasagnaButton())
+                            .disabled(asking || !BoxStatus.canAct(box))
+                        Text(Self.makeNote(box.sync?.works?.count ?? 0))
+                            .font(.ui(size: 12)).foregroundStyle(Palette.faint)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
             if let error {
                 Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
@@ -870,10 +533,24 @@ struct CloudMachineCard: View {
             ResizeBoxSheet(name: machine.name, box: box) { resizing = false }
                 .environment(store)
         }
+        .sheet(isPresented: $making) {
+            MakeMachineSheet(name: machine.name, provider: box.provider, id: box.id, works: box.sync?.works?.count ?? 0) { _ in making = false }
+                .environment(store)
+        }
         .confirmationDialog("Destroy \(machine.name)?", isPresented: $confirmDestroy) {
             Button("Destroy", role: .destructive) { act("delete") }
         } message: {
             Text("The box and everything on its disk are deleted at \(box.provider.capitalized). Your repos on this Mac aren't touched." + destroyWorks(box.sync?.works?.count ?? 0))
+        }
+    }
+
+    /// Under Make it a Lasagna machine…: what happens to the works it
+    /// builds for.
+    static func makeNote(_ works: Int) -> String {
+        switch works {
+        case 0: return "Agents run there, with sign-ins of its own."
+        case 1: return "It keeps building for its work, and agents can run on it too."
+        default: return "It keeps building for its \(works) works, and agents can run on it too."
         }
     }
 

@@ -722,7 +722,10 @@ struct Machine: Codable, Hashable, Identifiable {
     var id: String { cloud?.id ?? name }
     var isThis: Bool { this ?? false }
     /// A build box: compute only, no Claude or Lasagna on it.
-    var isBuildBox: Bool { kind == "build" || cloud != nil }
+    var isBuildBox: Bool { (kind == "build" || cloud != nil) && !isCloudMachine }
+    /// A cloud Lasagna machine: a box at a provider, or an SSH host, that
+    /// runs agents.
+    var isCloudMachine: Bool { cloud?.isLasagnaMachine ?? false }
 }
 
 /// A cloud provider (GET /providers). The key itself never comes back.
@@ -743,6 +746,11 @@ struct Provider: Codable, Hashable, Identifiable {
     var pricePerGibDisk: Double?
     var freeDiskGib: Int?
     var keyUrl: String?
+    /// AWS: the chosen profile and region, and whether its SSO sign-in ran
+    /// out.
+    var profile: String?
+    var region: String?
+    var needsSignIn: Bool?
 
     var id: String { name }
     /// Set up and accepted by the provider.
@@ -812,6 +820,12 @@ struct CloudBox: Codable, Hashable {
     var sync: BoxSync?
     /// A resize under way, or the last one that failed.
     var resize: BoxResize?
+    /// "machine" for a Lasagna machine (agents run there), else "build".
+    var role: String?
+    /// A machine Lasagna let sleep until it has work.
+    var asleep: Bool?
+    /// A Lasagna machine's stages, connection and sign-ins.
+    var machine: MachineSetup?
 
     /// A resize is running: the box's other actions wait for it.
     var isResizing: Bool { resize.map { $0.state != "failed" } ?? false }
