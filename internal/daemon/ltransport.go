@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -221,6 +223,13 @@ func (s *Server) superviseTransport(ctx context.Context, p cloud.Provider, id st
 		began := time.Now()
 		if login.ReverseForward {
 			err = s.forwardOnce(ctx, id, t)
+			if err != nil && strings.Contains(err.Error(), "remote port forwarding failed") && ctx.Err() == nil {
+				// A session that died without the box noticing (this Mac
+				// slept, its network changed) still holds the port there.
+				fctx, cancel := context.WithTimeout(ctx, time.Minute)
+				_, _ = s.boxSSH(fctx, p, id, freeMainPort, nil)
+				cancel()
+			}
 		} else {
 			err = s.relayOnce(ctx, p, id, t)
 		}
@@ -287,11 +296,17 @@ func RelayArgs(config, alias string) []string {
 // forwardOnce runs one ssh -R session until it ends.
 func (s *Server) forwardOnce(ctx context.Context, id string, t *transport) error {
 	var stderr tailBuffer
-	cmd := exec.CommandContext(ctx, sshProgram, ForwardArgs(boxsync.ConfigPath(s.StateDir), boxsync.Alias(id), s.mainAddr())...)
+	alias := boxsync.Alias(id)
+	pidFile := filepath.Join(boxsync.SSHDir(s.StateDir), "forward-"+alias+".pid")
+	// An ssh -R left by a daemon that stopped still holds the box's port.
+	killStale(pidFile, alias)
+	cmd := exec.CommandContext(ctx, sshProgram, ForwardArgs(boxsync.ConfigPath(s.StateDir), alias, s.mainAddr())...)
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
+	defer os.Remove(pidFile)
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {
@@ -401,5 +416,31 @@ func (s *Server) relayOnce(ctx context.Context, p cloud.Provider, id string, t *
 		case <-time.After(45 * time.Second):
 			_ = next.cmd.Process.Kill()
 		}
+	}
+}
+
+// freeMainPort ends the stale ssh session on the box holding MainPort:
+// only an sshd process, which serves that one session.
+var freeMainPort = `for p in $( { sudo -n ss -tlnpH 'sport = :` + strconv.Itoa(cloud.MainPort) + `' 2>/dev/null || ss -tlnpH 'sport = :` + strconv.Itoa(cloud.MainPort) + `'; } | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u); do
+  case "$(ps -o comm= -p "$p")" in sshd*) sudo -n kill "$p" 2>/dev/null || kill "$p" ;; esac
+done; true`
+
+// killStale ends the ssh a pid file names, when it still runs and is the
+// one for alias (a pid can be reused), and waits a moment for it to go.
+func killStale(pidFile, alias string) {
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		return
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 1 {
+		return
+	}
+	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "command=").Output()
+	if err != nil || !strings.Contains(string(out), alias) {
+		return
+	}
+	if proc, err := os.FindProcess(pid); err == nil && proc.Kill() == nil {
+		time.Sleep(time.Second)
 	}
 }
