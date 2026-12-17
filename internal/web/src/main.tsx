@@ -2289,9 +2289,15 @@ function MoveSheet({ w, to, label, onClose, onMoved }: any) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [conflicts, setConflicts] = useState<any[] | null>(null);
+  // Why the check failed: Move isn't offered until one succeeds.
+  const [checkErr, setCheckErr] = useState('');
   const [done, setDone] = useState<any>(null);
-  const check = () => api(wpath(w.id) + '/move/check', { method: 'POST', body: { machine: to } })
-    .then((c: any) => setConflicts(c?.conflicts || [])).catch(() => setConflicts([]));
+  const check = () => {
+    setCheckErr('');
+    return api(wpath(w.id) + '/move/check', { method: 'POST', body: { machine: to } })
+      .then((c: any) => setConflicts(c?.conflicts || []))
+      .catch((e: any) => { setConflicts(null); setCheckErr(e.message || String(e)); });
+  };
   useEffect(() => { check(); }, [w.id, to]);
   const blocked = (conflicts || []).some((c) => c.blocker);
   const go = async (replace: boolean) => {
@@ -2333,9 +2339,10 @@ function MoveSheet({ w, to, label, onClose, onMoved }: any) {
         ? <span class="small muted">{conflicts.length === 1 ? 'Those commits are kept on a backup branch, lasagna/backup/' + conflicts[0].branch + '-…' : 'Those commits are kept on backup branches: ' + conflicts.map((c) => 'lasagna/backup/' + c.branch + '-…').join(', ')}</span>
         : (!conflicts || conflicts.length === 0) && <span class="small muted">Uncommitted changes stop the move: commit them first.</span>}
       {error && <div class="small c-danger" style="overflow-wrap:anywhere">{error}</div>}
+      {checkErr && <div class="small c-danger" style="overflow-wrap:anywhere">Couldn't check what would stop the move: {checkErr}</div>}
       <div class="acts">
         <button class="btn" onClick={onClose}>Cancel</button>
-        {conflicts && conflicts.length > 0
+        {checkErr ? <button class="btn primary" onClick={check}>Check again</button> : conflicts && conflicts.length > 0
           ? <button class="btn primary" disabled={busy || blocked} onClick={() => go(true)}>{busy ? 'Moving…' : 'Replace ' + label + "'s " + (conflicts.length === 1 ? 'branch' : 'branches') + ' and move'}</button>
           : <button class="btn primary" disabled={busy || conflicts === null} onClick={() => go(false)}>{busy ? 'Moving…' : conflicts === null ? 'Checking…' : 'Move'}</button>}
       </div>
