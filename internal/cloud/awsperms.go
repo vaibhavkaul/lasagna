@@ -332,6 +332,13 @@ func shortRefusal(why string) string {
 // sessionManagerPlugin finds the session-manager-plugin; tests replace it.
 var sessionManagerPlugin = SessionManagerPlugin
 
+// awsCLI says whether the aws command, which ssh runs to open a Session
+// Manager connection, is on this Mac; tests replace it.
+var awsCLI = func() bool {
+	_, err := exec.LookPath("aws")
+	return err == nil
+}
+
 // checkSSM says whether Session Manager can reach a machine: the profile
 // may use it, an instance profile can be given to the instance (a
 // RunInstances dry run checks iam:PassRole), or Lasagna may make its own,
@@ -368,6 +375,9 @@ func (a *AWS) checkSSM(ctx context.Context, c awsAPI, ami, subnetID, itype strin
 	}
 	if sessionManagerPlugin() == "" {
 		missing = append(missing, "this Mac needs the session-manager-plugin (brew install --cask session-manager-plugin)")
+	}
+	if !awsCLI() {
+		missing = append(missing, "this Mac needs the aws command (brew install awscli)")
 	}
 	if len(missing) > 0 {
 		return false, strings.Join(missing, "; ")

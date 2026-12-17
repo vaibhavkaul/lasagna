@@ -317,6 +317,8 @@ func TestAWSCreate(t *testing.T) {
 // falls back to port 22 and says why.
 func TestAWSPermissionsPreferSSM(t *testing.T) {
 	defer func(f func() string) { sessionManagerPlugin = f }(sessionManagerPlugin)
+	defer func(f func() bool) { awsCLI = f }(awsCLI)
+	awsCLI = func() bool { return true }
 	var simulated []string
 	var mu sync.Mutex
 	a := stubAWS(t, func(action string, form url.Values) (int, string) {
