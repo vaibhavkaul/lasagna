@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -185,5 +186,44 @@ func TestAWSMachines(t *testing.T) {
 	if err != nil || l.Host != "i-0a" || l.User != "admin" || !l.ReverseForward || l.IdentityFile == "" ||
 		!strings.Contains(l.ProxyCommand, "AWS-StartSSHSession") || !strings.Contains(l.ProxyCommand, "--profile experiments --region us-east-1") {
 		t.Fatalf("ssh login: %+v %v", l, err)
+	}
+}
+
+// When AWS keeps the key pair after the instance is terminated, Delete
+// says so but still removes the private key and the security group.
+func TestAWSDeleteKeyPairFails(t *testing.T) {
+	var mu sync.Mutex
+	var terminated, groupDeleted bool
+	tags := map[string]string{Label: "1", LabelName: "al-dente", awsTagKey: "lasagna-al-dente-abc123", awsTagSG: "sg-0a"}
+	a := stubAWS(t, func(action string, form url.Values) (int, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch action {
+		case "DescribeInstances":
+			state := "running"
+			if terminated {
+				state = "terminated"
+			}
+			return 200, `<DescribeInstancesResponse><reservationSet><item><instancesSet>` + xmlInstance("i-0a", "t3.xlarge", state, tags) + `</instancesSet></item></reservationSet></DescribeInstancesResponse>`
+		case "TerminateInstances":
+			terminated = true
+			return 200, `<TerminateInstancesResponse><instancesSet></instancesSet></TerminateInstancesResponse>`
+		case "DeleteSecurityGroup":
+			groupDeleted = true
+			return 200, `<DeleteSecurityGroupResponse><return>true</return></DeleteSecurityGroupResponse>`
+		}
+		return 400, `<Response><Errors><Error><Code>UnauthorizedOperation</Code><Message>` + action + `</Message></Error></Errors></Response>`
+	})
+	key := filepath.Join(a.KeyDir, "lasagna-al-dente-abc123")
+	os.WriteFile(key, []byte("sample"), 0o600)
+	if err := a.Delete(context.Background(), "i-0a"); err == nil {
+		t.Fatal("the key pair's failure wasn't reported")
+	}
+	a.WaitCleanup()
+	if _, err := os.Stat(key); !os.IsNotExist(err) {
+		t.Error("the private key is still here")
+	}
+	if !groupDeleted {
+		t.Error("the security group wasn't deleted")
 	}
 }

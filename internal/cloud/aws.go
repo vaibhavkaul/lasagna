@@ -977,12 +977,8 @@ func (a *AWS) Delete(ctx context.Context, id string) error {
 	if err := c.instanceAction(ctx, "TerminateInstances", false, id); err != nil {
 		return a.awsErr(err)
 	}
-	if key := tagValue(in.Tags, awsTagKey); key != "" {
-		if err := c.ec2(ctx, "DeleteKeyPair", url.Values{"KeyName": {key}}, nil); err != nil {
-			return a.awsErr(err)
-		}
-		_ = os.Remove(a.keyPath(key))
-	}
+	// The instance is gone either way, so the group's cleanup starts and
+	// the private key goes even when AWS keeps the key pair.
 	if sg := tagValue(in.Tags, awsTagSG); sg != "" {
 		a.cleanup.Add(1)
 		go func() {
@@ -990,7 +986,16 @@ func (a *AWS) Delete(ctx context.Context, id string) error {
 			_ = a.deleteGroupWhenFree(c, id, sg)
 		}()
 	}
-	return nil
+	var errs []error
+	if key := tagValue(in.Tags, awsTagKey); key != "" {
+		if err := c.ec2(ctx, "DeleteKeyPair", url.Values{"KeyName": {key}}, nil); err != nil {
+			errs = append(errs, a.awsErr(err))
+		}
+		if err := os.Remove(a.keyPath(key)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // WaitCleanup waits for Delete's background work (security groups).
