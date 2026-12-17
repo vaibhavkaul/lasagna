@@ -470,7 +470,7 @@ func (s *Server) MoveDone(id, to string) (api.Work, error) {
 	}
 	s.mu.Lock()
 	delete(s.held, id)
-	s.broadcast(api.Event{Type: "removed", ID: id})
+	s.broadcastLocked(api.Event{Type: "removed", ID: id})
 	s.mu.Unlock()
 	s.forgetChat(id)
 	return s.Store.Get(id)

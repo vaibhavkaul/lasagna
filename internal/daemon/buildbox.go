@@ -189,9 +189,7 @@ func (s *Server) refreshed(id string) (api.Work, error) {
 	if err != nil {
 		return api.Work{}, err
 	}
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "updated", Work: &w})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "updated", Work: &w})
 	return w, nil
 }
 

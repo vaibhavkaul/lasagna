@@ -149,7 +149,5 @@ func (s *Server) announceBox(workID string) {
 		return
 	}
 	a := s.boxActivity(w)
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "box", ID: workID, BoxActivity: &a})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "box", ID: workID, BoxActivity: &a})
 }

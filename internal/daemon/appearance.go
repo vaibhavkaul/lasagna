@@ -59,9 +59,7 @@ func (s *Server) SetAppearance(req api.SetAppearance) (api.Appearance, error) {
 		return api.Appearance{}, err
 	}
 	a := s.appearance()
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "appearance", Appearance: &a})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "appearance", Appearance: &a})
 	return s.Appearance(), nil
 }
 

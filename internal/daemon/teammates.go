@@ -105,9 +105,7 @@ func (s *Server) teammate(login string) (api.Teammate, error) {
 
 func (s *Server) teammatesChanged() {
 	list := s.Teammates()
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "teammates", Teammates: &list})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "teammates", Teammates: &list})
 }
 
 // knownRepos are the repos Lasagna knows, by name: the config's and the
@@ -707,9 +705,7 @@ func preItem(p api.PreReview) api.ChatItem {
 
 func (s *Server) preChanged(p api.PreReview) {
 	p = s.decoratePre(p)
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "chat", ID: p.Work, Items: []api.ChatItem{preItem(p)}})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "chat", ID: p.Work, Items: []api.ChatItem{preItem(p)}})
 }
 
 // withPreReviews merges a work's takes into its chat, by time.

@@ -189,9 +189,7 @@ func (s *Server) chatNews(id string) {
 	if fresh && len(changed) > freshTail {
 		changed = changed[len(changed)-freshTail:]
 	}
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "chat", ID: id, Items: s.markRoutes(id, changed)})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "chat", ID: id, Items: s.markRoutes(id, changed)})
 }
 
 // chatLate is how long after a hook the transcript is read again: Claude
@@ -286,9 +284,7 @@ func (s *Server) chatHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(changed) > 0 && !fresh {
 		// Read here first: the other clients hear of it too.
-		s.mu.Lock()
-		s.broadcast(api.Event{Type: "chat", ID: wk.ID, Items: s.markRoutes(wk.ID, changed)})
-		s.mu.Unlock()
+		s.emit(api.Event{Type: "chat", ID: wk.ID, Items: s.markRoutes(wk.ID, changed)})
 	}
 	writeJSON(w, http.StatusOK, chat.Page(s.withApprovals(wk.ID, s.withPairItems(wk.ID, s.withPreReviews(wk.ID, s.withRuns(wk.ID, s.markRoutes(wk.ID, all))))), r.URL.Query().Get("after"), limit))
 }
@@ -726,7 +722,5 @@ func (s *Server) showPrompt(id string, p *api.Prompt) {
 		cs.shown[id] = seen
 	}
 	cs.mu.Unlock()
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "prompt", ID: id, Prompt: p})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "prompt", ID: id, Prompt: p})
 }

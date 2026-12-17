@@ -226,9 +226,7 @@ func (s *Server) pairChanged(id string) {
 	if err != nil {
 		return
 	}
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "pair", ID: id, Pair: &pr})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "pair", ID: id, Pair: &pr})
 }
 
 // StartPair starts a teammate pairing on a work, or changes how chatty the
@@ -605,9 +603,7 @@ func inChat(it api.PairItem) bool {
 func (s *Server) pairItemChanged(it api.PairItem) {
 	it.Delivery = s.deliveryOf(it.ID)
 	if inChat(it) {
-		s.mu.Lock()
-		s.broadcast(api.Event{Type: "chat", ID: it.Work, Items: []api.ChatItem{pairChatItem(it)}})
-		s.mu.Unlock()
+		s.emit(api.Event{Type: "chat", ID: it.Work, Items: []api.ChatItem{pairChatItem(it)}})
 	}
 	if strings.EqualFold(s.pairOf(it.Work), it.Login) {
 		s.pairChanged(it.Work)

@@ -324,9 +324,7 @@ func (s *Server) autoApproved(a api.Approval, outcome, url string) {
 
 // approvalCard sends an answered approval's chat card to the clients.
 func (s *Server) approvalCard(a api.Approval) {
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "chat", ID: a.Work, Items: []api.ChatItem{approvalItem(a)}})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "chat", ID: a.Work, Items: []api.ChatItem{approvalItem(a)}})
 }
 
 func approvalItem(a api.Approval) api.ChatItem {

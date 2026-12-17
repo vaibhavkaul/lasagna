@@ -196,9 +196,7 @@ func (s *Server) checkReleases() error {
 // updateChanged tells every UI to read GET /updates again; its status is
 // the version the notices show.
 func (s *Server) updateChanged() {
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "update", Status: s.UpdateNotice()})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "update", Status: s.UpdateNotice()})
 }
 
 // CheckUpdates looks up the latest release at most once a day while

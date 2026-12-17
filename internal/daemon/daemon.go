@@ -485,9 +485,7 @@ func (s *Server) abandon(w api.Work) {
 	_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
 	_ = s.Store.Delete(w.ID)
 	_ = os.RemoveAll(w.Folder)
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "removed", ID: w.ID})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "removed", ID: w.ID})
 }
 
 // Start starts the agent of a work made with Hold, asking it first about
@@ -909,9 +907,7 @@ func (s *Server) changed(id string) (api.Work, error) {
 
 func (s *Server) publish(kind string, w api.Work) {
 	w = s.decorate(w)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.broadcast(api.Event{Type: kind, Work: &w})
+	s.emit(api.Event{Type: kind, Work: &w})
 }
 
 // StatusFor maps a Claude Code hook event to a work status. Empty means the
@@ -1151,9 +1147,7 @@ func (s *Server) setStatus(id, status, detail string) error {
 	if err != nil || !changed {
 		return err
 	}
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "status", ID: id, Status: status, Detail: detail})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "status", ID: id, Status: status, Detail: detail})
 	s.promptStatus(id, status, detail)
 	s.followChat(id, status)
 	return nil
@@ -1197,7 +1191,7 @@ func (s *Server) Delete(id string, remove bool) error {
 	}
 	s.mu.Lock()
 	delete(s.held, id)
-	s.broadcast(api.Event{Type: "removed", ID: id})
+	s.broadcastLocked(api.Event{Type: "removed", ID: id})
 	s.mu.Unlock()
 	s.forgetChat(id)
 	return nil
@@ -1427,10 +1421,19 @@ func (s *Server) hookHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// broadcast sends ev to every subscriber; the caller holds s.mu. A
+// emit sends events to every subscriber, in order, taking s.mu.
+func (s *Server) emit(evs ...api.Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ev := range evs {
+		s.broadcastLocked(ev)
+	}
+}
+
+// broadcastLocked sends ev to every subscriber; the caller holds s.mu. A
 // subscriber that has fallen behind loses the event rather than blocking.
 // Chat and prompt events go only to the subscribers that asked for them.
-func (s *Server) broadcast(ev api.Event) {
+func (s *Server) broadcastLocked(ev api.Event) {
 	if (ev.Type == "created" || ev.Type == "updated") && ev.Work != nil && ev.Work.Status == api.StatusCompleted {
 		// A completed work is gone from every list: clients drop it rather
 		// than show (or add back) its record.

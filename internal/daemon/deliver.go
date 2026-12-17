@@ -462,9 +462,7 @@ func (s *Server) sawTurns(id string, items []api.ChatItem) {
 // deliveryChanged tells the clients a delivery and the cards it was sent
 // for, as they are now.
 func (s *Server) deliveryChanged(d api.Delivery) {
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "delivery", ID: d.Work, Delivery: &d})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "delivery", ID: d.Work, Delivery: &d})
 	for _, ref := range d.Refs {
 		switch {
 		case strings.HasPrefix(ref, "wr-"):

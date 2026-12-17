@@ -86,7 +86,7 @@ func (s *Server) Complete(id string, discard bool) (api.Work, []api.Unsaved, err
 	}
 	s.mu.Lock()
 	delete(s.held, id)
-	s.broadcast(api.Event{Type: "removed", ID: id})
+	s.broadcastLocked(api.Event{Type: "removed", ID: id})
 	s.mu.Unlock()
 	s.forgetChat(id)
 	w, err = s.Store.Get(id)

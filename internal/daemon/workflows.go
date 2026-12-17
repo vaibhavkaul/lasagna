@@ -269,9 +269,7 @@ func (s *Server) writeRules(rules []api.Workflow) error {
 // again (their workflow counts).
 func (s *Server) workflowsChanged() {
 	list := s.Workflows()
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "workflows", Workflows: &list})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "workflows", Workflows: &list})
 	if works, err := s.Store.List(); err == nil {
 		for _, w := range works {
 			s.publish("updated", w)
@@ -487,11 +485,9 @@ func (s *Server) runChanged(run api.WorkflowRun) {
 	run.Delivery = s.deliveryOf(run.ID)
 	item := runItem(run)
 	list := s.Workflows()
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "chat", ID: run.Work, Items: []api.ChatItem{item}})
-	s.broadcast(api.Event{Type: "workflow", ID: run.Work, Run: &run})
-	s.broadcast(api.Event{Type: "workflows", Workflows: &list})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "chat", ID: run.Work, Items: []api.ChatItem{item}},
+		api.Event{Type: "workflow", ID: run.Work, Run: &run},
+		api.Event{Type: "workflows", Workflows: &list})
 	if w, err := s.Store.Get(run.Work); err == nil && w.Status != api.StatusCompleted {
 		s.publish("updated", w)
 	}
@@ -499,9 +495,7 @@ func (s *Server) runChanged(run api.WorkflowRun) {
 
 // notice tells every client to show the user something.
 func (s *Server) notice(n api.Notice) {
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "notify", ID: n.Work, Notice: &n})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "notify", ID: n.Work, Notice: &n})
 }
 
 // runItem is a firing as a chat item.
@@ -759,9 +753,7 @@ func (s *Server) recordRemoteRun(run api.WorkflowRun) {
 	st.remoteLast[run.Rule] = run
 	st.mu.Unlock()
 	list := s.Workflows()
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "workflows", Workflows: &list})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "workflows", Workflows: &list})
 }
 
 // ---- HTTP ----
