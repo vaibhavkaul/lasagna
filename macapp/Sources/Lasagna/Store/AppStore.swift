@@ -163,7 +163,7 @@ struct StoreState: Equatable {
     @discardableResult
     mutating func apply(_ ev: Event) -> Bool {
         switch ev.type {
-        case "snapshot":
+        case .snapshot:
             // The list is exactly the daemon's open works.
             let new = (ev.works ?? []).filter { $0.status != Status.completed }
             let ids = Set(new.map(\.id))
@@ -177,11 +177,11 @@ struct StoreState: Equatable {
                 prompts = kept
             }
             return new != works || kept.count != prompts.count
-        case "created", "updated":
+        case .created, .updated:
             guard let w = ev.work else { return false }
             if w.status == Status.completed {
                 // Its record, not an open work: gone from the list.
-                return apply(Event(type: "removed", id: w.id))
+                return apply(Event(type: .removed, id: w.id))
             }
             book.seq += 1
             book.touched[w.id] = book.seq
@@ -193,7 +193,7 @@ struct StoreState: Equatable {
                 works.append(w)
             }
             return true
-        case "removed":
+        case .removed:
             guard let id = ev.id else { return false }
             book.gone.insert(id)
             book.touched[id] = nil
@@ -203,26 +203,26 @@ struct StoreState: Equatable {
             prompts[id] = nil
             boxes[id] = nil
             return had
-        case "status":
+        case .status:
             guard let id = ev.id, let i = works.firstIndex(where: { $0.id == id }) else { return false }
             let status = ev.status ?? works[i].status
             if works[i].status == status && works[i].statusDetail == ev.detail { return false }
             works[i].status = status
             works[i].statusDetail = ev.detail
             return true
-        case "chat":
+        case .chat:
             // A chat not opened yet loads whole when it is.
             guard let id = ev.id, var t = chats[id], t.loaded else { return false }
             let changed = t.merge(ev.items ?? [])
             if changed { chats[id] = t }
             return changed
-        case "box":
+        case .box:
             guard let id = ev.id else { return false }
             let new = (ev.boxActivity?.isBusy ?? false) ? ev.boxActivity : nil
             if boxes[id] == new { return false }
             boxes[id] = new
             return true
-        case "prompt":
+        case .prompt:
             guard let id = ev.id else { return false }
             let new = ev.prompt.flatMap { $0.isEmpty ? nil : $0 }
             if prompts[id] == new { return false }
@@ -241,10 +241,10 @@ struct StoreState: Equatable {
     @discardableResult
     mutating func applyAnswer(_ w: Work) -> Bool {
         if w.status == Status.completed {
-            return apply(Event(type: "removed", id: w.id))
+            return apply(Event(type: .removed, id: w.id))
         }
         if book.gone.contains(w.id) && !works.contains(where: { $0.id == w.id }) { return false }
-        return apply(Event(type: "updated", work: w))
+        return apply(Event(type: .updated, work: w))
     }
 
     /// The works to drop after asking the daemon for its list (GET
@@ -729,7 +729,7 @@ final class AppStore {
         let id = ev.id ?? ev.work?.id
         guard let id else { return syncAll() }
         switch ev.type {
-        case "status":
+        case .status:
             // A status doesn't move a work in the sidebar: only its entry
             // and the waiting list can change.
             guard let w = core.works.first(where: { $0.id == id }),
@@ -739,18 +739,18 @@ final class AppStore {
                 waitingIDs = ordered.filter { $0.waitsOnUser && !$0.isOffline }.map(\.id)
             }
             if let s = slots[id], s.work != w { s.work = w }
-        case "created", "updated":
+        case .created, .updated:
             syncOrder()
             if let s = slots[id] {
                 let w = core.works.first { $0.id == id }
                 if s.work != w { s.work = w }
             }
-        case "chat":
+        case .chat:
             // apply said it changed: no need to compare the chats.
             if let s = slots[id], let t = core.chats[id] { s.thread = t }
-        case "box":
+        case .box:
             if let s = slots[id], s.box != core.boxes[id] { s.box = core.boxes[id] }
-        case "prompt":
+        case .prompt:
             if let s = slots[id], s.prompt != core.prompts[id] { s.prompt = core.prompts[id] }
         default:
             syncAll()
@@ -927,7 +927,7 @@ final class AppStore {
         let since = core.book.seq
         guard let listed = try? await client.works(), connection == .live else { return }
         for id in core.stale(listed: listed, since: since) {
-            receive(Event(type: "removed", id: id))
+            receive(Event(type: .removed, id: id))
         }
     }
 
@@ -974,53 +974,53 @@ final class AppStore {
         let before = core
         let changed = core.apply(ev)
         if changed { sync(after: ev) }
-        if ev.type == "nodes" {
+        if ev.type == .nodes {
             Task { await refreshSide() }
         }
-        if ev.type == "update" || ev.type == "snapshot" { Task { await updates.refresh() } }
-        if ev.type == "workflows", let l = ev.workflows { applyWorkflows(l) }
-        if ev.type == "teammates", let l = ev.teammates { applyTeammates(l) }
-        if ev.type == "pair", let id = ev.id, let p = ev.pair { applyPair(id, p) }
-        if ev.type == "snapshot" { Task { await loadTeammates() } }
-        if ev.type == "notify", let n = ev.notice {
+        if ev.type == .update || ev.type == .snapshot { Task { await updates.refresh() } }
+        if ev.type == .workflows, let l = ev.workflows { applyWorkflows(l) }
+        if ev.type == .teammates, let l = ev.teammates { applyTeammates(l) }
+        if ev.type == .pair, let id = ev.id, let p = ev.pair { applyPair(id, p) }
+        if ev.type == .snapshot { Task { await loadTeammates() } }
+        if ev.type == .notify, let n = ev.notice {
             notifier?.post(n, workTitle: n.work.flatMap { work($0)?.summary }, front: front, settings: settings)
         }
-        if ev.type == "appearance", let a = ev.appearance {
+        if ev.type == .appearance, let a = ev.appearance {
             ThemeStore.shared.apply(a)
             if ThemeStore.shared.current == nil { Task { await loadAppearance() } }
         }
         // Chats and build boxes don't post notifications or change the
         // dock's count.
-        if changed, ev.type != "chat", ev.type != "box" {
+        if changed, ev.type != .chat, ev.type != .box {
             notifier?.apply(NoteDiff.between(before, core, oldNodes: nodes, newNodes: nodes, front: front),
                             settings: settings)
             updateDock()
         }
-        if let id = ev.id ?? ev.work?.id, ["status", "chat", "prompt", "updated"].contains(ev.type) {
+        if let id = ev.id ?? ev.work?.id, [.status, .chat, .prompt, .updated].contains(ev.type) {
             slot(id).heard(at: Date())
         }
-        if ev.type == "chat", let id = ev.id, let items = ev.items { slots[id]?.settle(items) }
-        if ev.type == "snapshot" || ev.type == "removed" { closeGoneWorkWindows(before: before) }
-        if ev.type == "snapshot", !restoredWorkWindows { restoreWorkWindows() }
-        if ev.type == "snapshot", selectedID == nil || !core.works.contains(where: { $0.id == selectedID }) {
+        if ev.type == .chat, let id = ev.id, let items = ev.items { slots[id]?.settle(items) }
+        if ev.type == .snapshot || ev.type == .removed { closeGoneWorkWindows(before: before) }
+        if ev.type == .snapshot, !restoredWorkWindows { restoreWorkWindows() }
+        if ev.type == .snapshot, selectedID == nil || !core.works.contains(where: { $0.id == selectedID }) {
             selectedID = firstInMain
             if let id = selectedID { Task { await opened(id) } }
         }
-        if ev.type == "removed", ev.id == selectedID {
+        if ev.type == .removed, ev.id == selectedID {
             selectedID = firstInMain
         }
-        if ev.type == "removed", let id = ev.id { drafts.clear(id) }
-        if ev.type == "snapshot" {
+        if ev.type == .removed, let id = ev.id { drafts.clear(id) }
+        if ev.type == .snapshot {
             let ids = Set(core.works.map(\.id))
             drafts.keep(only: ids)
             forget { !ids.contains($0) }
-        } else if let id = ev.id ?? ev.work?.id, ev.type == "removed" || ev.work?.status == Status.completed {
+        } else if let id = ev.id ?? ev.work?.id, ev.type == .removed || ev.work?.status == Status.completed {
             forget { $0 == id }
         }
-        if ev.type == "status", let id = ev.id, isShowing(id), ev.status == Status.needsInput, core.prompts[id] == nil {
+        if ev.type == .status, let id = ev.id, isShowing(id), ev.status == Status.needsInput, core.prompts[id] == nil {
             Task { await loadPrompt(id) }
         }
-        if ev.type == "status", let id = ev.id, isShowing(id), !changingMode {
+        if ev.type == .status, let id = ev.id, isShowing(id), !changingMode {
             // A turn's start or end can change the model or the mode.
             Task { await loadAgentState(id) }
         }

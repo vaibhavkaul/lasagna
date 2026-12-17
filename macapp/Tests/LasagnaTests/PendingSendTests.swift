@@ -30,7 +30,7 @@ final class PendingSendTests: XCTestCase {
             config: DaemonConfig(home: FileManager.default.temporaryDirectory.appendingPathComponent("lasagna-pending"),
                                  addr: "127.0.0.1:9", token: "sample"),
             session: URLSession(configuration: config)))
-        s.receive(Event(type: "snapshot", works: [Work(id: "a", summary: "Retry invoice exports", status: Status.idle)]))
+        s.receive(Event(type: .snapshot, works: [Work(id: "a", summary: "Retry invoice exports", status: Status.idle)]))
         s.mutate { $0.chats["a"] = ChatThread(loaded: true) }
         return s
     }
@@ -51,9 +51,9 @@ final class PendingSendTests: XCTestCase {
 
         // The agent's reply doesn't settle it; its own item does, even with
         // the transcript's spacing.
-        s.receive(Event(type: "chat", id: "a", items: [ChatItem(id: "r1", kind: ChatKind.assistant, markdown: "On it.")]))
+        s.receive(Event(type: .chat, id: "a", items: [ChatItem(id: "r1", kind: ChatKind.assistant, markdown: "On it.")]))
         XCTAssertEqual(s.slot("a").outbox.count, 1)
-        s.receive(Event(type: "chat", id: "a", items: [ChatItem(id: "u1", kind: ChatKind.user, text: "Retry the export twice")]))
+        s.receive(Event(type: .chat, id: "a", items: [ChatItem(id: "u1", kind: ChatKind.user, text: "Retry the export twice")]))
         XCTAssertTrue(s.slot("a").outbox.isEmpty)
         XCTAssertEqual(s.thread("a").items.filter { $0.kind == ChatKind.user }.map(\.id), ["u1"])
     }

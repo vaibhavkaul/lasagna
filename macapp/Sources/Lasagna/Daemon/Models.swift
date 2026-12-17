@@ -233,9 +233,21 @@ struct NodeUpdate: Codable, Hashable {
     }
 }
 
+/// What an event on GET /events is about.
+enum EventType: String, Codable {
+    case snapshot, created, updated, removed, status, chat, box, prompt
+    case nodes, update, workflows, workflow, teammates, pair, notify, appearance, delivery
+    /// A newer daemon's event, which the app skips.
+    case unknown
+
+    init(from decoder: Decoder) throws {
+        self = EventType(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+    }
+}
+
 /// One message on GET /events. Types the app doesn't know are skipped.
 struct Event: Codable {
-    var type: String
+    var type: EventType
     var works: [Work]?
     var work: Work?
     var id: String?

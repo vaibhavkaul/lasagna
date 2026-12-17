@@ -12,20 +12,20 @@ final class StoreTests: XCTestCase {
 
     func testReducer() {
         var s = StoreState()
-        s.apply(Event(type: "snapshot", works: [work("a"), work("b")]))
+        s.apply(Event(type: .snapshot, works: [work("a"), work("b")]))
         XCTAssertEqual(s.works.map(\.id), ["a", "b"])
-        s.apply(Event(type: "created", work: work("c")))
-        s.apply(Event(type: "updated", work: Work(id: "a", summary: "renamed", status: Status.idle)))
+        s.apply(Event(type: .created, work: work("c")))
+        s.apply(Event(type: .updated, work: Work(id: "a", summary: "renamed", status: Status.idle)))
         XCTAssertEqual(s.works.map(\.id), ["a", "b", "c"])
         XCTAssertEqual(s.works[0].summary, "renamed")
-        s.apply(Event(type: "status", id: "b", status: Status.needsInput, detail: "asks permission: Bash"))
+        s.apply(Event(type: .status, id: "b", status: Status.needsInput, detail: "asks permission: Bash"))
         XCTAssertEqual(s.works[1].status, Status.needsInput)
         XCTAssertEqual(s.works[1].statusDetail, "asks permission: Bash")
-        s.apply(Event(type: "removed", id: "c"))
+        s.apply(Event(type: .removed, id: "c"))
         XCTAssertEqual(s.works.map(\.id), ["a", "b"])
         // A newer daemon's event changes nothing.
         let before = s
-        s.apply(Event(type: "something-new", id: "a", status: Status.ended))
+        s.apply(Event(type: .unknown, id: "a", status: Status.ended))
         XCTAssertEqual(s, before)
     }
 
@@ -35,12 +35,12 @@ final class StoreTests: XCTestCase {
     @MainActor
     func testSlotsFollowEvents() {
         let store = SampleData.store()
-        store.receive(Event(type: "snapshot", works: [work("a"), work("b"), work("c")]))
+        store.receive(Event(type: .snapshot, works: [work("a"), work("b"), work("c")]))
         let a = store.slot("a"), b = store.slot("b")
         XCTAssertEqual(store.sidebarIDs, ["a", "b", "c"])
         XCTAssertEqual(a.work?.summary, "work a")
 
-        store.receive(Event(type: "status", id: "b", status: Status.needsInput))
+        store.receive(Event(type: .status, id: "b", status: Status.needsInput))
         XCTAssertEqual(b.work?.status, Status.needsInput)
         XCTAssertEqual(store.waitingIDs, ["b"])
         XCTAssertEqual(store.works.first { $0.id == "b" }?.status, Status.needsInput)
@@ -48,25 +48,25 @@ final class StoreTests: XCTestCase {
 
         var pinned = work("c")
         pinned.pinned = true
-        store.receive(Event(type: "updated", work: pinned))
+        store.receive(Event(type: .updated, work: pinned))
         XCTAssertEqual(store.sidebarIDs, ["c", "a", "b"])
         XCTAssertEqual(store.works.map(\.id), ["c", "a", "b"])
 
         store.mutate { $0.chats["a"] = ChatThread(items: [item("1")], loaded: true) }
         XCTAssertEqual(a.thread.items.map(\.id), ["1"])
-        store.receive(Event(type: "chat", id: "a", items: [item("2")]))
+        store.receive(Event(type: .chat, id: "a", items: [item("2")]))
         XCTAssertEqual(a.thread.items.map(\.id), ["1", "2"])
         XCTAssertEqual(store.state.chats["a"]?.items.map(\.id), ["1", "2"])
         XCTAssertNotNil(a.lastActive)
 
         let p = Prompt(kind: PromptKind.question, prompt: "Which?", seen: "x")
-        store.receive(Event(type: "prompt", id: "b", prompt: p))
+        store.receive(Event(type: .prompt, id: "b", prompt: p))
         XCTAssertEqual(store.prompt("b"), p)
-        store.receive(Event(type: "box", id: "a", boxActivity: BoxActivity(box: "crispy-rigatoni", running: 1)))
+        store.receive(Event(type: .box, id: "a", boxActivity: BoxActivity(box: "crispy-rigatoni", running: 1)))
         XCTAssertEqual(store.box("a")?.running, 1)
 
         store.diffs["a"] = Diff(repos: [])
-        store.receive(Event(type: "removed", id: "a"))
+        store.receive(Event(type: .removed, id: "a"))
         XCTAssertNil(a.work)
         XCTAssertTrue(a.thread.items.isEmpty)
         XCTAssertNil(store.box("a"))
@@ -85,11 +85,11 @@ final class StoreTests: XCTestCase {
     @MainActor
     func testEnqueuedEventsKeepTheirOrder() {
         let store = SampleData.store()
-        store.receive(Event(type: "snapshot", works: [work("a")]))
+        store.receive(Event(type: .snapshot, works: [work("a")]))
         store.mutate { $0.chats["a"] = ChatThread(loaded: true) }
-        for n in 0..<50 { store.enqueue(Event(type: "chat", id: "a", items: [item("\(n)")])) }
-        store.enqueue(Event(type: "status", id: "a", status: Status.working))
-        store.enqueue(Event(type: "status", id: "a", status: Status.idle))
+        for n in 0..<50 { store.enqueue(Event(type: .chat, id: "a", items: [item("\(n)")])) }
+        store.enqueue(Event(type: .status, id: "a", status: Status.working))
+        store.enqueue(Event(type: .status, id: "a", status: Status.idle))
         XCTAssertTrue(store.thread("a").items.isEmpty, "not taken in at once")
         let deadline = Date().addingTimeInterval(2)
         while store.thread("a").items.count < 50 || store.work("a")?.status != Status.idle, Date() < deadline {
@@ -101,9 +101,9 @@ final class StoreTests: XCTestCase {
 
     func testChatEvents() {
         var s = StoreState()
-        s.apply(Event(type: "snapshot", works: [work("a")]))
+        s.apply(Event(type: .snapshot, works: [work("a")]))
         // Not opened yet: nothing kept, it loads whole when opened.
-        s.apply(Event(type: "chat", id: "a", items: [item("1")]))
+        s.apply(Event(type: .chat, id: "a", items: [item("1")]))
         XCTAssertNil(s.chats["a"])
         var t = ChatThread()
         t.items = [item("1", "one"), item("2", "two")]
@@ -111,26 +111,26 @@ final class StoreTests: XCTestCase {
         s.chats["a"] = t
         var grown = item("2", "two, grown")
         grown.kind = ChatKind.tools
-        s.apply(Event(type: "chat", id: "a", items: [grown, item("3", "three")]))
+        s.apply(Event(type: .chat, id: "a", items: [grown, item("3", "three")]))
         XCTAssertEqual(s.chats["a"]?.items.map(\.id), ["1", "2", "3"])
         XCTAssertEqual(s.chats["a"]?.items[1].text, "two, grown")
-        s.apply(Event(type: "removed", id: "a"))
+        s.apply(Event(type: .removed, id: "a"))
         XCTAssertNil(s.chats["a"])
     }
 
     func testPrompts() {
         var s = StoreState()
-        s.apply(Event(type: "snapshot", works: [work("a")]))
+        s.apply(Event(type: .snapshot, works: [work("a")]))
         let p = Prompt(kind: PromptKind.permission, tool: "Bash", options: [PromptOption(key: "1", label: "Yes")], seen: "x")
-        s.apply(Event(type: "prompt", id: "a", prompt: p))
+        s.apply(Event(type: .prompt, id: "a", prompt: p))
         XCTAssertEqual(s.prompts["a"], p)
-        s.apply(Event(type: "prompt", id: "a", prompt: Prompt()))
+        s.apply(Event(type: .prompt, id: "a", prompt: Prompt()))
         XCTAssertNil(s.prompts["a"])
-        s.apply(Event(type: "prompt", id: "a", prompt: p))
-        s.apply(Event(type: "prompt", id: "a"))
+        s.apply(Event(type: .prompt, id: "a", prompt: p))
+        s.apply(Event(type: .prompt, id: "a"))
         XCTAssertNil(s.prompts["a"])
-        s.apply(Event(type: "prompt", id: "a", prompt: p))
-        s.apply(Event(type: "snapshot", works: [work("b")]))
+        s.apply(Event(type: .prompt, id: "a", prompt: p))
+        s.apply(Event(type: .snapshot, works: [work("b")]))
         XCTAssertNil(s.prompts["a"], "a prompt of a work gone from the snapshot")
     }
 

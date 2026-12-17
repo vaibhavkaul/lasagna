@@ -220,7 +220,7 @@ struct MoveSheet: View {
             do {
                 let (moved, backups) = try await store.client.move(workID, to: machine, replace: replace)
                 store.mutate { s in
-                    s.apply(Event(type: "removed", id: workID))
+                    s.apply(Event(type: .removed, id: workID))
                     s.applyAnswer(moved)
                 }
                 store.select(moved.id)
