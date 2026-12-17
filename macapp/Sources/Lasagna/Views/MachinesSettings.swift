@@ -72,7 +72,7 @@ struct MachinesSettings: View {
             await store.refreshProviders()
             while !Task.isCancelled {
                 await store.refreshMachines()
-                await store.refreshSide()
+                await store.refreshNodes()
                 try? await Task.sleep(for: .seconds(4))
             }
         }

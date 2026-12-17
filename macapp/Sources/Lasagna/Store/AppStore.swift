@@ -1057,7 +1057,14 @@ final class AppStore {
         if NSApp.dockTile.badgeLabel != label { NSApp.dockTile.badgeLabel = label }
     }
 
+    /// Reloads the joined machines and the completed works' count.
     func refreshSide() async {
+        await refreshNodes()
+        completedCount = (try? await client.completed().count) ?? completedCount
+    }
+
+    /// Reloads the joined machines, telling of any that came or went.
+    func refreshNodes() async {
         let before = nodes
         nodes = (try? await client.nodes()) ?? []
         updates.offerMachines(nodes)
@@ -1065,7 +1072,6 @@ final class AppStore {
             notifier?.apply(NoteDiff.between(state, state, oldNodes: before, newNodes: nodes, front: front),
                             settings: settings)
         }
-        completedCount = (try? await client.completed().count) ?? completedCount
     }
 
     /// Reloads the machines and their room. An older daemon has no
