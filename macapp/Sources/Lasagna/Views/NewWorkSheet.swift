@@ -45,8 +45,8 @@ struct NewWorkSheet: View {
                     .lasagnaField()
                     .focused($summaryFocused)
                     .onKeyPress(characters: ["v"], phases: .down) { press in
-                        guard press.modifiers.contains(.command), let img = Composer.pastedImage() else { return .ignored }
-                        draft.images.append(img)
+                        guard press.modifiers.contains(.command), let pasted = Attachments.pasted() else { return .ignored }
+                        Task { draft.images += await Attachments.load(pasted) }
                         return .handled
                     }
                 if !keys.isEmpty {
@@ -114,9 +114,9 @@ struct NewWorkSheet: View {
             .background(RoundedRectangle(cornerRadius: Theme.r(12), style: .continuous)
                 .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(Palette.input))
             .dropDestination(for: URL.self) { urls, _ in
-                for u in urls {
-                    if let d = try? Data(contentsOf: u) { draft.images.append((u.lastPathComponent, d)) }
-                }
+                let files = urls.filter(Attachments.accepts)
+                guard !files.isEmpty else { return false }
+                Task { draft.images += await Attachments.load(files) }
                 return true
             }
             if let error = draft.error { Text(error).foregroundStyle(Palette.danger).font(.ui(size: 12)) }

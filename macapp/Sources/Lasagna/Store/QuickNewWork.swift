@@ -146,8 +146,9 @@ final class QuickNewWork {
 
     /// Images pasted into the summary: attached as the sheet does.
     func pasteImage() -> Bool {
-        guard let img = Composer.pastedImage() else { return false }
-        draft.images.append(img)
+        guard let pasted = Attachments.pasted() else { return false }
+        let draft = draft
+        Task { draft.images += await Attachments.load(pasted) }
         return true
     }
 }
