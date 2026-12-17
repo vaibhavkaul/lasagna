@@ -234,6 +234,7 @@ struct NewMachineWizard: View {
             }
         }
         .task(id: draft.step) { await enter(draft.step) }
+        .task(id: signingIn) { await waitForSignIn() }
         .task {
             guard live else { return }
             await store.refreshProviders()
@@ -654,22 +655,19 @@ struct NewMachineWizard: View {
     private func awsSignIn(_ profile: String) {
         guard live else { return }
         signingIn = profile
-        Task {
-            do {
-                _ = try await store.client.awsSignIn(profile: profile)
-                // It signs in in the browser; look again until it has.
-                for _ in 0..<60 {
-                    try? await Task.sleep(for: .seconds(3))
-                    if let p = try? await store.client.awsProfiles() {
-                        profiles = p
-                        if p.first(where: { $0.name == profile })?.signedIn == true { break }
-                    }
-                }
-            } catch {
-                self.error = error.localizedDescription
-            }
-            signingIn = nil
+    }
+
+    /// Waits for the browser sign-in that awsSignIn started. It's the
+    /// task of signingIn, so it stops when the sheet goes away.
+    private func waitForSignIn() async {
+        guard let profile = signingIn else { return }
+        do {
+            try await store.client.awsSignIn(profile: profile) { profiles = $0 }
+        } catch {
+            if Task.isCancelled { return }
+            self.error = error.localizedDescription
         }
+        signingIn = nil
     }
 
     /// A profile just set up: list it and choose it.

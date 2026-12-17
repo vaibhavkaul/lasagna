@@ -571,6 +571,7 @@ struct AWSProviderPanel: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .task(id: signingIn) { await waitForSignIn() }
         .task {
             if let p = preview {
                 profiles = p.profiles
@@ -608,22 +609,20 @@ struct AWSProviderPanel: View {
     private func signIn(_ profile: String) {
         guard live else { return }
         signingIn = profile
-        Task {
-            do {
-                _ = try await store.client.awsSignIn(profile: profile)
-                for _ in 0..<60 {
-                    try? await Task.sleep(for: .seconds(3))
-                    if let p = try? await store.client.awsProfiles() {
-                        profiles = p
-                        if p.first(where: { $0.name == profile })?.signedIn == true { break }
-                    }
-                }
-                await store.refreshProviders()
-            } catch {
-                self.error = error.localizedDescription
-            }
-            signingIn = nil
+    }
+
+    /// Waits for the browser sign-in that signIn started. It's the task of
+    /// signingIn, so it stops when the panel goes away.
+    private func waitForSignIn() async {
+        guard let profile = signingIn else { return }
+        do {
+            try await store.client.awsSignIn(profile: profile) { profiles = $0 }
+            await store.refreshProviders()
+        } catch {
+            if Task.isCancelled { return }
+            self.error = error.localizedDescription
         }
+        signingIn = nil
     }
 
     /// Checks the chosen profile, then keeps it as AWS's.

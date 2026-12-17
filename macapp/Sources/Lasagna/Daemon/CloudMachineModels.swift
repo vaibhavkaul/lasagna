@@ -382,6 +382,20 @@ extension DaemonClient {
 
     func awsProfiles() async throws -> [AWSProfile] { (try await get("/providers/aws/profiles") as [AWSProfile]?) ?? [] }
     func awsSignIn(profile: String) async throws -> AWSSignInStarted { try await call("POST", "/providers/aws/signin", ["profile": profile]) }
+
+    /// Starts a profile's sign-in in the browser, then lists the profiles
+    /// every 3 s, handing each list over, until the profile is signed in or
+    /// 3 minutes pass. Cancelling the task stops it.
+    func awsSignIn(profile: String, onProfiles: @MainActor ([AWSProfile]) -> Void) async throws {
+        _ = try await awsSignIn(profile: profile)
+        for _ in 0..<60 {
+            try await Task.sleep(for: .seconds(3))
+            if let p = try? await awsProfiles() {
+                await onProfiles(p)
+                if p.first(where: { $0.name == profile })?.signedIn == true { return }
+            }
+        }
+    }
     func awsSetupSSO(_ req: AWSSSOSetup) async throws -> AWSProfile { try await call("POST", "/providers/aws/sso", req) }
     func awsPasteKeys(_ req: AWSKeys) async throws -> AWSProfile { try await call("POST", "/providers/aws/keys", req) }
     func awsCheck(_ s: AWSSettings) async throws -> AWSIdentity { try await call("POST", "/providers/aws/check", s) }
