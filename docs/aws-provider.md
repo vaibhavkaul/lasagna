@@ -19,8 +19,12 @@ Lasagna signs in through a profile in `~/.aws/config` and `~/.aws/credentials` (
 - Its type is the cheapest from a small built-in table that fits the vCPUs and memory asked for: t3 and m7i (amd64), t4g and m7g (arm64). Prices are us-east-1 on-demand estimates and vary by region.
 - It goes in a default subnet of the default VPC, or a chosen subnet.
 - It gets a key pair of its own. The private half stays on the Mac in `~/.lasagna/ssh/aws`, mode 0600.
-- It also gets a security group of its own that lets in port 22 from the Mac's public IP only. The rule is updated to the Mac's current IP on every start and every new ssh login.
-- With Session Manager, there's no security group and no open port. ssh goes through `aws ssm start-session` as a ProxyCommand. The instance needs an instance profile with `AmazonSSMManagedInstanceCore`, and the Mac needs the session-manager-plugin. Debian's image has no SSM agent, so the first boot installs it; a private subnet needs a NAT or VPC endpoints for that.
+- Its root EBS volume is encrypted (the account's default EBS key), and its metadata service takes IMDSv2 only, with a hop limit of 1, so a container on the box can't reach it.
+- Its ssh host key is made on the Mac. cloud-init writes it from the user data before sshd first starts, and makes no other host key. The public half is pinned under the instance ID in `~/.lasagna/ssh/aws/known_hosts` before anything connects, and every connection uses `StrictHostKeyChecking yes`. A box that shows another key is refused with an error saying its identity changed. User data is readable by anyone in the account with `ec2:DescribeInstanceAttribute` and from the box's metadata service, so the host's private key is too; it belongs to that one box only.
+- Machines made before host keys were pinned at launch (no `lasagna.hostkey` tag) keep the key ssh stored on their first connection, and it's required from then on.
+- Session Manager is the default whenever it can work: the profile may use it, an instance profile can be given to the instance, and the Mac has the session-manager-plugin. The instance profile is the one named in the settings, or `lasagna-ssm`, which Lasagna makes when it's missing and the access allows: a role only `ec2.amazonaws.com` may assume, with only `AmazonSSMManagedInstanceCore` attached. ssh goes through `aws ssm start-session` as a ProxyCommand. The machine's security group has no inbound rules; the subnet decides on a public IP (in a default VPC it's the box's only way out to Session Manager, and nothing can come in through it). Debian's image has no SSM agent, so the first boot installs it; a private subnet needs a NAT or VPC endpoints for that.
+- Without Session Manager, the machine's security group lets in port 22 from the Mac's public IP only, and the permission check says why it fell back. The rule is updated to the Mac's current IP on every start and every new ssh login.
+- Existing machines keep how they're reached: the instance's `lasagna.ssm` tag decides, not the current settings.
 - Everything is tagged `lasagna=1`, `lasagna.name=<name>` and `Name=<name>`, plus any tags the person adds (for example a company's required `cost-center` and `owner`).
 - Delete terminates the instance and removes its key pair, its private key and, once the instance is gone, its security group.
 - EC2 has no idle stop. The daemon's own idle rule stops machines; `KeepAlive` does nothing.
@@ -61,15 +65,20 @@ The check makes nothing and changes nothing. Where EC2 has a DryRun flag it uses
 
 EC2 checks that an instance exists before it checks permissions. So Start, Stop and Terminate are dry-run on a Lasagna machine when there is one. Otherwise IAM's policy simulator answers for the profile's own policies; it can't see an organisation's SCPs.
 
-Session Manager counts as ready when three things hold:
+Session Manager counts as ready when three things hold, and then `use_ssm` is true:
 
 - the profile may call ssm DescribeInstanceInformation
-- an instance profile is there and can be passed (a RunInstances dry run with it checks `iam:PassRole`)
+- the named instance profile, or `lasagna-ssm`, is there and can be passed (a RunInstances dry run with it checks `iam:PassRole`), or `lasagna-ssm` is missing and IAM's policy simulator says the profile may make it and pass it
 - the session-manager-plugin is installed on the Mac
 
 When launching is refused, Lasagna looks for the tags it asks for. It reads them from a tag policy's message, or from the decoded authorization message (`sts:DecodeAuthorizationMessage`). Those come back as `required_tags`.
 
-`policy` is an IAM policy listing exactly the actions Lasagna uses, for an admin to grant. Start, stop, delete and the security group rules are limited to resources tagged `lasagna=1`.
+`policy` is an IAM policy listing exactly the actions Lasagna uses, for an admin to grant:
+
+- Start, stop, delete and the security group rules are limited to resources tagged `lasagna=1`.
+- `ec2:CreateTags` only while creating (`ec2:CreateAction` is RunInstances, ImportKeyPair or CreateSecurityGroup).
+- `ssm:StartSession` only to instances tagged `lasagna=1` (`ssm:resourceTag/lasagna`), and only with the `AWS-StartSSHSession` document; `ssm:TerminateSession` and `ssm:ResumeSession` only on the caller's own sessions.
+- `iam:PassRole` only for `role/lasagna-ssm`, and only to EC2. `iam:CreateRole`, `iam:AttachRolePolicy` (only `AmazonSSMManagedInstanceCore`), `iam:GetInstanceProfile`, `iam:CreateInstanceProfile` and `iam:AddRoleToInstanceProfile` only on `lasagna-ssm`, so Lasagna can make its own Session Manager role. A different instance profile named in the settings needs `iam:PassRole` for its role added by hand.
 
 ## Testing against a real account
 

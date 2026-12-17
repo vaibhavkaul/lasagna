@@ -163,6 +163,8 @@ extension SampleData {
             d.memoryGib = 16
         } else if provider == "ssh" {
             d.sshHost = "hetzner"
+            d.sshHostKey = SSHHostKey(alias: "hetzner", key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGxhc2FnbmEtc2FtcGxlLWtleS1ub3QtcmVhbC0wMDAw",
+                                      type: "ssh-ed25519", fingerprint: "SHA256:k3vQ0sampleSampleSampleSampleSample0pastaXY")
         }
         return d
     }

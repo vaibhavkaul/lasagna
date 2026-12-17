@@ -11,6 +11,7 @@ import (
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/client"
+	"golang.org/x/term"
 )
 
 const machineUsage = `usage: lasagna machine <command>
@@ -22,7 +23,8 @@ Cloud Lasagna machines: boxes at a provider, or hosts from ~/.ssh/config, that a
   make <provider> <id> [--sleep N]     make a build box (or adopt another box) a Lasagna machine
   new <provider> [--name N] [--vcpu 2] [--memory 4] [--sleep N]
                                        make a new box as a Lasagna machine
-  add-ssh <alias>                      a host from ~/.ssh/config as a Lasagna machine
+  add-ssh <alias> [--fingerprint F]    a host from ~/.ssh/config as a Lasagna machine, once
+                                       you confirm its host key's fingerprint
   status <name> [--json] [--wait]      its stages, connection and sign-ins (--wait: until it
                                        needs you or fails)
   resume <name>                        run its stages again from the first that isn't done
@@ -107,10 +109,17 @@ func runMachine(args []string) error {
 			New: &api.NewMachine{Name: *name, VCPU: *vcpu, MemoryGiB: *mem}})
 		return printSetup(ms, err)
 	case "add-ssh":
-		if len(rest) != 1 {
-			return errors.New("usage: lasagna machine add-ssh <alias>")
+		fs := flag.NewFlagSet("add-ssh", flag.ContinueOnError)
+		fp := fs.String("fingerprint", "", "the host key's SHA256 fingerprint, checked beforehand (instead of asking)")
+		pos, err := parseMixed(fs, rest)
+		if err != nil || len(pos) != 1 {
+			return errors.New("usage: lasagna machine add-ssh <alias> [--fingerprint SHA256:...]")
 		}
-		ms, err := c.MakeMachine(api.MakeMachine{Provider: "ssh", Alias: rest[0]})
+		key, err := confirmHostKey(c, pos[0], *fp)
+		if err != nil {
+			return err
+		}
+		ms, err := c.MakeMachine(api.MakeMachine{Provider: "ssh", Alias: pos[0], HostKey: key})
 		return printSetup(ms, err)
 	}
 	if len(rest) == 0 {
@@ -421,4 +430,36 @@ func printSetup(ms api.MachineSetup, err error) error {
 		}
 	}
 	return nil
+}
+
+// confirmHostKey shows the key an SSH host presents and returns it once
+// the person says it's the host's (or it matches --fingerprint).
+func confirmHostKey(c *client.Client, alias, want string) (string, error) {
+	k, err := c.SSHHostKey(alias)
+	if err != nil {
+		return "", err
+	}
+	fmt.Printf("%s shows a %s host key:\n  %s\n", alias, k.Type, k.Fingerprint)
+	switch {
+	case k.Changed:
+		fmt.Println("This isn't the key Lasagna pinned for it before: the host's identity changed.")
+	case k.Pinned:
+		fmt.Println("Lasagna already pins this key for it.")
+	}
+	if want != "" {
+		if want != k.Fingerprint {
+			return "", fmt.Errorf("the host's key is %s, not %s: not added", k.Fingerprint, want)
+		}
+		return k.Key, nil
+	}
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return "", errors.New("not at a terminal: check the fingerprint on the host (ssh-keygen -lf /etc/ssh/ssh_host_*_key.pub) and pass it with --fingerprint")
+	}
+	fmt.Print("Is this the host's key? Check it on the host with ssh-keygen -lf /etc/ssh/ssh_host_*_key.pub. [y/N] ")
+	var answer string
+	_, _ = fmt.Scanln(&answer)
+	if !strings.HasPrefix(strings.ToLower(answer), "y") {
+		return "", errors.New("not added")
+	}
+	return k.Key, nil
 }

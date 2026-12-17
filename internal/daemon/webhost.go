@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/nodetls"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 )
 
@@ -105,6 +106,8 @@ func NewHTTPServer(h http.Handler) *http.Server {
 type webHost struct {
 	enabled bool
 	srv     *http.Server
+	// nodeSrv serves the nodes' TLS connections on the same port.
+	nodeSrv *http.Server
 	addr    string
 	err     string
 	// retrying is set while a goroutine waits for the port to come free.
@@ -349,19 +352,29 @@ func (s *Server) startWebLocked() error {
 	if err != nil {
 		return fmt.Errorf("serving the web UI: %w", err)
 	}
+	// A connection that starts with a TLS handshake is a node's, for the
+	// node listener; the rest is plain HTTP, for the web UI.
+	plain, tl := nodetls.Split(ln)
 	srv := NewHTTPServer(s.networkHandler())
-	go func() { _ = srv.Serve(ln) }()
+	go func() { _ = srv.Serve(plain) }()
 	s.web.srv, s.web.addr = srv, ln.Addr().String()
+	s.web.nodeSrv = s.serveNodeTLS(tl)
 	return nil
 }
 
-// networkHandler is what the network listener serves: the joined nodes'
-// routes always, and everything else only while the web UI is on.
+// networkHandler is what the network listener serves over plain HTTP: a
+// node that joined before node connections were encrypted (with its
+// token) always, a refusal for a join without TLS, and everything else
+// only while the web UI is on.
 func (s *Server) networkHandler() http.Handler {
 	all := s.Handler()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/nodes/join" || r.URL.Path == "/nodes/connect" {
-			all.ServeHTTP(w, r)
+		switch r.URL.Path {
+		case "/nodes/join":
+			plainJoinHandler(w, r)
+			return
+		case "/nodes/connect":
+			s.legacyConnectHandler(w, r)
 			return
 		}
 		s.wmu.Lock()
@@ -379,7 +392,10 @@ func (s *Server) stopWebLocked() {
 	if s.web.srv != nil {
 		_ = s.web.srv.Close()
 	}
-	s.web.srv, s.web.addr = nil, ""
+	if s.web.nodeSrv != nil {
+		_ = s.web.nodeSrv.Close()
+	}
+	s.web.srv, s.web.nodeSrv, s.web.addr = nil, nil, ""
 }
 
 // saveWebLocked keeps web.enabled in the config. A node without a config

@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/nodetls"
 	"github.com/vaibhavkaul/lasagna/internal/shell"
 	"github.com/vaibhavkaul/lasagna/internal/store"
 )
@@ -122,33 +123,37 @@ func (s *Server) nodesWant() bool {
 }
 
 // Invite makes a one-time code another machine joins with. It serves this
-// daemon on the network so the node can reach it, at the same host as the
-// web UI's link; without a network address the address is this daemon's
-// own, which only works from this machine. A name ties the invite to that
-// machine, which may then join again under it; without one, the machine
-// must join under a name not taken yet.
+// daemon's node listener on the network so the node can reach it, at the
+// same host as the web UI's link; without a network address it names the
+// loopback address, which only works from this machine. A name ties the
+// invite to that machine, which may then join again under it; without
+// one, the machine must join under a name not taken yet. The code carries
+// the pin of this machine's node certificate authority, so the command
+// the person copies is all the joining machine needs to know it reached
+// this one.
 func (s *Server) Invite(name string) (api.NodeInvite, error) {
 	name = strings.TrimSpace(name)
 	if name != "" && !validNodeName(name) {
 		return api.NodeInvite{}, badRequest(nodeNameRule)
 	}
-	code := s.newInvite(name, true)
-	exp := time.Now().Add(s.inviteTTL())
-
-	inv := api.NodeInvite{Code: code, Expires: exp.Unix()}
-	host, err := s.networkHost()
-	if err == nil {
-		s.wmu.Lock()
-		if err = s.startWebLocked(); err == nil {
-			_, port, _ := net.SplitHostPort(s.web.addr)
-			inv.Main = net.JoinHostPort(host, port)
-		}
-		s.wmu.Unlock()
-	}
+	s.wmu.Lock()
+	err := s.startWebLocked()
+	_, port, _ := net.SplitHostPort(s.web.addr)
+	s.wmu.Unlock()
 	if err != nil {
-		inv.Main = s.mainAddr()
+		return api.NodeInvite{}, err
+	}
+	code, err := s.newInvite(name, true)
+	if err != nil {
+		return api.NodeInvite{}, err
+	}
+	inv := api.NodeInvite{Code: code, Expires: time.Now().Add(s.inviteTTL()).Unix()}
+	host, err := s.networkHost()
+	if err != nil {
+		host = "127.0.0.1"
 		inv.Warning = fmt.Sprintf("%v; this address only works from this machine", err)
 	}
+	inv.Main = net.JoinHostPort(host, port)
 	inv.Command = "lasagna join " + inv.Main + " " + code
 	if name != "" {
 		inv.Command += " --name " + shell.Quote(name)
@@ -156,17 +161,21 @@ func (s *Server) Invite(name string) (api.NodeInvite, error) {
 	return inv, nil
 }
 
-// newInvite makes a one-time invite code for the machine called name (""
-// for any new name). It doesn't serve this daemon on the network: Invite
-// does that for an invite with lan set, while a cloud Lasagna machine
-// joins through its tunnel or relay to this daemon's loopback listener.
-func (s *Server) newInvite(name string, lan bool) string {
+// newInvite makes a one-time invite for the machine called name (""
+// for any new name), as CODE.PIN. It doesn't serve this daemon on the
+// network: Invite does that for an invite with lan set, while a cloud
+// Lasagna machine joins through its tunnel or relay to the node socket.
+func (s *Server) newInvite(name string, lan bool) (string, error) {
+	pin, err := s.nodePin()
+	if err != nil {
+		return "", err
+	}
 	code := randomHex(6)
 	h := s.hub()
 	h.mu.Lock()
 	h.invites[code] = invite{expires: time.Now().Add(s.inviteTTL()), name: name, lan: lan}
 	h.mu.Unlock()
-	return code
+	return nodetls.JoinInvite(code, pin), nil
 }
 
 // errBadInvite is a join with an invite code that is wrong, used or
@@ -208,8 +217,9 @@ func validNodeName(name string) bool {
 	return name != "" && len(name) <= 64 && !strings.ContainsAny(name, api.RemoteSep+"/ \t")
 }
 
-// joinHandler is POST /nodes/join: a node trades an invite code for its id
-// and token. It needs no other sign-in: the code is the proof.
+// joinHandler is POST /nodes/join, over the node listener's TLS: a node
+// trades an invite code and a certificate request for its id, token and
+// client certificate. It needs no other sign-in: the code is the proof.
 func (s *Server) joinHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.NodeJoin
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
@@ -221,25 +231,41 @@ func (s *Server) joinHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, nodeNameRule, http.StatusBadRequest)
 		return
 	}
+	if r.TLS == nil || req.CSR == "" {
+		http.Error(w, errNeedTLS.Error(), http.StatusUpgradeRequired)
+		return
+	}
+	ca, err := s.nodeCA()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// The request is checked before the code is used up.
+	n := api.Node{ID: "n-" + randomHex(4), Name: name, Version: req.Version, Created: time.Now().Unix()}
+	cert, serial, err := ca.SignNode([]byte(req.CSR), n.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	inv, err := s.takeInvite(req.Code, name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
 	if old, err := s.Store.FindNode(name); err == nil {
-		// The same machine joining again: its old token stops working.
+		// The same machine joining again: its old token and certificate
+		// stop working.
 		s.dropConn(old.ID)
 		s.forgetNodeWorks(old.ID)
 	}
-	n := api.Node{ID: "n-" + randomHex(4), Name: name, Version: req.Version, Created: time.Now().Unix()}
 	token := randomHex(24)
-	if err := s.Store.AddNode(n, hashToken(token), inv.lan); err != nil {
+	if err := s.Store.AddNode(n, hashToken(token), inv.lan, serial); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	s.warnVersion(n.Name, req.Version)
 	s.nodesChanged()
-	writeJSON(w, http.StatusOK, api.NodeJoined{NodeID: n.ID, Token: token})
+	writeJSON(w, http.StatusOK, api.NodeJoined{NodeID: n.ID, Token: token, Cert: string(cert)})
 }
 
 func (s *Server) warnVersion(name, v string) {
@@ -255,19 +281,19 @@ func (s *Server) versionWarning(v string) string {
 	return fmt.Sprintf("runs %s, this machine %s", v, s.Version)
 }
 
-// connectHandler is GET /nodes/connect: a node's lasting connection,
-// signed in with its node token.
+// connectHandler is GET /nodes/connect, over the node listener's TLS: a
+// node's lasting connection, signed in with its client certificate and
+// its node token.
 func (s *Server) connectHandler(w http.ResponseWriter, r *http.Request) {
-	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if tok == "" {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	n, ok := s.certNode(w, r)
+	if !ok {
 		return
 	}
-	n, err := s.Store.NodeByToken(hashToken(tok))
-	if err != nil {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
+	s.serveNodeConn(w, r, n)
+}
+
+// serveNodeConn serves a signed-in node's lasting connection.
+func (s *Server) serveNodeConn(w http.ResponseWriter, r *http.Request, n api.Node) {
 	c, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
@@ -494,8 +520,8 @@ func (s *Server) Nodes() ([]api.Node, error) {
 	return nodes, nil
 }
 
-// RemoveNode forgets a node by id or name: its token stops working and its
-// connection closes.
+// RemoveNode forgets a node by id or name: its token and certificate stop
+// working and its connection closes.
 func (s *Server) RemoveNode(idOrName string) error {
 	n, err := s.Store.FindNode(idOrName)
 	if err != nil {

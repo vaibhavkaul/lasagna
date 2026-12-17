@@ -1,8 +1,9 @@
 // Package relay carries TCP connections over one byte stream, such as an
 // ssh session's stdin and stdout. A Lasagna machine on Daytona can't get an
 // ssh -R forward (the gateway refuses them), so the box runs `lasagna
-// relay`: it listens on 127.0.0.1:7434 and sends every connection it takes
-// over the session to the Mac, which dials its own daemon for each. The
+// relay`: it listens on a unix socket in the box's 0700 state folder and
+// sends every connection it takes over the session to the Mac, which dials
+// its node listener for each (never the rest of its daemon). The
 // connections are multiplexed with yamux, which also pings, so a dead
 // session is noticed.
 package relay
@@ -80,11 +81,16 @@ func ServeBox(ln net.Listener, conn io.ReadWriteCloser) error {
 	}
 }
 
+// MaxStreams is how many streams the Mac's end carries at once; past it,
+// a new one is closed at once. A box's daemon keeps one.
+const MaxStreams = 32
+
 // ServeMain is the Mac's end: every stream the box opens is joined to a
-// fresh connection from dial (to this daemon). ready, when not nil, is
-// closed once the session answers a ping. It returns when the session
-// ends.
+// fresh connection from dial (to the node listener), up to MaxStreams at
+// once. ready, when not nil, is closed once the session answers a ping.
+// It returns when the session ends.
 func ServeMain(conn io.ReadWriteCloser, dial func() (net.Conn, error), ready chan<- struct{}) error {
+	slots := make(chan struct{}, MaxStreams)
 	sess, err := yamux.Server(conn, config())
 	if err != nil {
 		return err
@@ -109,7 +115,14 @@ func ServeMain(conn io.ReadWriteCloser, dial func() (net.Conn, error), ready cha
 			}
 			return err
 		}
+		select {
+		case slots <- struct{}{}:
+		default:
+			_ = st.Close()
+			continue
+		}
 		go func() {
+			defer func() { <-slots }()
 			c, err := dial()
 			if err != nil {
 				_ = st.Close()

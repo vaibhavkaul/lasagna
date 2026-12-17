@@ -19,6 +19,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/boxsync"
 	"github.com/vaibhavkaul/lasagna/internal/cloud"
+	"github.com/vaibhavkaul/lasagna/internal/hostkeys"
 	"github.com/vaibhavkaul/lasagna/internal/work"
 )
 
@@ -423,7 +424,7 @@ func (s *Server) refreshSSH(ctx context.Context, p cloud.Provider, id string) er
 		if st.login.Host != "" {
 			hosts = append(hosts, boxsync.Host{Alias: boxsync.Alias(bid), Name: st.login.Host, Port: st.login.Port, User: st.login.User,
 				IdentityFile: st.login.IdentityFile, ProxyCommand: st.login.ProxyCommand,
-				HostKeyAlias: st.login.HostKeyAlias, KnownHostsFile: st.login.KnownHostsFile})
+				HostKeyAlias: st.login.HostKeyAlias, KnownHostsFile: st.login.KnownHostsFile, PinOnFirstUse: st.login.PinOnFirstUse})
 		}
 		st.mu.Unlock()
 	}
@@ -1013,7 +1014,7 @@ func syncMoving(status string) bool {
 var makeRemoteParent = func(ctx context.Context, stateDir, alias, remote string) error {
 	out, err := exec.CommandContext(ctx, sshProgram, sshArgs(boxsync.ConfigPath(stateDir), alias, "mkdir -p -- "+shellQuote(path.Dir(remote)))...).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+		return hostkeys.Explain(fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out))), string(out))
 	}
 	return nil
 }

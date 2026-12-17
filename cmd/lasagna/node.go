@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"errors"
 	"flag"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -106,7 +108,8 @@ func printNodes(nodes []api.Node) {
 const joinUsage = `usage: lasagna join <main host[:port]> <code> [--name NAME]
        lasagna join             which machine this one joined, and whether it is connected
        lasagna join --leave     disconnect from it and forget it
-Run ` + "`lasagna node invite`" + ` on the main machine for the code.
+Run ` + "`lasagna node invite`" + ` on the main machine for the code. A code of - is read from
+stdin, so it doesn't show in the process list.
 `
 
 // runJoin joins this machine to a main: its daemon then keeps a connection
@@ -115,6 +118,7 @@ func runJoin(args []string) error {
 	fs := flag.NewFlagSet("join", flag.ContinueOnError)
 	name := fs.String("name", "", "what the main calls this machine (its host name otherwise)")
 	leave := fs.Bool("leave", false, "disconnect from the main and forget it")
+	socket := fs.String("socket", "", "a unix socket that reaches the main, tried before its address")
 	fs.Usage = func() { fmt.Print(joinUsage) }
 	// Flags may come after the address and code.
 	var pos []string
@@ -150,7 +154,15 @@ func runJoin(args []string) error {
 		fmt.Print(joinUsage)
 		return errors.New("give the main's address and the invite code")
 	}
-	st, err := c.JoinMain(api.JoinMain{Main: pos[0], Code: pos[1], Name: *name})
+	code := pos[1]
+	if code == "-" {
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil && line == "" {
+			return fmt.Errorf("reading the invite from stdin: %w", err)
+		}
+		code = strings.TrimSpace(line)
+	}
+	st, err := c.JoinMain(api.JoinMain{Main: pos[0], Code: code, Name: *name, Socket: *socket})
 	if err != nil {
 		return err
 	}
