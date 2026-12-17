@@ -644,9 +644,16 @@ func (r runParams) params() url.Values {
 		p.set("BlockDeviceMapping.1.Ebs.VolumeSize", strconv.Itoa(r.DiskGiB))
 		p.set("BlockDeviceMapping.1.Ebs.VolumeType", "gp3")
 		p.set("BlockDeviceMapping.1.Ebs.DeleteOnTermination", "true")
+		// With the account's default EBS key (aws/ebs) unless the account
+		// sets its own default.
+		p.set("BlockDeviceMapping.1.Ebs.Encrypted", "true")
 	}
 	if !r.Plain {
+		// IMDSv2 only, and one hop: a container on the box (one more hop)
+		// can't reach the metadata service or the instance's role.
+		p.set("MetadataOptions.HttpEndpoint", "enabled")
 		p.set("MetadataOptions.HttpTokens", "required")
+		p.set("MetadataOptions.HttpPutResponseHopLimit", "1")
 	}
 	if r.Profile != "" {
 		p.set("IamInstanceProfile.Name", r.Profile)

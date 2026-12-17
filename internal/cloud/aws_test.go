@@ -234,6 +234,7 @@ func TestAWSDeleteKeyPairFails(t *testing.T) {
 
 // A new machine boots with a host key made on this Mac, pinned under its
 // instance ID before anything connects, and its logins require that key.
+// Its root volume is encrypted and its metadata service takes IMDSv2 only.
 func TestAWSCreate(t *testing.T) {
 	var mu sync.Mutex
 	calls := map[string]url.Values{}
@@ -273,6 +274,10 @@ func TestAWSCreate(t *testing.T) {
 	pinned := hostkeys.Keys(filepath.Join(a.KeyDir, "known_hosts"), "i-0new")
 	if len(pinned) != 1 || pinned[0] != cfg.Keys["ed25519_public"] {
 		t.Fatalf("pinned %v, booted with %q", pinned, cfg.Keys["ed25519_public"])
+	}
+	if run.Get("BlockDeviceMapping.1.Ebs.Encrypted") != "true" || run.Get("MetadataOptions.HttpTokens") != "required" ||
+		run.Get("MetadataOptions.HttpPutResponseHopLimit") != "1" {
+		t.Fatalf("the root volume isn't encrypted or IMDSv2 isn't required with one hop: %v", run)
 	}
 	if !strings.Contains(run.Encode(), "lasagna.hostkey") {
 		t.Fatalf("the instance isn't marked as pinned: %v", run)
