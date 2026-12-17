@@ -107,6 +107,11 @@ type MakeMachine struct {
 	ID       string      `json:"id,omitempty"`
 	Alias    string      `json:"alias,omitempty"`
 	New      *NewMachine `json:"new,omitempty"`
+	// HostKey is the SSH host's public key ("type base64") the person
+	// confirmed from POST /machines/ssh-hosts/hostkey. Lasagna pins it and
+	// requires it on every connection. A host Lasagna already pins a key
+	// for may leave it empty to keep that key.
+	HostKey string `json:"host_key,omitempty"`
 	// SleepMinutes is how long after its last work goes idle it sleeps; 0
 	// is the default (30).
 	SleepMinutes int `json:"sleep_minutes,omitempty"`
@@ -148,6 +153,25 @@ type SSHHostOption struct {
 	// Reachable says its ssh port answered just now; nil when it wasn't
 	// tried (a host behind a proxy).
 	Reachable *bool `json:"reachable,omitempty"`
+}
+
+// SSHHostKeyRequest is POST /machines/ssh-hosts/hostkey: fetch an SSH
+// host's key for the person to confirm before it's added.
+type SSHHostKeyRequest struct {
+	Alias string `json:"alias"`
+}
+
+// SSHHostKey is its answer: the key the host showed just now, its SHA256
+// fingerprint (as `ssh-keygen -lf` shows it), and how it compares with the
+// key Lasagna already pins for the host: Pinned when it's the same one,
+// Changed when Lasagna pins a different one.
+type SSHHostKey struct {
+	Alias       string `json:"alias"`
+	Key         string `json:"key"`
+	Type        string `json:"type"`
+	Fingerprint string `json:"fingerprint"`
+	Pinned      bool   `json:"pinned,omitempty"`
+	Changed     bool   `json:"changed,omitempty"`
 }
 
 // Sign-in states.

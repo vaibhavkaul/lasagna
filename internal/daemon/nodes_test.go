@@ -6,13 +6,12 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/coder/websocket"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/daemon"
@@ -21,7 +20,8 @@ import (
 )
 
 // nodeDaemon is a set-up daemon without tmux, serving on addr ("" picks a
-// port). It finds no network address, so an invite names its own address.
+// port), with its node socket. It finds no network address, so an invite
+// names the loopback address of its network listener.
 func nodeDaemon(t *testing.T, dir, addr string, db *store.Store) *daemon.Server {
 	t.Helper()
 	if db == nil {
@@ -49,9 +49,20 @@ func nodeDaemon(t *testing.T, dir, addr string, db *store.Store) *daemon.Server 
 		// Never this machine's real Claude and gh: gh's check reads the
 		// keychain.
 		LoginCheck: func() []string { return nil }}
+	// The node socket in a short folder: a unix socket's path has a
+	// small limit, which a test's temp dir can pass.
+	sockDir, err := os.MkdirTemp("", "ln")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	srv.NodeSocket = filepath.Join(sockDir, "n.sock")
+	if err := srv.ListenNodes(); err != nil {
+		t.Fatal(err)
+	}
 	hs := &http.Server{Handler: srv.Handler()}
 	go func() { _ = hs.Serve(ln) }()
-	stops[srv] = func() { srv.StopRemote(); srv.CloseNodes(); _ = hs.Close() }
+	stops[srv] = func() { srv.StopRemote(); srv.CloseNodes(); srv.StopNodes(); srv.StopWeb(); _ = hs.Close() }
 	t.Cleanup(stops[srv])
 	return srv
 }
@@ -86,7 +97,7 @@ func join(t *testing.T, main, node *daemon.Server) api.Node {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(inv.Command, "lasagna join "+main.Addr+" ") {
+	if !strings.HasPrefix(inv.Command, "lasagna join "+inv.Main+" ") || !strings.HasPrefix(inv.Main, "127.0.0.1:") {
 		t.Fatalf("invite command %q", inv.Command)
 	}
 	if _, err := node.JoinMain(context.Background(), api.JoinMain{Main: inv.Main, Code: inv.Code, Name: "mini"}); err != nil {
@@ -118,7 +129,7 @@ func TestNodeJoinAndCall(t *testing.T) {
 		t.Fatalf("info: %s %v", body, err)
 	}
 	cfg, _ := setup.Load(nodeDir)
-	if cfg.Remote.Main != main.Addr || cfg.Remote.NodeID != n.ID || cfg.Remote.Token == "" {
+	if cfg.Remote.NodeID != n.ID || cfg.Remote.Token == "" || cfg.Remote.CA == "" {
 		t.Fatalf("node config %+v", cfg.Remote)
 	}
 	if st := node.RemoteStatus(); !st.Connected {
@@ -145,7 +156,8 @@ func TestNodeInviteOnce(t *testing.T) {
 	}
 }
 
-// A removed node is disconnected, stops retrying, and its token is refused.
+// A removed node is disconnected, stops retrying, and its certificate and
+// token are refused.
 func TestNodeRemoved(t *testing.T) {
 	main := nodeDaemon(t, t.TempDir(), "", nil)
 	nodeDir := t.TempDir()
@@ -161,11 +173,15 @@ func TestNodeRemoved(t *testing.T) {
 	if _, err := main.Call(context.Background(), n.ID, "ping", nil); !errors.Is(err, daemon.ErrNodeOffline) {
 		t.Fatalf("call to a removed node: %v", err)
 	}
-	cfg, _ := setup.Load(nodeDir)
-	_, resp, err := websocket.Dial(context.Background(), "ws://"+main.Addr+"/nodes/connect",
-		&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + cfg.Remote.Token}}})
-	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("a revoked token connected: %v", err)
+	// Trying again from its config: refused, not just told to go.
+	node.StopRemote()
+	node.RestoreRemote()
+	time.Sleep(100 * time.Millisecond)
+	eventually(t, "the main to refuse the removed node", func() bool {
+		return strings.Contains(node.RemoteStatus().Error, "refused")
+	})
+	if nodes, _ := main.Nodes(); len(nodes) != 0 {
+		t.Fatalf("nodes after the removal: %+v", nodes)
 	}
 }
 
@@ -186,6 +202,8 @@ func TestNodeReconnects(t *testing.T) {
 	addr := main.Addr
 	stop(main)
 	main2 := nodeDaemon(t, mainDir, addr, db)
+	// Its network listener comes back for the node, on the same port.
+	main2.RestoreWeb(t.Context())
 	eventually(t, "the node to reconnect to the restarted main", connected(main2))
 
 	stop(node)
@@ -272,7 +290,7 @@ func TestNetworkListenerOnlyForNetworkNodes(t *testing.T) {
 	main := nodeDaemon(t, t.TempDir(), "", nil)
 	t.Cleanup(main.StopWeb)
 	box := nodeDaemon(t, t.TempDir(), "", nil)
-	if _, err := box.JoinMain(context.Background(), api.JoinMain{Main: main.Addr, Code: main.MachineInvite("box"), Name: "box"}); err != nil {
+	if _, err := box.JoinMain(context.Background(), api.JoinMain{Main: "127.0.0.1:1", Socket: main.NodeSocket, Code: main.MachineInvite("box"), Name: "box"}); err != nil {
 		t.Fatal(err)
 	}
 	main.RestoreWeb(t.Context())

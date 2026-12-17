@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/nodetls"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 )
 
@@ -43,9 +46,9 @@ func (s *Server) remote() *remoteLink {
 	return v.(*remoteLink)
 }
 
-// mainURL turns what `lasagna join` was given (host, host:port or a URL)
-// into the main's base URL. The port defaults to the daemon's.
-func mainURL(main string) (string, error) {
+// mainHost turns what `lasagna join` was given (host, host:port or a URL)
+// into the main's host:port. The port defaults to the daemon's.
+func mainHost(main string) (string, error) {
 	m := strings.TrimSpace(main)
 	m = strings.TrimPrefix(strings.TrimPrefix(m, "http://"), "https://")
 	m = strings.TrimSuffix(m, "/")
@@ -55,7 +58,7 @@ func mainURL(main string) (string, error) {
 	if _, _, err := net.SplitHostPort(m); err != nil {
 		m = net.JoinHostPort(m, "7433")
 	}
-	return "http://" + m, nil
+	return m, nil
 }
 
 // NodeName is what a machine is called on its main unless told otherwise:
@@ -68,29 +71,40 @@ func NodeName() string {
 	return strings.SplitN(h, ".", 2)[0]
 }
 
-// JoinMain trades an invite code for a node token at the main, keeps both
-// in the config and connects. Joining again replaces the old main.
+// JoinMain trades an invite for a node token and a client certificate at
+// the main, over TLS checked against the pin in the invite, keeps them
+// (the key and certificate in <state>/node.pem, the rest in the config)
+// and connects. Joining again replaces the old main.
 func (s *Server) JoinMain(ctx context.Context, req api.JoinMain) (api.RemoteStatus, error) {
-	base, err := mainURL(req.Main)
+	host, err := mainHost(req.Main)
 	if err != nil {
 		return s.RemoteStatus(), err
 	}
 	if _, err := setup.Load(s.StateDir); err != nil {
 		return s.RemoteStatus(), badRequest("this machine isn't set up yet: run `lasagna setup` first")
 	}
+	code, pin := nodetls.SplitInvite(req.Code)
+	if pin == "" {
+		return s.RemoteStatus(), badRequest("this invite has no certificate pin: the main machine runs a Lasagna from before encrypted node connections; update it there and make a new invite")
+	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		name = NodeName()
 	}
-	body, _ := json.Marshal(api.NodeJoin{Code: strings.TrimSpace(req.Code), Name: name, Version: s.Version})
-	hreq, err := http.NewRequestWithContext(ctx, "POST", base+"/nodes/join", bytes.NewReader(body))
+	keyPEM, csrPEM, err := nodetls.NewKey()
+	if err != nil {
+		return s.RemoteStatus(), err
+	}
+	body, _ := json.Marshal(api.NodeJoin{Code: code, Name: name, Version: s.Version, CSR: string(csrPEM)})
+	hreq, err := http.NewRequestWithContext(ctx, "POST", "https://"+host+"/nodes/join", bytes.NewReader(body))
 	if err != nil {
 		return s.RemoteStatus(), err
 	}
 	hreq.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(hreq)
+	client := &http.Client{Timeout: 15 * time.Second, Transport: mainTransport(req.Socket, pin, nil)}
+	resp, err := client.Do(hreq)
 	if err != nil {
-		return s.RemoteStatus(), fmt.Errorf("can't reach %s: %w", strings.TrimPrefix(base, "http://"), err)
+		return s.RemoteStatus(), explainDial(host, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -101,8 +115,14 @@ func (s *Server) JoinMain(ctx context.Context, req api.JoinMain) (api.RemoteStat
 	if err := json.NewDecoder(resp.Body).Decode(&joined); err != nil {
 		return s.RemoteStatus(), err
 	}
+	if joined.Cert == "" {
+		return s.RemoteStatus(), errors.New("the main machine sent no certificate")
+	}
 	s.stopRemote()
-	rem := setup.Remote{Main: strings.TrimPrefix(base, "http://"), NodeID: joined.NodeID, Name: name, Token: joined.Token}
+	if err := nodetls.WriteFile(s.nodeCertPath(), append(keyPEM, joined.Cert...)); err != nil {
+		return s.RemoteStatus(), err
+	}
+	rem := setup.Remote{Main: host, NodeID: joined.NodeID, Name: name, Token: joined.Token, CA: pin, Socket: req.Socket}
 	if err := s.updateConfig(false, func(cfg *setup.Config) error {
 		cfg.Remote = rem
 		return nil
@@ -111,6 +131,42 @@ func (s *Server) JoinMain(ctx context.Context, req api.JoinMain) (api.RemoteStat
 	}
 	s.startRemote(rem)
 	return s.RemoteStatus(), nil
+}
+
+// nodeCertPath holds this node's key and client certificate, readable by
+// its user only.
+func (s *Server) nodeCertPath() string { return filepath.Join(s.StateDir, "node.pem") }
+
+// mainTransport reaches the main over TLS pinned to its authority, with
+// this node's certificate when given, trying socket (a cloud machine's
+// tunnel) before the main's address.
+func mainTransport(socket, pin string, cert *tls.Certificate) *http.Transport {
+	d := &net.Dialer{Timeout: 10 * time.Second}
+	return &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if socket != "" {
+				if c, err := d.DialContext(ctx, "unix", socket); err == nil {
+					return c, nil
+				}
+			}
+			return d.DialContext(ctx, network, addr)
+		},
+		TLSClientConfig:     nodetls.ClientConfig(pin, cert),
+		TLSHandshakeTimeout: 10 * time.Second,
+	}
+}
+
+// explainDial says why the main couldn't be reached, in words for the
+// cases where the plain error misleads.
+func explainDial(host string, err error) error {
+	switch {
+	case errors.Is(err, nodetls.ErrNotPinned):
+		return fmt.Errorf("the machine at %s isn't the main in this invite: its certificate doesn't match the invite's pin", host)
+	case strings.Contains(err.Error(), "first record does not look like a TLS handshake"),
+		strings.Contains(err.Error(), "server gave HTTP response to HTTPS client"):
+		return fmt.Errorf("%s doesn't answer over TLS: the main machine runs a Lasagna from before encrypted node connections; update it", host)
+	}
+	return fmt.Errorf("can't reach %s: %w", host, err)
 }
 
 // LeaveMain disconnects from the main and forgets it.
@@ -209,6 +265,9 @@ func (s *Server) remoteLoop(ctx context.Context, r setup.Remote) {
 		max = 30 * time.Second
 	}
 	wait := min
+	if r.CA == "" {
+		log.Printf("main %s: connecting without encryption: this machine joined before Lasagna encrypted node connections; join again with a new invite (`lasagna node invite --name %s` on the main)", r.Main, r.Name)
+	}
 	for {
 		start := time.Now()
 		err := s.remoteOnce(ctx, r)
@@ -216,7 +275,8 @@ func (s *Server) remoteLoop(ctx context.Context, r setup.Remote) {
 		if ctx.Err() != nil {
 			return
 		}
-		if errors.Is(err, errRefused) {
+		var stop stopRetrying
+		if errors.Is(err, errRefused) || errors.As(err, &stop) {
 			s.setRemote(false, err.Error())
 			log.Printf("main %s: %v", r.Main, err)
 			return
@@ -242,16 +302,9 @@ func (s *Server) remoteLoop(ctx context.Context, r setup.Remote) {
 // remoteOnce makes one connection to the main and serves its requests until
 // it drops.
 func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
-	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	c, resp, err := websocket.Dial(dctx, "ws://"+r.Main+"/nodes/connect", &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + r.Token}},
-	})
-	cancel()
+	c, err := s.dialMain(ctx, r)
 	if err != nil {
-		if resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
-			return errRefused
-		}
-		return fmt.Errorf("can't reach %s: %w", r.Main, err)
+		return err
 	}
 	defer c.CloseNow()
 	c.SetReadLimit(nodeReadLimit)
@@ -268,6 +321,9 @@ func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
 	var chatOnce sync.Once
 	go s.pushWorks(pctx, c, chatOn)
 	go s.watchLogins(pctx, c)
+	if r.CA != "" {
+		go s.keepNodeCert(pctx, r)
+	}
 	terms := newTerms(pctx, s, c)
 	defer terms.closeAll()
 	for {

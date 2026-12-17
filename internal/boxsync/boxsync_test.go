@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vaibhavkaul/lasagna/internal/hostkeys"
 )
 
 // Heavy commands in the work's worktrees go to the box; a line that also
@@ -96,10 +98,11 @@ func TestMutagenIsolation(t *testing.T) {
 }
 
 // The ssh setup keeps the token-bearing login in Lasagna's own 0600 config,
-// and the wrappers Mutagen uses point at it.
+// and the wrappers Mutagen uses point at it. Host keys are checked
+// strictly; a gateway pinned on first use only until its key is stored.
 func TestWriteSSH(t *testing.T) {
 	dir := t.TempDir()
-	if err := WriteSSH(dir, []Host{{Alias: Alias("sbx_9"), Name: "ssh.example.test", Port: 2222, User: "sbx_9#secret"},
+	if err := WriteSSH(dir, []Host{{Alias: Alias("sbx_9"), Name: "ssh.example.test", Port: 2222, User: "sbx_9#secret", PinOnFirstUse: true},
 		{Alias: Alias("i-0a"), Name: "i-0a", Port: 22, User: "admin", IdentityFile: "/keys/lasagna-sample", ProxyCommand: "aws ssm start-session --target %h",
 			HostKeyAlias: "i-0a", KnownHostsFile: "/keys/known_hosts"}}); err != nil {
 		t.Fatal(err)
@@ -111,8 +114,17 @@ func TestWriteSSH(t *testing.T) {
 	cfg, _ := os.ReadFile(ConfigPath(dir))
 	if !strings.Contains(string(cfg), `User "sbx_9#secret"`) || !strings.Contains(string(cfg), "Host lasagna-box-sbx-9") ||
 		!strings.Contains(string(cfg), "IdentityFile \"/keys/lasagna-sample\"") || !strings.Contains(string(cfg), "ProxyCommand aws ssm start-session --target %h") ||
-		!strings.Contains(string(cfg), "HostKeyAlias i-0a\n\tStrictHostKeyChecking accept-new\n\tUserKnownHostsFile \"/keys/known_hosts\"") {
+		!strings.Contains(string(cfg), "HostKeyAlias i-0a\n\tStrictHostKeyChecking yes\n\tUserKnownHostsFile \"/keys/known_hosts\"") ||
+		!strings.Contains(string(cfg), "Port 2222\n\tUser \"sbx_9#secret\"\n\tStrictHostKeyChecking accept-new\n") {
 		t.Fatalf("config:\n%s", cfg)
+	}
+	_, pub, _ := hostkeys.Generate("")
+	if err := hostkeys.Pin(KnownHostsPath(dir), "[ssh.example.test]:2222", pub); err != nil {
+		t.Fatal(err)
+	}
+	_ = WriteSSH(dir, []Host{{Alias: Alias("sbx_9"), Name: "ssh.example.test", Port: 2222, User: "sbx_9#secret", PinOnFirstUse: true}})
+	if cfg, _ := os.ReadFile(ConfigPath(dir)); !strings.Contains(string(cfg), "StrictHostKeyChecking yes") {
+		t.Fatalf("a stored gateway key isn't required:\n%s", cfg)
 	}
 	for _, p := range []string{"ssh", "scp"} {
 		b, err := os.ReadFile(filepath.Join(BinDir(dir), p))

@@ -178,4 +178,11 @@ type Remote struct {
 	NodeID string `yaml:"node_id,omitempty"`
 	Name   string `yaml:"name,omitempty"`
 	Token  string `yaml:"token,omitempty"`
+	// CA pins the main's node certificate authority (its SHA-256): the
+	// connection is TLS with this node's certificate, checked both ways.
+	// Empty for a node that joined before that, which connects over plain
+	// HTTP with its token until it joins again.
+	CA string `yaml:"ca,omitempty"`
+	// Socket is a unix socket tried before Main (a cloud machine's tunnel).
+	Socket string `yaml:"socket,omitempty"`
 }

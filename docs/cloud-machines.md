@@ -22,7 +22,9 @@ A machine goes through six stages, in order. Each is safe to run again, and `POS
 
 Stage states: `pending`, `running`, `waiting` (needs the person), `done`, `failed`. A running stage's `step` says what it's doing; a failed one has `error` and `log_tail`.
 
-The way back to this Mac (`transport`) is `ssh-forward` (`ssh -R 7434:<this daemon>`) on hosts whose sshd allows it, and `relay` on Daytona, whose gateway refuses `-R`: `lasagna relay` on the box listens on `127.0.0.1:7434` and carries each connection over the ssh session's stdin and stdout. The relay is reopened before Daytona's ssh token expires (hourly). AWS boxes use `ssh-forward`; when an old forward still holds the port on the box (say, after this Mac's daemon restarted), it is cleared and the forward opened again.
+The way back to this Mac (`transport`) is `ssh-forward` (`ssh -R`) on hosts whose sshd allows it, and `relay` on Daytona, whose gateway refuses `-R`: `lasagna relay` on the box listens and carries each connection over the ssh session's stdin and stdout. Both end at this daemon's node socket (`<state>/nodes.sock`), which serves only `/nodes/join`, `/nodes/connect` and `/nodes/renew` over TLS 1.3, never the rest of the daemon. On the box they listen on `~/.lasagna/main.sock` (in a 0700 folder); a forward falls back to `127.0.0.1:7434` when the box's sshd won't forward a unix socket, which is safe because the box checks this Mac's certificate. The relay is reopened before Daytona's ssh token expires (hourly). AWS boxes use `ssh-forward`; when an old forward still holds the socket or port on the box (say, after this Mac's daemon restarted), it is cleared and the forward opened again.
+
+Connect joins the box with an invite sent on the ssh session's stdin (never on a command line), so the box learns this Mac's certificate pin from the same ssh it trusts. A machine that joined before node connections were encrypted is moved over on its next Connect, which runs by itself when this daemon starts: the box gets this Mac's Lasagna, its daemon restarts, and it joins again. See [SECURITY.md](../SECURITY.md).
 
 ## Endpoints
 
@@ -33,7 +35,8 @@ The way back to this Mac (`transport`) is `ssh-forward` (`ssh -R 7434:<this daem
 | `GET /machines` | | the existing list; a cloud machine's `CloudBox` now has `role` (`build` or `machine`), `asleep` and `machine` (`MachineSetup`), and its node row is merged with it |
 | `GET /machines/adoptable` | | `[]AdoptableBox`: Lasagna build boxes and other sandboxes in each provider's account, with `lasagna`, `role`, `ephemeral` (can't be adopted) and `price_per_hour` |
 | `GET /machines/ssh-hosts` | | `[]SSHHostOption`: aliases in `~/.ssh/config` as `ssh -G` resolves them, `added` when already a machine, `reachable` from a 3-second dial of each host's port (left out for one behind a proxy) |
-| `POST /machines/lasagna` | `MakeMachine`: `provider` and one of `id`, `alias` or `new` (`{name, vcpu, memory_gib}`), optional `sleep_minutes` | `MachineSetup`; the stages start in the background |
+| `POST /machines/ssh-hosts/hostkey` | `{alias}` | `SSHHostKey`: the `key` the host shows now (fetched through the person's own ssh setup, proxies too, into a throwaway known_hosts), its `type` and SHA256 `fingerprint`, `pinned` when Lasagna already pins that key, `changed` when it pins a different one. Nothing is pinned |
+| `POST /machines/lasagna` | `MakeMachine`: `provider` and one of `id`, `alias` or `new` (`{name, vcpu, memory_gib}`), optional `sleep_minutes`; for an SSH host, `host_key` (the confirmed key from `.../hostkey`), which may be left out only when Lasagna already pins a key for it | `MachineSetup`; the stages start in the background |
 | `GET /machines/repo-options` | | `[]RepoOption`: this Mac's repos with `origin`, `git_crypt`, `unlocked`, `env_files` |
 | `GET /machines/claude-setup` | | `ClaudeInventory`: `items` with `id`, `kind`, `name`, `detail`, `has_secret`, `mac_path`, `default`, `size` |
 | `GET /machines/cloud/{p}/{id}/machine` | | `MachineSetup` |
@@ -50,6 +53,16 @@ The way back to this Mac (`transport`) is `ssh-forward` (`ssh -R 7434:<this daem
 | `POST .../machine/check` | | `MachineSetup` with `checks` (`name`, `ok`, `optional`, `detail`, `fix`) |
 | `POST .../machine/check/fix` | `{name}` | `MachineSetup` after the fix and a re-check |
 | `DELETE /machines/cloud/{p}/{id}` | | the existing destroy: it signs the box out of gh and claude first; an SSH host is only forgotten |
+
+## Host keys
+
+Every ssh connection to a box, Mutagen's too, uses Lasagna's own known_hosts files (never `~/.ssh/known_hosts`) with `StrictHostKeyChecking yes`:
+
+- An SSH host's key is fetched when it's added; the person checks its fingerprint and confirms it, and only then is it pinned. Hosts added before this keep the key ssh stored on their first connection.
+- An AWS machine's host key is made on this Mac and pinned before it first boots (see [aws-provider.md](aws-provider.md)).
+- Daytona's ssh gateway key is the gateway's, not the sandbox's, and Daytona publishes it nowhere Lasagna can read beforehand, so it's trusted on first use per gateway host and port, then required.
+
+A box showing a different key from the one pinned fails with an error saying its identity changed; Lasagna never re-trusts a key by itself. Re-adding the host, after checking the new fingerprint, replaces the pin.
 
 Tokens, codes, git-crypt keys and `.env` contents go to the box only. They are never logged or returned. Nothing secret is copied unless it is chosen: `.env` files one by one, a git-crypt key per repo, and Claude items with `has_secret` are never ticked by default (nor `mac_path` ones, which name paths on this Mac).
 

@@ -512,6 +512,47 @@ struct SSHHostPicker: View {
     }
 }
 
+/// The key a chosen SSH host shows: its fingerprint to check against the
+/// host's own, and a box to tick once it matches. Lasagna pins the key and
+/// won't connect if the host later shows another.
+struct SSHHostKeyCheck: View {
+    let key: SSHHostKey?
+    var loading = false
+    var error: String?
+    @Binding var confirmed: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionLabel(text: "Host key")
+            if loading {
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Asking the host for its key…").foregroundStyle(Palette.muted) }
+                    .font(.ui(size: 12))
+            } else if let key {
+                Text("\(key.type)  \(key.fingerprint)")
+                    .font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.text).textSelection(.enabled)
+                if key.changed == true {
+                    Text("This isn't the key Lasagna pinned for this host before: its identity changed. Only go on if you know why.")
+                        .font(.ui(size: 12)).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true)
+                }
+                Text("Check it on the host with ssh-keygen -lf /etc/ssh/ssh_host_\(Self.keyFile(key.type))_key.pub.")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle("This is the host's key", isOn: $confirmed)
+                    .toggleStyle(.checkbox).font(.ui(size: 12))
+            } else if let error {
+                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// The host key file's name part for a key type (ssh-ed25519 is ed25519).
+    static func keyFile(_ type: String) -> String {
+        if type.contains("ed25519") { return "ed25519" }
+        if type.contains("ecdsa") { return "ecdsa" }
+        return "rsa"
+    }
+}
+
 // MARK: - Settings › Machines › AWS
 
 /// The AWS provider's page: which profile Lasagna uses, its account and

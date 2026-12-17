@@ -125,6 +125,9 @@ struct MakeMachine: Codable, Hashable {
     var alias: String?
     var new: NewMachineRequest?
     var sleepMinutes: Int?
+    /// An SSH host's key, as the person confirmed it: Lasagna pins it and
+    /// requires it on every connection.
+    var hostKey: String?
 }
 
 /// GET /machines/adoptable: a box in a provider's account that can become a
@@ -157,6 +160,18 @@ struct SSHHostOption: Codable, Hashable, Identifiable {
     var reachable: Bool?
 
     var id: String { alias }
+}
+
+/// POST /machines/ssh-hosts/hostkey: the key an SSH host shows now, for
+/// the person to check before it's added. Pinned says Lasagna already pins
+/// this key; changed says it pins a different one.
+struct SSHHostKey: Codable, Hashable {
+    var alias: String
+    var key: String
+    var type: String
+    var fingerprint: String
+    var pinned: Bool?
+    var changed: Bool?
 }
 
 /// GET /machines/repo-options: a repo on this Mac, with the secrets it could
@@ -330,6 +345,9 @@ extension DaemonClient {
     func makeLasagnaMachine(_ req: MakeMachine) async throws -> MachineSetup { try await call("POST", "/machines/lasagna", req) }
     func adoptableBoxes() async throws -> [AdoptableBox] { (try await get("/machines/adoptable") as [AdoptableBox]?) ?? [] }
     func sshHosts() async throws -> [SSHHostOption] { (try await get("/machines/ssh-hosts") as [SSHHostOption]?) ?? [] }
+    func sshHostKey(_ alias: String) async throws -> SSHHostKey {
+        try await call("POST", "/machines/ssh-hosts/hostkey", ["alias": alias])
+    }
     func repoOptions() async throws -> [RepoOption] { (try await get("/machines/repo-options") as [RepoOption]?) ?? [] }
     func claudeInventory() async throws -> ClaudeInventory { try await get("/machines/claude-setup") }
     func resumeMachine(_ provider: String, _ id: String) async throws -> MachineSetup {

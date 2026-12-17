@@ -49,11 +49,28 @@ func UseAWS(f func(set api.AWSSettings) cloud.Provider) (restore func()) {
 
 // MachineInvite is the invite a cloud machine joins with, through its
 // tunnel or relay (tests).
-func (s *Server) MachineInvite(name string) string { return s.newInvite(name, false) }
+func (s *Server) MachineInvite(name string) string {
+	code, err := s.newInvite(name, false)
+	if err != nil {
+		panic(err)
+	}
+	return code
+}
 
 // ListensOnNetwork reports whether the network listener is up (tests).
 func (s *Server) ListensOnNetwork() bool {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	return s.web.srv != nil
+}
+
+// HashToken is how the store keeps a node token (tests).
+func HashToken(t string) string { return hashToken(t) }
+
+// UseNodeCertRenewal makes a node renew its certificate when less than
+// before is left, looking every every (tests); restore puts them back.
+func UseNodeCertRenewal(before, every time.Duration) (restore func()) {
+	ob, oe := nodeCertRenewBefore, nodeCertCheckEvery
+	nodeCertRenewBefore, nodeCertCheckEvery = before, every
+	return func() { nodeCertRenewBefore, nodeCertCheckEvery = ob, oe }
 }

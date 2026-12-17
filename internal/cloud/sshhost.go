@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/vaibhavkaul/lasagna/internal/hostkeys"
 )
 
 // SSHHost is the provider-neutral "a box you can SSH to": any host alias in
@@ -25,6 +27,11 @@ type SSHHost struct {
 	// ConfigPath is the person's ssh config, for the host list; empty is
 	// ~/.ssh/config.
 	ConfigPath string
+	// KnownHostsFile is Lasagna's known_hosts, where each host's key is
+	// pinned when it's added (after the person confirms its fingerprint)
+	// and checked strictly on every connection, Run's too. The person's own
+	// known_hosts isn't used or changed.
+	KnownHostsFile string
 }
 
 // SSHProviderName is the SSH host provider's name in machine records and
@@ -93,7 +100,7 @@ func (h *SSHHost) Run(ctx context.Context, id, command string, timeout time.Dura
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, h.ssh(), HostArgs(a, command)...).CombinedOutput()
+	out, err := exec.CommandContext(ctx, h.ssh(), HostArgs(a, h.KnownHostsFile, command)...).CombinedOutput()
 	var ee *exec.ExitError
 	switch {
 	case err != nil && ctx.Err() != nil:
@@ -103,13 +110,20 @@ func (h *SSHHost) Run(ctx context.Context, id, command string, timeout time.Dura
 	case errors.As(err, &ee) && ee.ExitCode() != 255:
 		return Result{ExitCode: ee.ExitCode(), Output: string(out)}, nil
 	}
+	if hk := hostkeys.Check(string(out)); hk != nil {
+		return Result{}, fmt.Errorf("ssh %s: %w", a, hk)
+	}
 	return Result{}, fmt.Errorf("ssh %s: %w: %s", a, err, strings.TrimSpace(string(out)))
 }
 
 // HostArgs is ssh's arguments to run command on alias without a terminal
-// or a password prompt.
-func HostArgs(alias, command string) []string {
-	return []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-T", alias, command}
+// or a password prompt, requiring the host key pinned in known (when set).
+func HostArgs(alias, known, command string) []string {
+	args := []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=15"}
+	if known != "" {
+		args = append(args, "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+known, "-o", "GlobalKnownHostsFile=none")
+	}
+	return append(args, "-T", alias, command)
 }
 
 func (h *SSHHost) Price(int, int, int) float64             { return 0 }
@@ -124,6 +138,14 @@ func (h *SSHHost) SSH(ctx context.Context, id string) (SSHLogin, error) {
 	if err != nil {
 		return SSHLogin{}, err
 	}
+	return h.Resolve(ctx, a)
+}
+
+// Resolve is an alias's login as `ssh -G` resolves it.
+func (h *SSHHost) Resolve(ctx context.Context, a string) (SSHLogin, error) {
+	if strings.HasPrefix(a, "-") {
+		return SSHLogin{}, fmt.Errorf("no SSH host %q", a)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, h.ssh(), "-G", a).Output()
@@ -135,6 +157,61 @@ func (h *SSHHost) SSH(ctx context.Context, id string) (SSHLogin, error) {
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// HostKeyName is the name a login's host key is pinned under: its
+// HostKeyAlias, or the host (with its port when that isn't 22), as ssh
+// looks it up.
+func HostKeyName(l SSHLogin) string {
+	if l.HostKeyAlias != "" {
+		return l.HostKeyAlias
+	}
+	return hostkeys.Name(l.Host, l.Port)
+}
+
+// ProbeHostKey connects to alias the way the person's ssh setup does
+// (proxies and bastions too) with an empty, throwaway known_hosts, and
+// returns the host key the server showed, for the person to confirm
+// before Lasagna pins it. Whether the login itself works doesn't matter:
+// ssh stores the key before it authenticates. Nothing is pinned here.
+func (h *SSHHost) ProbeHostKey(ctx context.Context, a string) (string, error) {
+	if strings.HasPrefix(a, "-") {
+		return "", fmt.Errorf("no SSH host %q", a)
+	}
+	dir, err := os.MkdirTemp("", "lasagna-hostkey-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	file := filepath.Join(dir, "known_hosts")
+	// Inside the app's 30-second request timeout.
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, h.ssh(), "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+		"-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile="+file, "-o", "GlobalKnownHostsFile=none",
+		"-o", "HashKnownHosts=no", "-o", "UpdateHostKeys=no", "-T", a, "true").CombinedOutput()
+	for _, line := range strings.Split(readFile(file), "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 3 && !strings.HasPrefix(f[0], "@") {
+			if k, err := hostkeys.Parse(f[1] + " " + f[2]); err == nil {
+				return k, nil
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		return "", fmt.Errorf("%s didn't answer: %w", a, ctx.Err())
+	}
+	return "", fmt.Errorf("%s showed no host key: %s", a, strings.TrimSpace(tailLines(string(out), 4)))
+}
+
+func readFile(p string) string { b, _ := os.ReadFile(p); return string(b) }
+
+func tailLines(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
+}
 
 // ParseSSHG reads `ssh -G` output into a login: the host name, port and
 // user it resolves to, the first identity file that exists, and a proxy
@@ -165,6 +242,10 @@ func ParseSSHG(out, home string, exists func(string) bool) SSHLogin {
 			}
 			if l.IdentityFile == "" && exists(p) {
 				l.IdentityFile = p
+			}
+		case "hostkeyalias":
+			if v != "none" {
+				l.HostKeyAlias = v
 			}
 		case "proxycommand":
 			if v != "none" {

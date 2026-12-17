@@ -48,6 +48,9 @@ type Server struct {
 	// HookSocket is the unix socket hooks post to. Empty means agents are
 	// started without hooks.
 	HookSocket string
+	// NodeSocket is the node listener's unix socket, where cloud machines'
+	// tunnels and relays end. Empty means <StateDir>/nodes.sock.
+	NodeSocket string
 	// Version is the daemon's own version, compared with the latest
 	// release for the UIs' update hint.
 	Version string
@@ -232,10 +235,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("DELETE /works/{id}/links/{n}", guard(s.remoteOr(answerWork, s.deleteLinkHandler)))
 	mux.HandleFunc("POST /hooks", guard(s.hookHandler))
 	mux.HandleFunc("GET /events", guard(s.eventsHandler))
-	// Other machines join and connect with their own proof (an invite
-	// code, a node token), not the daemon's token.
-	mux.HandleFunc("POST /nodes/join", s.joinHandler)
-	mux.HandleFunc("GET /nodes/connect", s.connectHandler)
+	// Other machines join and connect on the node listener
+	// (nodelisten.go), never here.
 	mux.HandleFunc("GET /nodes", guard(s.nodesHandler))
 	mux.HandleFunc("GET /machine", guard(s.machineHandler))
 	mux.HandleFunc("GET /machines", guard(s.machinesHandler))

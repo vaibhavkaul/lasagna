@@ -255,6 +255,11 @@ func runDaemon(args []string) error {
 	srv.ResetWindowSizes()
 	// Keep cloud build boxes' running-time meters current in the background.
 	go srv.MeterBoxes(context.Background())
+	// Where cloud machines' tunnels and relays end: joining and
+	// connecting only, over TLS.
+	if err := srv.ListenNodes(); err != nil {
+		fmt.Fprintln(os.Stderr, "lasagna:", err, "(cloud machines can't connect)")
+	}
 	// Cloud Lasagna machines: their way back here, and sleeping and waking.
 	go srv.KeepMachines(context.Background())
 	go srv.Watch(context.Background())
