@@ -1,6 +1,7 @@
 package cloud
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -42,8 +43,8 @@ type AWSPermReport struct {
 	Perms        []AWSPerm
 	RequiredTags []string
 	Policy       string
-	// UseSSM says Session Manager is the way in (port 22 is blocked, or
-	// it was chosen, and it works).
+	// UseSSM says Session Manager can work, so new machines use it (no
+	// open port); without it they fall back to port 22 from this Mac.
 	UseSSM bool
 }
 
@@ -234,7 +235,7 @@ func (a *AWS) Permissions(ctx context.Context) (AWSPermReport, error) {
 		okT, whyT, errT := dryRun(c.instanceAction(ctx, "TerminateInstances", true, id))
 		add("delete", "Delete instances", status(okT, errT), detail(whyT, errT))
 	} else {
-		st, msg := a.simulate(ctx, []string{"ec2:StartInstances", "ec2:StopInstances", "ec2:TerminateInstances"})
+		st, msg := a.simulate(ctx, []string{"ec2:StartInstances", "ec2:StopInstances", "ec2:TerminateInstances"}, nil, nil)
 		add("startstop", "Start, stop and delete instances", st, msg)
 	}
 
@@ -266,16 +267,21 @@ func (a *AWS) Permissions(ctx context.Context) (AWSPermReport, error) {
 		add("port22", "Open port 22 to your IP", sshStatus, d)
 	}
 
+	// Session Manager is the way in whenever it can work: no open port.
+	// Otherwise machines fall back to port 22 from this Mac's IP, and the
+	// step says why.
 	ssmOK, ssmWhy := a.checkSSM(ctx, c, ami, subnetID, itype)
 	st := PermOK
 	if !ssmOK {
 		st = PermWarn
 		if a.SSM || sshStatus == PermBlocked {
 			st = PermBlocked
+		} else {
+			ssmWhy = "Machines will use ssh on port 22, open to your IP only, because " + ssmWhy
 		}
 	}
 	add("ssm", "Session Manager", st, ssmWhy)
-	rep.UseSSM = ssmOK && (a.SSM || sshStatus != PermOK)
+	rep.UseSSM = ssmOK
 	return rep, nil
 }
 
@@ -304,18 +310,36 @@ func shortRefusal(why string) string {
 	return strings.TrimSpace(why)
 }
 
+// sessionManagerPlugin finds the session-manager-plugin; tests replace it.
+var sessionManagerPlugin = SessionManagerPlugin
+
 // checkSSM says whether Session Manager can reach a machine: the profile
-// may use it, an instance profile is there to pass (RunInstances' dry run
-// checks iam:PassRole), and this Mac has the session-manager-plugin.
+// may use it, an instance profile can be given to the instance (a
+// RunInstances dry run checks iam:PassRole), or Lasagna may make its own,
+// and this Mac has the session-manager-plugin. When it can, new machines
+// use it; when not, the answer says why.
 func (a *AWS) checkSSM(ctx context.Context, c awsAPI, ami, subnetID, itype string) (bool, string) {
 	var missing []string
 	if err := c.ssm(ctx, "DescribeInstanceInformation", map[string]int{"MaxResults": 5}, nil); err != nil {
 		missing = append(missing, "this access can't use Session Manager")
 	}
-	profile, err := a.instanceProfile(ctx)
-	if err != nil {
-		missing = append(missing, err.Error())
-	} else if ami != "" && subnetID != "" {
+	profile, note := a.InstanceProfile, ""
+	if profile == "" {
+		exists, hasRole, err := a.ssmProfile(ctx, c)
+		switch {
+		case err != nil:
+			missing = append(missing, "can't look for the "+AWSSSMName+" instance profile: "+err.Error())
+		case exists && hasRole:
+			profile = AWSSSMName
+		default:
+			if st, why := a.simulateSSMProfile(ctx); st == PermOK {
+				note = " (Lasagna will make it: a role only EC2 may assume, with only AmazonSSMManagedInstanceCore)"
+			} else {
+				missing = append(missing, "there's no "+AWSSSMName+" instance profile and this access can't make one ("+why+")")
+			}
+		}
+	}
+	if profile != "" && ami != "" && subnetID != "" {
 		rp := runParams{AMI: ami, Type: itype, Subnet: subnetID, Plain: true, DryRun: true, Profile: profile,
 			Tags: []ec2TagSpec{{"instance", a.tags(map[string]string{LabelName: "check"})}}}
 		ok, _, err := dryRun(c.ec2(ctx, "RunInstances", rp.params(), nil))
@@ -323,19 +347,39 @@ func (a *AWS) checkSSM(ctx context.Context, c awsAPI, ami, subnetID, itype strin
 			missing = append(missing, "can't give an instance the "+profile+" role (iam:PassRole)")
 		}
 	}
-	if SessionManagerPlugin() == "" {
+	if sessionManagerPlugin() == "" {
 		missing = append(missing, "this Mac needs the session-manager-plugin (brew install --cask session-manager-plugin)")
 	}
 	if len(missing) > 0 {
 		return false, strings.Join(missing, "; ")
 	}
-	return true, "Reach the box with no open port, through " + profile
+	return true, "Reach the box with no open port, through the " + cmp.Or(profile, AWSSSMName) + " instance profile" + note
+}
+
+// simulateSSMProfile asks IAM whether this access may make Lasagna's
+// Session Manager role and instance profile and give it to instances.
+func (a *AWS) simulateSSMProfile(ctx context.Context) (string, string) {
+	cfg, err := a.conf(ctx)
+	if err != nil {
+		return PermWarn, err.Error()
+	}
+	part := awsPartition(cfg.Region)
+	ctxKeys := map[string]string{"iam:PassedToService": "ec2.amazonaws.com", "iam:PolicyARN": awsSSMCorePolicy(cfg.Region)}
+	st, why := a.simulate(ctx, []string{"iam:CreateRole", "iam:AttachRolePolicy", "iam:PassRole"},
+		func(acct string) string { return "arn:" + part + ":iam::" + acct + ":role/" + AWSSSMName }, ctxKeys)
+	if st != PermOK {
+		return st, why
+	}
+	return a.simulate(ctx, []string{"iam:GetInstanceProfile", "iam:CreateInstanceProfile", "iam:AddRoleToInstanceProfile"},
+		func(acct string) string { return "arn:" + part + ":iam::" + acct + ":instance-profile/" + AWSSSMName }, nil)
 }
 
 // simulate asks IAM whether the profile's own policies allow actions (an
 // organisation's rules aren't seen), for when there's no machine to try a
 // dry run on.
-func (a *AWS) simulate(ctx context.Context, actions []string) (string, string) {
+// resource, when given, names the resource for the account; extra adds
+// condition keys to the request.
+func (a *AWS) simulate(ctx context.Context, actions []string, resource func(account string) string, extra map[string]string) (string, string) {
 	cfg, err := a.conf(ctx)
 	if err != nil {
 		return PermWarn, err.Error()
@@ -362,6 +406,20 @@ func (a *AWS) simulate(ctx context.Context, actions []string) (string, string) {
 		"ContextEntries.member.1.ContextKeyValues.member.1": {"1"}}
 	for i, act := range actions {
 		p.Set("ActionNames.member."+strconv.Itoa(i+1), act)
+	}
+	if resource != nil {
+		p.Set("ResourceArns.member.1", resource(aws.ToString(who.Account)))
+	}
+	keys := make([]string, 0, len(extra))
+	for k := range extra {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for i, k := range keys {
+		n := "ContextEntries.member." + strconv.Itoa(i+2)
+		p.Set(n+".ContextKeyName", k)
+		p.Set(n+".ContextKeyType", "string")
+		p.Set(n+".ContextKeyValues.member.1", extra[k])
 	}
 	var out struct {
 		Results []struct {

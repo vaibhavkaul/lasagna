@@ -235,49 +235,72 @@ func TestAWSDeleteKeyPairFails(t *testing.T) {
 // A new machine boots with a host key made on this Mac, pinned under its
 // instance ID before anything connects, and its logins require that key.
 // Its root volume is encrypted and its metadata service takes IMDSv2 only.
+// Through Session Manager it gets Lasagna's own instance profile (made,
+// then waited for) and a security group that lets nothing in.
 func TestAWSCreate(t *testing.T) {
+	defer func(w time.Duration) { awsProfileWait = w }(awsProfileWait)
+	awsProfileWait = 0
 	var mu sync.Mutex
 	calls := map[string]url.Values{}
+	var order []string
+	runs := 0
 	a := stubAWS(t, func(action string, form url.Values) (int, string) {
 		mu.Lock()
 		defer mu.Unlock()
 		calls[action] = form
+		order = append(order, action)
 		switch action {
 		case "DescribeImages":
 			return 200, `<DescribeImagesResponse><imagesSet><item><rootDeviceName>/dev/xvda</rootDeviceName></item></imagesSet></DescribeImagesResponse>`
 		case "DescribeSubnets":
 			return 200, `<DescribeSubnetsResponse><subnetSet><item><subnetId>subnet-0a</subnetId><vpcId>vpc-0a</vpcId><availabilityZone>us-east-1a</availabilityZone><defaultForAz>true</defaultForAz></item></subnetSet></DescribeSubnetsResponse>`
-		case "DescribeInstanceTypeOfferings", "ImportKeyPair", "AuthorizeSecurityGroupIngress":
+		case "GetInstanceProfile":
+			return 404, `<ErrorResponse><Error><Code>NoSuchEntity</Code><Message>not found</Message></Error></ErrorResponse>`
+		case "DescribeInstanceTypeOfferings", "ImportKeyPair", "CreateRole", "AttachRolePolicy", "CreateInstanceProfile", "AddRoleToInstanceProfile":
 			return 200, `<Response></Response>`
 		case "CreateSecurityGroup":
 			return 200, `<CreateSecurityGroupResponse><groupId>sg-0a</groupId></CreateSecurityGroupResponse>`
 		case "RunInstances":
+			if runs++; runs == 1 {
+				return 400, `<Response><Errors><Error><Code>InvalidParameterValue</Code><Message>Value (lasagna-ssm) for parameter iamInstanceProfile.name is invalid. Invalid IAM Instance Profile name</Message></Error></Errors></Response>`
+			}
 			return 200, `<RunInstancesResponse><instancesSet>` + xmlInstance("i-0new", "t3.small", "pending", nil) + `</instancesSet></RunInstancesResponse>`
 		}
 		return 400, `<Response><Errors><Error><Code>Unexpected</Code><Message>` + action + `</Message></Error></Errors></Response>`
 	})
-	a.AMI = "ami-0sample"
-	a.PublicIP = func(context.Context) (string, error) { return "198.51.100.4", nil }
+	a.AMI, a.SSM = "ami-0sample", true
 	m, err := a.Create(context.Background(), Spec{Name: "al-dente", VCPU: 2, MemoryGiB: 2})
 	if err != nil || m.ID != "i-0new" {
 		t.Fatalf("create: %+v %v", m, err)
 	}
+	if calls["AuthorizeSecurityGroupIngress"] != nil || calls["CreateSecurityGroup"] == nil || runs != 2 {
+		t.Fatalf("calls: %v", order)
+	}
+	if !strings.Contains(calls["CreateRole"].Get("AssumeRolePolicyDocument"), `"Service":"ec2.amazonaws.com"`) ||
+		calls["AttachRolePolicy"].Get("PolicyArn") != "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore" ||
+		calls["AddRoleToInstanceProfile"].Get("RoleName") != AWSSSMName {
+		t.Fatalf("the Session Manager role: %v", calls)
+	}
 	run := calls["RunInstances"]
+	if run.Get("IamInstanceProfile.Name") != AWSSSMName || run.Get("NetworkInterface.1.SecurityGroupId.1") != "sg-0a" ||
+		run.Get("NetworkInterface.1.AssociatePublicIpAddress") != "" {
+		t.Fatalf("run: %v", run)
+	}
+	if run.Get("BlockDeviceMapping.1.Ebs.Encrypted") != "true" || run.Get("MetadataOptions.HttpTokens") != "required" ||
+		run.Get("MetadataOptions.HttpPutResponseHopLimit") != "1" {
+		t.Fatalf("the root volume isn't encrypted or IMDSv2 isn't required with one hop: %v", run)
+	}
 	ud, _ := base64.StdEncoding.DecodeString(run.Get("UserData"))
 	var cfg struct {
 		Keys map[string]string `json:"ssh_keys"`
 	}
 	if !strings.HasPrefix(string(ud), "#cloud-config\n") || json.Unmarshal(ud[len("#cloud-config\n"):], &cfg) != nil ||
-		!strings.Contains(cfg.Keys["ed25519_private"], "OPENSSH PRIVATE KEY") {
+		!strings.Contains(cfg.Keys["ed25519_private"], "OPENSSH PRIVATE KEY") || !strings.Contains(string(ud), "amazon-ssm-agent") {
 		t.Fatalf("user data:\n%s", ud)
 	}
 	pinned := hostkeys.Keys(filepath.Join(a.KeyDir, "known_hosts"), "i-0new")
 	if len(pinned) != 1 || pinned[0] != cfg.Keys["ed25519_public"] {
 		t.Fatalf("pinned %v, booted with %q", pinned, cfg.Keys["ed25519_public"])
-	}
-	if run.Get("BlockDeviceMapping.1.Ebs.Encrypted") != "true" || run.Get("MetadataOptions.HttpTokens") != "required" ||
-		run.Get("MetadataOptions.HttpPutResponseHopLimit") != "1" {
-		t.Fatalf("the root volume isn't encrypted or IMDSv2 isn't required with one hop: %v", run)
 	}
 	if !strings.Contains(run.Encode(), "lasagna.hostkey") {
 		t.Fatalf("the instance isn't marked as pinned: %v", run)
@@ -285,5 +308,56 @@ func TestAWSCreate(t *testing.T) {
 	args := strings.Join(a.SSHArgs("i-0new", SSHLogin{Port: 22, KnownHostsFile: filepath.Join(a.KeyDir, "known_hosts"), HostKeyAlias: "i-0new"}), " ")
 	if !strings.Contains(args, "StrictHostKeyChecking=yes") {
 		t.Fatalf("ssh args: %s", args)
+	}
+}
+
+// The permission check picks Session Manager whenever it can work (here
+// Lasagna may make its own role); without the session-manager-plugin it
+// falls back to port 22 and says why.
+func TestAWSPermissionsPreferSSM(t *testing.T) {
+	defer func(f func() string) { sessionManagerPlugin = f }(sessionManagerPlugin)
+	var simulated []string
+	var mu sync.Mutex
+	a := stubAWS(t, func(action string, form url.Values) (int, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if form.Get("DryRun") == "true" {
+			return 412, `<Response><Errors><Error><Code>DryRunOperation</Code><Message>would have worked</Message></Error></Errors></Response>`
+		}
+		switch action {
+		case "GetCallerIdentity":
+			return 200, `<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>arn:aws:iam::123456789012:user/sample</Arn><UserId>AIDSAMPLE</UserId><Account>123456789012</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`
+		case "DescribeSubnets":
+			return 200, `<DescribeSubnetsResponse><subnetSet><item><subnetId>subnet-0a</subnetId><vpcId>vpc-0a</vpcId><availabilityZone>us-east-1a</availabilityZone><defaultForAz>true</defaultForAz></item></subnetSet></DescribeSubnetsResponse>`
+		case "GetInstanceProfile":
+			return 404, `<ErrorResponse><Error><Code>NoSuchEntity</Code><Message>not found</Message></Error></ErrorResponse>`
+		case "SimulatePrincipalPolicy":
+			simulated = append(simulated, form.Get("ResourceArns.member.1"))
+			return 200, `<SimulatePrincipalPolicyResponse><SimulatePrincipalPolicyResult><EvaluationResults><member><EvalActionName>x</EvalActionName><EvalDecision>allowed</EvalDecision></member></EvaluationResults></SimulatePrincipalPolicyResult></SimulatePrincipalPolicyResponse>`
+		}
+		return 200, `<Response></Response>`
+	})
+	a.AMI = "ami-0sample"
+	for _, plugin := range []string{"/opt/sample/session-manager-plugin", ""} {
+		sessionManagerPlugin = func() string { return plugin }
+		rep, err := a.Permissions(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ssm AWSPerm
+		for _, p := range rep.Perms {
+			if p.ID == "ssm" {
+				ssm = p
+			}
+		}
+		switch {
+		case plugin != "" && (!rep.UseSSM || ssm.Status != PermOK || !strings.Contains(ssm.Detail, "Lasagna will make it")):
+			t.Fatalf("with the plugin: %+v %+v", rep.UseSSM, ssm)
+		case plugin == "" && (rep.UseSSM || ssm.Status != PermWarn || !strings.Contains(ssm.Detail, "port 22")):
+			t.Fatalf("without the plugin: %+v %+v", rep.UseSSM, ssm)
+		}
+	}
+	if !strings.Contains(strings.Join(simulated, " "), "arn:aws:iam::123456789012:role/lasagna-ssm") {
+		t.Fatalf("simulated on %v", simulated)
 	}
 }
