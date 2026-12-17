@@ -20,7 +20,7 @@ import {
   PairTabs, PairTab, PairChatCard, MentionList, PairPicker, PairFace, mentionsFor, pairBlocker, pairPeople, startPair, endPair,
   askPair, unreadFor, type Pairing,
 } from './pairing';
-import { viewportFrame, mentionQuery, mentionRoute, autoApproveText, mergePairItem } from './logic';
+import { viewportFrame, mentionQuery, mentionRoute, autoApproveText, mergePairItem, markdown } from './logic';
 
 type Work = any;
 type Item = any;
@@ -162,79 +162,6 @@ function harnessName(n?: string) {
   return ({ codex: 'Codex', agy: 'Antigravity', claude: 'Claude Code' } as Record<string, string>)[n] || n;
 }
 const boxTitle = (b: any) => (b ? b.name || b.id : '');
-
-// ---- markdown ------------------------------------------------------------
-
-// A small markdown renderer for the agent's replies: everything is escaped,
-// and only these tags are made: headings, paragraphs, lists, quotes, code,
-// tables, bold, italic, inline code and http(s) links.
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-function inline(src: string): string {
-  const codes: string[] = [];
-  let s = src.replace(/`([^`]+)`/g, (_m, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
-  s = esc(s);
-  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, t, u) => `<a href="${u}" target="_blank" rel="noopener">${t}</a>`);
-  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  s = s.replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
-  s = s.replace(/(^|[\s(])_([^_\s][^_]*)_(?=[\s.,;:)!?]|$)/g, '$1<em>$2</em>');
-  return s.replace(/\u0000(\d+)\u0000/g, (_m, i) => `<code>${esc(codes[+i])}</code>`);
-}
-
-function markdown(src: string): string {
-  const lines = (src || '').replace(/\r/g, '').split('\n');
-  const out: string[] = [];
-  let i = 0;
-  const cells = (l: string) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
-  while (i < lines.length) {
-    const l = lines[i];
-    if (/^\s*```/.test(l)) {
-      const body: string[] = [];
-      i++;
-      while (i < lines.length && !/^\s*```/.test(lines[i])) body.push(lines[i++]);
-      i++;
-      out.push(`<pre><button type="button" class="copy" data-copy aria-label="Copy code">Copy</button><code>${esc(body.join('\n'))}</code></pre>`);
-      continue;
-    }
-    if (/^\s*$/.test(l)) { i++; continue; }
-    const hm = /^(#{1,6})\s+(.*)$/.exec(l);
-    if (hm) { const n = Math.min(3, hm[1].length); out.push(`<h${n}>${inline(hm[2])}</h${n}>`); i++; continue; }
-    if (l.includes('|') && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
-      const head = cells(l);
-      i += 2;
-      const rows: string[][] = [];
-      while (i < lines.length && lines[i].includes('|') && lines[i].trim()) rows.push(cells(lines[i++]));
-      out.push('<div class="tbl"><table><thead><tr>' + head.map((c) => `<th>${inline(c)}</th>`).join('') + '</tr></thead><tbody>' +
-        rows.map((r) => '<tr>' + r.map((c) => `<td>${inline(c)}</td>`).join('') + '</tr>').join('') + '</tbody></table></div>');
-      continue;
-    }
-    if (/^\s*>/.test(l)) {
-      const q: string[] = [];
-      while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, ''));
-      out.push(`<blockquote>${inline(q.join(' '))}</blockquote>`);
-      continue;
-    }
-    if (/^\s*([-*+]|\d+[.)])\s+/.test(l)) {
-      const ordered = /^\s*\d/.test(l);
-      const items: string[] = [];
-      while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) {
-        let it = lines[i++].replace(/^\s*([-*+]|\d+[.)])\s+/, '');
-        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) it += ' ' + lines[i++].trim();
-        items.push(`<li>${inline(it)}</li>`);
-      }
-      out.push(ordered ? `<ol>${items.join('')}</ol>` : `<ul>${items.join('')}</ul>`);
-      continue;
-    }
-    const p: string[] = [];
-    while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,6}\s|>|[-*+]\s|\d+[.)]\s)/.test(lines[i])) {
-      if (lines[i].includes('|') && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) break;
-      p.push(lines[i++]);
-    }
-    if (p.length) out.push(`<p>${inline(p.join(' '))}</p>`);
-    else i++;
-  }
-  return out.join('');
-}
 
 // ---- sign in -------------------------------------------------------------
 
