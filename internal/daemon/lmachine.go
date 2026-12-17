@@ -643,7 +643,10 @@ func (s *Server) machineConnect(p cloud.Provider, id string) error {
 	}
 	if _, on := s.machineNode(name); !on {
 		step("joining this Mac")
-		code := s.newInvite(name, false)
+		code, err := s.newInvite(name, false)
+		if err != nil {
+			return s.failStage(id, api.StageConnect, err, "")
+		}
 		if out, err := s.boxSSH(ctx, p, id, cloud.JoinCommand(code, name), nil); err != nil {
 			return s.failStage(id, api.StageConnect, errors.New("lasagna join failed"), tail(out, 20))
 		}

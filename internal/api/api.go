@@ -1012,6 +1012,9 @@ type Node struct {
 	Behind bool `json:"behind,omitempty"`
 	// Update is an update started from here, under way or just ended.
 	Update *NodeUpdate `json:"update,omitempty"`
+	// Legacy says it joined before node connections were encrypted: it
+	// still connects over plain HTTP with its token until it joins again.
+	Legacy bool `json:"legacy,omitempty"`
 }
 
 // HasFeature reports whether a connected node said it can do f.
@@ -1122,6 +1125,9 @@ type MoveDone struct {
 // NodeInvite is POST /nodes/invite: a one-time code another machine joins
 // with, and the command to run there.
 type NodeInvite struct {
+	// Code is CODE.PIN: the one-time code and the pin (SHA-256) of this
+	// machine's node certificate authority, which the joining machine
+	// checks this machine's certificate against.
 	Code    string `json:"code"`
 	Main    string `json:"main"`
 	Command string `json:"command"`
@@ -1143,13 +1149,24 @@ type NodeJoin struct {
 	Code    string `json:"code"`
 	Name    string `json:"name"`
 	Version string `json:"version"`
+	// CSR is the node's certificate request (PEM): the main answers with
+	// a client certificate for its key.
+	CSR string `json:"csr,omitempty"`
 }
 
-// NodeJoined is the answer to NodeJoin: the node's id and its token for
-// /nodes/connect.
+// NodeJoined is the answer to NodeJoin: the node's id, its token and its
+// client certificate (PEM) for /nodes/connect.
 type NodeJoined struct {
 	NodeID string `json:"node_id"`
 	Token  string `json:"token"`
+	Cert   string `json:"cert,omitempty"`
+}
+
+// NodeRenew is POST /nodes/renew: a node asks for a new certificate for a
+// new key, over a connection its current certificate signs in. The answer
+// is a NodeJoined with Cert.
+type NodeRenew struct {
+	CSR string `json:"csr"`
 }
 
 // NodeMsg is one message on a node's connection, either way: a request
@@ -1235,8 +1252,13 @@ type RemoteStatus struct {
 // code.
 type JoinMain struct {
 	Main string `json:"main"`
+	// Code is the invite as the main prints it: the one-time code and the
+	// pin of the main's certificate authority, CODE.PIN.
 	Code string `json:"code"`
 	Name string `json:"name,omitempty"`
+	// Socket is a unix socket that reaches the main, tried before Main: a
+	// cloud machine's tunnel or relay in its own 0700 folder.
+	Socket string `json:"socket,omitempty"`
 }
 
 // NodeCount is "connected/total" for the joined nodes, as the UIs show

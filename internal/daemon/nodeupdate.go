@@ -273,6 +273,9 @@ func (s *Server) withLive(n api.Node) api.Node {
 	}
 	h.mu.Unlock()
 	n.Warning = s.versionWarning(n.Version)
+	if n.Legacy {
+		n.Warning = strings.TrimPrefix(n.Warning+"; "+fmt.Sprintf(legacyWarning, n.Name), "; ")
+	}
 	n.Behind = s.behind(n.Version)
 	n.Update = s.nodeUpdate(n.ID)
 	return n
