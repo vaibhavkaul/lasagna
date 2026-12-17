@@ -35,6 +35,13 @@ export async function api(path: string, opts: { method?: string; body?: any; raw
 }
 
 export const enc = encodeURIComponent;
+
+// A link the daemon gave, for an href: only an http(s) one, so a
+// javascript: or data: URL in a ticket, PR or doc can't run in the page.
+export function safeHref(u?: string): string | undefined {
+  if (!u) return undefined;
+  try { const p = new URL(u, location.href).protocol; return p === 'http:' || p === 'https:' ? u : undefined; } catch { return undefined; }
+}
 export const wpath = (id: string) => '/works/' + enc(id);
 export const wsURL = (path: string) => (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + path;
 const PHONE = '(max-width: 699px)';

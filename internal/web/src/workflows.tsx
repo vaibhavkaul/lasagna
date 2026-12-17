@@ -4,7 +4,7 @@
 // step by step, and deletes them. The chat shows each firing as a card.
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, showToast, Sheet, Switch, HttpError, SentLine, usePopover, ago, useAction } from './common';
+import { api, enc, wpath, fail, showToast, Sheet, Switch, HttpError, SentLine, usePopover, ago, useAction, safeHref } from './common';
 import { profileOf, profilesOf } from './teammates';
 import { firstName } from './logic';
 
@@ -422,7 +422,7 @@ function RuleCard({ rule, cat, focus }: any) {
           <summary class="small muted">Last run: {runOutcome(last)}, {ago(last.created, { style: 'long' })} on {last.ref || last.work_summary || last.work}</summary>
           <div class="small">
             {last.why && <div class="muted">Ran because {last.why}</div>}
-            {last.work_summary && <div class="muted">Work: {last.work_summary}{last.pr && <Fragment> · <a href={last.pr} target="_blank" rel="noopener">{last.ref || 'PR'}</a></Fragment>}</div>}
+            {last.work_summary && <div class="muted">Work: {last.work_summary}{last.pr && <Fragment> · <a href={safeHref(last.pr)} target="_blank" rel="noopener">{last.ref || 'PR'}</a></Fragment>}</div>}
             {last.before && <BeforeRound b={last.before} error={last.error} />}
             {(last.did || []).map((d: string, i: number) => <div key={i}>• {d}</div>)}
             {last.state === 'pending' && (last.plan || []).map((d: string, i: number) => <div key={'p' + i} class="muted">Will {d.charAt(0).toLowerCase() + d.slice(1)}</div>)}

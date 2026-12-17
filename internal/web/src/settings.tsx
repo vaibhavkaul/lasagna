@@ -5,7 +5,7 @@
 // it; on a phone, the list and then the row.
 import { h, Fragment } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
-import { ls, api, enc, fail, Badge, Sheet, Switch, Dot, DotKind, copyText, useNow, ago } from './common';
+import { ls, api, enc, fail, Badge, Sheet, Switch, Dot, DotKind, copyText, useNow, ago, safeHref } from './common';
 import * as Look from './theme';
 
 // ---- formatting ------------------------------------------------------------
@@ -637,7 +637,7 @@ function ProviderSetup({ provider: p, reload }: any) {
             <button class="btn primary" type="submit" disabled={busy || !key.trim()}>{busy ? 'Checking…' : 'Save'}</button>
             {replacing && <button type="button" class="btn" onClick={() => { setReplacing(false); setKey(''); }}>Cancel</button>}
           </div>
-          {p.key_url && <a class="small" href={p.key_url} target="_blank" rel="noopener">Get a key from the {p.title} dashboard</a>}
+          {p.key_url && <a class="small" href={safeHref(p.key_url)} target="_blank" rel="noopener">Get a key from the {p.title} dashboard</a>}
         </form>
       )}
       {error && <div class="small c-danger">{error}</div>}
@@ -1003,7 +1003,7 @@ function SetupBox({ t, check }: any) {
           <button class="btn" style="height:26px;padding:0 10px" onClick={() => copyText(cmd)}>Copy</button>
         </div>
       ))}
-      <div class="row">{g && <a class="small" href={g.docs} target="_blank" rel="noopener">Its docs</a>}<span class="grow" />
+      <div class="row">{g && <a class="small" href={safeHref(g.docs)} target="_blank" rel="noopener">Its docs</a>}<span class="grow" />
         <button class="btn" style="height:26px;padding:0 10px" onClick={check}>Check again</button></div>
     </div>
   );

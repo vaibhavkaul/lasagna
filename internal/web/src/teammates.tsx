@@ -5,7 +5,7 @@
 // take" menu, the take's chat card, and "Who will review this".
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, showToast, Sheet, SentLine, usePopover, ago, plural, useAction, initials, hue } from './common';
+import { api, enc, wpath, fail, showToast, Sheet, SentLine, usePopover, ago, plural, useAction, initials, hue, safeHref } from './common';
 import { firstName, display, hasProfile } from './logic';
 
 type Teammate = any;
@@ -447,7 +447,7 @@ function Section({ t, section, title, lines, ranked, counted }: any) {
           <div style="flex:1;min-width:0">
             <div>{l.text}{counted && l.count > 0 && <span class="faint"> ({l.count} times)</span>}{l.mine && <span class="tm-mine">YOUR EDIT</span>}</div>
             {(l.evidence || []).length > 0 && <div class="small muted">e.g. {l.evidence.map((u: string, i: number) => (
-              <Fragment key={u}>{i > 0 && ', '}<a href={u} target="_blank" rel="noopener">{evLabel(u)}</a></Fragment>))}</div>}
+              <Fragment key={u}>{i > 0 && ', '}<a href={safeHref(u)} target="_blank" rel="noopener">{evLabel(u)}</a></Fragment>))}</div>}
           </div>
           <button class="icon tm-ic" aria-label="Edit this line" title="Edit" onClick={() => { setEditing(l.id); setText(l.text); }}>✎</button>
           <button class="icon tm-ic" aria-label="Delete this line" title="Delete" onClick={() => save(l.id, true)}>×</button>
@@ -617,7 +617,7 @@ export function TakeCard({ it, w }: { it: any; w: any }) {
           <div class="small" style="font-weight:600">What {possessive(first)} PR comments likely mean</div>
           {p.explains.map((e: any) => (
             <div key={e.url} class="small">
-              <a href={e.url} target="_blank" rel="noopener">“{e.comment}”</a>{e.file && <span class="faint mono"> {e.file}</span>}
+              <a href={safeHref(e.url)} target="_blank" rel="noopener">“{e.comment}”</a>{e.file && <span class="faint mono"> {e.file}</span>}
               <div class="muted">{e.means}</div>
             </div>
           ))}

@@ -5,7 +5,7 @@
 // As the Mac app's PairViews.
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, ls, Sheet, Switch, SentLine, usePopover, ago, useAction } from './common';
+import { api, enc, wpath, fail, ls, Sheet, Switch, SentLine, usePopover, ago, useAction, safeHref } from './common';
 import { Avatar, possessive, profileOf } from './teammates';
 import {
   pairSendable, pairLabel, pairPlace, pairReading, CHATTINESS, shortLink, mergePairItem, pairNewest, pairUnread,
@@ -174,7 +174,7 @@ export function PairTab({ w, p, onPair }: { w: any; p: Pairing | null | undefine
 
 const Evidence = ({ list }: { list?: string[] }) => (list || []).length ? (
   <div class="small row" style="gap:6px"><span class="faint">e.g.</span>
-    {(list || []).map((u) => <a key={u} href={u} target="_blank" rel="noopener" title={u}>{shortLink(u)}</a>)}</div>
+    {(list || []).map((u) => <a key={u} href={safeHref(u)} target="_blank" rel="noopener" title={u}>{shortLink(u)}</a>)}</div>
 ) : null;
 
 async function itemAction(it: any, action: string, p: Pairing | null | undefined, onPair: SetPair) {

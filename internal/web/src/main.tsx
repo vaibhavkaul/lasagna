@@ -6,7 +6,7 @@ import { h, render, Fragment } from 'preact';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'preact/hooks';
 import { Terminal } from '@xterm/xterm';
 import {
-  ls, setSignedOut, HttpError, api, enc, wpath, wsURL, isPhone, usePhone, isWide, when, ago, took, since, useNow, plural, useAction,
+  ls, setSignedOut, HttpError, api, enc, safeHref, wpath, wsURL, isPhone, usePhone, isWide, when, ago, took, since, useNow, plural, useAction,
   showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText, tapFocus, Boundary, composing, memo, usePopover,
 } from './common';
 import { Settings } from './settings';
@@ -820,7 +820,7 @@ const ChatItem = memo(function ChatItem({ it, now, bx, w, tms, onReply }: { it: 
       const head = a.state === 'auto' ? 'Auto-approved (your setting)' : a.state === 'declined' ? 'You declined' : a.state === 'failed' ? 'You approved, but it failed' : 'You approved';
       return (
         <div class={'small ' + (a.state === 'failed' ? 'c-danger' : 'muted')}>✓ {head}: {a.state === 'declined' ? a.summary : a.outcome || a.summary}
-          {a.url && <> · <a href={a.url} target="_blank" rel="noopener">Open</a></>}</div>
+          {a.url && <> · <a href={safeHref(a.url)} target="_blank" rel="noopener">Open</a></>}</div>
       );
     }
   }
@@ -1811,7 +1811,7 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }
       {(w.tickets || []).length > 0 && <Group title="Tickets">
         {w.tickets.map((t: any) => (
           <div key={t.key}>
-            <div class="line"><span class="faint">▭</span><a class="t" href={t.url} target="_blank" rel="noopener" style="font-weight:600;color:var(--text)">{t.key}</a>{t.status && <span class="tag">{t.status}</span>}</div>
+            <div class="line"><span class="faint">▭</span><a class="t" href={safeHref(t.url)} target="_blank" rel="noopener" style="font-weight:600;color:var(--text)">{t.key}</a>{t.status && <span class="tag">{t.status}</span>}</div>
             {t.title && <div class="small muted" style="padding-left:19px">{t.title}</div>}
           </div>
         ))}
@@ -1842,7 +1842,7 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }
             <div class="small faint">{repo}</div>
             {prs.map((p) => { const [g, c] = glyph(p); return (
               <div class="line" key={p.url}><span class={c} style="width:12px">{g}</span>
-                <a href={p.url} target="_blank" rel="noopener" style="font-weight:500;color:var(--text)">#{p.number}</a>
+                <a href={safeHref(p.url)} target="_blank" rel="noopener" style="font-weight:500;color:var(--text)">#{p.number}</a>
                 <span class="t grow" style="color:var(--text2)">{p.title}</span>
                 {!ro && <button class="icon rm" style="width:20px;height:20px" title={`Remove #${p.number} from this work (the PR itself stays)`} aria-label={'Remove #' + p.number + ' from this work'}
                   onClick={() => api(wpath(id) + '/linked-prs?url=' + enc(p.url), { method: 'DELETE' }).catch(fail)}>×</button>}</div>
@@ -1855,7 +1855,7 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }
         {(w.links || []).map((l: any) => (
           <div class="line" key={l.n}>
             <span class="faint" style="width:12px" aria-hidden="true">{({ artifact: '✦', wiki: '❡', doc: '▤' } as Record<string, string>)[l.kind] || '↗'}</span>
-            <a class="t grow" href={l.url} target="_blank" rel="noopener" style="color:var(--text)">{l.title || l.url}</a>
+            <a class="t grow" href={safeHref(l.url)} target="_blank" rel="noopener" style="color:var(--text)">{l.title || l.url}</a>
             {!done && <button class="icon" style="width:20px;height:20px" aria-label={'Remove ' + (l.title || l.url)} onClick={() => api(wpath(id) + '/links/' + l.n, { method: 'DELETE' }).catch(fail)}>×</button>}
           </div>
         ))}
@@ -2353,7 +2353,7 @@ function MoveSheet({ w, to, label, onClose, onMoved }: any) {
 function History({ onClose }: any) {
   const [list, setList] = useState<Work[] | null>(null);
   useEffect(() => { api('/works?status=completed').then((l: any) => setList((l || []).sort((a: Work, b: Work) => (b.completed || 0) - (a.completed || 0)))).catch(fail); }, []);
-  const link = (w: Work) => allPRs(w)[0]?.url || (w.tickets || []).find((t: any) => t.url)?.url;
+  const link = (w: Work) => safeHref(allPRs(w)[0]?.url || (w.tickets || []).find((t: any) => t.url)?.url);
   return (
     <Sheet title="Completed" onClose={onClose}>
       <h2>Completed {list && <span class="faint" style="font-weight:400;font-size:14px">{list.length}</span>}<span class="grow" /><button class="btn" onClick={onClose}>Done</button></h2>
