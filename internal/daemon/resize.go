@@ -210,10 +210,13 @@ func (s *Server) resize(p cloud.Provider, provider string, old cloud.Machine, ne
 	}
 }
 
-// forgetBox drops Lasagna's record of a box that's gone.
+// forgetBox drops Lasagna's record of a box that's gone. It holds
+// machineMu so a change already reading the record can't write it back.
 func (s *Server) forgetBox(id string) {
+	machineMu.Lock()
 	_ = os.Remove(s.boxPath(id))
 	_ = os.Remove(s.meterPath(id))
+	machineMu.Unlock()
 	s.forgetMachines()
 }
 

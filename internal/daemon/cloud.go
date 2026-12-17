@@ -477,7 +477,7 @@ func (s *Server) newBox(ctx context.Context, req api.NewMachine, machine *machin
 	}
 	if machine != nil {
 		machine.Name = name
-		s.updateBox(m.ID, func(r *boxRecord) {
+		s.upsertBox(m.ID, func(r *boxRecord) {
 			*r = boxRecord{Provider: req.Provider, Phase: api.PhaseCreating, Needs: req.Needs, Role: api.RoleMachine, Machine: machine}
 		})
 		return s.cloudBox(p, m, req.Provider), nil
@@ -489,10 +489,10 @@ func (s *Server) newBox(ctx context.Context, req api.NewMachine, machine *machin
 
 // bringUp waits for a new machine to run, then installs what it needs.
 func (s *Server) bringUp(p cloud.Provider, id string, needs []api.Need) {
-	rec, _ := s.boxRecord(id)
+	// Only the install's own fields change: a Stop or Destroy pressed
+	// meanwhile keeps its pending state, and a deleted box stays deleted.
 	fail := func(msg, tail string) {
-		rec.Phase, rec.Error, rec.LogTail, rec.Step = api.PhaseFailed, msg, tail, ""
-		s.saveBox(id, rec)
+		s.updateBox(id, func(r *boxRecord) { r.Phase, r.Error, r.LogTail, r.Step = api.PhaseFailed, msg, tail, "" })
 	}
 	deadline := time.Now().Add(bootTimeout)
 	for {
@@ -516,14 +516,14 @@ func (s *Server) bringUp(p cloud.Provider, id string, needs []api.Need) {
 		}
 		break
 	}
-	s.install(p, id, needs, &rec, fail)
+	s.install(p, id, needs, fail)
 }
 
 // install runs the first-boot install on a running box and follows it:
 // the script is started detached (cloud.StartSetup), then short commands
 // read its step and, once it ends, its exit code. The box is ready only
 // when the script exited 0 and its ready marker is there.
-func (s *Server) install(p cloud.Provider, id string, needs []api.Need, rec *boxRecord, fail func(msg, tail string)) {
+func (s *Server) install(p cloud.Provider, id string, needs []api.Need, fail func(msg, tail string)) {
 	run := func(cmd string, t time.Duration) (cloud.Result, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), t+30*time.Second)
 		defer cancel()
@@ -535,8 +535,10 @@ func (s *Server) install(p cloud.Provider, id string, needs []api.Need, rec *box
 		}
 		return ""
 	}
-	rec.Phase, rec.Step, rec.Error, rec.LogTail, rec.Verified, rec.Versions = api.PhaseInstalling, "", "", "", false, ""
-	s.saveBox(id, *rec)
+	s.updateBox(id, func(r *boxRecord) {
+		r.Phase, r.Step, r.Error, r.LogTail, r.Verified, r.Versions = api.PhaseInstalling, "", "", "", false, ""
+	})
+	step := ""
 	res, err := run(cloud.StartSetup(cloud.Bootstrap(needs)), 2*time.Minute)
 	switch {
 	case err != nil:
@@ -558,9 +560,9 @@ func (s *Server) install(p cloud.Provider, id string, needs []api.Need, rec *box
 			continue // a blip; ask again
 		}
 		st := cloud.ParseSetup(res.Output)
-		if st.Step != "" && st.Step != rec.Step {
-			rec.Step = st.Step
-			s.saveBox(id, *rec)
+		if st.Step != "" && st.Step != step {
+			step = st.Step
+			s.updateBox(id, func(r *boxRecord) { r.Step = step })
 		}
 		if !st.Done {
 			if time.Now().After(deadline) {
@@ -578,15 +580,17 @@ func (s *Server) install(p cloud.Provider, id string, needs []api.Need, rec *box
 			fail("the install ended but its ready marker isn't there", logTail())
 			return
 		}
-		rec.Phase, rec.Step, rec.Error, rec.LogTail = api.PhaseReady, "", "", ""
-		rec.Verified, rec.Versions = true, strings.TrimSpace(chk.Output)
+		versions := strings.TrimSpace(chk.Output)
 		if api.WantsDocker(needs) {
 			// Docker not coming up leaves the box usable; the versions say so.
 			if st := waitDocker(p, id, dockerWait); st != "" {
-				rec.Versions += "\ndocker engine: " + st
+				versions += "\ndocker engine: " + st
 			}
 		}
-		s.saveBox(id, *rec)
+		s.updateBox(id, func(r *boxRecord) {
+			r.Phase, r.Step, r.Error, r.LogTail = api.PhaseReady, "", "", ""
+			r.Verified, r.Versions = true, versions
+		})
 		return
 	}
 }
@@ -756,17 +760,12 @@ func (s *Server) cloudAction(ctx context.Context, provider, id, action string) e
 		}
 		// Forgetting it: signed out, its node removed, its record gone.
 		s.signOutMachine(p, id)
-		_ = os.Remove(s.boxPath(id))
-		s.forgetMachines()
+		s.forgetBox(id)
 		return nil
 	}
 	pending := map[string]string{"start": api.PendingStarting, "stop": api.PendingStopping, "delete": api.PendingDeleting}[action]
 	if pending == "" {
 		return errors.New("unknown action " + action)
-	}
-	rec, _ := s.boxRecord(id)
-	if rec.Pending != "" {
-		return errors.New("it's already " + rec.Pending)
 	}
 	if action == "stop" && s.boxBusy(id) > 0 {
 		return errors.New("a command is running on it; stop it once that finishes")
@@ -774,10 +773,19 @@ func (s *Server) cloudAction(ctx context.Context, provider, id, action string) e
 	if s.resizing(id) {
 		return errors.New("it's being resized; wait for that to finish")
 	}
-	rec.Provider = provider
-	rec.Pending, rec.PendingSince, rec.ActionError = pending, time.Now().Unix(), ""
-	rec.Resize = nil
-	s.saveBox(id, rec)
+	// Checked and set in one step, so two clicks can't both start it.
+	already := ""
+	s.upsertBox(id, func(r *boxRecord) {
+		if already = r.Pending; already != "" {
+			return
+		}
+		r.Provider = provider
+		r.Pending, r.PendingSince, r.ActionError = pending, time.Now().Unix(), ""
+		r.Resize = nil
+	})
+	if already != "" {
+		return errors.New("it's already " + already)
+	}
 	// The provider can take minutes: the action runs on, the machine shows
 	// it as pending meanwhile, and its record keeps that across restarts
 	// of the app (not the daemon: a restarted daemon picks up from the
@@ -792,16 +800,12 @@ func (s *Server) cloudAction(ctx context.Context, provider, id, action string) e
 func (s *Server) settle(p cloud.Provider, id, action string) {
 	done := func(msg string) {
 		if action == "delete" && msg == "" {
-			_ = os.Remove(s.boxPath(id))
-			_ = os.Remove(s.meterPath(id))
+			s.forgetBox(id)
 			// Works still pointing at it build on this Mac again.
 			s.detachBox(id)
-			s.forgetMachines()
 			return
 		}
-		rec, _ := s.boxRecord(id)
-		rec.Pending, rec.PendingSince, rec.ActionError = "", 0, msg
-		s.saveBox(id, rec)
+		s.updateBox(id, func(r *boxRecord) { r.Pending, r.PendingSince, r.ActionError = "", 0, msg })
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	var err error

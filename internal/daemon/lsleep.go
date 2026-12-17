@@ -149,17 +149,17 @@ func (s *Server) lifeTick(id string, now time.Time) {
 		_ = p.KeepAlive(kctx, id)
 		if lc, ok := p.(cloud.Lifecycle); ok && now.Sub(time.Unix(mr.LifecycleAt, 0)) > 30*time.Minute {
 			if lc.SetLifecycle(kctx, id, machineBackstopMinutes, machineLifetime) == nil {
-				s.updateBox(id, func(r *boxRecord) { r.Machine.LifecycleAt = now.Unix() })
+				s.updateMachine(id, func(m *machineRecord) { m.LifecycleAt = now.Unix() })
 			}
 		}
 		kcancel()
 		if s.machineBusy(mr.Name) {
-			s.updateBox(id, func(r *boxRecord) { r.Machine.LastBusy, r.Machine.Asleep = now.Unix(), false })
+			s.updateMachine(id, func(m *machineRecord) { m.LastBusy, m.Asleep = now.Unix(), false })
 		}
 		return
 	}
 	if mr.Asleep {
-		s.updateBox(id, func(r *boxRecord) { r.Machine.Asleep = false })
+		s.updateMachine(id, func(m *machineRecord) { m.Asleep = false })
 	}
 	if mr.SleepMinutes > 0 && now.Sub(time.Unix(mr.LastBusy, 0)) >= time.Duration(mr.SleepMinutes)*time.Minute {
 		_ = s.SleepMachine(id)
@@ -207,8 +207,8 @@ func (s *Server) WakeMachine(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	s.updateBox(id, func(r *boxRecord) {
-		r.Machine.Asleep, r.Machine.LastBusy, r.Machine.WokeAt = false, time.Now().Unix(), time.Now().Unix()
+	s.updateMachine(id, func(m *machineRecord) {
+		m.Asleep, m.LastBusy, m.WokeAt = false, time.Now().Unix(), time.Now().Unix()
 	})
 	if _, on := s.machineNode(rec.Machine.Name); on && s.transportUp(id) {
 		return nil

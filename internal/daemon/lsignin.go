@@ -310,7 +310,7 @@ func (s *Server) SendClaudeCode(ctx context.Context, provider, id, code string) 
 				return st, errors.New(st.Error)
 			}
 			rec, _ := s.boxRecord(id)
-			return rec.Machine.SignIn.Claude, nil
+			return rec.machine().SignIn.Claude, nil
 		}
 		select {
 		case <-ctx.Done():
@@ -355,9 +355,9 @@ func (s *Server) tokenSignIn(ctx context.Context, p cloud.Provider, id, tool, to
 	s.probeSignIn(ctx, p, id)
 	rec, _ := s.boxRecord(id)
 	s.kickMachine(id)
-	v := rec.Machine.SignIn.GitHub
+	v := rec.machine().SignIn.GitHub
 	if tool == "claude" {
-		v = rec.Machine.SignIn.Claude
+		v = rec.machine().SignIn.Claude
 	}
 	v.Via = "token"
 	if v.State == api.SignInFailed {
@@ -375,11 +375,8 @@ func (s *Server) probeSignIn(ctx context.Context, p cloud.Provider, id string) (
 		return false, false
 	}
 	ghIn, clIn := readSignInProbe(out)
-	s.updateBox(id, func(r *boxRecord) {
-		if r.Machine == nil {
-			return
-		}
-		r.Machine.SignIn.GitHub, r.Machine.SignIn.Claude = ghIn, clIn
+	s.updateMachine(id, func(m *machineRecord) {
+		m.SignIn.GitHub, m.SignIn.Claude = ghIn, clIn
 	})
 	return ghIn.State == api.SignInDone, clIn.State == api.SignInDone
 }
@@ -427,7 +424,7 @@ func (s *Server) signInStatusHandler(w http.ResponseWriter, r *http.Request) {
 		s.probeSignIn(r.Context(), p, id)
 		rec, _ = s.boxRecord(id)
 	}
-	writeJSON(w, http.StatusOK, s.signInView(id, rec.Machine.SignIn))
+	writeJSON(w, http.StatusOK, s.signInView(id, rec.machine().SignIn))
 }
 
 func (s *Server) signInHandler(tool string) http.HandlerFunc {

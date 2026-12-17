@@ -144,7 +144,7 @@ func TestLifecycleLeavesBuildBoxesAlone(t *testing.T) {
 	}
 	m := newMachineRecord("zesty-orzo", 30)
 	m.LastBusy = long.Unix()
-	s.updateBox("mach-1", func(r *boxRecord) { *r = boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: m} })
+	s.upsertBox("mach-1", func(r *boxRecord) { *r = boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: m} })
 	s.lifeTick("mach-1", time.Now())
 	if !slices.Contains(box.calls, "stop") {
 		t.Fatalf("idle machine: %v", box.calls)
@@ -166,7 +166,7 @@ func TestAsleepMachineWakesForAWorkflow(t *testing.T) {
 		Repos: []api.WorkRepo{{Name: "api", Branch: "fix", PRs: []api.PR{{Number: 7, State: "OPEN", URL: url}}}}}}}
 	nodeWorksMu.Unlock()
 	t.Cleanup(func() { nodeWorksMu.Lock(); delete(nodeWorksBy, s); nodeWorksMu.Unlock() })
-	s.updateBox("mach-1", func(r *boxRecord) {
+	s.upsertBox("mach-1", func(r *boxRecord) {
 		*r = boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: newMachineRecord("zesty-orzo", 30)}
 	})
 	s.markAsleep("mach-1", "zesty-orzo")
@@ -213,7 +213,7 @@ func TestStartingWorksBlockedOnSignInDontKeepAMachineAwake(t *testing.T) {
 		m := newMachineRecord("zesty-orzo", 30)
 		m.LastBusy = time.Now().Add(-2 * time.Hour).Unix()
 		m.SignIn.Claude.State = c.claude
-		s.updateBox("mach-1", func(r *boxRecord) { *r = boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: m} })
+		s.upsertBox("mach-1", func(r *boxRecord) { *r = boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: m} })
 		s.lifeTick("mach-1", time.Now())
 		if got := slices.Contains(box.calls, "stop"); got != c.sleeps {
 			t.Errorf("claude %s: stopped = %v (%v)", c.claude, got, box.calls)
@@ -241,5 +241,33 @@ func TestReadSignInProbe(t *testing.T) {
 	_, cl = readSignInProbe("GH:no\nCLAUDE:{\"loggedIn\":false}\n")
 	if cl.State != api.SignInNone {
 		t.Fatalf("signed out: %+v", cl)
+	}
+}
+
+// A machine destroyed while its stages or sign-ins run stays gone: a late
+// change neither brings its record back nor trips on its missing machine.
+func TestDeletedMachineStaysGone(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "lasagna.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := &Server{Store: db, StateDir: dir}
+
+	if s.updateMachine("sb-gone", func(m *machineRecord) { m.Asleep = true }) {
+		t.Error("changed a machine with no record")
+	}
+	s.setStage("sb-gone", api.StageConnect, func(st *api.MachineStage) { st.State = api.StageRunning })
+	if _, ok := s.boxRecord("sb-gone"); ok {
+		t.Fatal("a late change brought the record back")
+	}
+
+	s.upsertBox("sb-box", func(r *boxRecord) { r.Provider = "daytona" })
+	if s.updateMachine("sb-box", func(m *machineRecord) { m.Asleep = true }) {
+		t.Error("changed the machine of a build box")
+	}
+	if rec, _ := s.boxRecord("sb-box"); rec.Machine != nil || rec.machine().Name != "" {
+		t.Errorf("build box record = %+v", rec)
 	}
 }

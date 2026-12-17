@@ -117,7 +117,7 @@ func (s *Server) CloneRepos(ctx context.Context, provider, id string, req api.Ma
 		// The box's config lists the repos its works can use.
 		_, _ = s.boxSSH(ctx, p, id, `lasagna setup "$HOME/`+cloud.MachineWorkdir+`" </dev/null >/dev/null 2>&1; true`, nil)
 	}
-	s.updateBox(id, func(r *boxRecord) { r.Machine.Repos = mergeNames(r.Machine.Repos, done) })
+	s.updateMachine(id, func(m *machineRecord) { m.Repos = mergeNames(m.Repos, done) })
 	s.setStage(id, api.StageRepos, func(st *api.MachineStage) {
 		st.State, st.Step, st.Detail = api.StageDone, "", fmt.Sprintf("%d repos", len(done))
 		if len(done) > 0 {
@@ -270,7 +270,7 @@ func (s *Server) CopyClaude(ctx context.Context, provider, id string, req api.Co
 			return fail(fmt.Errorf("installing plugin %s failed: %s", pl.Name, tail(out, 3)))
 		}
 	}
-	s.updateBox(id, func(r *boxRecord) { r.Machine.Claude = mergeNames(r.Machine.Claude, c.Names) })
+	s.updateMachine(id, func(m *machineRecord) { m.Claude = mergeNames(m.Claude, c.Names) })
 	s.setStage(id, api.StageClaude, func(st *api.MachineStage) {
 		st.State, st.Step, st.Detail = api.StageDone, "", fmt.Sprintf("%d items", len(c.Names))
 	})
@@ -327,7 +327,7 @@ func (s *Server) machineCheck(id string) error {
 	if err := json.Unmarshal([]byte(lastLine(out)), &checks); err != nil {
 		return s.failStage(id, api.StageCheck, errors.New("the checks' answer wasn't JSON"), tail(out, 10))
 	}
-	s.updateBox(id, func(r *boxRecord) { r.Machine.Checks = checks })
+	s.updateMachine(id, func(m *machineRecord) { m.Checks = checks })
 	var failing, optional []string
 	for _, c := range checks {
 		switch {
