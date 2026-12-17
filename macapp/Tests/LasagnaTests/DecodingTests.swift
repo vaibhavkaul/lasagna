@@ -115,6 +115,9 @@ final class DecodingTests: XCTestCase {
         var c = DaemonConfig.load(env: ["LASAGNA_HOME": dir.path, "LASAGNA_ADDR": "127.0.0.1:9999"])
         XCTAssertEqual(c.addr, "127.0.0.1:9999")
         XCTAssertEqual(c.token, "")
+        // An address the URLs can't be built on falls back to the default.
+        c = DaemonConfig.load(env: ["LASAGNA_HOME": dir.path, "LASAGNA_ADDR": "not a host/x"])
+        XCTAssertEqual(c.addr, "127.0.0.1:7433")
         try "127.0.0.1:7500\n".write(to: dir.appendingPathComponent("addr"), atomically: true, encoding: .utf8)
         try "secret\n".write(to: dir.appendingPathComponent("token"), atomically: true, encoding: .utf8)
         try "B2B\n".write(to: dir.appendingPathComponent("last-jira-space"), atomically: true, encoding: .utf8)

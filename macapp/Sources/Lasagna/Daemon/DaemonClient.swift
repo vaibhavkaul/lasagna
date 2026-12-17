@@ -12,8 +12,11 @@ struct DaemonConfig {
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".lasagna")
     }
 
+    static let defaultAddr = "127.0.0.1:7433"
+
     /// Reads ~/.lasagna/addr and ~/.lasagna/token. The address falls back
-    /// to $LASAGNA_ADDR, then the default port.
+    /// to $LASAGNA_ADDR, then the default port; one that isn't a usable
+    /// host and port is skipped.
     static func load(env: [String: String] = ProcessInfo.processInfo.environment) -> DaemonConfig {
         let home = homeURL(env: env)
         func read(_ name: String) -> String? {
@@ -21,8 +24,16 @@ struct DaemonConfig {
             let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
             return t.isEmpty ? nil : t
         }
-        let addr = read("addr") ?? env["LASAGNA_ADDR"] ?? "127.0.0.1:7433"
+        let addr = [read("addr"), env["LASAGNA_ADDR"]].compactMap { $0 }.first(where: usable) ?? defaultAddr
         return DaemonConfig(home: home, addr: addr, token: read("token") ?? "")
+    }
+
+    /// Whether an address is a bare host and optional port that the
+    /// client's URLs can be built on.
+    static func usable(_ addr: String) -> Bool {
+        guard let c = URLComponents(string: "http://" + addr), let host = c.host, !host.isEmpty,
+              c.path.isEmpty, c.query == nil, c.fragment == nil, c.user == nil, c.url != nil else { return false }
+        return c.port.map { (1...65535).contains($0) } ?? true
     }
 
     var lastJiraSpace: String {
@@ -60,7 +71,9 @@ final class DaemonClient: @unchecked Sendable {
         self.session = session
     }
 
-    var base: URL { URL(string: "http://\(config.addr)")! }
+    var base: URL {
+        URL(string: "http://\(config.addr)") ?? URL(string: "http://\(DaemonConfig.defaultAddr)")!
+    }
 
     static func escape(_ id: String) -> String {
         id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? id
