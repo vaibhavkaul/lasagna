@@ -12,6 +12,7 @@ import (
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/release"
+	"github.com/vaibhavkaul/lasagna/internal/shell"
 )
 
 // brigade's releases, how it was installed, and updating it. Its README
@@ -146,7 +147,7 @@ func UpdateCommand(method, path, version string) string {
 	}
 	asset := fmt.Sprintf("brigade-v%s-%s.tar.gz", version, target())
 	return fmt.Sprintf("curl -fsSL https://%s/releases/download/v%s/%s | tar -xz -C %s brigade",
-		BrigadeRepo, version, asset, shellQuote(filepath.Dir(path)))
+		BrigadeRepo, version, asset, shell.QuoteIfNeeded(filepath.Dir(path)))
 }
 
 // target is brigade's name for this machine in its release files.
@@ -159,13 +160,6 @@ func target() string {
 		return arch + "-apple-darwin"
 	}
 	return arch + "-unknown-linux-musl"
-}
-
-func shellQuote(s string) string {
-	if s != "" && !strings.ContainsAny(s, " '\"\\$`!*?[]{}()<>|&;#~") {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // Install is how the brigade at path was installed and the command that

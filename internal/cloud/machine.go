@@ -3,6 +3,8 @@ package cloud
 import (
 	"regexp"
 	"strings"
+
+	"github.com/vaibhavkaul/lasagna/internal/shell"
 )
 
 // A Lasagna machine is a box agents run on: on top of a build box's tools
@@ -167,7 +169,7 @@ func ParseDaemon(out string) (systemd, running bool) {
 // JoinCommand joins the box's daemon to its main through the tunnel or
 // relay on MainPort.
 func JoinCommand(code, name string) string {
-	return LasagnaBin + " join 127.0.0.1:7434 " + shellQuote(code) + " --name " + shellQuote(name)
+	return LasagnaBin + " join 127.0.0.1:7434 " + shell.Quote(code) + " --name " + shell.Quote(name)
 }
 
 // RelayCommand runs the box's end of the relay over the ssh session.

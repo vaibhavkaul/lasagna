@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/vaibhavkaul/lasagna/internal/shell"
 )
 
 // Tmux is one tmux server, named by its -L socket.
@@ -64,6 +66,4 @@ func EnvWithoutTmux() []string {
 }
 
 // Quote quotes s for the shell command strings tmux runs.
-func Quote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
+func Quote(s string) string { return shell.Quote(s) }

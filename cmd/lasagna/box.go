@@ -13,6 +13,7 @@ import (
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/client"
+	"github.com/vaibhavkaul/lasagna/internal/shell"
 )
 
 // sshPath is the ssh `lasagna box exec` runs (tests swap it).
@@ -201,7 +202,7 @@ func RemoteScript(run, dir, command string) string {
 		" && export MISE_TRUSTED_CONFIG_PATHS=\"$HOME/lasagna\"" +
 		// Without a UTF-8 locale Java can't open non-ASCII file names.
 		" && export LANG=C.UTF-8 LC_ALL=C.UTF-8" +
-		" && cd " + shellQuote(dir) + " && exec bash -lc " + shellQuote(command)
+		" && cd " + shell.Quote(dir) + " && exec bash -lc " + shell.Quote(command)
 }
 
 func runRemote(p api.BoxPrepare, dir, command string) int {
@@ -255,10 +256,6 @@ func runHere(command, cwd string) int {
 		return 127
 	}
 	return 0
-}
-
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func firstOf(a ...string) string {

@@ -15,6 +15,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/helpers"
 	"github.com/vaibhavkaul/lasagna/internal/links"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
+	"github.com/vaibhavkaul/lasagna/internal/shell"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
 	"github.com/vaibhavkaul/lasagna/internal/work"
 	"github.com/vaibhavkaul/lasagna/internal/workflows"
@@ -402,6 +403,4 @@ func (s *Server) routeToBox(w api.Work, cfg setup.Config, g api.Guard, cmd strin
 	return api.GuardDecision{UpdatedInput: in, Context: "This command ran on build box " + name + "; files it wrote are synced back."}
 }
 
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
+func shellQuote(s string) string { return shell.Quote(s) }

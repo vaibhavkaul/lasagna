@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/shell"
 )
 
 // ReadyMarker is the file the first-boot install leaves when it finishes.
@@ -88,8 +89,8 @@ func BootstrapWith(needs []api.Need, extra []Step) string {
 	n := 0
 	step := func(b *strings.Builder, what string) {
 		n++
-		fmt.Fprintf(b, "echo %s > %s/step\necho %s\n", shellQuote(strconv.Itoa(n)+"/"+strconv.Itoa(total)+" "+what), SetupDir,
-			shellQuote("==> "+what))
+		fmt.Fprintf(b, "echo %s > %s/step\necho %s\n", shell.Quote(strconv.Itoa(n)+"/"+strconv.Itoa(total)+" "+what), SetupDir,
+			shell.Quote("==> "+what))
 	}
 	var b strings.Builder
 	b.WriteString(`set -eu
@@ -125,7 +126,7 @@ grep -q 'mise/shims' "$HOME/.profile" 2>/dev/null || echo 'export PATH="$HOME/.l
 	}
 	if len(skipped) > 0 {
 		// The names come from the repos' files, so they're quoted, not trusted.
-		fmt.Fprintf(&b, "echo %s\n", shellQuote("skipped (not installed automatically): "+strings.Join(skipped, " ")))
+		fmt.Fprintf(&b, "echo %s\n", shell.Quote("skipped (not installed automatically): "+strings.Join(skipped, " ")))
 	}
 	step(&b, "checking versions")
 	b.WriteString("{ mise ls 2>&1 || true\n" +
@@ -188,8 +189,6 @@ func ParseSetup(out string) SetupStatus {
 	}
 	return s
 }
-
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // aptWait lets a fresh machine finish its own first boot before Lasagna
 // installs anything: cloud images (EC2's Debian and Ubuntu among them) run
