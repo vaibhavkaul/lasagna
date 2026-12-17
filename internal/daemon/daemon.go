@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -694,7 +695,11 @@ func (s *Server) CreateWork(req api.CreateWork) (api.Work, error) {
 		return w, err
 	}
 	for _, a := range copies {
-		data, err := os.ReadFile(filepath.Join(parent.Folder, a.Path))
+		var data []byte
+		path, err := attachmentFile(parent.Folder, a)
+		if err == nil {
+			data, err = os.ReadFile(path)
+		}
 		if err == nil {
 			_, err = s.AddAttachment(w.ID, a.Name, data)
 		}
@@ -721,6 +726,7 @@ func (s *Server) AddAttachment(id, name string, data []byte) (api.Attachment, er
 	if err := attach.Check(data); err != nil {
 		return api.Attachment{}, err
 	}
+	name = attach.CleanName(name)
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	w, err := s.Store.Get(id)
@@ -936,7 +942,7 @@ func (s *Server) LinkTicket(id string, req api.LinkTicket) (api.Work, error) {
 			return api.Work{}, err
 		}
 		if f, ok := found[key]; ok {
-			t.Title, t.Status, t.URL = f.Title, f.Status, f.URL
+			t.Title, t.Status, t.URL = f.Title, f.Status, webOnly(f.URL)
 		}
 		if err := s.Store.AddTicket(id, t); err != nil {
 			return api.Work{}, err
@@ -945,7 +951,7 @@ func (s *Server) LinkTicket(id string, req api.LinkTicket) (api.Work, error) {
 	}
 	// Without acli the agent read the ticket with its own tools: keep what
 	// it says, and when, so the UIs can show how old the status is.
-	t.Title, t.Status, t.URL = strings.TrimSpace(req.Title), strings.TrimSpace(req.Status), strings.TrimSpace(req.URL)
+	t.Title, t.Status, t.URL = strings.TrimSpace(req.Title), strings.TrimSpace(req.Status), webOnly(strings.TrimSpace(req.URL))
 	if t.Status != "" || t.Title != "" {
 		t.Checked = time.Now().Unix()
 	}
@@ -1440,12 +1446,63 @@ func (s *Server) attachmentFileHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, a := range wk.Attachments {
-		if fmt.Sprint(a.N) == r.PathValue("n") {
-			http.ServeFile(w, r, filepath.Join(wk.Folder, a.Path))
+		if fmt.Sprint(a.N) != r.PathValue("n") {
+			continue
+		}
+		path, err := attachmentFile(wk.Folder, a)
+		var data []byte
+		if err == nil {
+			data, err = os.ReadFile(path)
+		}
+		if err != nil {
+			http.Error(w, "no such attachment", http.StatusNotFound)
 			return
 		}
+		serveAttachment(w, http.StatusOK, filepath.Base(path), data)
+		return
 	}
 	http.Error(w, "no such attachment", http.StatusNotFound)
+}
+
+// attachmentFile is where an attachment's bytes are: its path inside the
+// work's folder. A path that leads outside the folder, by .. or a link,
+// is refused.
+func attachmentFile(folder string, a api.Attachment) (string, error) {
+	errOutside := badRequestf("attachment %d isn't in the work's folder", a.N)
+	if a.Path == "" || filepath.IsAbs(a.Path) {
+		return "", errOutside
+	}
+	root, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		return "", err
+	}
+	full, err := filepath.EvalSymlinks(filepath.Join(folder, a.Path))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(root, full)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", errOutside
+	}
+	return full, nil
+}
+
+// serveAttachment writes an attachment's bytes so a browser never runs
+// them: an image type only for the images Lasagna takes (octet-stream for
+// anything else), no sniffing, a download rather than a page, and a
+// sandbox for anything opened directly.
+func serveAttachment(w http.ResponseWriter, status int, name string, data []byte) {
+	h := w.Header()
+	h.Set("Content-Type", attach.ContentType(data))
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "sandbox")
+	name = attach.CleanName(name)
+	if name == "" {
+		name = "attachment"
+	}
+	h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	w.WriteHeader(status)
+	_, _ = w.Write(data)
 }
 
 func (s *Server) deleteHandler(w http.ResponseWriter, r *http.Request) {

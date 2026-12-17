@@ -146,9 +146,11 @@ func (s *Server) moveIn(b api.MoveBundle) (api.Work, []api.BranchBackup, error) 
 		}
 		backups = append(backups, bk)
 	}
-	tickets := b.Tickets
-	if tickets == nil {
-		tickets = []api.Ticket{}
+	// Only web addresses come over with it, as AddLink takes.
+	tickets := []api.Ticket{}
+	for _, t := range b.Tickets {
+		t.URL = webOnly(t.URL)
+		tickets = append(tickets, t)
 	}
 	w, err := s.create(api.CreateWork{Summary: b.Summary, Queue: true, Command: "claude"}, tickets)
 	if err != nil {
@@ -181,11 +183,15 @@ func (s *Server) moveIn(b api.MoveBundle) (api.Work, []api.BranchBackup, error) 
 		}
 	}
 	for _, l := range b.Links {
+		if !isWebURL(l.URL) {
+			continue
+		}
 		if _, err := s.Store.UpsertLink(w.ID, doclinks.Normalize(l.URL), l); err != nil {
 			return undo(err)
 		}
 	}
 	for _, p := range b.LinkedPRs {
+		p.URL = webOnly(p.URL)
 		if _, err := s.Store.LinkPR(w.ID, p); err != nil {
 			return undo(err)
 		}

@@ -154,11 +154,36 @@ func (s *Server) forward(w http.ResponseWriter, ctx context.Context, n api.Node,
 			}
 		}
 	}
-	if res.ContentType != "" {
-		w.Header().Set("Content-Type", res.ContentType)
+	// The node's own Content-Type is never passed on: this machine decides
+	// what its answer is served as.
+	if n, ok := attachmentNumber(req); ok && res.Status < 300 {
+		ext, _ := attach.Sniff(out)
+		serveAttachment(w, res.Status, "attachment-"+n+ext, out)
+		return
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if res.Status < 300 {
+		w.Header().Set("Content-Type", "application/json")
+	} else {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	}
 	w.WriteHeader(res.Status)
 	_, _ = w.Write(out)
+}
+
+// attachmentNumber is the attachment a call fetches (GET
+// /works/{id}/attachments/{n}), when it is one: only its digits.
+func attachmentNumber(req api.NodeHTTP) (string, bool) {
+	f := strings.Split(strings.Trim(req.Path, "/"), "/")
+	if req.Method != http.MethodGet || len(f) != 4 || f[0] != "works" || f[2] != "attachments" || f[3] == "" {
+		return "", false
+	}
+	for _, c := range f[3] {
+		if c < '0' || c > '9' {
+			return "", false
+		}
+	}
+	return f[3], true
 }
 
 // remoteAnswer gives the ids in a node's answer the node's prefix.
