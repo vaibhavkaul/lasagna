@@ -35,7 +35,7 @@ func installApp(t *testing.T, sum string, env ...string) (string, string) {
 	app := buf.Bytes()
 	h := sha256.Sum256(app)
 	real := hex.EncodeToString(h[:])
-	sums := "0000  " + asset + "\n"
+	sums := sumOf(fakeLasagna) + "  " + asset + "\n"
 	switch sum {
 	case "none":
 	case "":

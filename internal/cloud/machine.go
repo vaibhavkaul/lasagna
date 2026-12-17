@@ -39,8 +39,9 @@ var claudeVersion = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
 // MachineSteps are the first-boot install's extra steps for a Lasagna
 // machine: the packages agents need, Claude Code (at claude's version when
-// it's one, so the box matches the Mac) and Lasagna at lasagna's version
-// (skipped when that isn't a release: the daemon uploads its own build).
+// it's one, so the box matches the Mac) and Lasagna at lasagna's version,
+// with install.sh as tagged for that release (skipped when that isn't a
+// release: the daemon uploads its own build).
 func MachineSteps(lasagna, claude string) []Step {
 	steps := []Step{{What: "installing tmux, gh, git-crypt and socat", Script: `$SUDO apt-get install -y -qq tmux git curl git-crypt socat >/dev/null
 if ! command -v gh >/dev/null 2>&1; then
@@ -61,7 +62,7 @@ fi
 "$HOME/.local/bin/claude" --version 2>/dev/null || claude --version`})
 	if IsRelease(lasagna) {
 		steps = append(steps, Step{What: "installing Lasagna " + lasagna, Script: `if [ "$(` + LasagnaBin + ` version 2>/dev/null)" != "lasagna ` + lasagna + `" ]; then
-  curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | LASAGNA_VERSION=` + lasagna + ` LASAGNA_NO_APP=1 sh
+  curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/` + lasagna + `/install.sh | LASAGNA_VERSION=` + lasagna + ` LASAGNA_NO_APP=1 sh
 fi
 ` + LasagnaBin + ` version`})
 	}

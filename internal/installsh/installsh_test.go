@@ -2,6 +2,8 @@
 package installsh
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,16 +23,24 @@ setup) IFS= read -r line || true; echo "setup in $(pwd) read:$line" >> "$MARK" ;
 esac
 `
 
+func sumOf(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
+}
+
 func install(t *testing.T, answer *string, prepare ...func(home string)) (string, string) {
 	t.Helper()
 	arch := map[string]string{"arm64": "arm64", "amd64": "amd64"}[runtime.GOARCH]
 	asset := "/latest/download/lasagna-" + runtime.GOOS + "-" + arch
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != asset {
+		switch r.URL.Path {
+		case asset:
+			_, _ = w.Write([]byte(fakeLasagna))
+		case "/latest/download/checksums.txt":
+			_, _ = w.Write([]byte(sumOf(fakeLasagna) + "  " + strings.TrimPrefix(asset, "/latest/download/") + "\n"))
+		default:
 			http.NotFound(w, r)
-			return
 		}
-		_, _ = w.Write([]byte(fakeLasagna))
 	}))
 	t.Cleanup(srv.Close)
 
@@ -136,5 +146,34 @@ func TestInstallSkipsSetupWhenAlreadySetUp(t *testing.T) {
 	})
 	if mark != "" || strings.Contains(out, "Run lasagna setup now") || !strings.Contains(out, "Already set up") {
 		t.Fatalf("setup offered on a set-up machine (mark %q):\n%s", mark, out)
+	}
+}
+
+// A binary that doesn't match the release's checksums.txt isn't installed.
+func TestInstallRefusesABinaryThatDoesntMatch(t *testing.T) {
+	arch := map[string]string{"arm64": "arm64", "amd64": "amd64"}[runtime.GOARCH]
+	asset := "lasagna-" + runtime.GOOS + "-" + arch
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest/download/" + asset:
+			_, _ = w.Write([]byte(fakeLasagna))
+		case "/latest/download/checksums.txt":
+			_, _ = w.Write([]byte(sumOf("something else") + "  " + asset + "\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	script, _ := filepath.Abs("../../install.sh")
+	cmd := exec.Command("sh", script)
+	cmd.Dir = dir
+	cmd.Env = []string{"HOME=" + dir, "PATH=/usr/bin:/bin", "LASAGNA_RELEASES_URL=" + srv.URL, "LASAGNA_BIN_DIR=" + filepath.Join(dir, "bin")}
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "doesn't match the release's checksum") {
+		t.Fatalf("install.sh: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "bin", "lasagna")); err == nil {
+		t.Fatal("installed a binary that failed its checksum")
 	}
 }
