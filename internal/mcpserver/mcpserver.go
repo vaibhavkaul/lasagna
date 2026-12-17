@@ -182,8 +182,9 @@ func boxResult(out api.BoxLooked, err error) (*mcp.CallToolResult, any, error) {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: out.Text}}}, nil, nil
 }
 
-// New builds the server for one work.
-func New(b Backend, workID string) *mcp.Server {
+// New builds the server for one work. backend is the daemon's API for one
+// tool call, bounded by that call's context.
+func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "lasagna", Version: "0.1"}, nil)
 	// Read-only tools never touch the agent's code or anything outside
 	// Lasagna: the work's own records (summary, tickets, links, PRs) count.
@@ -193,7 +194,8 @@ func New(b Backend, workID string) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "work_get", Annotations: readOnly,
 		Description: "This piece of work: its summary, linked tickets (with Jira status), the repos it touches (worktree path, branch, PRs with CI and review state), its docs (artifacts, wiki pages and other links), the screenshots attached to it, and the work dir's repos."},
-		func(_ context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
+		func(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
+			b := backend(ctx)
 			w, err := b.Get(workID)
 			if err != nil {
 				return nil, nil, err
@@ -219,7 +221,8 @@ func New(b Backend, workID string) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "attachments_list", Annotations: readOnly,
 		Description: "The screenshots attached to this work, with absolute paths to read them from."},
-		func(_ context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
+		func(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
+			b := backend(ctx)
 			w, err := b.Get(workID)
 			if err != nil {
 				return nil, nil, err
@@ -229,7 +232,8 @@ func New(b Backend, workID string) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "work_set_summary", Annotations: readOnly,
 		Description: "Replace this work's one-line summary, for when the work has become clearer. Existing branches keep their names."},
-		func(_ context.Context, _ *mcp.CallToolRequest, in summaryIn) (*mcp.CallToolResult, any, error) {
+		func(ctx context.Context, _ *mcp.CallToolRequest, in summaryIn) (*mcp.CallToolResult, any, error) {
+			b := backend(ctx)
 			w, err := b.SetSummary(workID, in.Summary)
 			if err != nil {
 				return nil, nil, err
@@ -239,7 +243,8 @@ func New(b Backend, workID string) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "ticket_link", Annotations: readOnly,
 		Description: "Link a Jira ticket to this work. Do it without being asked whenever you read a ticket to do this work, comment on it, transition or edit it, and pass its current title and status each time, so the user's view of it stays current. Calling it again for a ticket that's already linked updates those and adds nothing."},
-		func(_ context.Context, _ *mcp.CallToolRequest, in keyIn) (*mcp.CallToolResult, any, error) {
+		func(ctx context.Context, _ *mcp.CallToolRequest, in keyIn) (*mcp.CallToolResult, any, error) {
+			b := backend(ctx)
 			w, err := b.LinkTicket(workID, api.LinkTicket{Key: in.Key, Title: in.Title, Status: in.Status, URL: in.URL})
 			if err != nil {
 				return nil, nil, err
@@ -249,7 +254,8 @@ func New(b Backend, workID string) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "link_add", Annotations: readOnly,
 		Description: "Record a doc for this work so it shows with the work. Do it without being asked whenever you read or write a Confluence page, Google doc or Claude artifact for this work, or rely on any other page. Docs you publish are usually recorded automatically, and adding one that's already there does nothing. Skip pages you only glanced at or that belong to other work."},
-		func(_ context.Context, _ *mcp.CallToolRequest, in linkIn) (*mcp.CallToolResult, any, error) {
+		func(ctx context.Context, _ *mcp.CallToolRequest, in linkIn) (*mcp.CallToolResult, any, error) {
+			b := backend(ctx)
 			w, err := b.AddLink(workID, api.AddLink{URL: in.URL, Title: in.Title, Kind: in.Kind, Source: api.SourceAgent})
 			if err != nil {
 				return nil, nil, err
@@ -259,7 +265,8 @@ func New(b Backend, workID string) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "work_create",
 		Description: "Spin off a separate piece of work from this one: it shows in the user's list of works as its own work, with this work as its parent. Use it when the user asks to split off, queue or hand off something. Give a clear summary and a self-contained handoff (what's known, files, links, open questions), since its agent starts without this conversation. Its agent starts at once; pass queue: true only when the user asked to queue it or start it later. copy_attachments names this work's images to copy into it."},
-		func(_ context.Context, _ *mcp.CallToolRequest, in createIn) (*mcp.CallToolResult, any, error) {
+		func(ctx context.Context, _ *mcp.CallToolRequest, in createIn) (*mcp.CallToolResult, any, error) {
+			b := backend(ctx)
 			w, err := b.Create(api.CreateWork{Summary: in.Summary, Handoff: in.Handoff, JiraSpace: in.JiraSpace,
 				ParentID: workID, Queue: in.Queue && !in.Start, CopyAttachments: in.CopyAttachments, Node: in.Node})
 			if err != nil {
@@ -270,7 +277,8 @@ func New(b Backend, workID string) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "pr_link", Annotations: readOnly,
 		Description: "Link a GitHub pull request (any repo) to this work by its address, so it shows under the work's PRs with its state, checks and review. Do it without being asked whenever, for this work, you push to or sync a PR with main, resolve its conflicts, answer its review comments, change its title or description, or merge it. Linking one that's already linked does nothing; PRs from this work's own branches are found without it."},
-		func(_ context.Context, _ *mcp.CallToolRequest, in urlIn) (*mcp.CallToolResult, any, error) {
+		func(ctx context.Context, _ *mcp.CallToolRequest, in urlIn) (*mcp.CallToolResult, any, error) {
+			b := backend(ctx)
 			w, err := b.LinkPR(workID, in.URL)
 			if err != nil {
 				return nil, nil, err
@@ -280,7 +288,8 @@ func New(b Backend, workID string) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "ticket_create",
 		Description: "Create a Jira ticket in a space (project) and link it to this work. Lasagna asks the user first (unless their settings approve it), and this call waits a few minutes for the answer. If they haven't answered by then, the request stays with the user: Lasagna makes the ticket once they approve and tells you in this conversation, so don't call again or work around it. If the user declines, don't try another way. Ask through this tool even when you make tickets with other tools: those are blocked until the user approves here, and the answer then says what to do."},
-		func(_ context.Context, _ *mcp.CallToolRequest, in newTicketIn) (*mcp.CallToolResult, any, error) {
+		func(ctx context.Context, _ *mcp.CallToolRequest, in newTicketIn) (*mcp.CallToolResult, any, error) {
+			b := backend(ctx)
 			before, err := b.Get(workID)
 			if err != nil {
 				return nil, nil, err
@@ -309,7 +318,8 @@ func New(b Backend, workID string) *mcp.Server {
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "pr_create",
 		Description: "Open a pull request from this work's branch of a repo: pushes the branch and runs gh pr create in the work's worktree. Lasagna asks the user first (unless their settings approve it), and this call waits a few minutes for the answer. If they haven't answered by then, the request stays with the user: Lasagna opens the PR once they approve and tells you in this conversation, so don't call again or work around it. Use this, not gh pr create, which is blocked. If the user declines, don't try another way."},
-		func(_ context.Context, _ *mcp.CallToolRequest, in newPRIn) (*mcp.CallToolResult, any, error) {
+		func(ctx context.Context, _ *mcp.CallToolRequest, in newPRIn) (*mcp.CallToolResult, any, error) {
+			b := backend(ctx)
 			pr, err := b.OpenPR(workID, api.NewPR{Repo: in.Repo, Title: in.Title, Body: in.Body, Draft: in.Draft})
 			if err != nil {
 				return nil, nil, err
@@ -322,7 +332,8 @@ func New(b Backend, workID string) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "ask_teammate", Annotations: readOnly,
 		Description: "Ask the review profile pairing on this work a question, when you're unsure about a choice it would have a view on (design, naming, tests, how to split the PR). The answer is a simulation Lasagna runs from someone's past GitHub reviews, not the person: weigh it, never attribute it to them or @mention them, and never post anything as them. If it goes into a PR description, commit message, ticket or comment, label it \"From <name>'s review profile (simulated)\". Takes a few seconds. When no profile is pairing on the work, it says so."},
-		func(_ context.Context, _ *mcp.CallToolRequest, in askIn) (*mcp.CallToolResult, any, error) {
+		func(ctx context.Context, _ *mcp.CallToolRequest, in askIn) (*mcp.CallToolResult, any, error) {
+			b := backend(ctx)
 			it, err := b.AskTeammate(workID, api.AskPair{Question: in.Question, Via: api.AskAgent})
 			if err != nil {
 				msg := err.Error()
@@ -348,17 +359,20 @@ func New(b Backend, workID string) *mcp.Server {
 	const onBox = " on this work's build box, where build output (test reports, logs, compiled files) stays: it isn't synced back to this Mac. Read-only. Wakes the box when it's asleep."
 	mcp.AddTool(s, &mcp.Tool{Name: "box_read", Annotations: readOnly,
 		Description: "Read a text file" + onBox + " Returns numbered lines (up to 2000 from offset, at most 256 KB; a note says when it's cut and where to read on). A binary file returns a short note."},
-		func(_ context.Context, _ *mcp.CallToolRequest, in boxReadIn) (*mcp.CallToolResult, any, error) {
+		func(ctx context.Context, _ *mcp.CallToolRequest, in boxReadIn) (*mcp.CallToolResult, any, error) {
+			b := backend(ctx)
 			return boxResult(b.BoxLook(workID, api.BoxLook{Op: api.BoxRead, Path: in.Path, Offset: in.Offset, Limit: in.Limit}))
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "box_find", Annotations: readOnly,
 		Description: "List files" + onBox + " Newest first, with modified time, size and path (the path to pass to box_read), up to 200 unless max says otherwise; a note says when more match. .git folders are skipped."},
-		func(_ context.Context, _ *mcp.CallToolRequest, in boxFindIn) (*mcp.CallToolResult, any, error) {
+		func(ctx context.Context, _ *mcp.CallToolRequest, in boxFindIn) (*mcp.CallToolResult, any, error) {
+			b := backend(ctx)
 			return boxResult(b.BoxLook(workID, api.BoxLook{Op: api.BoxFind, Path: in.Dir, Name: in.Name, Minutes: in.Minutes, Max: in.Max}))
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "box_grep", Annotations: readOnly,
 		Description: "Search files" + onBox + " Like grep -rn: path:line:text for each matching line of text files, up to 200 unless max says otherwise; a note says when there are more. .git folders are skipped."},
-		func(_ context.Context, _ *mcp.CallToolRequest, in boxGrepIn) (*mcp.CallToolResult, any, error) {
+		func(ctx context.Context, _ *mcp.CallToolRequest, in boxGrepIn) (*mcp.CallToolResult, any, error) {
+			b := backend(ctx)
 			return boxResult(b.BoxLook(workID, api.BoxLook{Op: api.BoxGrep, Path: in.Dir, Pattern: in.Pattern, Glob: in.Glob, Max: in.Max}))
 		})
 	return s
@@ -370,5 +384,6 @@ func Run(ctx context.Context) error {
 	if workID == "" || socket == "" {
 		return errors.New("lasagna mcp runs inside a work: LASAGNA_WORK and LASAGNA_HOOK_SOCKET are not set")
 	}
-	return New(client.Socket(socket), workID).Run(ctx, &mcp.StdioTransport{})
+	c := client.Socket(socket)
+	return New(func(ctx context.Context) Backend { return c.WithContext(ctx) }, workID).Run(ctx, &mcp.StdioTransport{})
 }
