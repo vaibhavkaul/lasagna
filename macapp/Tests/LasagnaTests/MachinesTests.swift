@@ -129,6 +129,24 @@ final class NewMachineDraftTests: XCTestCase {
         XCTAssertEqual(CloudFormat.hourly(0.6624), "$0.66/h")
     }
 
+    /// An SSH host goes on only once its key is fetched and confirmed, and
+    /// that key goes with the request; choosing another host starts over.
+    func testSSHHostNeedsAConfirmedKey() {
+        var d = NewMachineDraft()
+        d.provider = "ssh"
+        d.step = .host
+        d.sshHost = "hetzner"
+        XCTAssertFalse(d.canContinue([]))
+        d.sshHostKey = SSHHostKey(alias: "hetzner", key: "ssh-ed25519 AAAAsample", type: "ssh-ed25519", fingerprint: "SHA256:sample")
+        XCTAssertFalse(d.canContinue([]), "not confirmed yet")
+        d.sshKeyConfirmed = true
+        XCTAssertTrue(d.canContinue([]))
+        XCTAssertEqual(d.machineRequest().hostKey, "ssh-ed25519 AAAAsample")
+        d.sshHost = "old-ci"
+        XCTAssertNil(d.sshHostKey)
+        XCTAssertFalse(d.canContinue([]))
+    }
+
     func testDestroyConfirmationNamesTheWorks() {
         XCTAssertEqual(destroyWorks(0), "")
         XCTAssertEqual(destroyWorks(1), " 1 work builds here; it'll move back to this Mac.")
