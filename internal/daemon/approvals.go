@@ -391,12 +391,36 @@ func approvalSeq(id string) int {
 	return n
 }
 
+// pendingByWorkLocked is every waiting approval, by work, each list in
+// the order they were asked; the caller holds amu.
+func (s *Server) pendingByWorkLocked() map[string][]api.Approval {
+	out := map[string][]api.Approval{}
+	for _, p := range s.approvals {
+		out[p.a.Work] = append(out[p.a.Work], p.a)
+	}
+	for _, list := range out {
+		sort.Slice(list, func(i, j int) bool { return approvalSeq(list[i].ID) < approvalSeq(list[j].ID) })
+	}
+	return out
+}
+
 // decorate adds what lives only in the daemon's memory to a stored work.
 func (s *Server) decorate(w api.Work) api.Work {
-	w.Approvals = s.pendingFor(w.ID)
-	s.wfDecorate(&w)
-	s.pairDecorate(&w)
-	return w
+	ws := []api.Work{w}
+	s.decorateAll(ws, map[string][]api.Approval{w.ID: s.pendingFor(w.ID)})
+	return ws[0]
+}
+
+// decorateAll adds what lives only in the daemon's memory to stored works:
+// their waiting approvals (from pending, by work id), workflow badges and
+// pair. Every work, every client reply and every event goes through here.
+func (s *Server) decorateAll(works []api.Work, pending map[string][]api.Approval) {
+	rules, here := s.activeRules(), s.hereName()
+	for i := range works {
+		works[i].Approvals = pending[works[i].ID]
+		s.wfDecorate(&works[i], rules, here)
+		s.pairDecorate(&works[i])
+	}
 }
 
 // approvalsChanged sends the work out so panes redraw its approvals. The

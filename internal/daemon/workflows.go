@@ -313,14 +313,14 @@ func (s *Server) setMainRules(body json.RawMessage) error {
 
 // ---- firing ----
 
-// wfDecorate sets a work's workflow count and its waiting firings.
-func (s *Server) wfDecorate(w *api.Work) {
+// wfDecorate sets a work's workflow count and its waiting firings, given
+// the active rules and this machine's name.
+func (s *Server) wfDecorate(w *api.Work, rules []api.Workflow, here string) {
 	if isRemote(w.ID) || w.Status == api.StatusCompleted {
 		return
 	}
 	w.Workflows = 0
-	here := s.hereName()
-	for _, r := range s.activeRules() {
+	for _, r := range rules {
 		if r.On && workflows.InScope(r.Scope, *w, here) {
 			w.Workflows++
 		}

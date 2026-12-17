@@ -277,13 +277,10 @@ func (s *Server) Watch(ctx context.Context) {
 func (s *Server) Works() ([]api.Work, error) {
 	// Under amu, each work's status and its approvals are read together.
 	s.amu.Lock()
-	defer s.amu.Unlock()
 	works, err := s.Store.List()
-	for i := range works {
-		works[i].Approvals = s.pendingLocked(works[i].ID)
-		s.wfDecorate(&works[i])
-		s.pairDecorate(&works[i])
-	}
+	pending := s.pendingByWorkLocked()
+	s.amu.Unlock()
+	s.decorateAll(works, pending)
 	return works, err
 }
 
@@ -798,14 +795,15 @@ func (s *Server) start(w api.Work, command, prompt string) error {
 func (s *Server) Get(id string) (api.Work, error) {
 	// Under amu, the work's status and its approvals are read together.
 	s.amu.Lock()
-	defer s.amu.Unlock()
 	w, err := s.Store.Get(id)
+	pending := s.pendingLocked(id)
+	s.amu.Unlock()
 	if err != nil {
 		return w, err
 	}
-	w.Approvals = s.pendingLocked(id)
-	s.wfDecorate(&w)
-	return w, nil
+	ws := []api.Work{w}
+	s.decorateAll(ws, map[string][]api.Approval{id: pending})
+	return ws[0], nil
 }
 
 // SetSummary changes a work's summary and rewrites its CLAUDE.md. Branches

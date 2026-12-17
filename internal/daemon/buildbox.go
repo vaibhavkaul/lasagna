@@ -173,25 +173,19 @@ func (s *Server) SetBuildBox(id string, b *api.BuildBox) (api.Work, error) {
 		return api.Work{}, err
 	}
 	s.forgetMachines()
-	got, err := s.refreshed(id)
-	if err == nil && got.Folder != "" {
-		// The agent reads where its builds run in its CLAUDE.md.
-		_ = work.WriteClaudeMD(got)
-	}
-	return got, err
-}
-
-func workLabel(id string) string { return strings.Trim(strings.ToLower(id), "-") }
-
-// refreshed reads a work back and tells the clients it changed.
-func (s *Server) refreshed(id string) (api.Work, error) {
-	w, err := s.Store.Get(id)
+	got, err := s.Get(id)
 	if err != nil {
 		return api.Work{}, err
 	}
-	s.emit(api.Event{Type: "updated", Work: &w})
-	return w, nil
+	s.publish("updated", got)
+	if got.Folder != "" {
+		// The agent reads where its builds run in its CLAUDE.md.
+		_ = work.WriteClaudeMD(got)
+	}
+	return got, nil
 }
+
+func workLabel(id string) string { return strings.Trim(strings.ToLower(id), "-") }
 
 // errBoxWaking says a box is being woken; the caller asks again with wait.
 var errBoxWaking = errors.New("waking")
