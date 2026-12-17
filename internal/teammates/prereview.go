@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/claudebin"
 )
 
 // maxFindings is the most findings one pre-review keeps.
@@ -290,7 +291,7 @@ func TakeWith(ctx context.Context, helper, dir string, t api.Teammate, in TakeIn
 		}
 		text = view.Message
 	}
-	raw, err := jsonObject(provenance.ReplaceAllString(text, ""))
+	raw, err := claudebin.JSONObject(provenance.ReplaceAllString(text, ""))
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s's answer: %w", helper, err)
 	}

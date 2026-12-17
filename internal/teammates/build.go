@@ -1,13 +1,9 @@
 package teammates
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -34,79 +30,19 @@ const (
 )
 
 // Claude runs Claude Code headless with args and stdin and returns what it
-// printed, in an empty folder (no project settings, CLAUDE.md or MCP
-// servers). Tests put a fake claude on PATH; nothing else changes.
-var Claude = func(ctx context.Context, args []string, stdin []byte) ([]byte, error) {
-	dir, err := os.MkdirTemp("", "lasagna-tm")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(dir)
-	cmd := exec.CommandContext(ctx, claudebin.Path(), args...)
-	cmd.Dir = dir
-	cmd.Stdin = bytes.NewReader(stdin)
-	var out, errOut bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errOut
-	if err := cmd.Run(); err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
-			return nil, errors.New("claude is not installed")
-		}
-		msg := strings.TrimSpace(errOut.String())
-		if msg == "" {
-			msg = strings.TrimSpace(out.String())
-		}
-		if len(msg) > 300 {
-			msg = msg[:300]
-		}
-		return nil, fmt.Errorf("claude: %v: %s", err, msg)
-	}
-	return out.Bytes(), nil
-}
+// printed. Tests swap it or put a fake claude on PATH.
+var Claude = claudebin.Run
 
 // headless asks Claude once, with a system prompt and a strict schema, and
 // returns its structured answer.
 func headless(ctx context.Context, system string, schema map[string]any, input []byte) (json.RawMessage, error) {
-	s, _ := json.Marshal(schema)
 	ctx, cancel := context.WithTimeout(ctx, claudeTimeout)
 	defer cancel()
-	out, err := Claude(ctx, []string{"-p", "--output-format", "json", "--model", Model,
-		"--tools", "", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands",
-		"--setting-sources", "project",
-		"--system-prompt", system, "--json-schema", string(s)}, input)
+	out, err := Claude(ctx, claudebin.HeadlessArgs(Model, system, schema), input)
 	if err != nil {
 		return nil, err
 	}
-	return structured(out)
-}
-
-// structured takes the answer out of Claude Code's JSON: its structured
-// output, or failing that a JSON object in its result text.
-func structured(out []byte) (json.RawMessage, error) {
-	var env struct {
-		Result     string          `json:"result"`
-		Structured json.RawMessage `json:"structured_output"`
-		IsError    bool            `json:"is_error"`
-	}
-	if err := json.Unmarshal(out, &env); err != nil {
-		return nil, fmt.Errorf("reading claude's answer: %w", err)
-	}
-	if env.IsError {
-		return nil, fmt.Errorf("claude: %s", strings.TrimSpace(env.Result))
-	}
-	if len(env.Structured) > 0 && string(env.Structured) != "null" {
-		return env.Structured, nil
-	}
-	return jsonObject(env.Result)
-}
-
-// jsonObject is the outermost {...} in text.
-func jsonObject(text string) (json.RawMessage, error) {
-	text = strings.TrimSpace(text)
-	i, j := strings.Index(text, "{"), strings.LastIndex(text, "}")
-	if i < 0 || j <= i {
-		return nil, errors.New("the answer has no JSON in it")
-	}
-	return json.RawMessage(text[i : j+1]), nil
+	return claudebin.Structured(out)
 }
 
 type modelLine struct {

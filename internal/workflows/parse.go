@@ -1,13 +1,10 @@
 package workflows
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -24,30 +21,7 @@ const parseTimeout = 90 * time.Second
 // Claude runs Claude Code headless with args and returns what it printed.
 // Tests swap the binary on PATH; nothing else changes.
 var Claude = func(ctx context.Context, args []string) ([]byte, error) {
-	dir, err := os.MkdirTemp("", "lasagna-wf")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(dir)
-	cmd := exec.CommandContext(ctx, claudebin.Path(), args...)
-	// An empty folder: no project settings, CLAUDE.md or MCP servers.
-	cmd.Dir = dir
-	var out, errOut bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errOut
-	if err := cmd.Run(); err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
-			return nil, errors.New("claude is not installed")
-		}
-		msg := strings.TrimSpace(errOut.String())
-		if msg == "" {
-			msg = strings.TrimSpace(out.String())
-		}
-		if len(msg) > 300 {
-			msg = msg[:300]
-		}
-		return nil, fmt.Errorf("claude: %v: %s", err, msg)
-	}
-	return out.Bytes(), nil
+	return claudebin.Run(ctx, args, nil)
 }
 
 // reply is what the model gives back, per the schema.
@@ -196,50 +170,21 @@ func Parse(ctx context.Context, sentence string, h Have) (api.WorkflowDraft, err
 	if sentence == "" {
 		return api.WorkflowDraft{}, errors.New("say what the workflow should do")
 	}
-	schema, _ := json.Marshal(Schema(h))
 	ctx, cancel := context.WithTimeout(ctx, parseTimeout)
 	defer cancel()
-	out, err := Claude(ctx, []string{"-p", "--output-format", "json", "--model", ParseModel,
-		"--tools", "", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands",
-		"--setting-sources", "project",
-		"--system-prompt", SystemPrompt(h), "--json-schema", string(schema), sentence})
+	out, err := Claude(ctx, append(claudebin.HeadlessArgs(ParseModel, SystemPrompt(h), Schema(h)), sentence))
 	if err != nil {
 		return api.WorkflowDraft{}, err
 	}
-	r, err := readReply(out)
+	raw, err := claudebin.Structured(out)
 	if err != nil {
 		return api.WorkflowDraft{}, err
-	}
-	return draft(sentence, r, h), nil
-}
-
-// readReply takes the rule out of Claude Code's JSON answer: its
-// structured output, or failing that a JSON object in its result text.
-func readReply(out []byte) (reply, error) {
-	var env struct {
-		Result     string          `json:"result"`
-		Structured json.RawMessage `json:"structured_output"`
-		IsError    bool            `json:"is_error"`
 	}
 	var r reply
-	if err := json.Unmarshal(out, &env); err != nil {
-		return r, fmt.Errorf("reading claude's answer: %w", err)
-	}
-	if env.IsError {
-		return r, fmt.Errorf("claude: %s", strings.TrimSpace(env.Result))
-	}
-	raw := []byte(env.Structured)
-	if len(raw) == 0 || string(raw) == "null" {
-		text := strings.TrimSpace(env.Result)
-		if i, j := strings.Index(text, "{"), strings.LastIndex(text, "}"); i >= 0 && j > i {
-			text = text[i : j+1]
-		}
-		raw = []byte(text)
-	}
 	if err := json.Unmarshal(raw, &r); err != nil {
-		return r, fmt.Errorf("claude's answer isn't a rule: %w", err)
+		return api.WorkflowDraft{}, fmt.Errorf("claude's answer isn't a rule: %w", err)
 	}
-	return r, nil
+	return draft(sentence, r, h), nil
 }
 
 // labels maps every trigger, scope and action, by its id or its label
