@@ -561,7 +561,7 @@ export function MessageTake({ w, it, tms }: { w: any; it: any; tms: Teammate[] |
       {open && (
         <div class="pop tm-pop" style="left:0;top:24px;min-width:220px" onMouseLeave={() => setOpen(false)}>
           {!got ? <div style="padding:8px"><span class="spin" /></div> : got.map((t) => (
-            <button key={t.login} class="tm-pop-i" onClick={() => { setOpen(false); startTake(w, t, { message: it.markdown || it.text || '', message_id: it.id }); }}>
+            <button key={t.login} class="tm-pop-i" onClick={() => { setOpen(false); startTake(w, t, { message: it.markdown || it.text || '' }); }}>
               <Avatar t={t} size={20} />Get a take from {profileOf(firstName(t))} on this</button>
           ))}
         </div>
