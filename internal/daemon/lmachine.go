@@ -23,6 +23,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/boxsync"
 	"github.com/vaibhavkaul/lasagna/internal/claudesetup"
 	"github.com/vaibhavkaul/lasagna/internal/cloud"
+	"github.com/vaibhavkaul/lasagna/internal/hostkeys"
 	"github.com/vaibhavkaul/lasagna/internal/work"
 	"github.com/vaibhavkaul/lasagna/internal/workflows"
 )
@@ -39,7 +40,9 @@ import (
 type machineRecord struct {
 	Name string `json:"name"`
 	// Alias is an SSH host's alias in ~/.ssh/config.
-	Alias        string             `json:"alias,omitempty"`
+	Alias string `json:"alias,omitempty"`
+	// Home is the box user's home folder, where its end of the tunnel is.
+	Home         string             `json:"home,omitempty"`
 	Stages       []api.MachineStage `json:"stages"`
 	SleepMinutes int                `json:"sleep_minutes"`
 	Transport    string             `json:"transport,omitempty"`
@@ -181,7 +184,7 @@ func (s *Server) setStage(id, name string, f func(st *api.MachineStage)) {
 
 // sshHosts is the SSH host provider over the machine records.
 func (s *Server) sshHosts() *cloud.SSHHost {
-	return &cloud.SSHHost{Program: sshProgram, Hosts: func() map[string]string {
+	return &cloud.SSHHost{Program: sshProgram, KnownHostsFile: boxsync.KnownHostsPath(s.StateDir), Hosts: func() map[string]string {
 		out := map[string]string{}
 		for _, id := range s.boxIDs() {
 			if rec, ok := s.boxRecord(id); ok && rec.Provider == cloud.SSHProviderName && rec.Machine != nil {
@@ -227,7 +230,7 @@ func (s *Server) MakeMachine(ctx context.Context, req api.MakeMachine) (api.Mach
 		sleep = api.DefaultSleepMinutes
 	}
 	if req.Provider == cloud.SSHProviderName {
-		return s.addSSHMachine(ctx, req.Alias)
+		return s.addSSHMachine(ctx, req.Alias, req.HostKey)
 	}
 	p := s.provider(req.Provider)
 	if p == nil {
@@ -307,15 +310,55 @@ func (s *Server) markMachine(p cloud.Provider, id, name string, sleep int) {
 	s.kickMachine(id)
 }
 
-// addSSHMachine adds a host from ~/.ssh/config as a Lasagna machine.
-func (s *Server) addSSHMachine(ctx context.Context, alias string) (api.MachineSetup, error) {
+// sshConfigAlias checks alias is a host in ~/.ssh/config.
+func (s *Server) sshConfigAlias(alias string) (string, error) {
 	alias = strings.TrimSpace(alias)
-	known := false
 	for _, a := range cloud.SSHConfigHosts(s.sshHosts().HostsPath()) {
-		known = known || a == alias
+		if a == alias {
+			return alias, nil
+		}
 	}
-	if !known {
-		return api.MachineSetup{}, badRequestf("no host %q in ~/.ssh/config", alias)
+	return "", badRequestf("no host %q in ~/.ssh/config", alias)
+}
+
+// SSHHostKey fetches the key an SSH host shows now, for the person to
+// check its fingerprint before the host is added. Nothing is pinned.
+func (s *Server) SSHHostKey(ctx context.Context, alias string) (api.SSHHostKey, error) {
+	alias, err := s.sshConfigAlias(alias)
+	if err != nil {
+		return api.SSHHostKey{}, err
+	}
+	h := s.sshHosts()
+	l, err := h.Resolve(ctx, alias)
+	if err != nil {
+		return api.SSHHostKey{}, err
+	}
+	key, err := h.ProbeHostKey(ctx, alias)
+	if err != nil {
+		return api.SSHHostKey{}, badRequest(err.Error())
+	}
+	fp, err := hostkeys.Fingerprint(key)
+	if err != nil {
+		return api.SSHHostKey{}, err
+	}
+	out := api.SSHHostKey{Alias: alias, Key: key, Type: strings.Fields(key)[0], Fingerprint: fp}
+	for _, k := range hostkeys.Keys(h.KnownHostsFile, cloud.HostKeyName(l)) {
+		if k == key {
+			out.Pinned = true
+		}
+	}
+	out.Changed = !out.Pinned && hostkeys.Has(h.KnownHostsFile, cloud.HostKeyName(l))
+	return out, nil
+}
+
+// addSSHMachine adds a host from ~/.ssh/config as a Lasagna machine. Its
+// host key is the one the person confirmed (hostKey), pinned in Lasagna's
+// known_hosts before anything connects; a host whose key Lasagna already
+// pins may leave hostKey empty to keep it.
+func (s *Server) addSSHMachine(ctx context.Context, alias, hostKey string) (api.MachineSetup, error) {
+	alias, err := s.sshConfigAlias(alias)
+	if err != nil {
+		return api.MachineSetup{}, err
 	}
 	id := cloud.SSHHostID(alias)
 	name := cloud.CleanName(alias)
@@ -323,6 +366,22 @@ func (s *Server) addSSHMachine(ctx context.Context, alias string) (api.MachineSe
 		if s.takenNames(ctx)[name] {
 			return api.MachineSetup{}, badRequestf("a machine is already called %s", name)
 		}
+	}
+	h := s.sshHosts()
+	l, err := h.Resolve(ctx, alias)
+	if err != nil {
+		return api.MachineSetup{}, err
+	}
+	keyName := cloud.HostKeyName(l)
+	if hostKey != "" {
+		if _, err := hostkeys.Parse(hostKey); err != nil {
+			return api.MachineSetup{}, badRequest("the host key: " + err.Error())
+		}
+		if err := hostkeys.Pin(h.KnownHostsFile, keyName, hostKey); err != nil {
+			return api.MachineSetup{}, err
+		}
+	} else if !hostkeys.Has(h.KnownHostsFile, keyName) {
+		return api.MachineSetup{}, badRequestf("confirm %s's host key first: Lasagna pins it before connecting", alias)
 	}
 	s.upsertBox(id, func(r *boxRecord) {
 		r.Provider, r.Role = cloud.SSHProviderName, api.RoleMachine
@@ -586,6 +645,9 @@ func (s *Server) boxSSH(ctx context.Context, p cloud.Provider, id, command strin
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
 	if err != nil {
+		if hk := hostkeys.Check(out.String()); hk != nil {
+			return out.String(), hk
+		}
 		return out.String(), fmt.Errorf("%w: %s", err, tail(strings.TrimSpace(out.String()), 8))
 	}
 	return out.String(), nil
@@ -607,12 +669,17 @@ func (s *Server) machineConnect(p cloud.Provider, id string) error {
 		s.setStage(id, api.StageConnect, func(st *api.MachineStage) { st.State, st.Step, st.Error = api.StageRunning, what, "" })
 	}
 	ctx := context.Background()
-	if n, on := s.machineNode(name); on && s.transportUp(id) {
+	if n, on := s.machineNode(name); on && s.transportUp(id) && !n.Legacy {
 		s.setStage(id, api.StageConnect, func(st *api.MachineStage) {
 			st.State, st.Step, st.Detail = api.StageDone, "", "joined as "+n.Name+" over "+rec.Machine.Transport
 		})
 		return nil
 	}
+	// A machine that joined before node connections were encrypted moves
+	// over: its daemon restarts on the binary checked below, and it joins
+	// again over TLS.
+	old, err := s.Store.FindNode(name)
+	legacy := err == nil && old.Legacy
 	step("checking Lasagna on it")
 	if err := s.ensureBinary(ctx, p, id); err != nil {
 		return s.failStage(id, api.StageConnect, err, "")
@@ -626,7 +693,7 @@ func (s *Server) machineConnect(p cloud.Provider, id string) error {
 		return s.failStage(id, api.StageConnect, fmt.Errorf("setting up Claude Code on it: %w", err), "")
 	}
 	step("starting its daemon")
-	out, err := s.boxSSH(ctx, p, id, cloud.DaemonScript(false), nil)
+	out, err := s.boxSSH(ctx, p, id, cloud.DaemonScript(legacy), nil)
 	systemd, running := cloud.ParseDaemon(out)
 	if err != nil || !running {
 		return s.failStage(id, api.StageConnect, errors.New("its daemon didn't start"), tail(out, 20))
@@ -641,15 +708,19 @@ func (s *Server) machineConnect(p cloud.Provider, id string) error {
 	if err := s.startTransport(p, id, 60*time.Second); err != nil {
 		return s.failStage(id, api.StageConnect, err, "")
 	}
-	if _, on := s.machineNode(name); !on {
+	if n, on := s.machineNode(name); !on || n.Legacy {
 		step("joining this Mac")
-		code := s.newInvite(name, false)
-		if out, err := s.boxSSH(ctx, p, id, cloud.JoinCommand(code, name), nil); err != nil {
+		code, err := s.newInvite(name, false)
+		if err != nil {
+			return s.failStage(id, api.StageConnect, err, "")
+		}
+		// The invite goes on stdin: never in the box's process list.
+		if out, err := s.boxSSH(ctx, p, id, cloud.JoinCommand(name), strings.NewReader(code+"\n")); err != nil {
 			return s.failStage(id, api.StageConnect, errors.New("lasagna join failed"), tail(out, 20))
 		}
 		deadline := time.Now().Add(connectWait)
 		for {
-			if _, on := s.machineNode(name); on {
+			if n, on := s.machineNode(name); on && !n.Legacy {
 				break
 			}
 			if time.Now().After(deadline) {
@@ -688,13 +759,14 @@ func (s *Server) boxLogin(id string) cloud.SSHLogin {
 	return b.login
 }
 
-// ensureBinary makes sure the box has this daemon's lasagna. A release was
-// installed by the bootstrap; a test build is uploaded when the box's copy
-// differs, from LASAGNA_MACHINE_BINARY or else
-// <state>/machine-bin/lasagna-linux-<arch> (Linux builds of the same source).
+// ensureBinary makes sure the box has this daemon's lasagna. A release is
+// installed (by the bootstrap, or here when this Mac moved to another
+// one); a test build is uploaded when the box's copy differs, from
+// LASAGNA_MACHINE_BINARY or else <state>/machine-bin/lasagna-linux-<arch>
+// (Linux builds of the same source).
 func (s *Server) ensureBinary(ctx context.Context, p cloud.Provider, id string) error {
 	if cloud.IsRelease(s.Version) {
-		out, err := s.boxSSH(ctx, p, id, cloud.LasagnaBin+" version", nil)
+		out, err := s.boxSSH(ctx, p, id, cloud.LasagnaInstallScript(s.Version), nil)
 		if err != nil || !strings.Contains(out, s.Version) {
 			return fmt.Errorf("lasagna %s isn't on it (re-run the install): %s", s.Version, strings.TrimSpace(out))
 		}
@@ -835,6 +907,7 @@ func (s *Server) machineRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) 
 	mux.HandleFunc("POST /machines/lasagna", guard(s.makeMachineHandler))
 	mux.HandleFunc("GET /machines/adoptable", guard(s.adoptableHandler))
 	mux.HandleFunc("GET /machines/ssh-hosts", guard(s.sshHostsHandler))
+	mux.HandleFunc("POST /machines/ssh-hosts/hostkey", guard(s.sshHostKeyHandler))
 	mux.HandleFunc("GET /machines/repo-options", guard(s.repoOptionsHandler))
 	mux.HandleFunc("GET /machines/claude-setup", guard(s.claudeInventoryHandler))
 	base := "/machines/cloud/{provider}/{id}/machine"
@@ -1032,6 +1105,14 @@ var sshReachTimeout = 3 * time.Second
 
 func (s *Server) sshHostsHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.SSHHostOptions(r.Context()))
+}
+
+func (s *Server) sshHostKeyHandler(w http.ResponseWriter, r *http.Request) {
+	var req api.SSHHostKeyRequest
+	if decode(w, r, &req) {
+		k, err := s.SSHHostKey(r.Context(), req.Alias)
+		reply(w, http.StatusOK, k, err)
+	}
 }
 
 // needConnected says why a stage that works over ssh can't run yet.

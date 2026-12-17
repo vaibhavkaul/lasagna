@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +26,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go"
+
+	"github.com/vaibhavkaul/lasagna/internal/hostkeys"
 )
 
 // AWS is the EC2 provider. It signs in through an AWS profile on this Mac
@@ -77,6 +80,10 @@ const (
 	awsTagKey  = "lasagna.key"
 	awsTagDisk = "lasagna.disk"
 	awsTagSSM  = "lasagna.ssm"
+	// awsTagHostKey marks a machine launched with a host key made on this
+	// Mac and pinned before its first connection. One without it (made
+	// by an older Lasagna) is pinned on first use instead.
+	awsTagHostKey = "lasagna.hostkey"
 	// awsRuleNote marks the ssh rule Lasagna adds, so a new IP replaces it.
 	awsRuleNote = "lasagna: ssh from this Mac"
 )
@@ -503,6 +510,9 @@ func randomSuffix() string {
 	return hex.EncodeToString(b)
 }
 
+// knownHosts is where AWS machines' host keys are pinned, by instance ID.
+func (a *AWS) knownHosts() string { return filepath.Join(a.KeyDir, "known_hosts") }
+
 // keyPath is a machine's private key on this Mac.
 func (a *AWS) keyPath(keyName string) string { return filepath.Join(a.KeyDir, filepath.Base(keyName)) }
 
@@ -528,9 +538,22 @@ func (a *AWS) newKey(ctx context.Context, keyName string) ([]byte, error) {
 	return pub, os.Chmod(path, 0o600)
 }
 
-// userData is the first-boot script EC2 runs as root: the Session Manager
-// agent (Debian's image doesn't carry it) and Docker Engine, when asked.
-func (a *AWS) userData(region string, docker bool) string {
+// userData is the first-boot setup EC2 hands cloud-init, as cloud-config
+// (JSON, which YAML reads as it is). It carries the machine's host key,
+// which cloud-init writes before sshd first starts, in place of any key
+// the image would make, so the only key the box ever shows is the one
+// Lasagna pinned on this Mac. Then a script runs as root: the Session
+// Manager agent (Debian's image doesn't carry it) and Docker Engine, when
+// asked.
+//
+// User data isn't secret. Anyone in the account allowed
+// ec2:DescribeInstanceAttribute can read it, and so can anything on the
+// box through the instance metadata service, for as long as the instance
+// lives. That host key belongs to this one box only, and having it lets
+// someone pose as the box to Lasagna only if they can also get between
+// the Mac and it. EC2 lets user data change only while the instance is
+// stopped, so Lasagna leaves it as it is.
+func (a *AWS) userData(region string, docker bool, hostPrivate, hostPublic string) string {
 	var b strings.Builder
 	if a.SSM {
 		arch := a.arch()
@@ -543,34 +566,111 @@ fi
 	if docker {
 		fmt.Fprintf(&b, "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io && usermod -aG docker %s && systemctl enable --now docker\n", a.sshUser())
 	}
-	if b.Len() == 0 {
-		return ""
+	cfg := map[string]any{
+		"ssh_deletekeys":  true,
+		"ssh_genkeytypes": []string{},
+		"ssh_keys":        map[string]string{"ed25519_private": hostPrivate, "ed25519_public": hostPublic},
 	}
-	return base64.StdEncoding.EncodeToString([]byte("#!/bin/sh\n" + b.String()))
+	if b.Len() > 0 {
+		cfg["runcmd"] = [][]string{{"sh", "-c", b.String()}}
+	}
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(cfg)
+	return base64.StdEncoding.EncodeToString([]byte("#cloud-config\n" + out.String()))
+}
+
+// AWSSSMName is the IAM role and instance profile Lasagna makes for
+// Session Manager when none is named: only EC2 may assume the role, and
+// only AWS's AmazonSSMManagedInstanceCore policy is attached to it.
+const AWSSSMName = "lasagna-ssm"
+
+// awsPartition is the ARN partition for region.
+func awsPartition(region string) string {
+	switch {
+	case strings.HasPrefix(region, "cn-"):
+		return "aws-cn"
+	case strings.HasPrefix(region, "us-gov-"):
+		return "aws-us-gov"
+	}
+	return "aws"
+}
+
+func awsSSMCorePolicy(region string) string {
+	return "arn:" + awsPartition(region) + ":iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+func isAWSCode(err error, code string) bool {
+	var ae smithy.APIError
+	return errors.As(err, &ae) && ae.ErrorCode() == code
+}
+
+// ssmProfile says whether Lasagna's own instance profile is there, and
+// whether it holds a role.
+func (a *AWS) ssmProfile(ctx context.Context, c awsAPI) (exists, hasRole bool, err error) {
+	var out struct {
+		Roles []string `xml:"GetInstanceProfileResult>InstanceProfile>Roles>member>RoleName"`
+	}
+	err = c.iam(ctx, "GetInstanceProfile", url.Values{"InstanceProfileName": {AWSSSMName}}, &out)
+	if isAWSCode(err, "NoSuchEntity") {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, a.awsErr(err)
+	}
+	return true, len(out.Roles) > 0, nil
 }
 
 // instanceProfile is the instance profile a Session Manager machine runs
-// with: InstanceProfile, or the first one with SSM in its name.
-func (a *AWS) instanceProfile(ctx context.Context) (string, error) {
+// with: InstanceProfile when one is named, or Lasagna's own, made here if
+// it's missing. made says it was just made: IAM takes a few seconds before
+// EC2 accepts a new profile.
+func (a *AWS) instanceProfile(ctx context.Context, c awsAPI) (name string, made bool, err error) {
 	if a.InstanceProfile != "" {
-		return a.InstanceProfile, nil
+		return a.InstanceProfile, false, nil
 	}
-	c, err := a.api(ctx)
+	exists, hasRole, err := a.ssmProfile(ctx, c)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	var out struct {
-		Names []string `xml:"ListInstanceProfilesResult>InstanceProfiles>member>InstanceProfileName"`
+	if exists && hasRole {
+		return AWSSSMName, false, nil
 	}
-	if err := c.iam(ctx, "ListInstanceProfiles", url.Values{"MaxItems": {"1000"}}, &out); err != nil {
-		return "", a.awsErr(err)
+	trust := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}`
+	type step struct {
+		action string
+		params url.Values
 	}
-	for _, n := range out.Names {
-		if strings.Contains(strings.ToLower(n), "ssm") {
-			return n, nil
+	steps := []step{
+		{"CreateRole", url.Values{"RoleName": {AWSSSMName}, "AssumeRolePolicyDocument": {trust},
+			"Description": {"Lasagna machines: Session Manager only"}}},
+		{"AttachRolePolicy", url.Values{"RoleName": {AWSSSMName}, "PolicyArn": {awsSSMCorePolicy(c.cfg.Region)}}},
+	}
+	if !exists {
+		steps = append(steps, step{"CreateInstanceProfile", url.Values{"InstanceProfileName": {AWSSSMName}}})
+	}
+	steps = append(steps, step{"AddRoleToInstanceProfile", url.Values{"InstanceProfileName": {AWSSSMName}, "RoleName": {AWSSSMName}}})
+	for _, st := range steps {
+		if err := c.iam(ctx, st.action, st.params, nil); err != nil && !isAWSCode(err, "EntityAlreadyExists") {
+			return "", false, fmt.Errorf("making the %s role for Session Manager: %w", AWSSSMName, a.awsErr(err))
 		}
 	}
-	return "", errors.New("no instance profile for Session Manager: name one (its role needs AmazonSSMManagedInstanceCore)")
+	return AWSSSMName, true, nil
+}
+
+// awsProfileWait and awsProfileTries bound RunInstances' retries while a
+// new instance profile reaches EC2.
+var (
+	awsProfileWait  = 5 * time.Second
+	awsProfileTries = 12
+)
+
+// profileNotReady is EC2 not seeing an instance profile yet.
+func profileNotReady(err error) bool {
+	var ae smithy.APIError
+	return errors.As(err, &ae) && ae.ErrorCode() == "InvalidParameterValue" &&
+		strings.Contains(strings.ToLower(ae.ErrorMessage()), "iaminstanceprofile")
 }
 
 // runParams are RunInstances' parameters for a machine of type itype from
@@ -612,9 +712,16 @@ func (r runParams) params() url.Values {
 		p.set("BlockDeviceMapping.1.Ebs.VolumeSize", strconv.Itoa(r.DiskGiB))
 		p.set("BlockDeviceMapping.1.Ebs.VolumeType", "gp3")
 		p.set("BlockDeviceMapping.1.Ebs.DeleteOnTermination", "true")
+		// With the account's default EBS key (aws/ebs) unless the account
+		// sets its own default.
+		p.set("BlockDeviceMapping.1.Ebs.Encrypted", "true")
 	}
 	if !r.Plain {
+		// IMDSv2 only, and one hop: a container on the box (one more hop)
+		// can't reach the metadata service or the instance's role.
+		p.set("MetadataOptions.HttpEndpoint", "enabled")
 		p.set("MetadataOptions.HttpTokens", "required")
+		p.set("MetadataOptions.HttpPutResponseHopLimit", "1")
 	}
 	if r.Profile != "" {
 		p.set("IamInstanceProfile.Name", r.Profile)
@@ -628,8 +735,9 @@ func (r runParams) params() url.Values {
 }
 
 // Create makes the machine: its key pair, its security group (ssh from
-// this Mac's IP only, unless it uses Session Manager), then the instance,
-// all tagged. If a step fails, what was made before it is removed.
+// this Mac's IP only, or nothing in at all with Session Manager, whose
+// instance profile it makes first when it must), then the instance, all
+// tagged. If a step fails, what was made before it is removed.
 // It returns once EC2 accepts the instance; Get follows it from there.
 func (a *AWS) Create(ctx context.Context, spec Spec) (Machine, error) {
 	if spec.VCPU < 1 || spec.MemoryGiB < 1 {
@@ -673,8 +781,9 @@ func (a *AWS) Create(ctx context.Context, spec Spec) (Machine, error) {
 		return Machine{}, err
 	}
 	var profile string
+	var madeProfile bool
 	if a.SSM {
-		if profile, err = a.instanceProfile(ctx); err != nil {
+		if profile, madeProfile, err = a.instanceProfile(ctx, c); err != nil {
 			return Machine{}, err
 		}
 	}
@@ -699,6 +808,13 @@ func (a *AWS) Create(ctx context.Context, spec Spec) (Machine, error) {
 	if err != nil {
 		return Machine{}, err
 	}
+	// The box's host key, made here so it's known before the first
+	// connection; the private half goes only into the user data.
+	hostPrivate, hostPublic, err := hostkeys.Generate(base)
+	if err != nil {
+		_ = os.Remove(a.keyPath(base))
+		return Machine{}, err
+	}
 	undo = append(undo, func() { _ = os.Remove(a.keyPath(base)) })
 	kp := ec2Params{}
 	kp.set("KeyName", base)
@@ -710,55 +826,72 @@ func (a *AWS) Create(ctx context.Context, spec Spec) (Machine, error) {
 	}
 	undo = append(undo, later("DeleteKeyPair", ec2Params{"KeyName": {base}}))
 
-	var groups []string
-	sgID := ""
+	// A security group of its own: with Session Manager it lets nothing
+	// in; otherwise it lets in ssh from this Mac's public IP only.
+	myIP := ""
 	if !a.SSM {
-		myIP, err := a.publicIP(ctx)
-		if err != nil {
+		if myIP, err = a.publicIP(ctx); err != nil {
 			rollback()
 			return Machine{}, err
 		}
-		gp := ec2Params{}
-		gp.set("GroupName", base)
+	}
+	gp := ec2Params{}
+	gp.set("GroupName", base)
+	if a.SSM {
+		gp.set("GroupDescription", "Lasagna machine "+spec.Name+": no inbound, reached through Session Manager")
+	} else {
 		gp.set("GroupDescription", "Lasagna machine "+spec.Name+": ssh from this Mac only")
-		gp.set("VpcId", vpcID)
-		gp.tagSpecs([]ec2TagSpec{{"security-group", a.tags(own)}})
-		var sg struct {
-			GroupID string `xml:"groupId"`
-		}
-		if err := c.ec2(ctx, "CreateSecurityGroup", url.Values(gp), &sg); err != nil {
-			rollback()
-			return Machine{}, a.awsErr(err)
-		}
-		sgID = sg.GroupID
-		undo = append(undo, later("DeleteSecurityGroup", ec2Params{"GroupId": {sgID}}))
+	}
+	gp.set("VpcId", vpcID)
+	gp.tagSpecs([]ec2TagSpec{{"security-group", a.tags(own)}})
+	var sg struct {
+		GroupID string `xml:"groupId"`
+	}
+	if err := c.ec2(ctx, "CreateSecurityGroup", url.Values(gp), &sg); err != nil {
+		rollback()
+		return Machine{}, a.awsErr(err)
+	}
+	sgID := sg.GroupID
+	undo = append(undo, later("DeleteSecurityGroup", ec2Params{"GroupId": {sgID}}))
+	if !a.SSM {
 		if err := a.allowSSH(ctx, c, sgID, myIP); err != nil {
 			rollback()
 			return Machine{}, a.awsErr(err)
 		}
-		groups = []string{sgID}
 	}
+	groups := []string{sgID}
 
-	instTags := map[string]string{awsTagKey: base, awsTagDisk: strconv.Itoa(disk)}
+	instTags := map[string]string{awsTagKey: base, awsTagDisk: strconv.Itoa(disk), awsTagHostKey: "1"}
 	for k, v := range own {
 		instTags[k] = v
 	}
 	for k, v := range spec.Labels {
 		instTags[k] = v
 	}
-	if sgID != "" {
-		instTags[awsTagSG] = sgID
-	}
+	instTags[awsTagSG] = sgID
 	if a.SSM {
 		instTags[awsTagSSM] = "1"
 	}
+	// With Session Manager the subnet decides on a public IP: in a default
+	// VPC it's the box's only way out to Session Manager, and the group
+	// lets nothing in through it.
 	rp := runParams{AMI: ami, Type: itype, Subnet: subnetID, KeyName: base, RootDevice: rootDev, Profile: profile,
-		Groups: groups, PublicIP: !a.SSM, DiskGiB: disk, UserData: a.userData(c.cfg.Region, spec.Docker),
+		Groups: groups, PublicIP: !a.SSM, DiskGiB: disk, UserData: a.userData(c.cfg.Region, spec.Docker, hostPrivate, hostPublic),
 		Tags: []ec2TagSpec{{"instance", a.tags(instTags)}, {"volume", a.tags(own)}}}
 	var out struct {
 		Instances []ec2Instance `xml:"instancesSet>item"`
 	}
-	if err := c.ec2(ctx, "RunInstances", rp.params(), &out); err != nil {
+	for try := 1; ; try++ {
+		err = c.ec2(ctx, "RunInstances", rp.params(), &out)
+		if err == nil || !madeProfile || !profileNotReady(err) || try >= awsProfileTries {
+			break
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(awsProfileWait):
+		}
+	}
+	if err != nil {
 		rollback()
 		return Machine{}, a.awsErr(err)
 	}
@@ -767,6 +900,20 @@ func (a *AWS) Create(ctx context.Context, spec Spec) (Machine, error) {
 		return Machine{}, errors.New("AWS accepted the machine but returned no instance")
 	}
 	m := a.machine(out.Instances[0])
+	// Pinned under the instance ID (the HostKeyAlias every login uses)
+	// before anything connects. Without the pin no connection would be
+	// trusted, so the machine goes.
+	if err := hostkeys.Pin(a.knownHosts(), m.ID, hostPublic); err != nil {
+		_ = c.instanceAction(context.Background(), "TerminateInstances", false, m.ID)
+		a.cleanup.Add(1)
+		go func() {
+			defer a.cleanup.Done()
+			_ = a.deleteGroupWhenFree(c, m.ID, sgID)
+		}()
+		_ = os.Remove(a.keyPath(base))
+		later("DeleteKeyPair", ec2Params{"KeyName": {base}})()
+		return Machine{}, fmt.Errorf("pinning the machine's host key: %w", err)
+	}
 	if m.CreatedAt.IsZero() {
 		m.CreatedAt = time.Now()
 	}
@@ -943,7 +1090,7 @@ func (a *AWS) Start(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if sg := tagValue(in.Tags, awsTagSG); sg != "" {
+	if sg := tagValue(in.Tags, awsTagSG); sg != "" && tagValue(in.Tags, awsTagSSM) != "1" {
 		if err := a.refreshSSHRule(ctx, c, sg); err != nil {
 			return err
 		}
@@ -962,9 +1109,9 @@ func (a *AWS) Stop(ctx context.Context, id string) error {
 	return a.awsErr(c.instanceAction(ctx, "StopInstances", false, id))
 }
 
-// Delete terminates the instance and removes its key pair and private
-// key, then, once the instance is gone (it holds the group until then),
-// its security group, in the background.
+// Delete terminates the instance and removes its key pair, private key
+// and pinned host key, then, once the instance is gone (it holds the
+// group until then), its security group, in the background.
 func (a *AWS) Delete(ctx context.Context, id string) error {
 	c, err := a.api(ctx)
 	if err != nil {
@@ -987,6 +1134,9 @@ func (a *AWS) Delete(ctx context.Context, id string) error {
 		}()
 	}
 	var errs []error
+	if err := hostkeys.Remove(a.knownHosts(), id); err != nil {
+		errs = append(errs, err)
+	}
 	if key := tagValue(in.Tags, awsTagKey); key != "" {
 		if err := c.ec2(ctx, "DeleteKeyPair", url.Values{"KeyName": {key}}, nil); err != nil {
 			errs = append(errs, a.awsErr(err))
@@ -1068,7 +1218,7 @@ func (a *AWS) SSH(ctx context.Context, id string) (SSHLogin, error) {
 		return SSHLogin{}, fmt.Errorf("this machine's ssh key isn't on this Mac (%s)", key)
 	}
 	login := SSHLogin{Port: 22, User: a.sshUser(), IdentityFile: key, ReverseForward: true,
-		HostKeyAlias: id, KnownHostsFile: filepath.Join(a.KeyDir, "known_hosts"),
+		HostKeyAlias: id, KnownHostsFile: a.knownHosts(), PinOnFirstUse: tagValue(in.Tags, awsTagHostKey) != "1",
 		// Nothing expires; an hour makes the daemon look again, for a new IP.
 		Expires: time.Now().Add(time.Hour)}
 	if tagValue(in.Tags, awsTagSSM) == "1" {
@@ -1101,7 +1251,8 @@ func (a *AWS) ssmProxyCommand(region string) string {
 // IPs), and keep-alives.
 func (a *AWS) SSHArgs(id string, l SSHLogin) []string {
 	args := []string{"-p", strconv.Itoa(l.Port), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
-		"-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + l.KnownHostsFile,
+		"-o", "StrictHostKeyChecking=" + hostkeys.Strict(l.KnownHostsFile, l.HostKeyAlias, l.PinOnFirstUse),
+		"-o", "UserKnownHostsFile=" + l.KnownHostsFile, "-o", "GlobalKnownHostsFile=none",
 		"-o", "HostKeyAlias=" + l.HostKeyAlias, "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30", "-o", "LogLevel=ERROR"}
 	if l.IdentityFile != "" {
 		args = append(args, "-i", l.IdentityFile)
@@ -1151,6 +1302,9 @@ func (a *AWS) Run(ctx context.Context, id, command string, timeout time.Duration
 			continue
 		}
 		if code == 255 {
+			if hk := hostkeys.Check(out.String()); hk != nil {
+				return Result{}, fmt.Errorf("ssh to %s: %w", id, hk)
+			}
 			return Result{}, fmt.Errorf("ssh to %s: %s", id, strings.TrimSpace(out.String()))
 		}
 		return Result{ExitCode: code, Output: out.String()}, nil

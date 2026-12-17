@@ -137,6 +137,12 @@ type SSHLogin struct {
 	// machine gets a new IP when it starts again, and IPs are reused.
 	HostKeyAlias   string
 	KnownHostsFile string
+	// PinOnFirstUse lets ssh store the host key the first time it
+	// connects, then requires it (StrictHostKeyChecking accept-new until a
+	// key is stored, yes after). Only a host whose key Lasagna can't learn
+	// beforehand sets it; every other host's key is pinned before the
+	// first connection and checked with StrictHostKeyChecking yes.
+	PinOnFirstUse bool
 	// ReverseForward says the machine's sshd allows remote forwards
 	// (ssh -R), so a Lasagna machine reaches its main through one. Without
 	// it (Daytona's gateway refuses them) Lasagna relays over the ssh

@@ -2,6 +2,7 @@ package cloud
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/vaibhavkaul/lasagna/internal/shell"
@@ -12,9 +13,16 @@ import (
 // daemon, and a way back to the main (the Mac) that never opens anything
 // to the internet.
 
-// MainPort is where a Lasagna machine reaches its main: the box's own
-// daemon has 7433, so the tunnel or relay listens on 7434 (loopback only).
+// MainPort is where a Lasagna machine reaches its main when its sshd
+// won't forward a unix socket: the box's own daemon has 7433, so the
+// tunnel listens on 7434 (loopback only). Any user on the box can reach a
+// loopback port, which is why the box checks the main's certificate.
 const MainPort = 7434
+
+// MainSocket is where a Lasagna machine reaches its main first: a unix
+// socket in its 0700 state folder, relative to its home, which the
+// tunnel or relay listens on.
+const MainSocket = ".lasagna/main.sock"
 
 // MachineWorkdir is the machine's work dir, relative to its home: where
 // repos are cloned and `lasagna setup` looks.
@@ -61,12 +69,19 @@ gh --version | head -1`}, {What: "making sure tmux is 3.4 or newer", Script: Tmu
 fi
 "$HOME/.local/bin/claude" --version 2>/dev/null || claude --version`})
 	if IsRelease(lasagna) {
-		steps = append(steps, Step{What: "installing Lasagna " + lasagna, Script: `if [ "$(` + LasagnaBin + ` version 2>/dev/null)" != "lasagna ` + lasagna + `" ]; then
-  curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/` + lasagna + `/install.sh | LASAGNA_VERSION=` + lasagna + ` LASAGNA_NO_APP=1 sh
-fi
-` + LasagnaBin + ` version`})
+		steps = append(steps, Step{What: "installing Lasagna " + lasagna, Script: LasagnaInstallScript(lasagna)})
 	}
 	return steps
+}
+
+// LasagnaInstallScript installs release v of Lasagna on the box, with
+// install.sh as tagged for it, when the box has another, and prints the
+// version it has.
+func LasagnaInstallScript(v string) string {
+	return `if [ "$(` + LasagnaBin + ` version 2>/dev/null)" != "lasagna ` + v + `" ]; then
+  curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/` + v + `/install.sh | LASAGNA_VERSION=` + v + ` LASAGNA_NO_APP=1 sh
+fi
+` + LasagnaBin + ` version`
 }
 
 // TmuxScript leaves tmux 3.4 or newer on a Debian or Ubuntu box: the
@@ -168,18 +183,22 @@ func ParseDaemon(out string) (systemd, running bool) {
 }
 
 // JoinCommand joins the box's daemon to its main through the tunnel or
-// relay on MainPort.
-func JoinCommand(code, name string) string {
-	return LasagnaBin + " join 127.0.0.1:7434 " + shell.Quote(code) + " --name " + shell.Quote(name)
+// relay: MainSocket, else MainPort. The invite comes on its stdin, so it
+// never shows in the box's process list.
+func JoinCommand(name string) string {
+	return LasagnaBin + " join 127.0.0.1:" + strconv.Itoa(MainPort) + " - --name " + shell.Quote(name) +
+		` --socket "$HOME/` + MainSocket + `"`
 }
 
-// RelayCommand runs the box's end of the relay over the ssh session.
-const RelayCommand = LasagnaBin + " relay --listen 127.0.0.1:7434"
+// RelayCommand runs the box's end of the relay over the ssh session,
+// listening on MainSocket.
+const RelayCommand = LasagnaBin + ` relay --listen "unix:$HOME/` + MainSocket + `"`
 
 // SignOutScript signs the box out of GitHub and Claude and drops the
-// daemon's token file, before the box is deleted or forgotten.
+// daemon's token file and its node key, before the box is deleted or
+// forgotten.
 const SignOutScript = `export PATH="$HOME/.local/bin:$PATH"
 gh auth logout -h github.com >/dev/null 2>&1 </dev/null
 claude auth logout >/dev/null 2>&1 </dev/null
-rm -f "` + MachineEnvFile + `" "$HOME/.claude/.credentials.json"
+rm -f "` + MachineEnvFile + `" "$HOME/.claude/.credentials.json" "$HOME/.lasagna/node.pem"
 echo signed out`

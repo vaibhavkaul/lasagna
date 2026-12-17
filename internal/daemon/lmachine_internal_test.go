@@ -78,11 +78,11 @@ func TestMachineStagesResumeAfterTheDoneOnes(t *testing.T) {
 	}
 }
 
-// The tunnel's ssh asks for the box's 127.0.0.1:7434 to reach this
-// daemon, and gives up rather than living on without the forward.
+// The tunnel's ssh asks for the box's socket to reach this daemon's node
+// socket, and gives up rather than living on without the forward.
 func TestForwardArgs(t *testing.T) {
-	args := ForwardArgs("/tmp/cfg", "lasagna-box-x", "127.0.0.1:7433")
-	if !slices.Contains(args, "127.0.0.1:7434:127.0.0.1:7433") || !slices.Contains(args, "ExitOnForwardFailure=yes") ||
+	args := ForwardArgs("/tmp/cfg", "lasagna-box-x", "/home/u/.lasagna/main.sock", "/tmp/nodes.sock")
+	if !slices.Contains(args, "/home/u/.lasagna/main.sock:/tmp/nodes.sock") || !slices.Contains(args, "ExitOnForwardFailure=yes") ||
 		!slices.Contains(args, "-N") || args[len(args)-1] != "lasagna-box-x" {
 		t.Fatalf("args = %v", args)
 	}

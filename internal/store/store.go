@@ -157,6 +157,12 @@ var columns = []struct{ table, name, decl string }{
 	// instead. Nodes from before this was kept are taken to be on the
 	// network.
 	{"nodes", "lan", "INTEGER NOT NULL DEFAULT 1"},
+	// A node's client certificate (its serial), and the one before it
+	// while a renewal settles. A node without one joined before node
+	// connections were encrypted: it connects with its token alone until
+	// it joins again.
+	{"nodes", "cert_serial", "TEXT NOT NULL DEFAULT ''"},
+	{"nodes", "prev_serial", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // migrate makes the tables, brings an older database's up to date, and
@@ -820,10 +826,11 @@ func (s *Store) RewritePrefix(from, to string) error {
 // ErrNoNode means no node has that id, name or token.
 var ErrNoNode = errors.New("no such node")
 
-// AddNode keeps a joined node with its token's hash (never the token). A
-// node of the same name is replaced: it is the same machine joining again.
-// lan says it joined over the network.
-func (s *Store) AddNode(n api.Node, tokenHash string, lan bool) error {
+// AddNode keeps a joined node with its token's hash (never the token) and
+// its certificate's serial. A node of the same name is replaced: it is the
+// same machine joining again, and its old token and certificate stop
+// working. lan says it joined over the network.
+func (s *Store) AddNode(n api.Node, tokenHash string, lan bool, serial string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -832,18 +839,18 @@ func (s *Store) AddNode(n api.Node, tokenHash string, lan bool) error {
 	if _, err := tx.Exec(`DELETE FROM nodes WHERE name = ?`, n.Name); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO nodes (id, name, token_hash, version, last_seen, created_at, lan) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		n.ID, n.Name, tokenHash, n.Version, n.LastSeen, n.Created, lan); err != nil {
+	if _, err := tx.Exec(`INSERT INTO nodes (id, name, token_hash, version, last_seen, created_at, lan, cert_serial) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		n.ID, n.Name, tokenHash, n.Version, n.LastSeen, n.Created, lan, serial); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-const nodeCols = `id, name, version, last_seen, created_at`
+const nodeCols = `id, name, version, last_seen, created_at, cert_serial = ''`
 
 func scanNode(row interface{ Scan(...any) error }) (api.Node, error) {
 	var n api.Node
-	err := row.Scan(&n.ID, &n.Name, &n.Version, &n.LastSeen, &n.Created)
+	err := row.Scan(&n.ID, &n.Name, &n.Version, &n.LastSeen, &n.Created, &n.Legacy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return n, ErrNoNode
 	}
@@ -878,6 +885,30 @@ func (s *Store) AnyLANNode() (bool, error) {
 // NodeByToken finds the node whose token hashes to tokenHash.
 func (s *Store) NodeByToken(tokenHash string) (api.Node, error) {
 	return scanNode(s.db.QueryRow(`SELECT `+nodeCols+` FROM nodes WHERE token_hash = ?`, tokenHash))
+}
+
+// NodeByCert finds the node a client certificate names: its id, with a
+// serial that is its current certificate's or the one just renewed away.
+// A forgotten node, or one that joined again since, isn't found.
+func (s *Store) NodeByCert(id, serial string) (api.Node, error) {
+	if serial == "" {
+		return api.Node{}, ErrNoNode
+	}
+	return scanNode(s.db.QueryRow(`SELECT `+nodeCols+` FROM nodes WHERE id = ? AND (cert_serial = ? OR prev_serial = ?)`, id, serial, serial))
+}
+
+// RenewNodeCert records a node's new certificate; the old one keeps
+// working until the node uses the new one, so a renewal the node never
+// got doesn't lock it out.
+func (s *Store) RenewNodeCert(id, serial string) error {
+	res, err := s.db.Exec(`UPDATE nodes SET prev_serial = cert_serial, cert_serial = ? WHERE id = ? AND cert_serial != ''`, serial, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNoNode
+	}
+	return nil
 }
 
 // FindNode finds a node by id or name.
