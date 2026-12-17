@@ -198,8 +198,13 @@ struct DetailsPanel: View, Equatable {
         Task {
             let req = store.client.request("GET", store.client.work(work.id) + "/attachments/\(a.n)")
             guard let data = try? await store.client.send(req) else { return }
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(a.name)
-            try? data.write(to: url)
+            // Only the name's last part, in a folder of its own: the name
+            // comes from the daemon and could climb out with "../".
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let name = (a.name as NSString).lastPathComponent
+            let url = dir.appendingPathComponent(["", ".", "..", "/"].contains(name) ? "attachment" : name)
+            guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil,
+                  (try? data.write(to: url)) != nil else { return }
             NSWorkspace.shared.open(url)
         }
     }
