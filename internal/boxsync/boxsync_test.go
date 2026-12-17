@@ -63,7 +63,7 @@ func TestSessions(t *testing.T) {
 		t.Fatalf("SessionName = %q", got)
 	}
 	args := strings.Join(CreateArgs(Sync{Work: "w-1a2b", Repo: "web", BoxID: "sbx_9", Local: "/w/web", Host: "lasagna-box-sbx-9", Remote: "lasagna/w-1a2b/web"}), " ")
-	for _, want := range []string{"--mode two-way-resolved", "--ignore-vcs", "--ignore node_modules", "--ignore .env", "--ignore .env.*",
+	for _, want := range []string{"--mode two-way-resolved", "--ignore-vcs", "--ignore node_modules", "--ignore .env", "--ignore .env.*", "--ignore .claude", "--ignore .mcp.json", "--ignore .envrc",
 		"--label lasagna-work=w-1a2b", "--label lasagna-box=sbx-9", "/w/web lasagna-box-sbx-9:lasagna/w-1a2b/web"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("create args lack %q: %s", want, args)
