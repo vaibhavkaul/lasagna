@@ -75,8 +75,7 @@ func (s *Server) JoinMain(ctx context.Context, req api.JoinMain) (api.RemoteStat
 	if err != nil {
 		return s.RemoteStatus(), err
 	}
-	cfg, err := setup.Load(s.StateDir)
-	if err != nil {
+	if _, err := setup.Load(s.StateDir); err != nil {
 		return s.RemoteStatus(), errors.New("this machine isn't set up yet: run `lasagna setup` first")
 	}
 	name := strings.TrimSpace(req.Name)
@@ -103,11 +102,14 @@ func (s *Server) JoinMain(ctx context.Context, req api.JoinMain) (api.RemoteStat
 		return s.RemoteStatus(), err
 	}
 	s.stopRemote()
-	cfg.Remote = setup.Remote{Main: strings.TrimPrefix(base, "http://"), NodeID: joined.NodeID, Name: name, Token: joined.Token}
-	if err := setup.Save(s.StateDir, cfg); err != nil {
+	rem := setup.Remote{Main: strings.TrimPrefix(base, "http://"), NodeID: joined.NodeID, Name: name, Token: joined.Token}
+	if err := s.updateConfig(false, func(cfg *setup.Config) error {
+		cfg.Remote = rem
+		return nil
+	}); err != nil {
 		return s.RemoteStatus(), err
 	}
-	s.startRemote(cfg.Remote)
+	s.startRemote(rem)
 	return s.RemoteStatus(), nil
 }
 
@@ -118,12 +120,16 @@ func (s *Server) LeaveMain() error {
 	l.mu.Lock()
 	l.err = ""
 	l.mu.Unlock()
-	cfg, err := setup.Load(s.StateDir)
-	if err != nil || cfg.Remote.Main == "" {
+	if err := s.updateConfig(false, func(cfg *setup.Config) error {
+		if cfg.Remote.Main == "" {
+			return errNoChange
+		}
+		cfg.Remote = setup.Remote{}
 		return nil
+	}); err != nil && !errors.Is(err, errNoChange) && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	cfg.Remote = setup.Remote{}
-	return setup.Save(s.StateDir, cfg)
+	return nil
 }
 
 // RestoreRemote connects to the main this machine joined, if any, when the

@@ -97,13 +97,13 @@ func (s *Server) readLatest() latestCache {
 }
 
 // updateConfig is the machine's update settings and answers.
-func (s *Server) updateConfig() setup.Updates { return s.config().Updates }
+func (s *Server) updatesConfig() setup.Updates { return s.config().Updates }
 
 // latest is the cached release when it is on the machine's channel and
 // newer than this daemon.
 func (s *Server) latest() (latestCache, bool) {
 	c := s.readLatest()
-	if release.NormalizeChannel(c.Channel) != release.NormalizeChannel(s.updateConfig().Channel) {
+	if release.NormalizeChannel(c.Channel) != release.NormalizeChannel(s.updatesConfig().Channel) {
 		return c, false
 	}
 	if newer, ok := release.Newer(c.Tag, s.Version); ok && newer {
@@ -132,13 +132,13 @@ func (s *Server) UpdateNotice() string {
 }
 
 func (s *Server) answers() selfupdate.Answers {
-	u := s.updateConfig()
+	u := s.updatesConfig()
 	return selfupdate.Answers{Skipped: u.Skipped, SnoozedUntil: u.SnoozedUntil, Prompted: u.Prompted}
 }
 
 // UpdateStatus is GET /updates.
 func (s *Server) UpdateStatus() api.UpdateStatus {
-	cfg := s.updateConfig()
+	cfg := s.updatesConfig()
 	c, newer := s.latest()
 	checks, auto := cfg.Checks(), cfg.AutoInstall
 	st := api.UpdateStatus{
@@ -175,7 +175,7 @@ func (s *Server) checkReleases() error {
 	u := s.updater()
 	u.checking.Lock()
 	defer u.checking.Unlock()
-	channel := release.NormalizeChannel(s.updateConfig().Channel)
+	channel := release.NormalizeChannel(s.updatesConfig().Channel)
 	r, err := lookupRelease(channel)
 	c := s.readLatest()
 	if err != nil {
@@ -205,7 +205,7 @@ func (s *Server) updateChanged() {
 func (s *Server) CheckUpdates(ctx context.Context) {
 	u := s.updater()
 	for {
-		cfg := s.updateConfig()
+		cfg := s.updatesConfig()
 		c := s.readLatest()
 		stale := release.NormalizeChannel(c.Channel) != release.NormalizeChannel(cfg.Channel)
 		if cfg.Checks() && (stale || time.Since(time.Unix(c.Checked, 0)) >= updateCheckEvery) {
@@ -236,7 +236,7 @@ func (s *Server) kickUpdates() {
 // when automatic installs are on and it isn't skipped, here, or already
 // being fetched.
 func (s *Server) maybeDownload() {
-	cfg := s.updateConfig()
+	cfg := s.updatesConfig()
 	v := s.LatestVersion()
 	if !cfg.AutoInstall || v == "" || v == cfg.Skipped || selfupdate.IsStaged(s.StateDir, v) {
 		return
@@ -271,25 +271,23 @@ func (s *Server) SetUpdateSettings(req api.UpdateSettings) (api.UpdateStatus, er
 	if req.Channel != "" && req.Channel != release.ChannelStable && req.Channel != release.ChannelBeta {
 		return api.UpdateStatus{}, fmt.Errorf("unknown channel %q: stable or beta", req.Channel)
 	}
-	cfg, err := setup.Load(s.StateDir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return api.UpdateStatus{}, err
-	}
-	if req.AutoCheck != nil {
-		on := *req.AutoCheck
-		cfg.Updates.AutoCheck = &on
-	}
-	if req.AutoInstall != nil {
-		cfg.Updates.AutoInstall = *req.AutoInstall
-	}
-	if req.Channel != "" {
-		ch := req.Channel
-		if ch == release.ChannelStable {
-			ch = ""
+	if err := s.updateConfig(true, func(cfg *setup.Config) error {
+		if req.AutoCheck != nil {
+			on := *req.AutoCheck
+			cfg.Updates.AutoCheck = &on
 		}
-		cfg.Updates.Channel = ch
-	}
-	if err := setup.Save(s.StateDir, cfg); err != nil {
+		if req.AutoInstall != nil {
+			cfg.Updates.AutoInstall = *req.AutoInstall
+		}
+		if req.Channel != "" {
+			ch := req.Channel
+			if ch == release.ChannelStable {
+				ch = ""
+			}
+			cfg.Updates.Channel = ch
+		}
+		return nil
+	}); err != nil {
 		return api.UpdateStatus{}, err
 	}
 	s.kickUpdates()
@@ -303,23 +301,21 @@ func (s *Server) AnswerUpdate(a api.UpdateAnswer) (api.UpdateStatus, error) {
 	if a.Version == "" {
 		return api.UpdateStatus{}, errors.New("which version?")
 	}
-	cfg, err := setup.Load(s.StateDir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return api.UpdateStatus{}, err
-	}
-	ans := selfupdate.Answers{Skipped: cfg.Updates.Skipped, SnoozedUntil: cfg.Updates.SnoozedUntil, Prompted: cfg.Updates.Prompted}
-	switch a.Action {
-	case "skip":
-		ans = ans.Skip(a.Version)
-	case "later":
-		ans = ans.Later(time.Now())
-	case "shown":
-		ans = ans.Shown(a.Version)
-	default:
-		return api.UpdateStatus{}, fmt.Errorf("unknown answer %q: skip, later or shown", a.Action)
-	}
-	cfg.Updates.Skipped, cfg.Updates.SnoozedUntil, cfg.Updates.Prompted = ans.Skipped, ans.SnoozedUntil, ans.Prompted
-	if err := setup.Save(s.StateDir, cfg); err != nil {
+	if err := s.updateConfig(true, func(cfg *setup.Config) error {
+		ans := selfupdate.Answers{Skipped: cfg.Updates.Skipped, SnoozedUntil: cfg.Updates.SnoozedUntil, Prompted: cfg.Updates.Prompted}
+		switch a.Action {
+		case "skip":
+			ans = ans.Skip(a.Version)
+		case "later":
+			ans = ans.Later(time.Now())
+		case "shown":
+			ans = ans.Shown(a.Version)
+		default:
+			return fmt.Errorf("unknown answer %q: skip, later or shown", a.Action)
+		}
+		cfg.Updates.Skipped, cfg.Updates.SnoozedUntil, cfg.Updates.Prompted = ans.Skipped, ans.SnoozedUntil, ans.Prompted
+		return nil
+	}); err != nil {
 		return api.UpdateStatus{}, err
 	}
 	s.updateChanged()

@@ -2,10 +2,8 @@ package daemon
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
-	"os"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
@@ -45,17 +43,15 @@ func (s *Server) SetAppearance(req api.SetAppearance) (api.Appearance, error) {
 		}
 		id = t.ID
 	}
-	cfg, err := setup.Load(s.StateDir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return api.Appearance{}, err
-	}
-	if req.Mode != "" {
-		cfg.Appearance.Mode = theme.NormalizeMode(req.Mode)
-	}
-	if id != "" {
-		cfg.Appearance.Theme = id
-	}
-	if err := setup.Save(s.StateDir, cfg); err != nil {
+	if err := s.updateConfig(true, func(cfg *setup.Config) error {
+		if req.Mode != "" {
+			cfg.Appearance.Mode = theme.NormalizeMode(req.Mode)
+		}
+		if id != "" {
+			cfg.Appearance.Theme = id
+		}
+		return nil
+	}); err != nil {
 		return api.Appearance{}, err
 	}
 	a := s.appearance()

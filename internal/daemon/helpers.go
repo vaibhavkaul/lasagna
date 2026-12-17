@@ -89,14 +89,12 @@ func brigadePath(tools []api.HelperTool) string {
 
 // SetHelpers changes the machine's helpers setting.
 func (s *Server) SetHelpers(req api.SetHelpers) (api.Helpers, error) {
-	cfg, err := setup.Load(s.StateDir)
-	if err != nil {
-		return api.Helpers{}, err
-	}
-	on := req.Enabled
-	cfg.Helpers.Enabled = &on
-	cfg.Helpers.Allowed = req.Allowed
-	if err := setup.Save(s.StateDir, cfg); err != nil {
+	if err := s.updateConfig(false, func(cfg *setup.Config) error {
+		on := req.Enabled
+		cfg.Helpers.Enabled = &on
+		cfg.Helpers.Allowed = req.Allowed
+		return nil
+	}); err != nil {
 		return api.Helpers{}, err
 	}
 	return s.HelpersStatus(), nil

@@ -110,19 +110,17 @@ func (s *Server) SetApprovalSettings(req api.ApprovalSettings) (api.ApprovalSett
 	default:
 		return api.ApprovalSettings{}, errors.New(`tickets is "ask" or "all"`)
 	}
-	cfg, err := setup.Load(s.StateDir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return api.ApprovalSettings{}, err
-	}
 	a := approvalSettingsOf(setup.Approvals{PRs: req.PRs, Tickets: req.Tickets, Repos: req.Repos, Spaces: req.Spaces})
-	cfg.Approvals = setup.Approvals{Repos: a.Repos, Spaces: a.Spaces}
-	if a.PRs != api.AutoAsk {
-		cfg.Approvals.PRs = a.PRs
-	}
-	if a.Tickets != api.AutoAsk {
-		cfg.Approvals.Tickets = a.Tickets
-	}
-	if err := setup.Save(s.StateDir, cfg); err != nil {
+	if err := s.updateConfig(true, func(cfg *setup.Config) error {
+		cfg.Approvals = setup.Approvals{Repos: a.Repos, Spaces: a.Spaces}
+		if a.PRs != api.AutoAsk {
+			cfg.Approvals.PRs = a.PRs
+		}
+		if a.Tickets != api.AutoAsk {
+			cfg.Approvals.Tickets = a.Tickets
+		}
+		return nil
+	}); err != nil {
 		return api.ApprovalSettings{}, err
 	}
 	go s.pushApprovals()

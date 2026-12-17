@@ -2,9 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
-	"os"
 	"sort"
 	"strings"
 
@@ -41,10 +39,6 @@ func (s *Server) BoxCommands() api.BoxCommands {
 // trimmed, kept once each, and an added name that is one of the defaults
 // is taken as turning it back on.
 func (s *Server) SetBoxCommands(req api.SetBoxCommands) (api.BoxCommands, error) {
-	cfg, err := setup.Load(s.StateDir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return api.BoxCommands{}, err
-	}
 	clean := func(names []string, keep func(string) bool) []string {
 		seen := map[string]bool{}
 		var out []string
@@ -65,9 +59,11 @@ func (s *Server) SetBoxCommands(req api.SetBoxCommands) (api.BoxCommands, error)
 	for _, n := range req.Extra {
 		readded[strings.TrimSpace(n)] = isDefault(strings.TrimSpace(n))
 	}
-	cfg.BuildBox.Off = clean(req.Off, func(n string) bool { return isDefault(n) && !readded[n] })
-	cfg.BuildBox.Heavy = added
-	if err := setup.Save(s.StateDir, cfg); err != nil {
+	off := clean(req.Off, func(n string) bool { return isDefault(n) && !readded[n] })
+	if err := s.updateConfig(true, func(cfg *setup.Config) error {
+		cfg.BuildBox.Off, cfg.BuildBox.Heavy = off, added
+		return nil
+	}); err != nil {
 		return api.BoxCommands{}, err
 	}
 	return s.BoxCommands(), nil

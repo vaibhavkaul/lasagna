@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -331,15 +330,14 @@ func (s *Server) stopWebLocked() {
 // (not set up, or a test) keeps it in memory only: writing one would make
 // the installer think setup had run.
 func (s *Server) saveWebLocked() {
-	cfg, err := setup.Load(s.StateDir)
-	if errors.Is(err, os.ErrNotExist) || err != nil {
-		return
-	}
-	if cfg.Web.Enabled == s.web.enabled {
-		return
-	}
-	cfg.Web.Enabled = s.web.enabled
-	_ = setup.Save(s.StateDir, cfg)
+	on := s.web.enabled
+	_ = s.updateConfig(false, func(cfg *setup.Config) error {
+		if cfg.Web.Enabled == on {
+			return errNoChange
+		}
+		cfg.Web.Enabled = on
+		return nil
+	})
 }
 
 func (s *Server) webStatusHandler(w http.ResponseWriter, _ *http.Request) {

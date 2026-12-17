@@ -98,6 +98,9 @@ type Server struct {
 	// its own tools, by work id, as expiry times.
 	grants map[string][]time.Time
 
+	// configMu serializes changes to the config file; see updateConfig.
+	configMu sync.Mutex
+
 	mu   sync.Mutex
 	subs map[chan api.Event]struct{}
 	// chatSubs are the subscribers that also get chat and prompt events,
@@ -287,6 +290,28 @@ func (s *Server) Works() ([]api.Work, error) {
 func (s *Server) config() setup.Config {
 	cfg, _ := setup.Load(s.StateDir)
 	return cfg
+}
+
+// errNoChange is what an updateConfig change returns to save nothing.
+var errNoChange = errors.New("no change")
+
+// updateConfig loads the config, lets change edit it and saves the result,
+// holding configMu throughout so two changes made together can't each
+// save over the other. A machine that isn't set up has no config: with
+// create, change starts from an empty one; without, updateConfig returns
+// an error wrapping os.ErrNotExist and changes nothing. When change
+// returns an error (errNoChange included) nothing is saved.
+func (s *Server) updateConfig(create bool, change func(*setup.Config) error) error {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	cfg, err := setup.Load(s.StateDir)
+	if err != nil && (!create || !errors.Is(err, os.ErrNotExist)) {
+		return err
+	}
+	if err := change(&cfg); err != nil {
+		return err
+	}
+	return setup.Save(s.StateDir, cfg)
 }
 
 // isClaude reports whether command starts Claude Code, which then gets the
