@@ -50,7 +50,7 @@ func mainURL(main string) (string, error) {
 	m = strings.TrimPrefix(strings.TrimPrefix(m, "http://"), "https://")
 	m = strings.TrimSuffix(m, "/")
 	if m == "" {
-		return "", errors.New("which machine? give its address, as `lasagna node invite` prints it")
+		return "", badRequest("which machine? give its address, as `lasagna node invite` prints it")
 	}
 	if _, _, err := net.SplitHostPort(m); err != nil {
 		m = net.JoinHostPort(m, "7433")
@@ -76,7 +76,7 @@ func (s *Server) JoinMain(ctx context.Context, req api.JoinMain) (api.RemoteStat
 		return s.RemoteStatus(), err
 	}
 	if _, err := setup.Load(s.StateDir); err != nil {
-		return s.RemoteStatus(), errors.New("this machine isn't set up yet: run `lasagna setup` first")
+		return s.RemoteStatus(), badRequest("this machine isn't set up yet: run `lasagna setup` first")
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {

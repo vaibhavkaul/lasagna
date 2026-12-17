@@ -30,7 +30,7 @@ import (
 // on that connection as api.NodeMsg.
 
 // ErrNodeOffline means the node isn't connected.
-var ErrNodeOffline = errors.New("node is offline")
+var ErrNodeOffline = badRequest("node is offline")
 
 // nodeReadLimit is the largest message on a node's connection: an image
 // attached from the main travels in one.

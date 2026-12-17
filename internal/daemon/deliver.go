@@ -121,7 +121,7 @@ func (s *Server) tell(id, msg, source string, refs ...string) api.Delivery {
 // deliver records a delivery and wakes the work's sender.
 func (s *Server) deliver(id, text, source string, refs ...string) (api.Delivery, error) {
 	if strings.TrimSpace(text) == "" {
-		return api.Delivery{}, errors.New("there's nothing to send")
+		return api.Delivery{}, badRequest("there's nothing to send")
 	}
 	now := time.Now().Unix()
 	d, err := s.Store.AddDelivery(api.Delivery{Work: id, Text: text, Source: source, Refs: refs,
@@ -332,7 +332,7 @@ func (s *Server) tryDelivery(w api.Work, d api.Delivery) error {
 			break
 		}
 		if time.Now().After(deadline) {
-			return errors.New(notAtPrompt(state))
+			return badRequest(notAtPrompt(state))
 		}
 		time.Sleep(deliverPoll)
 	}
@@ -496,7 +496,7 @@ func (s *Server) deliveryOf(ref string) *api.DeliveryStatus {
 // ---- Send again ----
 
 // errNoResend means a card has nothing Lasagna can send again.
-var errNoResend = errors.New("Lasagna can't tell what this sent, so it can't send it again")
+var errNoResend = badRequest("Lasagna can't tell what this sent, so it can't send it again")
 
 // Resend sends again what a delivery, or a card (wr-, pr-, pi-), sent: the
 // same text, as a new delivery for the same cards. A card from before
@@ -603,7 +603,7 @@ func (s *Server) rebuildBefore(run api.WorkflowRun) (string, string, []string, e
 		}
 		return workflows.GaveUpMessage(b.Kind, why), api.DeliveryBefore, refs, nil
 	}
-	return "", "", nil, errors.New("the round hasn't sent the agent anything yet")
+	return "", "", nil, badRequest("the round hasn't sent the agent anything yet")
 }
 
 // gaveUpWhy reads why the takes didn't finish from a round's error.

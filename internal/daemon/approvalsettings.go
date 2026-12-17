@@ -92,7 +92,7 @@ func (s *Server) ApprovalSettings() api.ApprovalSettings {
 }
 
 // errMainApprovals refuses a change on a machine that uses its main's.
-var errMainApprovals = errors.New("this machine uses its main's Approvals settings: change them on the main")
+var errMainApprovals = badRequest("this machine uses its main's Approvals settings: change them on the main")
 
 // SetApprovalSettings saves the settings in the machine's config and sends
 // them to the joined machines.
@@ -103,12 +103,12 @@ func (s *Server) SetApprovalSettings(req api.ApprovalSettings) (api.ApprovalSett
 	switch req.PRs {
 	case "", api.AutoAsk, api.AutoDrafts, api.AutoAll:
 	default:
-		return api.ApprovalSettings{}, errors.New(`prs is "ask", "drafts" or "all"`)
+		return api.ApprovalSettings{}, badRequest(`prs is "ask", "drafts" or "all"`)
 	}
 	switch req.Tickets {
 	case "", api.AutoAsk, api.AutoAll:
 	default:
-		return api.ApprovalSettings{}, errors.New(`tickets is "ask" or "all"`)
+		return api.ApprovalSettings{}, badRequest(`tickets is "ask" or "all"`)
 	}
 	a := approvalSettingsOf(setup.Approvals{PRs: req.PRs, Tickets: req.Tickets, Repos: req.Repos, Spaces: req.Spaces})
 	if err := s.updateConfig(true, func(cfg *setup.Config) error {
@@ -170,7 +170,7 @@ func (s *Server) SetAutoApprove(id, v string) (api.Work, error) {
 	switch v {
 	case "", api.AutoOn, api.AutoOff:
 	default:
-		return api.Work{}, errors.New(`auto_approve is "on", "off" or ""`)
+		return api.Work{}, badRequest(`auto_approve is "on", "off" or ""`)
 	}
 	s.changing.Lock()
 	defer s.changing.Unlock()

@@ -231,7 +231,7 @@ func (s *Server) MakeMachine(ctx context.Context, req api.MakeMachine) (api.Mach
 	}
 	p := s.provider(req.Provider)
 	if p == nil {
-		return api.MachineSetup{}, errors.New(req.Provider + " isn't set up: add its API key in Settings > Providers")
+		return api.MachineSetup{}, badRequest(req.Provider + " isn't set up: add its API key in Settings > Providers")
 	}
 	if req.New != nil {
 		n := *req.New
@@ -244,14 +244,14 @@ func (s *Server) MakeMachine(ctx context.Context, req api.MakeMachine) (api.Mach
 		return s.machineSetup(req.Provider, box.ID), nil
 	}
 	if req.ID == "" {
-		return api.MachineSetup{}, errors.New("which box? give its id, an SSH host alias, or a new box")
+		return api.MachineSetup{}, badRequest("which box? give its id, an SSH host alias, or a new box")
 	}
 	m, err := p.Get(ctx, req.ID)
 	if err != nil {
 		return api.MachineSetup{}, err
 	}
 	if m.Ephemeral {
-		return api.MachineSetup{}, errors.New("that box loses its disk when it stops, so it can't sleep and wake as a Lasagna machine: make a persistent one")
+		return api.MachineSetup{}, badRequest("that box loses its disk when it stops, so it can't sleep and wake as a Lasagna machine: make a persistent one")
 	}
 	name := cloud.CleanName(m.Name)
 	if m.Labels[cloud.Label] == "" {
@@ -262,7 +262,7 @@ func (s *Server) MakeMachine(ctx context.Context, req api.MakeMachine) (api.Mach
 		}
 		l, ok := p.(cloud.Labeler)
 		if !ok {
-			return api.MachineSetup{}, errors.New(req.Provider + " can't label a box, so Lasagna can't adopt one")
+			return api.MachineSetup{}, badRequest(req.Provider + " can't label a box, so Lasagna can't adopt one")
 		}
 		labels := map[string]string{}
 		for k, v := range m.Labels {
@@ -315,13 +315,13 @@ func (s *Server) addSSHMachine(ctx context.Context, alias string) (api.MachineSe
 		known = known || a == alias
 	}
 	if !known {
-		return api.MachineSetup{}, fmt.Errorf("no host %q in ~/.ssh/config", alias)
+		return api.MachineSetup{}, badRequestf("no host %q in ~/.ssh/config", alias)
 	}
 	id := cloud.SSHHostID(alias)
 	name := cloud.CleanName(alias)
 	if rec, ok := s.boxRecord(id); !ok || rec.Machine == nil {
 		if s.takenNames(ctx)[name] {
-			return api.MachineSetup{}, fmt.Errorf("a machine is already called %s", name)
+			return api.MachineSetup{}, badRequestf("a machine is already called %s", name)
 		}
 	}
 	s.upsertBox(id, func(r *boxRecord) {
@@ -600,7 +600,7 @@ func (s *Server) boxSSH(ctx context.Context, p cloud.Provider, id, command strin
 func (s *Server) machineConnect(p cloud.Provider, id string) error {
 	rec, ok := s.boxRecord(id)
 	if !ok || !rec.isMachine() {
-		return errors.New("it isn't a Lasagna machine any more")
+		return badRequest("it isn't a Lasagna machine any more")
 	}
 	name := rec.Machine.Name
 	step := func(what string) {
@@ -763,11 +763,11 @@ func (s *Server) machineSetup(provider, id string) api.MachineSetup {
 func (s *Server) findMachine(provider, id string) (cloud.Provider, boxRecord, error) {
 	rec, ok := s.boxRecord(id)
 	if !ok || !rec.isMachine() || rec.Provider != provider {
-		return nil, rec, fmt.Errorf("%s isn't a Lasagna machine", id)
+		return nil, rec, badRequestf("%s isn't a Lasagna machine", id)
 	}
 	p := s.machineProvider(provider)
 	if p == nil {
-		return nil, rec, errors.New(provider + " isn't set up")
+		return nil, rec, badRequest(provider + " isn't set up")
 	}
 	return p, rec, nil
 }
@@ -1038,7 +1038,7 @@ func (s *Server) sshHostsHandler(w http.ResponseWriter, r *http.Request) {
 func (s *Server) needConnected(id string) error {
 	rec, _ := s.boxRecord(id)
 	if rec.Machine == nil || rec.Machine.stage(api.StageConnect).State != api.StageDone {
-		return errors.New("it isn't connected yet: wait for Install and Connect, or resume them")
+		return badRequest("it isn't connected yet: wait for Install and Connect, or resume them")
 	}
 	return nil
 }

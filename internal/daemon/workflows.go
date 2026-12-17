@@ -786,31 +786,13 @@ func (s *Server) workflowRoutes(mux *http.ServeMux, guard func(http.HandlerFunc)
 			return
 		}
 		wf, err := s.SetWorkflowOn(r.PathValue("id"), req.On)
-		wfReply(w, http.StatusOK, wf, err)
+		reply(w, http.StatusOK, wf, err)
 	}))
 	mux.HandleFunc("DELETE /workflows/{id}", guard(func(w http.ResponseWriter, r *http.Request) {
-		wfReply(w, http.StatusNoContent, nil, s.DeleteWorkflow(r.PathValue("id")))
+		reply(w, http.StatusNoContent, nil, s.DeleteWorkflow(r.PathValue("id")))
 	}))
 	mux.HandleFunc("GET /works/{id}/workflow-runs", guard(s.remoteOr(answerRaw, s.runsHandler)))
 	mux.HandleFunc("POST /works/{id}/workflow-runs/{run}/{do}", guard(s.remoteOr(answerRaw, s.runActionHandler)))
-}
-
-func wfReply(w http.ResponseWriter, status int, v any, err error) {
-	var pe *ProblemsError
-	switch {
-	case errors.As(err, &pe):
-		writeJSON(w, http.StatusBadRequest, api.WorkflowProblems{Problems: pe.Problems})
-	case errors.Is(err, errNoRule), errors.Is(err, store.ErrNoRun):
-		http.Error(w, err.Error(), http.StatusNotFound)
-	case errors.Is(err, errNotPending):
-		http.Error(w, err.Error(), http.StatusConflict)
-	case err != nil:
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	case v == nil:
-		w.WriteHeader(status)
-	default:
-		writeJSON(w, status, v)
-	}
 }
 
 func (s *Server) saveWorkflowHandler(w http.ResponseWriter, r *http.Request) {
@@ -825,7 +807,7 @@ func (s *Server) saveWorkflowHandler(w http.ResponseWriter, r *http.Request) {
 		wf.ID = ""
 	}
 	saved, err := s.SaveWorkflow(r.Context(), wf)
-	wfReply(w, status, saved, err)
+	reply(w, status, saved, err)
 }
 
 func (s *Server) parseWorkflowHandler(w http.ResponseWriter, r *http.Request) {
@@ -846,7 +828,7 @@ func (s *Server) runsHandler(w http.ResponseWriter, r *http.Request) {
 	if runs == nil {
 		runs = []api.WorkflowRun{}
 	}
-	wfReply(w, http.StatusOK, runs, err)
+	reply(w, http.StatusOK, runs, err)
 }
 
 func (s *Server) runActionHandler(w http.ResponseWriter, r *http.Request) {
@@ -863,5 +845,5 @@ func (s *Server) runActionHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "run or skip", http.StatusNotFound)
 		return
 	}
-	wfReply(w, http.StatusOK, run, err)
+	reply(w, http.StatusOK, run, err)
 }

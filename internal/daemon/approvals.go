@@ -504,7 +504,7 @@ func (s *Server) makeTicket(id string, req api.NewTicket, ttl time.Duration) (re
 }
 
 // errNoJira is a ticket asked for on a machine that can't reach Jira.
-var errNoJira = errors.New("this machine can't reach Jira: connect the Atlassian connector in Claude (claude.ai → Settings → Connectors) or log acli in, then run lasagna setup")
+var errNoJira = badRequest("this machine can't reach Jira: connect the Atlassian connector in Claude (claude.ai → Settings → Connectors) or log acli in, then run lasagna setup")
 
 // grantTTL is how long an approval to create a ticket lasts for the agent
 // to make it with its own tools.
@@ -549,7 +549,7 @@ func (s *Server) OpenPR(id string, req api.NewPR) (api.OpenedPR, error) {
 	}
 	req.Title = strings.TrimSpace(req.Title)
 	if req.Title == "" {
-		return api.OpenedPR{}, errors.New("a PR needs a title")
+		return api.OpenedPR{}, badRequest("a PR needs a title")
 	}
 	repo, err := workRepo(w, req.Repo)
 	if err != nil {
@@ -607,7 +607,7 @@ func workRepo(w api.Work, name string) (api.WorkRepo, error) {
 			return r, nil
 		}
 	}
-	return api.WorkRepo{}, fmt.Errorf("this work has no worktree of %q: its first edit there makes one", name)
+	return api.WorkRepo{}, badRequestf("this work has no worktree of %q: its first edit there makes one", name)
 }
 
 // pushAndOpen does an approved PR: commits the files the user saw (when
@@ -666,24 +666,13 @@ func run(dir, name string, args ...string) (string, error) {
 	return string(out), err
 }
 
-// askReply sends a declined or held request back as 403, so the
-// agent sees the reason rather than a server error.
-func askReply(w http.ResponseWriter, v any, err error) {
-	var held *heldError
-	if errors.Is(err, ErrDeclined) || errors.As(err, &held) {
-		http.Error(w, err.Error(), http.StatusForbidden)
-		return
-	}
-	reply(w, http.StatusOK, v, err)
-}
-
 func (s *Server) openPRHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.NewPR
 	if !decode(w, r, &req) {
 		return
 	}
 	pr, err := s.OpenPR(r.PathValue("id"), req)
-	askReply(w, pr, err)
+	reply(w, http.StatusOK, pr, err)
 }
 
 func (s *Server) approvalsHandler(w http.ResponseWriter, r *http.Request) {

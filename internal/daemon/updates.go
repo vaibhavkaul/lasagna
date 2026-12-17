@@ -3,8 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -269,7 +267,7 @@ func (s *Server) maybeDownload() {
 // the release found on the old one and looks again.
 func (s *Server) SetUpdateSettings(req api.UpdateSettings) (api.UpdateStatus, error) {
 	if req.Channel != "" && req.Channel != release.ChannelStable && req.Channel != release.ChannelBeta {
-		return api.UpdateStatus{}, fmt.Errorf("unknown channel %q: stable or beta", req.Channel)
+		return api.UpdateStatus{}, badRequestf("unknown channel %q: stable or beta", req.Channel)
 	}
 	if err := s.updateConfig(true, func(cfg *setup.Config) error {
 		if req.AutoCheck != nil {
@@ -299,7 +297,7 @@ func (s *Server) SetUpdateSettings(req api.UpdateSettings) (api.UpdateStatus, er
 // window opened by itself for a version.
 func (s *Server) AnswerUpdate(a api.UpdateAnswer) (api.UpdateStatus, error) {
 	if a.Version == "" {
-		return api.UpdateStatus{}, errors.New("which version?")
+		return api.UpdateStatus{}, badRequest("which version?")
 	}
 	if err := s.updateConfig(true, func(cfg *setup.Config) error {
 		ans := selfupdate.Answers{Skipped: cfg.Updates.Skipped, SnoozedUntil: cfg.Updates.SnoozedUntil, Prompted: cfg.Updates.Prompted}
@@ -311,7 +309,7 @@ func (s *Server) AnswerUpdate(a api.UpdateAnswer) (api.UpdateStatus, error) {
 		case "shown":
 			ans = ans.Shown(a.Version)
 		default:
-			return fmt.Errorf("unknown answer %q: skip, later or shown", a.Action)
+			return badRequestf("unknown answer %q: skip, later or shown", a.Action)
 		}
 		cfg.Updates.Skipped, cfg.Updates.SnoozedUntil, cfg.Updates.Prompted = ans.Skipped, ans.SnoozedUntil, ans.Prompted
 		return nil

@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -43,7 +42,7 @@ func PrimaryIP() (string, error) {
 			}
 		}
 	}
-	return "", errors.New("this machine has no network address: set web.host in ~/.lasagna/config.yaml")
+	return "", badRequest("this machine has no network address: set web.host in ~/.lasagna/config.yaml")
 }
 
 // NetworkAddresses are this machine's IPv4 addresses on interfaces that

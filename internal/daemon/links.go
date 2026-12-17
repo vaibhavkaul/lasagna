@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
 	"os/exec"
@@ -49,7 +48,7 @@ func (s *Server) AddLink(id string, req api.AddLink) (api.Work, error) {
 	raw := strings.TrimSpace(req.URL)
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return api.Work{}, errors.New("a link needs an http or https address")
+		return api.Work{}, badRequest("a link needs an http or https address")
 	}
 	// A pull request goes under PRs, and a Jira issue under tickets, not
 	// among the docs.
@@ -65,7 +64,7 @@ func (s *Server) AddLink(id string, req api.AddLink) (api.Work, error) {
 		kind = doclinks.Kind(raw)
 	case api.LinkArtifact, api.LinkWiki, api.LinkDoc, api.LinkOther:
 	default:
-		return api.Work{}, errors.New("kind is one of artifact, wiki, doc or link")
+		return api.Work{}, badRequest("kind is one of artifact, wiki, doc or link")
 	}
 	source := req.Source
 	if source != api.SourceAgent && source != api.SourceAuto {
@@ -127,7 +126,7 @@ func (s *Server) deleteLinkHandler(w http.ResponseWriter, r *http.Request) {
 func (s *Server) LinkPR(id, raw string) (api.Work, error) {
 	repo, number, u, ok := doclinks.PullRequest(raw)
 	if !ok {
-		return api.Work{}, errors.New("not a GitHub pull request address: " + raw)
+		return api.Work{}, badRequest("not a GitHub pull request address: " + raw)
 	}
 	if _, err := s.Store.Get(id); err != nil {
 		return api.Work{}, err
@@ -231,7 +230,7 @@ func (s *Server) captureTouches(h api.Hook) {
 func (s *Server) linkTouchedPR(id, raw string) (api.Work, error) {
 	_, _, u, ok := doclinks.PullRequest(raw)
 	if !ok {
-		return api.Work{}, errors.New("not a pull request address: " + raw)
+		return api.Work{}, badRequest("not a pull request address: " + raw)
 	}
 	if w, err := s.Store.Get(id); err == nil {
 		for _, r := range w.Repos {

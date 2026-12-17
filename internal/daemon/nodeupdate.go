@@ -75,7 +75,7 @@ func (s *Server) updateSelf() (any, error) {
 	v, _ := selfUpdates.LoadOrStore(s, &sync.Mutex{})
 	mu := v.(*sync.Mutex)
 	if !mu.TryLock() {
-		return nil, errors.New("an update is already running on this machine")
+		return nil, badRequest("an update is already running on this machine")
 	}
 	defer mu.Unlock()
 	wait, err := startSelfUpdate(s.StateDir)
@@ -167,7 +167,7 @@ func (s *Server) behind(version string) bool {
 }
 
 // ErrUpdateThere says a node is too old to be updated from the main.
-var ErrUpdateThere = errors.New("it runs an older Lasagna that can't be updated from here: run `lasagna update` on that machine")
+var ErrUpdateThere = badRequest("it runs an older Lasagna that can't be updated from here: run `lasagna update` on that machine")
 
 // UpdateNode starts updating a joined machine. It returns once the node
 // has been asked; Nodes shows how it goes.
@@ -178,7 +178,7 @@ func (s *Server) UpdateNode(idOrName string) (api.Node, error) {
 	}
 	n = s.withLive(n)
 	if !n.Connected {
-		return n, fmt.Errorf("%s is offline", n.Name)
+		return n, badRequestf("%s is offline", n.Name)
 	}
 	if !n.HasFeature(api.FeatureUpdate) {
 		return n, fmt.Errorf("%s %w", n.Name, ErrUpdateThere)
@@ -187,7 +187,7 @@ func (s *Server) UpdateNode(idOrName string) (api.Node, error) {
 	u.mu.Lock()
 	if st := u.m[n.ID]; st != nil && (st.State == api.NodeUpdating || st.State == api.NodeRestarting) {
 		u.mu.Unlock()
-		return n, fmt.Errorf("%s is already updating", n.Name)
+		return n, badRequestf("%s is already updating", n.Name)
 	}
 	u.m[n.ID] = &api.NodeUpdate{State: api.NodeUpdating, From: n.Version, Started: time.Now().Unix()}
 	u.mu.Unlock()

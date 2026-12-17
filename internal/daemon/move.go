@@ -55,12 +55,12 @@ func (s *Server) MoveOut(id, from string) (api.MoveBundle, error) {
 	switch w.Status {
 	case api.StatusIdle, api.StatusEnded, api.StatusQueued:
 	case api.StatusCompleted:
-		return api.MoveBundle{}, errors.New("it's completed")
+		return api.MoveBundle{}, badRequest("it's completed")
 	default:
-		return api.MoveBundle{}, fmt.Errorf("its agent is %s; move it once it's idle or ended", strings.ReplaceAll(w.Status, "_", " "))
+		return api.MoveBundle{}, badRequestf("its agent is %s; move it once it's idle or ended", strings.ReplaceAll(w.Status, "_", " "))
 	}
 	if len(s.pendingFor(id)) > 0 {
-		return api.MoveBundle{}, errors.New("it has approvals waiting; answer them first")
+		return api.MoveBundle{}, badRequest("it has approvals waiting; answer them first")
 	}
 	// The Complete flow's check: here only uncommitted changes stop the
 	// move, since commits are about to be pushed.
@@ -115,7 +115,7 @@ func (s *Server) moveIn(b api.MoveBundle) (api.Work, []api.BranchBackup, error) 
 	for _, r := range b.Repos {
 		ref, ok := cfg.Repo(r.Name)
 		if !ok {
-			return api.Work{}, nil, fmt.Errorf("this machine has no repo %s; clone it into the work dir and run `lasagna setup` there", r.Name)
+			return api.Work{}, nil, badRequestf("this machine has no repo %s; clone it into the work dir and run `lasagna setup` there", r.Name)
 		}
 		repo, err := worktree.Open(ref.Path)
 		if err != nil {
@@ -260,10 +260,10 @@ func (s *Server) reclaimBranch(r api.MoveRepo) error {
 			}
 			out, err := exec.Command("git", "-C", wr.Worktree, "status", "--porcelain").Output()
 			if err != nil {
-				return fmt.Errorf("%s, the copy of work %s left here when it moved away, can't be read by git (%v); fix or remove it first", wr.Worktree, w.ID, err)
+				return badRequestf("%s, the copy of work %s left here when it moved away, can't be read by git (%v); fix or remove it first", wr.Worktree, w.ID, err)
 			}
 			if strings.TrimSpace(string(out)) != "" {
-				return fmt.Errorf("%s, the copy of work %s left here when it moved away, has changes on %s; commit or remove them first", wr.Worktree, w.ID, r.Branch)
+				return badRequestf("%s, the copy of work %s left here when it moved away, has changes on %s; commit or remove them first", wr.Worktree, w.ID, r.Branch)
 			}
 			if out, err := exec.Command("git", "-C", wr.Path, "worktree", "remove", wr.Worktree).CombinedOutput(); err != nil {
 				return fmt.Errorf("removing %s, the old copy of this work: %s", wr.Worktree, strings.TrimSpace(string(out)))
@@ -310,7 +310,7 @@ func conflictsStop(conflicts []api.BranchConflict, replace bool) error {
 	}
 	for _, c := range conflicts {
 		if c.Blocker != "" {
-			return fmt.Errorf("can't replace branch %s of %s: %s", c.Branch, c.Repo, c.Blocker)
+			return badRequestf("can't replace branch %s of %s: %s", c.Branch, c.Repo, c.Blocker)
 		}
 	}
 	return nil
@@ -498,11 +498,11 @@ func (s *Server) moveSideFor(name string) (moveSide, error) {
 		n, on, err = s.nodeNamed(name)
 	}
 	if err != nil || !on {
-		return moveSide{}, fmt.Errorf("%s is offline", name)
+		return moveSide{}, badRequestf("%s is offline", name)
 	}
 	n = s.withLive(n)
 	if !n.HasFeature(api.FeatureMove) {
-		return moveSide{}, fmt.Errorf("%s runs an older Lasagna that can't move works; update it first", name)
+		return moveSide{}, badRequestf("%s runs an older Lasagna that can't move works; update it first", name)
 	}
 	return moveSide{node: &n, name: n.Name}, nil
 }
@@ -514,7 +514,7 @@ func (s *Server) moveCall(side moveSide, method string, body, out any) error {
 	raw, err := s.Call(ctx, side.node.ID, method, body)
 	if err != nil {
 		if strings.Contains(err.Error(), "unknown method") {
-			return fmt.Errorf("%s runs an older Lasagna that can't move works; update it first", side.name)
+			return badRequestf("%s runs an older Lasagna that can't move works; update it first", side.name)
 		}
 		return err
 	}
@@ -538,10 +538,10 @@ func (s *Server) Move(id, to string, replace bool) (api.Moved, error) {
 		return api.Moved{}, err
 	}
 	if from.name == target.name {
-		return api.Moved{}, fmt.Errorf("it's already on %s", to)
+		return api.Moved{}, badRequestf("it's already on %s", to)
 	}
 	if replace && !target.canReplace() {
-		return api.Moved{}, fmt.Errorf("Update %s to replace branches during a move", target.name)
+		return api.Moved{}, badRequestf("Update %s to replace branches during a move", target.name)
 	}
 
 	check, err := s.moveCheckOn(from, local, target)
@@ -585,7 +585,7 @@ func (s *Server) Move(id, to string, replace bool) (api.Moved, error) {
 			return api.Moved{}, c
 		}
 		if !target.canReplace() && strings.Contains(err.Error(), "commits that aren't on origin") {
-			err = fmt.Errorf("%w. Update %s to replace branches during a move", err, target.name)
+			err = badRequestf("%w. Update %s to replace branches during a move", err, target.name)
 		}
 		return api.Moved{}, fmt.Errorf("making it on %s: %w", target.name, err)
 	}

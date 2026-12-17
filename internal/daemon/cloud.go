@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -182,10 +181,10 @@ func knownProvider(name string) bool {
 // returned. The key is never logged or sent back.
 func (s *Server) SetProviderKey(ctx context.Context, name, key string) (api.Provider, error) {
 	if !knownProvider(name) {
-		return api.Provider{}, errors.New("unknown provider " + name)
+		return api.Provider{}, badRequest("unknown provider " + name)
 	}
 	if name == "aws" {
-		return api.Provider{}, errors.New("AWS uses a profile, not a key: PUT /providers/aws")
+		return api.Provider{}, badRequest("AWS uses a profile, not a key: PUT /providers/aws")
 	}
 	key = strings.TrimSpace(key)
 	if key == "" {
@@ -195,7 +194,7 @@ func (s *Server) SetProviderKey(ctx context.Context, name, key string) (api.Prov
 	_, err := newProvider(name, key).Check(cctx)
 	cancel()
 	if err != nil {
-		return api.Provider{}, errors.New("the key didn't work: " + err.Error())
+		return api.Provider{}, badRequest("the key didn't work: " + err.Error())
 	}
 	if err := s.keys().Save(name, key); err != nil {
 		return api.Provider{}, err
@@ -255,7 +254,7 @@ func (s *Server) Scan(names []string) (api.ScanResult, error) {
 	for _, n := range names {
 		p, ok := byName[n]
 		if !ok {
-			return api.ScanResult{}, errors.New("no repo named " + n + " in the work dir")
+			return api.ScanResult{}, badRequest("no repo named " + n + " in the work dir")
 		}
 		paths = append(paths, p)
 	}
@@ -439,10 +438,10 @@ func (s *Server) NewMachine(ctx context.Context, req api.NewMachine) (api.CloudB
 func (s *Server) newBox(ctx context.Context, req api.NewMachine, machine *machineRecord) (api.CloudBox, error) {
 	p := s.provider(req.Provider)
 	if p == nil {
-		return api.CloudBox{}, errors.New(req.Provider + " isn't set up: add its API key in Settings > Providers")
+		return api.CloudBox{}, badRequest(req.Provider + " isn't set up: add its API key in Settings > Providers")
 	}
 	if req.VCPU < 1 || req.MemoryGiB < 1 {
-		return api.CloudBox{}, errors.New("choose at least 1 vCPU and 1 GiB of memory")
+		return api.CloudBox{}, badRequest("choose at least 1 vCPU and 1 GiB of memory")
 	}
 	labels := map[string]string{}
 	if len(req.Repos) > 0 {
@@ -453,13 +452,13 @@ func (s *Server) newBox(ctx context.Context, req api.NewMachine, machine *machin
 	}
 	name := cloud.CleanName(req.Name)
 	if strings.TrimSpace(req.Name) != "" && name == "" {
-		return api.CloudBox{}, errors.New("the name needs letters or digits")
+		return api.CloudBox{}, badRequest("the name needs letters or digits")
 	}
 	taken := s.takenNames(ctx)
 	if name == "" {
 		name = cloud.PastaName(taken, nil)
 	} else if taken[name] {
-		return api.CloudBox{}, fmt.Errorf("a machine is already called %s", name)
+		return api.CloudBox{}, badRequestf("a machine is already called %s", name)
 	}
 	spec := cloud.Spec{Name: name, VCPU: req.VCPU, MemoryGiB: req.MemoryGiB,
 		DiskGiB: cloud.DefaultDiskGiB, AutoStopMinutes: req.AutoStopMinutes, Labels: labels, Docker: api.WantsDocker(req.Needs)}
@@ -599,7 +598,7 @@ func (s *Server) install(p cloud.Provider, id string, needs []api.Need, fail fun
 func (s *Server) Rerun(ctx context.Context, provider, id string) error {
 	p := s.provider(provider)
 	if p == nil {
-		return errors.New(provider + " isn't set up")
+		return badRequest(provider + " isn't set up")
 	}
 	m, err := p.Get(ctx, id)
 	if err != nil {
@@ -750,11 +749,11 @@ func (s *Server) cloudMachines(ctx context.Context) []api.Machine {
 func (s *Server) cloudAction(ctx context.Context, provider, id, action string) error {
 	p := s.machineProvider(provider)
 	if p == nil {
-		return errors.New(provider + " isn't set up")
+		return badRequest(provider + " isn't set up")
 	}
 	if provider == cloud.SSHProviderName {
 		if action != "delete" {
-			return errors.New("Lasagna can't start or stop a host from ~/.ssh/config")
+			return badRequest("Lasagna can't start or stop a host from ~/.ssh/config")
 		}
 		// Forgetting it: signed out, its node removed, its record gone.
 		s.signOutMachine(p, id)
@@ -763,13 +762,13 @@ func (s *Server) cloudAction(ctx context.Context, provider, id, action string) e
 	}
 	pending := map[string]string{"start": api.PendingStarting, "stop": api.PendingStopping, "delete": api.PendingDeleting}[action]
 	if pending == "" {
-		return errors.New("unknown action " + action)
+		return badRequest("unknown action " + action)
 	}
 	if action == "stop" && s.boxBusy(id) > 0 {
-		return errors.New("a command is running on it; stop it once that finishes")
+		return badRequest("a command is running on it; stop it once that finishes")
 	}
 	if s.resizing(id) {
-		return errors.New("it's being resized; wait for that to finish")
+		return badRequest("it's being resized; wait for that to finish")
 	}
 	// Checked and set in one step, so two clicks can't both start it.
 	already := ""
@@ -782,7 +781,7 @@ func (s *Server) cloudAction(ctx context.Context, provider, id, action string) e
 		r.Resize = nil
 	})
 	if already != "" {
-		return errors.New("it's already " + already)
+		return badRequest("it's already " + already)
 	}
 	// The provider can take minutes: the action runs on, the machine shows
 	// it as pending meanwhile, and its record keeps that across restarts

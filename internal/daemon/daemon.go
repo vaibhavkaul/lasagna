@@ -23,9 +23,11 @@ import (
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/attach"
+	"github.com/vaibhavkaul/lasagna/internal/cloud"
 	"github.com/vaibhavkaul/lasagna/internal/links"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/store"
+	"github.com/vaibhavkaul/lasagna/internal/teammates"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
 	"github.com/vaibhavkaul/lasagna/internal/work"
 	"github.com/vaibhavkaul/lasagna/internal/worktree"
@@ -350,7 +352,7 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	defer s.changing.Unlock()
 	summary := strings.TrimSpace(req.Summary)
 	if summary == "" {
-		return api.Work{}, errors.New("a work needs a summary")
+		return api.Work{}, badRequest("a work needs a summary")
 	}
 	if req.ParentID != "" {
 		if _, err := s.Store.Get(req.ParentID); err != nil {
@@ -597,7 +599,7 @@ func (s *Server) Resume(id string) (api.Work, error) {
 		return w, err
 	}
 	if w.Status != api.StatusEnded {
-		return w, fmt.Errorf("work %s is %s, not ended", id, w.Status)
+		return w, badRequestf("work %s is %s, not ended", id, w.Status)
 	}
 	// An ended agent's session is normally gone; make sure.
 	_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
@@ -680,7 +682,7 @@ func (s *Server) CreateWork(req api.CreateWork) (api.Work, error) {
 			}
 		}
 		if !found {
-			return api.Work{}, fmt.Errorf("work %s has no attachment %q", parent.ID, name)
+			return api.Work{}, badRequestf("work %s has no attachment %q", parent.ID, name)
 		}
 	}
 	start := false
@@ -853,7 +855,7 @@ func (s *Server) SetSummary(id, summary string) (api.Work, error) {
 	defer s.changing.Unlock()
 	summary = strings.TrimSpace(summary)
 	if summary == "" {
-		return api.Work{}, errors.New("a work needs a summary")
+		return api.Work{}, badRequest("a work needs a summary")
 	}
 	if err := s.Store.SetSummary(id, summary); err != nil {
 		return api.Work{}, err
@@ -897,7 +899,7 @@ func (s *Server) AddRepo(id, name string) (api.Work, error) {
 		for _, r := range cfg.Repos {
 			names = append(names, r.Name)
 		}
-		return api.Work{}, fmt.Errorf("%q is not a repo of the work dir (%s); run `lasagna setup` if it is new", name, strings.Join(names, ", "))
+		return api.Work{}, badRequestf("%q is not a repo of the work dir (%s); run `lasagna setup` if it is new", name, strings.Join(names, ", "))
 	}
 	repo, err := worktree.Open(ref.Path)
 	if err != nil {
@@ -921,7 +923,7 @@ func (s *Server) LinkTicket(id string, req api.LinkTicket) (api.Work, error) {
 	defer s.changing.Unlock()
 	key := strings.ToUpper(strings.TrimSpace(req.Key))
 	if !work.IsKey(key) {
-		return api.Work{}, fmt.Errorf("%q is not an issue key", key)
+		return api.Work{}, badRequestf("%q is not an issue key", key)
 	}
 	if _, err := s.Store.Get(id); err != nil {
 		return api.Work{}, err
@@ -1469,13 +1471,69 @@ func (s *Server) deleteHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// reply writes v, or err with 404 for an unknown work and 400 otherwise.
-func reply(w http.ResponseWriter, status int, v any, err error) {
+// statusErr is an error answered with a status of its own rather than
+// errStatus's default.
+type statusErr struct {
+	code int
+	err  error
+}
+
+func (e *statusErr) Error() string { return e.err.Error() }
+func (e *statusErr) Unwrap() error { return e.err }
+
+// badRequest is an error the person can fix by asking differently, or at
+// another time: it is answered 400.
+func badRequest(msg string) error { return &statusErr{http.StatusBadRequest, errors.New(msg)} }
+
+// badRequestf is badRequest with a format.
+func badRequestf(format string, a ...any) error {
+	return &statusErr{http.StatusBadRequest, fmt.Errorf(format, a...)}
+}
+
+// conflict is an error about the state something is in now: it is
+// answered 409.
+func conflict(msg string) error { return &statusErr{http.StatusConflict, errors.New(msg)} }
+
+// errStatus is the status an error is answered with: its own when it has
+// one, then by what it is, and 500 for anything else, a failure the
+// person can't fix by asking differently.
+func errStatus(err error) int {
+	var se *statusErr
+	var held *heldError
+	var bad *badAnswer
 	switch {
-	case errors.Is(err, store.ErrNotFound):
-		http.Error(w, err.Error(), http.StatusNotFound)
+	case errors.As(err, &se):
+		return se.code
+	case errors.Is(err, ErrDeclined), errors.As(err, &held):
+		// The user's no, or a Before rule's hold: the agent reads the
+		// reason rather than a server error.
+		return http.StatusForbidden
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrNoRun), errors.Is(err, store.ErrNoPreReview),
+		errors.Is(err, store.ErrNoPairItem), errors.Is(err, teammates.ErrNoTeammate), errors.Is(err, teammates.ErrNoLine),
+		errors.Is(err, errNoRule), errors.Is(err, links.ErrNotFound), errors.Is(err, cloud.ErrNotFound):
+		return http.StatusNotFound
+	case errors.Is(err, errStale), errors.Is(err, errNoPlanRound), errors.Is(err, errBuilding), errors.Is(err, errTakeState),
+		errors.Is(err, errNotPending), errors.Is(err, errNothingWaits):
+		return http.StatusConflict
+	case errors.As(err, &bad), errors.Is(err, errNoConcerns), errors.Is(err, errNoFeedback), errors.Is(err, errRemotePlan),
+		errors.Is(err, errNoProfile):
+		return http.StatusBadRequest
+	}
+	return http.StatusInternalServerError
+}
+
+// reply answers a request: err with errStatus's status, or else v as JSON
+// with status (only the status when v is nil). A rule's problems go as
+// JSON, for the clients to list.
+func reply(w http.ResponseWriter, status int, v any, err error) {
+	var pe *ProblemsError
+	switch {
+	case errors.As(err, &pe):
+		writeJSON(w, http.StatusBadRequest, api.WorkflowProblems{Problems: pe.Problems})
 	case err != nil:
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		http.Error(w, err.Error(), errStatus(err))
+	case v == nil:
+		w.WriteHeader(status)
 	default:
 		writeJSON(w, status, v)
 	}

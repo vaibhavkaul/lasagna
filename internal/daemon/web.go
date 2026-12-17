@@ -225,7 +225,7 @@ func keepWork(to string, r *http.Request) string {
 // agentPane is the tmux target of a work's agent pane.
 func (s *Server) agentPane(w api.Work) (string, error) {
 	if _, err := s.Tmux.Run("has-session", "-t", "="+w.Session); err != nil {
-		return "", errors.New("this work has no running agent")
+		return "", badRequest("this work has no running agent")
 	}
 	target, err := s.Tmux.Run("show-options", "-v", "-t", "="+w.Session+":", "@lasagna_agent")
 	target = strings.TrimSpace(target)
@@ -662,7 +662,7 @@ func (v *paneView) frames(ctx context.Context, send func([]byte) error) error {
 }
 
 // errPaneGone means a work's agent pane closed: its agent ended.
-var errPaneGone = errors.New("the agent's pane is gone")
+var errPaneGone = badRequest("the agent's pane is gone")
 
 // screenHandler streams the agent pane by reading the pane's contents and
 // sending what the browser types as keys. Another machine's work streams

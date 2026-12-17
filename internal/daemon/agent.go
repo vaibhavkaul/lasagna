@@ -3,7 +3,6 @@ package daemon
 import (
 	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -141,7 +140,7 @@ func (s *Server) CreateTicket(id string, req api.NewTicket) (api.Work, error) {
 	space := strings.ToUpper(strings.TrimSpace(req.Space))
 	summary := strings.TrimSpace(req.Summary)
 	if space == "" || summary == "" {
-		return api.Work{}, errors.New("a new ticket needs a space and a summary")
+		return api.Work{}, badRequest("a new ticket needs a space and a summary")
 	}
 	if _, err := s.Store.Get(id); err != nil {
 		return api.Work{}, err
@@ -325,7 +324,7 @@ func (s *Server) newTicketHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	// This is the agent's way to create a ticket, so the user says yes first.
 	wk, err := s.AskedCreateTicket(r.PathValue("id"), req)
-	askReply(w, wk, err)
+	reply(w, http.StatusOK, wk, err)
 }
 
 func (s *Server) reposHandler(w http.ResponseWriter, _ *http.Request) {

@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"fmt"
 	"net/http"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
@@ -32,13 +31,13 @@ func (s *Server) appearance() api.Appearance {
 // client.
 func (s *Server) SetAppearance(req api.SetAppearance) (api.Appearance, error) {
 	if req.Mode != "" && !theme.ValidMode(req.Mode) {
-		return api.Appearance{}, fmt.Errorf("unknown appearance %q: system, light or dark", req.Mode)
+		return api.Appearance{}, badRequestf("unknown appearance %q: system, light or dark", req.Mode)
 	}
 	var id string
 	if req.Theme != "" {
 		t, ok := theme.Get(req.Theme)
 		if !ok {
-			return api.Appearance{}, fmt.Errorf("unknown theme %q (lasagna theme list)", req.Theme)
+			return api.Appearance{}, badRequestf("unknown theme %q (lasagna theme list)", req.Theme)
 		}
 		id = t.ID
 	}

@@ -29,7 +29,7 @@ import (
 
 // errOldNode means the node answered that it doesn't know a request: it
 // runs a Lasagna from before driving works from the main.
-var errOldNode = errors.New("runs an older Lasagna: run `lasagna update` on it")
+var errOldNode = badRequest("runs an older Lasagna: run `lasagna update` on it")
 
 // splitRemote splits a main's id for a node's work into the node's name and
 // the node's own id for it.
@@ -42,7 +42,7 @@ func splitRemote(id string) (node, local string) {
 func (s *Server) nodeNamed(name string) (api.Node, bool, error) {
 	n, err := s.Store.FindNode(name)
 	if err != nil {
-		return n, false, fmt.Errorf("no machine called %s has joined this one", name)
+		return n, false, badRequestf("no machine called %s has joined this one", name)
 	}
 	h := s.hub()
 	h.mu.Lock()
@@ -56,7 +56,7 @@ func (s *Server) callHTTP(ctx context.Context, n api.Node, req api.NodeHTTP) (ap
 	var res api.NodeHTTPRes
 	body, err := s.Call(ctx, n.ID, "http", req)
 	if errors.Is(err, ErrNodeOffline) {
-		return res, fmt.Errorf("%s is offline", n.Name)
+		return res, badRequestf("%s is offline", n.Name)
 	}
 	if err != nil && strings.HasPrefix(err.Error(), "unknown method") {
 		return res, fmt.Errorf("%s %w", n.Name, errOldNode)

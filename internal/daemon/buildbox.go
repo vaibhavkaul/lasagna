@@ -162,7 +162,7 @@ func (s *Server) checkBuildBox(b *api.BuildBox) error {
 	}
 	p := s.provider(b.Provider)
 	if p == nil {
-		return errors.New(b.Provider + " isn't set up")
+		return badRequest(b.Provider + " isn't set up")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
 	m, err := p.Get(ctx, b.ID)
@@ -176,7 +176,7 @@ func (s *Server) checkBuildBox(b *api.BuildBox) error {
 	rec, _ := s.boxRecord(b.ID)
 	b.Docker = rec.Docker()
 	if b.Fallback != "" && b.Fallback != api.FallbackLocal {
-		return errors.New(`fallback is "" (fail) or "local"`)
+		return badRequest(`fallback is "" (fail) or "local"`)
 	}
 	return nil
 }
