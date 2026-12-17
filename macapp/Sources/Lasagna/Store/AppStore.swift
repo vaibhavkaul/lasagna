@@ -434,6 +434,18 @@ final class WorkSlot {
 
     @ObservationIgnored private var takes: (token: Int, revision: Int, logins: Set<String>)?
 
+    /// The plan round that waits with a plan (StoreState.planRound),
+    /// worked out once per change to the chat.
+    func planRound() -> WorkflowRun? {
+        let t = thread
+        if let plan, plan.token == t.token, plan.revision == t.revision { return plan.round }
+        let round = StoreState.planRound(in: t.items)
+        plan = (t.token, t.revision, round)
+        return round
+    }
+
+    @ObservationIgnored private var plan: (token: Int, revision: Int, round: WorkflowRun?)?
+
     /// Takes out the pending messages that items from the transcript now
     /// show: each user item settles the oldest pending message with the
     /// same text.
@@ -1535,9 +1547,7 @@ final class AppStore {
 
     /// The work's plan round that waits with its plan: the latest one not
     /// approved or ended.
-    func planRound(_ id: String) -> WorkflowRun? {
-        StoreState.planRound(in: thread(id).items)
-    }
+    func planRound(_ id: String) -> WorkflowRun? { slot(id).planRound() }
 
     /// Keeps a run the daemon answered with in the work's chat.
     private func keepRun(_ workID: String, _ r: WorkflowRun) {
@@ -1556,7 +1566,8 @@ final class AppStore {
     /// held for Start, starting or being revised, or takes back after
     /// approval.
     func planCardRound(_ id: String) -> WorkflowRun? {
-        StoreState.planCardRound(in: thread(id).items)
+        guard let r = planRound(id), r.planning?.needsCard == true else { return nil }
+        return r
     }
 
     /// The plan card's buttons. A work on a joined machine has no rounds:
