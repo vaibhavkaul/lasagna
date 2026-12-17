@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -372,5 +373,67 @@ func TestDaytonaListPages(t *testing.T) {
 	}
 	if searches != 3 {
 		t.Fatalf("%d search pages, want 3", searches)
+	}
+}
+
+// Temporary keys come with a session token, often over 1000 characters: it
+// is checked without panicking, and one with a space is refused.
+func TestPasteKeysWithASessionToken(t *testing.T) {
+	dir := t.TempDir()
+	f := AWSFiles{Config: filepath.Join(dir, "config"), Credentials: filepath.Join(dir, "credentials")}
+	k := AWSKeys{AccessKeyID: "ASIAEXAMPLEKEY123456", SecretAccessKey: "wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY", Region: "us-east-1",
+		SessionToken: strings.Repeat("IQoJb3JpZ2luX2VjE", 80)}
+	if err := f.PasteKeys(k); err != nil {
+		t.Fatal(err)
+	}
+	k.SessionToken = "two words"
+	if err := f.PasteKeys(k); err == nil {
+		t.Error("a token with a space was taken")
+	}
+}
+
+// A tool name read from a repo's files is only ever echoed as text: one
+// that looks like a command doesn't run on the box.
+func TestBootstrapQuotesSkippedNames(t *testing.T) {
+	script := Bootstrap([]api.Need{{Kind: "tool", Name: "$(touch pwned)", Version: "1"}, {Kind: "tool", Name: "it's"}})
+	dir := t.TempDir()
+	line := ""
+	for _, l := range strings.Split(script, "\n") {
+		if strings.Contains(l, "skipped (not installed automatically)") {
+			line = l
+		}
+	}
+	if line == "" {
+		t.Fatalf("no skipped line in:\n%s", script)
+	}
+	cmd := exec.Command("sh", "-c", line)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pwned")); err == nil {
+		t.Fatal("the name ran as a command")
+	}
+	if got := strings.TrimSpace(string(out)); got != "skipped (not installed automatically): $(touch pwned) it's" {
+		t.Errorf("echoed %q", got)
+	}
+}
+
+// A release installs with install.sh as tagged for it, never main's; a
+// test build installs nothing (the daemon uploads it).
+func TestMachineStepsPinInstallScript(t *testing.T) {
+	all := func(v string) string {
+		var b strings.Builder
+		for _, s := range MachineSteps(v, "") {
+			b.WriteString(s.Script)
+		}
+		return b.String()
+	}
+	if got := all("v1.2.3"); !strings.Contains(got, "/vaibhavkaul/lasagna/v1.2.3/install.sh") || strings.Contains(got, "/main/install.sh") {
+		t.Fatalf("release steps:\n%s", got)
+	}
+	if got := all("v1.2.3-dev.4"); strings.Contains(got, "install.sh | LASAGNA_VERSION") {
+		t.Fatalf("test build steps install a release:\n%s", got)
 	}
 }

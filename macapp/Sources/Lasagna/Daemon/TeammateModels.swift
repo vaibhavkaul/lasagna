@@ -311,11 +311,10 @@ struct StartPreReview: Codable, Equatable {
     var login: String
     var helper: String?
     var message: String?
-    var messageId: String?
 
     /// The request for "Get <name>'s take on this" on a chat message.
     static func on(_ item: ChatItem, as login: String) -> StartPreReview {
-        StartPreReview(login: login, message: item.markdown ?? item.text ?? "", messageId: item.id)
+        StartPreReview(login: login, message: item.markdown ?? item.text ?? "")
     }
 }
 

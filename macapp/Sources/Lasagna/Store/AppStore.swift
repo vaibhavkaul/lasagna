@@ -110,8 +110,7 @@ struct ChatThread: Equatable {
     }
 }
 
-/// What the app knows, and how each event changes it. Kept apart from the
-/// store's actions so it can be tested without a daemon.
+/// Plan helpers: where a chat's plan round is.
 extension StoreState {
     /// The plan round that waits with a plan, from a chat's items: the
     /// latest workflow item with a round that isn't approved or ended.
@@ -131,6 +130,8 @@ extension StoreState {
     }
 }
 
+/// What the app knows, and how each event changes it. Kept apart from the
+/// store's actions so it can be tested without a daemon.
 struct StoreState: Equatable {
     var works: [Work] = []
     var chats: [String: ChatThread] = [:]
@@ -162,7 +163,7 @@ struct StoreState: Equatable {
     @discardableResult
     mutating func apply(_ ev: Event) -> Bool {
         switch ev.type {
-        case "snapshot":
+        case .snapshot:
             // The list is exactly the daemon's open works.
             let new = (ev.works ?? []).filter { $0.status != Status.completed }
             let ids = Set(new.map(\.id))
@@ -176,11 +177,11 @@ struct StoreState: Equatable {
                 prompts = kept
             }
             return new != works || kept.count != prompts.count
-        case "created", "updated":
+        case .created, .updated:
             guard let w = ev.work else { return false }
             if w.status == Status.completed {
                 // Its record, not an open work: gone from the list.
-                return apply(Event(type: "removed", id: w.id))
+                return apply(Event(type: .removed, id: w.id))
             }
             book.seq += 1
             book.touched[w.id] = book.seq
@@ -192,7 +193,7 @@ struct StoreState: Equatable {
                 works.append(w)
             }
             return true
-        case "removed":
+        case .removed:
             guard let id = ev.id else { return false }
             book.gone.insert(id)
             book.touched[id] = nil
@@ -202,26 +203,26 @@ struct StoreState: Equatable {
             prompts[id] = nil
             boxes[id] = nil
             return had
-        case "status":
+        case .status:
             guard let id = ev.id, let i = works.firstIndex(where: { $0.id == id }) else { return false }
             let status = ev.status ?? works[i].status
             if works[i].status == status && works[i].statusDetail == ev.detail { return false }
             works[i].status = status
             works[i].statusDetail = ev.detail
             return true
-        case "chat":
+        case .chat:
             // A chat not opened yet loads whole when it is.
             guard let id = ev.id, var t = chats[id], t.loaded else { return false }
             let changed = t.merge(ev.items ?? [])
             if changed { chats[id] = t }
             return changed
-        case "box":
+        case .box:
             guard let id = ev.id else { return false }
             let new = (ev.boxActivity?.isBusy ?? false) ? ev.boxActivity : nil
             if boxes[id] == new { return false }
             boxes[id] = new
             return true
-        case "prompt":
+        case .prompt:
             guard let id = ev.id else { return false }
             let new = ev.prompt.flatMap { $0.isEmpty ? nil : $0 }
             if prompts[id] == new { return false }
@@ -240,10 +241,10 @@ struct StoreState: Equatable {
     @discardableResult
     mutating func applyAnswer(_ w: Work) -> Bool {
         if w.status == Status.completed {
-            return apply(Event(type: "removed", id: w.id))
+            return apply(Event(type: .removed, id: w.id))
         }
         if book.gone.contains(w.id) && !works.contains(where: { $0.id == w.id }) { return false }
-        return apply(Event(type: "updated", work: w))
+        return apply(Event(type: .updated, work: w))
     }
 
     /// The works to drop after asking the daemon for its list (GET
@@ -358,9 +359,6 @@ enum SheetKind: Identifiable, Equatable {
     }
 }
 
-/// One work's live pieces, observed on their own: a change to one work
-/// redraws only the views that show that work, not every view that reads
-/// the store. The store keeps them in step with its state.
 /// A message the user sent that the agent's transcript doesn't show yet.
 /// The chat shows it as a pending bubble until the transcript's own item
 /// for it comes, which takes its place.
@@ -378,6 +376,9 @@ struct OutgoingMessage: Identifiable, Equatable {
     }
 }
 
+/// One work's live pieces, observed on their own: a change to one work
+/// redraws only the views that show that work, not every view that reads
+/// the store. The store keeps them in step with its state.
 @Observable
 @MainActor
 final class WorkSlot {
@@ -432,6 +433,18 @@ final class WorkSlot {
     }
 
     @ObservationIgnored private var takes: (token: Int, revision: Int, logins: Set<String>)?
+
+    /// The plan round that waits with a plan (StoreState.planRound),
+    /// worked out once per change to the chat.
+    func planRound() -> WorkflowRun? {
+        let t = thread
+        if let plan, plan.token == t.token, plan.revision == t.revision { return plan.round }
+        let round = StoreState.planRound(in: t.items)
+        plan = (t.token, t.revision, round)
+        return round
+    }
+
+    @ObservationIgnored private var plan: (token: Int, revision: Int, round: WorkflowRun?)?
 
     /// Takes out the pending messages that items from the transcript now
     /// show: each user item settles the oldest pending message with the
@@ -598,6 +611,8 @@ final class AppStore {
     /// Off for previews, which don't keep what they change.
     @ObservationIgnored var remembersSidebar = true
 
+    func toggleSidebar() { sidebarCollapsed.toggle() }
+
     /// Updates: what the daemon says, and the update window.
     let updates: UpdateController
 
@@ -714,7 +729,7 @@ final class AppStore {
         let id = ev.id ?? ev.work?.id
         guard let id else { return syncAll() }
         switch ev.type {
-        case "status":
+        case .status:
             // A status doesn't move a work in the sidebar: only its entry
             // and the waiting list can change.
             guard let w = core.works.first(where: { $0.id == id }),
@@ -724,18 +739,18 @@ final class AppStore {
                 waitingIDs = ordered.filter { $0.waitsOnUser && !$0.isOffline }.map(\.id)
             }
             if let s = slots[id], s.work != w { s.work = w }
-        case "created", "updated":
+        case .created, .updated:
             syncOrder()
             if let s = slots[id] {
                 let w = core.works.first { $0.id == id }
                 if s.work != w { s.work = w }
             }
-        case "chat":
+        case .chat:
             // apply said it changed: no need to compare the chats.
             if let s = slots[id], let t = core.chats[id] { s.thread = t }
-        case "box":
+        case .box:
             if let s = slots[id], s.box != core.boxes[id] { s.box = core.boxes[id] }
-        case "prompt":
+        case .prompt:
             if let s = slots[id], s.prompt != core.prompts[id] { s.prompt = core.prompts[id] }
         default:
             syncAll()
@@ -761,11 +776,8 @@ final class AppStore {
         registerNewWorkHotKey()
         Task {
             if settings.startDaemon, (try? await client.health()) == nil {
-                try? DaemonLauncher.start(home: client.config.home)
-                for _ in 0..<25 {
-                    try? await Task.sleep(nanoseconds: 200_000_000)
-                    if (try? await DaemonClient().health()) != nil { break }
-                }
+                try? await DaemonLauncher.start(home: client.config.home)
+                await DaemonLauncher.waitForDaemon(tries: 25)
             }
             connect()
         }
@@ -915,7 +927,7 @@ final class AppStore {
         let since = core.book.seq
         guard let listed = try? await client.works(), connection == .live else { return }
         for id in core.stale(listed: listed, since: since) {
-            receive(Event(type: "removed", id: id))
+            receive(Event(type: .removed, id: id))
         }
     }
 
@@ -962,50 +974,67 @@ final class AppStore {
         let before = core
         let changed = core.apply(ev)
         if changed { sync(after: ev) }
-        if ev.type == "nodes" {
+        if ev.type == .nodes {
             Task { await refreshSide() }
         }
-        if ev.type == "update" || ev.type == "snapshot" { Task { await updates.refresh() } }
-        if ev.type == "workflows", let l = ev.workflows { applyWorkflows(l) }
-        if ev.type == "teammates", let l = ev.teammates { applyTeammates(l) }
-        if ev.type == "pair", let id = ev.id, let p = ev.pair { applyPair(id, p) }
-        if ev.type == "snapshot" { Task { await loadTeammates() } }
-        if ev.type == "notify", let n = ev.notice {
+        if ev.type == .update || ev.type == .snapshot { Task { await updates.refresh() } }
+        if ev.type == .workflows, let l = ev.workflows { applyWorkflows(l) }
+        if ev.type == .teammates, let l = ev.teammates { applyTeammates(l) }
+        if ev.type == .pair, let id = ev.id, let p = ev.pair { applyPair(id, p) }
+        if ev.type == .snapshot { Task { await loadTeammates() } }
+        if ev.type == .notify, let n = ev.notice {
             notifier?.post(n, workTitle: n.work.flatMap { work($0)?.summary }, front: front, settings: settings)
         }
-        if ev.type == "appearance", let a = ev.appearance {
+        if ev.type == .appearance, let a = ev.appearance {
             ThemeStore.shared.apply(a)
             if ThemeStore.shared.current == nil { Task { await loadAppearance() } }
         }
         // Chats and build boxes don't post notifications or change the
         // dock's count.
-        if changed, ev.type != "chat", ev.type != "box" {
+        if changed, ev.type != .chat, ev.type != .box {
             notifier?.apply(NoteDiff.between(before, core, oldNodes: nodes, newNodes: nodes, front: front),
                             settings: settings)
             updateDock()
         }
-        if let id = ev.id ?? ev.work?.id, ["status", "chat", "prompt", "updated"].contains(ev.type) {
+        if let id = ev.id ?? ev.work?.id, [.status, .chat, .prompt, .updated].contains(ev.type) {
             slot(id).heard(at: Date())
         }
-        if ev.type == "chat", let id = ev.id, let items = ev.items { slots[id]?.settle(items) }
-        if ev.type == "snapshot" || ev.type == "removed" { closeGoneWorkWindows(before: before) }
-        if ev.type == "snapshot", !restoredWorkWindows { restoreWorkWindows() }
-        if ev.type == "snapshot", selectedID == nil || !core.works.contains(where: { $0.id == selectedID }) {
+        if ev.type == .chat, let id = ev.id, let items = ev.items { slots[id]?.settle(items) }
+        if ev.type == .snapshot || ev.type == .removed { closeGoneWorkWindows(before: before) }
+        if ev.type == .snapshot, !restoredWorkWindows { restoreWorkWindows() }
+        if ev.type == .snapshot, selectedID == nil || !core.works.contains(where: { $0.id == selectedID }) {
             selectedID = firstInMain
             if let id = selectedID { Task { await opened(id) } }
         }
-        if ev.type == "removed", ev.id == selectedID {
+        if ev.type == .removed, ev.id == selectedID {
             selectedID = firstInMain
         }
-        if ev.type == "removed", let id = ev.id { drafts.clear(id) }
-        if ev.type == "snapshot" { drafts.keep(only: Set(core.works.map(\.id))) }
-        if ev.type == "status", let id = ev.id, isShowing(id), ev.status == Status.needsInput, core.prompts[id] == nil {
+        if ev.type == .removed, let id = ev.id { drafts.clear(id) }
+        if ev.type == .snapshot {
+            let ids = Set(core.works.map(\.id))
+            drafts.keep(only: ids)
+            forget { !ids.contains($0) }
+        } else if let id = ev.id ?? ev.work?.id, ev.type == .removed || ev.work?.status == Status.completed {
+            forget { $0 == id }
+        }
+        if ev.type == .status, let id = ev.id, isShowing(id), ev.status == Status.needsInput, core.prompts[id] == nil {
             Task { await loadPrompt(id) }
         }
-        if ev.type == "status", let id = ev.id, isShowing(id), !changingMode {
+        if ev.type == .status, let id = ev.id, isShowing(id), !changingMode {
             // A turn's start or end can change the model or the mode.
             Task { await loadAgentState(id) }
         }
+    }
+
+    /// Drops what the app keeps per work for works that are gone: their
+    /// slots and the lists loaded for them.
+    private func forget(where gone: (String) -> Bool) {
+        for id in slots.keys where gone(id) { slots[id] = nil }
+        if agentStates.keys.contains(where: gone) { agentStates = agentStates.filter { !gone($0.key) } }
+        if diffs.keys.contains(where: gone) { diffs = diffs.filter { !gone($0.key) } }
+        if commands.keys.contains(where: gone) { commands = commands.filter { !gone($0.key) } }
+        if reviewers.keys.contains(where: gone) { reviewers = reviewers.filter { !gone($0.key) } }
+        if planErrors.keys.contains(where: gone) { planErrors = planErrors.filter { !gone($0.key) } }
     }
 
     /// The work in front of the user: shown in Lasagna's frontmost window
@@ -1043,7 +1072,14 @@ final class AppStore {
         if NSApp.dockTile.badgeLabel != label { NSApp.dockTile.badgeLabel = label }
     }
 
+    /// Reloads the joined machines and the completed works' count.
     func refreshSide() async {
+        await refreshNodes()
+        completedCount = (try? await client.completed().count) ?? completedCount
+    }
+
+    /// Reloads the joined machines, telling of any that came or went.
+    func refreshNodes() async {
         let before = nodes
         nodes = (try? await client.nodes()) ?? []
         updates.offerMachines(nodes)
@@ -1051,16 +1087,15 @@ final class AppStore {
             notifier?.apply(NoteDiff.between(state, state, oldNodes: before, newNodes: nodes, front: front),
                             settings: settings)
         }
-        completedCount = (try? await client.completed().count) ?? completedCount
     }
 
-    /// Reloads the machines and their room. An older daemon has no
-    /// /machines; the list then stays empty.
     /// Reloads the cloud providers. An older daemon has none.
     func refreshProviders() async {
         if let p = try? await client.providers() { providers = p }
     }
 
+    /// Reloads the machines and their room. An older daemon has no
+    /// /machines; the list then stays empty.
     func refreshMachines() async {
         if let m = try? await client.machines() {
             machines = m
@@ -1077,16 +1112,13 @@ final class AppStore {
     /// Starts the daemon as `lasagna` does, detached, and tries to connect.
     func startDaemon() {
         startingDaemon = true
-        do {
-            try DaemonLauncher.start(home: client.config.home)
-        } catch {
-            self.error = error.localizedDescription
-        }
         Task {
-            for _ in 0..<30 {
-                try? await Task.sleep(nanoseconds: 200_000_000)
-                if (try? await DaemonClient().health()) != nil { break }
+            do {
+                try await DaemonLauncher.start(home: client.config.home)
+            } catch {
+                self.error = error.localizedDescription
             }
+            await DaemonLauncher.waitForDaemon(tries: 30)
             startingDaemon = false
             retry()
         }
@@ -1515,23 +1547,27 @@ final class AppStore {
 
     /// The work's plan round that waits with its plan: the latest one not
     /// approved or ended.
-    func planRound(_ id: String) -> WorkflowRun? {
-        StoreState.planRound(in: thread(id).items)
-    }
+    func planRound(_ id: String) -> WorkflowRun? { slot(id).planRound() }
 
     /// Keeps a run the daemon answered with in the work's chat.
     private func keepRun(_ workID: String, _ r: WorkflowRun) {
-        var item = ChatItem(id: "wf-" + r.id, kind: ChatKind.workflow)
-        item.at = ISO8601DateFormatter().string(from: r.date)
+        var item = ChatItem.synthetic(id: "wf-" + r.id, kind: ChatKind.workflow, at: r.date)
         item.workflow = r
-        if state.chats[workID]?.loaded == true { state.chats[workID]?.merge([item]) }
+        mergeIntoChat(workID, item)
+    }
+
+    /// Adds an item the app made to a work's chat, when the chat is loaded:
+    /// one that isn't loads whole when it's opened.
+    func mergeIntoChat(_ workID: String, _ item: ChatItem) {
+        if core.chats[workID]?.loaded == true { mutate { $0.chats[workID]?.merge([item]) } }
     }
 
     /// The round whose card shows with no plan dialog on screen: a plan
     /// held for Start, starting or being revised, or takes back after
     /// approval.
     func planCardRound(_ id: String) -> WorkflowRun? {
-        StoreState.planCardRound(in: thread(id).items)
+        guard let r = planRound(id), r.planning?.needsCard == true else { return nil }
+        return r
     }
 
     /// The plan card's buttons. A work on a joined machine has no rounds:
@@ -1580,11 +1616,7 @@ final class AppStore {
         Task {
             defer { decidingRuns.remove(r.id) }
             do {
-                let done = try await client.decideRun(workID, r.id, run: yes)
-                var item = ChatItem(id: "wf-" + done.id, kind: ChatKind.workflow)
-                item.at = ISO8601DateFormatter().string(from: done.date)
-                item.workflow = done
-                if state.chats[workID]?.loaded == true { state.chats[workID]?.merge([item]) }
+                keepRun(workID, try await client.decideRun(workID, r.id, run: yes))
             } catch {
                 self.error = error.localizedDescription
             }
@@ -1597,7 +1629,7 @@ final class AppStore {
     }
 
     func open(_ url: String) {
-        if let u = URL(string: url) { NSWorkspace.shared.open(u) }
+        SafeURL.open(url)
     }
 }
 
@@ -1611,17 +1643,30 @@ enum DaemonLauncher {
         return candidates.compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    static func start(home: URL) throws {
+    /// Runs the launch off the main thread, which waits for the shell.
+    static func start(home: URL) async throws {
         guard let bin = binary() else {
             throw DaemonError.http(0, "Can't find the lasagna command. Install it with install.sh, or set LASAGNA_BIN.")
         }
-        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        let log = home.appendingPathComponent("daemon.log").path
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        // nohup and & leave it running on its own once the shell exits.
-        p.arguments = ["-c", "nohup \"$0\" daemon >>\"$1\" 2>&1 &", bin, log]
-        try p.run()
-        p.waitUntilExit()
+        try await Task.detached {
+            try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+            let log = home.appendingPathComponent("daemon.log").path
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            // nohup and & leave it running on its own once the shell exits.
+            p.arguments = ["-c", "nohup \"$0\" daemon >>\"$1\" 2>&1 &", bin, log]
+            try p.run()
+            p.waitUntilExit()
+        }.value
+    }
+
+    /// Waits up to tries × 0.2 s for a just-started daemon to answer. The
+    /// address is read again on each try: the daemon writes it as it
+    /// starts, and it can differ from the one read before.
+    static func waitForDaemon(tries: Int) async {
+        for _ in 0..<tries {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            if (try? await DaemonClient().health()) != nil { return }
+        }
     }
 }

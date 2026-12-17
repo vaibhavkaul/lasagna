@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/attach"
 	"github.com/vaibhavkaul/lasagna/internal/store"
 )
 
@@ -61,6 +63,39 @@ func asRemote(node string, w api.Work) api.Work {
 	for i := range w.Approvals {
 		w.Approvals[i].Work = w.ID
 		w.Approvals[i].ID = RemoteID(node, w.Approvals[i].ID)
+	}
+	return cleanRemote(w)
+}
+
+// cleanRemote keeps what a node says about a work to what this machine
+// would store itself: web addresses only, and attachment names without
+// paths or control characters. The rest is the node's to say.
+func cleanRemote(w api.Work) api.Work {
+	links := make([]api.Link, 0, len(w.Links))
+	for _, l := range w.Links {
+		if isWebURL(l.URL) {
+			links = append(links, l)
+		}
+	}
+	w.Links = links
+	w.Tickets = slices.Clone(w.Tickets)
+	for i := range w.Tickets {
+		w.Tickets[i].URL = webOnly(w.Tickets[i].URL)
+	}
+	w.LinkedPRs = slices.Clone(w.LinkedPRs)
+	for i := range w.LinkedPRs {
+		w.LinkedPRs[i].URL = webOnly(w.LinkedPRs[i].URL)
+	}
+	w.Repos = slices.Clone(w.Repos)
+	for i := range w.Repos {
+		w.Repos[i].PRs = slices.Clone(w.Repos[i].PRs)
+		for j := range w.Repos[i].PRs {
+			w.Repos[i].PRs[j].URL = webOnly(w.Repos[i].PRs[j].URL)
+		}
+	}
+	w.Attachments = slices.Clone(w.Attachments)
+	for i := range w.Attachments {
+		w.Attachments[i].Name = attach.CleanName(w.Attachments[i].Name)
 	}
 	return w
 }
@@ -195,11 +230,7 @@ func (s *Server) publishDiff(old, next []api.Work) {
 	if len(evs) == 0 {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, ev := range evs {
-		s.broadcast(ev)
-	}
+	s.emit(evs...)
 }
 
 // RemoteWorks lists the joined machines' works, by node name then as each

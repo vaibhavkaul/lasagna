@@ -37,8 +37,8 @@ func (s *Server) markAsleep(id, name string) {
 			seen[local] = workflows.Take(w)
 		}
 	}
-	s.updateBox(id, func(r *boxRecord) {
-		r.Machine.Asleep, r.Machine.Resume, r.Machine.Seen = true, resume, seen
+	s.updateMachine(id, func(m *machineRecord) {
+		m.Asleep, m.Resume, m.Seen = true, resume, seen
 	})
 	s.forgetMachines()
 }
@@ -132,5 +132,5 @@ func (s *Server) resumeAfterWake(id string) {
 			cancel()
 		}
 	}
-	s.updateBox(id, func(r *boxRecord) { r.Machine.Resume = nil })
+	s.updateMachine(id, func(m *machineRecord) { m.Resume = nil })
 }

@@ -1,17 +1,17 @@
 // Settings, as the Mac app's: Machines (this machine, joined ones, build
 // boxes and the cloud providers, with the New build box wizard), Models
-// (the helpers Claude can hand tasks to) and Web. Each is a sidebar with
-// the chosen row's details beside it; on a phone, the list and then the
-// row.
+// (the helpers Claude can hand tasks to), Approvals, Web and Appearance.
+// Machines and Models are a sidebar with the chosen row's details beside
+// it; on a phone, the list and then the row.
 import { h, Fragment } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
-import { ls, api, enc, fail, Badge, Sheet, Switch, Dot, DotKind, copyText, useNow } from './common';
+import { ls, api, enc, fail, Badge, Sheet, Switch, Dot, DotKind, copyText, useNow, ago, safeHref } from './common';
 import * as Look from './theme';
 
 // ---- formatting ------------------------------------------------------------
 
 const money = (n: number) => '$' + (n || 0).toFixed(2);
-export const Cloud = {
+const Cloud = {
   hourly: (p: number) => money(p) + '/h',
   soFar: (c: number) => (c < 0.005 ? '' : money(c) + ' so far'),
   size: (b: any) => `${b.vcpu} vCPU · ${b.memory_gib} GiB · ${b.disk_gib} GiB disk`,
@@ -38,7 +38,7 @@ export const Cloud = {
 // What a build box is doing, in one place, so the sidebar row and the
 // detail agree: an action under way first, then setting up, then the
 // provider's own state.
-export const BoxStatus = {
+const BoxStatus = {
   // A resize under way: a new box takes this one's place.
   resizing(b: any): string | null {
     const r = b.resize;
@@ -104,13 +104,9 @@ export const BoxStatus = {
 const gb = (b: number) => { const g = (b || 0) / 1073741824; return g < 10 ? g.toFixed(1) + ' GB' : g.toFixed(0) + ' GB'; };
 const roomText = (st: any) => (st.room <= 0 ? 'No room for more agents' : `Room for about ${st.room} more agent${st.room === 1 ? '' : 's'}`);
 const roomColor = (st: any) => (!st ? 'var(--faint)' : st.room <= 0 ? 'var(--danger)' : st.room <= 2 ? 'var(--warning)' : 'var(--success)');
-function seen(at?: number, now = Date.now()) {
-  if (!at) return 'Never connected';
-  const s = Math.floor(now / 1000) - at;
-  if (s < 60) return 'Seen just now';
-  if (s < 3600) return `Seen ${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `Seen ${Math.floor(s / 3600)}h ago`;
-  return `Seen ${Math.floor(s / 86400)}d ago`;
+function seen(at?: number) {
+  const a = ago(at);
+  return !a ? 'Never connected' : a === 'now' ? 'Seen just now' : `Seen ${a} ago`;
 }
 
 // ---- the frame -------------------------------------------------------------
@@ -176,7 +172,7 @@ function AppearanceSettings() {
             );
           })}
         </div>
-        <div class="small muted">Every Lasagna app on this machine uses it: the Mac app, this web UI on any device, and the terminal UI.</div>
+        <div class="small muted">Every Lasagna app on this machine uses it: the Mac app and this web UI on any device.</div>
       </div>
     </div>
   );
@@ -641,7 +637,7 @@ function ProviderSetup({ provider: p, reload }: any) {
             <button class="btn primary" type="submit" disabled={busy || !key.trim()}>{busy ? 'Checking…' : 'Save'}</button>
             {replacing && <button type="button" class="btn" onClick={() => { setReplacing(false); setKey(''); }}>Cancel</button>}
           </div>
-          {p.key_url && <a class="small" href={p.key_url} target="_blank" rel="noopener">Get a key from the {p.title} dashboard</a>}
+          {p.key_url && <a class="small" href={safeHref(p.key_url)} target="_blank" rel="noopener">Get a key from the {p.title} dashboard</a>}
         </form>
       )}
       {error && <div class="small c-danger">{error}</div>}
@@ -1007,7 +1003,7 @@ function SetupBox({ t, check }: any) {
           <button class="btn" style="height:26px;padding:0 10px" onClick={() => copyText(cmd)}>Copy</button>
         </div>
       ))}
-      <div class="row">{g && <a class="small" href={g.docs} target="_blank" rel="noopener">Its docs</a>}<span class="grow" />
+      <div class="row">{g && <a class="small" href={safeHref(g.docs)} target="_blank" rel="noopener">Its docs</a>}<span class="grow" />
         <button class="btn" style="height:26px;padding:0 10px" onClick={check}>Check again</button></div>
     </div>
   );
@@ -1185,7 +1181,7 @@ function WebSettings({ onLogout }: any) {
           {url && <div class="row" style="flex-wrap:nowrap"><span class="muted" style="flex:none">Link</span><code class="mono grow ell">{url}</code>
             <button class="btn" onClick={() => copyText(url)}>Copy</button></div>}
           {web.url_network && <div class="small muted">Open from your other devices: {web.url_network}. Make sure they can reach this machine.</div>}
-          <div class="small muted">The link holds the daemon's token: keep it to your own devices.</div>
+          <div class="small muted">Another device signs in with the daemon's token, or with Open on Phone in the Mac app.</div>
           {web.error && <div class="small c-danger">{web.error}</div>}
         </div>
       ) : !error && <span class="spin" />}

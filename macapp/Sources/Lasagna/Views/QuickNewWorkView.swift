@@ -197,7 +197,7 @@ struct QuickPills: View {
                     Image(systemName: draft.node.isEmpty ? "laptopcomputer" : "desktopcomputer").font(.ui(size: 11))
                     Text(draft.node.isEmpty ? "This Mac" : draft.node)
                     if !hint.text.isEmpty {
-                        Circle().fill(hint.color).frame(width: 5, height: 5)
+                        StatusDot(color: hint.color, size: 5)
                         Text(hint.text).foregroundStyle(Palette.muted)
                     }
                     Image(systemName: "chevron.down").font(.ui(size: 8, weight: .bold)).foregroundStyle(Palette.muted)

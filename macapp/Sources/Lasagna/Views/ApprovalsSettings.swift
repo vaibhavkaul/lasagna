@@ -77,7 +77,7 @@ struct ApprovalsSettings: View {
             } else if error == nil {
                 ProgressView()
             }
-            if let error { Text(error).font(Theme.meta).foregroundStyle(Palette.danger) }
+            if let error { ErrorText(error) }
         }
         .formStyle(.grouped)
         .disabled(settings?.fromMain == true)

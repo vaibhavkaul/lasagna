@@ -67,7 +67,7 @@ func TestStopEndsSessionsAndDaemon(t *testing.T) {
 	p := Prepare(home, socket, func() ([]api.Work, error) { return works, nil })
 	var out bytes.Buffer
 	p.Describe(&out)
-	for _, want := range []string{"3 agents (1 working, 1 waiting on you)", "1 request waiting for your OK", "the daemon", socket, "press Enter on a work to resume"} {
+	for _, want := range []string{"3 agents (1 working, 1 waiting on you)", "1 request waiting for your OK", "the daemon", socket, "open a work to resume"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("description lacks %q:\n%s", want, out.String())
 		}

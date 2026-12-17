@@ -115,6 +115,24 @@ func (s *Server) pairOf(id string) string {
 	return p.paired[id]
 }
 
+// forgetPair drops what the daemon keeps in memory about a work's pair,
+// stopping its chime-in and auto-send timers. The store is left as it is.
+func (s *Server) forgetPair(id string) {
+	p := s.pair()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.paired, id)
+	delete(p.auto, id)
+	if pw := p.works[id]; pw != nil && pw.timer != nil {
+		pw.timer.Stop()
+	}
+	delete(p.works, id)
+	if t := p.autoTimers[id]; t != nil {
+		t.Stop()
+		delete(p.autoTimers, id)
+	}
+}
+
 func (p *pairState) watchLocked(id string) *pairWatch {
 	w := p.works[id]
 	if w == nil {
@@ -126,8 +144,8 @@ func (p *pairState) watchLocked(id string) *pairWatch {
 
 // Errors pairing answers with.
 var (
-	errPairHere = errors.New("pairing runs on this Mac only for now: a joined machine's works can't have a pair yet")
-	errNoPair   = errors.New("no review profile is pairing on this work, so there's none to ask; the user can pick one with Pair with in the work's menu")
+	errPairHere = badRequest("pairing runs on this Mac only for now: a joined machine's works can't have a pair yet")
+	errNoPair   = badRequest("no review profile is pairing on this work, so there's none to ask; the user can pick one with Pair with in the work's menu")
 )
 
 // pairDecorate puts the work's pair on it, for the sidebar and the menus.
@@ -159,7 +177,7 @@ func (s *Server) pairable(id string) (api.Work, error) {
 		return w, err
 	}
 	if w.Status == api.StatusCompleted {
-		return w, errors.New("that work is completed")
+		return w, badRequest("that work is completed")
 	}
 	return w, nil
 }
@@ -226,9 +244,7 @@ func (s *Server) pairChanged(id string) {
 	if err != nil {
 		return
 	}
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "pair", ID: id, Pair: &pr})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "pair", ID: id, Pair: &pr})
 }
 
 // StartPair starts a teammate pairing on a work, or changes how chatty the
@@ -240,7 +256,7 @@ func (s *Server) StartPair(id string, req api.StartPair) (api.Pairing, error) {
 	}
 	c, ok := api.CleanChattiness(req.Chattiness)
 	if !ok {
-		return api.Pairing{}, fmt.Errorf("%q isn't a chattiness: quiet, normal or chatty", req.Chattiness)
+		return api.Pairing{}, badRequestf("%q isn't a chattiness: quiet, normal or chatty", req.Chattiness)
 	}
 	t, err := s.pairMate(req.Login)
 	if err != nil {
@@ -292,19 +308,7 @@ func (s *Server) EndPair(id string) (api.Pairing, error) {
 	if err := s.Store.EndPairing(id); err != nil {
 		return api.Pairing{}, err
 	}
-	p := s.pair()
-	p.mu.Lock()
-	delete(p.paired, id)
-	delete(p.auto, id)
-	if pw := p.works[id]; pw != nil && pw.timer != nil {
-		pw.timer.Stop()
-	}
-	delete(p.works, id)
-	if t := p.autoTimers[id]; t != nil {
-		t.Stop()
-		delete(p.autoTimers, id)
-	}
-	p.mu.Unlock()
+	s.forgetPair(id)
 	putNote(w, work.PairNote, "")
 	s.publish("updated", w)
 	s.pairChanged(id)
@@ -605,9 +609,7 @@ func inChat(it api.PairItem) bool {
 func (s *Server) pairItemChanged(it api.PairItem) {
 	it.Delivery = s.deliveryOf(it.ID)
 	if inChat(it) {
-		s.mu.Lock()
-		s.broadcast(api.Event{Type: "chat", ID: it.Work, Items: []api.ChatItem{pairChatItem(it)}})
-		s.mu.Unlock()
+		s.emit(api.Event{Type: "chat", ID: it.Work, Items: []api.ChatItem{pairChatItem(it)}})
 	}
 	if strings.EqualFold(s.pairOf(it.Work), it.Login) {
 		s.pairChanged(it.Work)
@@ -653,7 +655,7 @@ func (s *Server) AskPair(id string, req api.AskPair) (api.PairItem, error) {
 	}
 	q := strings.TrimSpace(req.Question)
 	if q == "" {
-		return api.PairItem{}, errors.New("ask a question")
+		return api.PairItem{}, badRequest("ask a question")
 	}
 	via := req.Via
 	switch via {
@@ -661,7 +663,7 @@ func (s *Server) AskPair(id string, req api.AskPair) (api.PairItem, error) {
 	case "":
 		via = api.AskTab
 	default:
-		return api.PairItem{}, fmt.Errorf("%q isn't who asks: tab, composer or agent", via)
+		return api.PairItem{}, badRequestf("%q isn't who asks: tab, composer or agent", via)
 	}
 	login := teammates.CleanLogin(req.Login)
 	if login == "" || via != api.AskComposer {
@@ -747,7 +749,7 @@ func (s *Server) SendPairItem(id, iid string) (api.PairItem, error) {
 		return it, err
 	}
 	if it.Say == "" {
-		return it, errors.New("there's nothing to send yet")
+		return it, badRequest("there's nothing to send yet")
 	}
 	if err := s.tellWork(id, teammates.PairMessage(s.teammateOr(it.Login), it), api.DeliveryPair, it.ID); err != nil {
 		return it, err
@@ -782,7 +784,7 @@ func (s *Server) WhyPairItem(id, iid string) (api.PairItem, error) {
 		return it, err
 	}
 	if it.Kind == api.PairAnswer {
-		return it, errors.New("ask a follow-up instead")
+		return it, badRequest("ask a follow-up instead")
 	}
 	if it.WhyState == api.PairThinking {
 		return it, nil
@@ -986,68 +988,55 @@ func (s *Server) pairAutoSend(id string) {
 // ---- HTTP ----
 
 func (s *Server) pairRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http.HandlerFunc) {
-	pairReply := func(w http.ResponseWriter, v any, err error) {
-		if errors.Is(err, store.ErrNoPairItem) {
-			http.Error(w, err.Error(), http.StatusNotFound)
-			return
-		}
-		if errors.Is(err, errNothingWaits) {
-			http.Error(w, err.Error(), http.StatusConflict)
-			return
-		}
-		tmReply(w, http.StatusOK, v, err)
-	}
+
 	mux.HandleFunc("GET /works/{id}/pair", guard(func(w http.ResponseWriter, r *http.Request) {
 		p, err := s.Pairing(r.PathValue("id"))
-		pairReply(w, p, err)
+		reply(w, http.StatusOK, p, err)
 	}))
 	mux.HandleFunc("POST /works/{id}/pair", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.StartPair
-		if err := decode(r, &req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		p, err := s.StartPair(r.PathValue("id"), req)
-		pairReply(w, p, err)
+		reply(w, http.StatusOK, p, err)
 	}))
 	mux.HandleFunc("PATCH /works/{id}/pair", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.PatchPair
-		if err := decode(r, &req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		id := r.PathValue("id")
 		if req.AutoSend == nil {
 			p, err := s.Pairing(id)
-			pairReply(w, p, err)
+			reply(w, http.StatusOK, p, err)
 			return
 		}
 		p, err := s.SetPairAutoSend(id, *req.AutoSend)
-		pairReply(w, p, err)
+		reply(w, http.StatusOK, p, err)
 	}))
 	mux.HandleFunc("POST /works/{id}/pair/send-all", guard(func(w http.ResponseWriter, r *http.Request) {
 		p, err := s.SendAllPair(r.PathValue("id"))
-		pairReply(w, p, err)
+		reply(w, http.StatusOK, p, err)
 	}))
 	mux.HandleFunc("DELETE /works/{id}/pair", guard(func(w http.ResponseWriter, r *http.Request) {
 		p, err := s.EndPair(r.PathValue("id"))
-		pairReply(w, p, err)
+		reply(w, http.StatusOK, p, err)
 	}))
 	mux.HandleFunc("POST /works/{id}/pair/ask", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.AskPair
-		if err := decode(r, &req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		it, err := s.AskPair(r.PathValue("id"), req)
-		pairReply(w, it, err)
+		reply(w, http.StatusOK, it, err)
 	}))
 	for action, do := range map[string]func(string, string) (api.PairItem, error){
 		"send": s.SendPairItem, "why": s.WhyPairItem, "ignore": s.IgnorePairItem,
 	} {
 		mux.HandleFunc("POST /works/{id}/pair/items/{iid}/"+action, guard(func(w http.ResponseWriter, r *http.Request) {
 			it, err := do(r.PathValue("id"), r.PathValue("iid"))
-			pairReply(w, it, err)
+			reply(w, http.StatusOK, it, err)
 		}))
 	}
 }

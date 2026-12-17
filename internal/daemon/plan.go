@@ -2,11 +2,11 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -602,6 +602,29 @@ wait:
 	}
 }
 
+// forgetPlans ends a work's plan rounds: open ones are saved as done, and
+// takes still running find their round closed when they come back.
+func (s *Server) forgetPlans(workID string) {
+	p := s.ps()
+	p.mu.Lock()
+	var ended []api.WorkflowRun
+	for k, rd := range p.rounds {
+		if k.work != workID {
+			continue
+		}
+		if !rd.closed {
+			rd.closed, rd.run.State, rd.run.Updated = true, api.RunDone, time.Now().Unix()
+			ended = append(ended, rd.snap())
+		}
+		delete(p.rounds, k)
+	}
+	delete(p.last, workID)
+	p.mu.Unlock()
+	for _, run := range ended {
+		s.savePlanRun(run)
+	}
+}
+
 // planHolding says whether a revise round holds the work's plan now.
 func (s *Server) planHolding(workID string) bool {
 	p := s.ps()
@@ -660,7 +683,7 @@ func (p *planState) settleAfter(rd *planRound) {
 	unsent := 0
 	for _, t := range pr.Takes {
 		for _, c := range t.Concerns {
-			if !contains(t.Sent, c.ID) {
+			if !slices.Contains(t.Sent, c.ID) {
 				unsent++
 			}
 		}
@@ -670,15 +693,6 @@ func (p *planState) settleAfter(rd *planRound) {
 		return
 	}
 	rd.closed, pr.Phase = true, api.PlanApproved
-}
-
-func contains(list []string, v string) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }
 
 // capturePlan closes the work's rounds when ExitPlanMode went through:
@@ -1074,7 +1088,7 @@ func (s *Server) PlanTakeNow(workID, login string) (api.WorkflowRun, error) {
 		for _, tk := range rd.run.Planning.Takes {
 			if strings.EqualFold(tk.Login, t.Login) && tk.State == api.PreReviewRunning {
 				p.mu.Unlock()
-				return api.WorkflowRun{}, fmt.Errorf("%s's take on this plan is still running", teammates.FirstName(t))
+				return api.WorkflowRun{}, &statusErr{http.StatusConflict, fmt.Errorf("%s's take on this plan is still running", teammates.FirstName(t))}
 			}
 		}
 		from := len(rd.run.Planning.Takes)
@@ -1093,7 +1107,7 @@ func (s *Server) PlanTakeNow(workID, login string) (api.WorkflowRun, error) {
 		}
 	}
 	if plan == "" {
-		return api.WorkflowRun{}, errors.New("there's no plan waiting for your approval")
+		return api.WorkflowRun{}, conflict("there's no plan waiting for your approval")
 	}
 	run := api.WorkflowRun{RuleName: "", Work: w.ID, WorkSummary: w.Summary, Trigger: api.TriggerPlanReady,
 		Why: "you asked for a take on the plan", State: api.RunRunning, Created: time.Now().Unix(),
@@ -1128,7 +1142,7 @@ func (s *Server) respondPlan(w api.Work, a planAnswer) error {
 			break
 		}
 		if !time.Now().Before(deadline) {
-			return errors.New("the plan isn't waiting for approval any more")
+			return conflict("the plan isn't waiting for approval any more")
 		}
 		time.Sleep(4 * screenPoll)
 	}
@@ -1232,36 +1246,18 @@ func (s *Server) answerPlan(d *chat.Dialog, a api.Answer, keys func(...string) e
 func (s *Server) planRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("POST /works/{id}/plan", guard(func(w http.ResponseWriter, r *http.Request) {
 		var a api.PlanAction
-		if err := json.NewDecoder(r.Body).Decode(&a); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &a) {
 			return
 		}
 		run, err := s.PlanAct(r.PathValue("id"), a)
-		planReply(w, run, err)
+		reply(w, http.StatusOK, run, err)
 	}))
 	mux.HandleFunc("POST /works/{id}/plan/takes", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.PlanTakeRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		run, err := s.PlanTakeNow(r.PathValue("id"), req.Login)
-		planReply(w, run, err)
+		reply(w, http.StatusOK, run, err)
 	}))
-}
-
-func planReply(w http.ResponseWriter, run api.WorkflowRun, err error) {
-	var bad *badAnswer
-	switch {
-	case errors.Is(err, errStale), errors.Is(err, errNoPlanRound):
-		http.Error(w, err.Error(), http.StatusConflict)
-	case errors.As(err, &bad), errors.Is(err, errNoConcerns), errors.Is(err, errNoFeedback), errors.Is(err, errRemotePlan), errors.Is(err, errNoProfile):
-		http.Error(w, err.Error(), http.StatusBadRequest)
-	case errors.Is(err, teammates.ErrNoTeammate):
-		http.Error(w, err.Error(), http.StatusNotFound)
-	case err != nil:
-		http.Error(w, err.Error(), http.StatusConflict)
-	default:
-		writeJSON(w, http.StatusOK, run)
-	}
 }

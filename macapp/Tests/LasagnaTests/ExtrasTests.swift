@@ -147,6 +147,17 @@ final class ExtrasTests: XCTestCase {
         XCTAssertEqual(JiraConfig.describe(nil), "Not set up: run lasagna setup")
     }
 
+    /// Dropped files are attached only when they're images or PDFs.
+    func testAttachmentsAcceptImagesAndPDFs() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let names = ["shot.png", "spec.pdf", "build.zip", "notes.txt"]
+        for n in names { try Data(n.utf8).write(to: dir.appendingPathComponent(n)) }
+        let files = await Attachments.load(names.map { dir.appendingPathComponent($0) })
+        XCTAssertEqual(files.map(\.name), ["shot.png", "spec.pdf"])
+    }
+
     func testHotKeyCombo() {
         XCTAssertEqual(HotKey.Combo.default.display, "⌥⌘L")
         XCTAssertEqual(HotKey.Combo(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(controlKey | shiftKey)).display, "⌃⇧K")

@@ -130,6 +130,7 @@ struct PlanCard: View {
             Markdown(MarkdownCache.content(planText))
                 .markdownTheme(.lasagna)
                 .textSelection(.enabled)
+                .environment(\.openURL, SafeURL.action)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)

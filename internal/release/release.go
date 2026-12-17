@@ -64,9 +64,6 @@ func DownloadsURL() string {
 
 var client = &http.Client{Timeout: 60 * time.Second}
 
-// Latest describes the latest full release.
-func Latest() (Release, error) { return LatestOn(ChannelStable) }
-
 // LatestOn describes the newest release on a channel.
 func LatestOn(channel string) (Release, error) {
 	rs, err := List()
@@ -131,12 +128,12 @@ func Pick(rs []Release, channel string) (Release, bool) {
 }
 
 // Parse reads a version like v1.2.3 (the v is optional), with or without a
-// pre-release suffix (v1.2.3-beta.1). ok is false for anything else, such
-// as "dev".
+// pre-release suffix (v1.2.3-beta.1). A two-part version such as tmux's
+// 3.4 reads as 3.4.0. ok is false for anything else, such as "dev".
 func Parse(v string) (parts [3]int, ok bool) {
 	v, _ = split(v)
 	fields := strings.Split(v, ".")
-	if len(fields) != 3 {
+	if len(fields) != 2 && len(fields) != 3 {
 		return parts, false
 	}
 	for i, f := range fields {
@@ -160,27 +157,38 @@ func split(v string) (core, pre string) {
 // isn't a version. A pre-release comes before its release: v1.2.0-beta.2
 // is newer than v1.2.0-beta.1 and older than v1.2.0.
 func Newer(a, b string) (newer, ok bool) {
+	c, ok := Compare(a, b)
+	return c > 0, ok
+}
+
+// Compare orders versions a and b as Newer does: -1 when a is older, 0
+// when they're the same, 1 when a is newer. ok is false when either isn't
+// a version.
+func Compare(a, b string) (c int, ok bool) {
 	pa, oka := Parse(a)
 	pb, okb := Parse(b)
 	if !oka || !okb {
-		return false, false
+		return 0, false
 	}
 	for i := range pa {
 		if pa[i] != pb[i] {
-			return pa[i] > pb[i], true
+			if pa[i] > pb[i] {
+				return 1, true
+			}
+			return -1, true
 		}
 	}
 	_, xa := split(a)
 	_, xb := split(b)
 	switch {
 	case xa == xb:
-		return false, true
+		return 0, true
 	case xa == "":
-		return true, true
+		return 1, true
 	case xb == "":
-		return false, true
+		return -1, true
 	}
-	return comparePre(xa, xb) > 0, true
+	return comparePre(xa, xb), true
 }
 
 // comparePre orders pre-release suffixes field by field, numbers as
@@ -205,47 +213,6 @@ func comparePre(a, b string) int {
 
 // Asset is the binary's file name for this machine.
 func Asset() string { return "lasagna-" + runtime.GOOS + "-" + runtime.GOARCH }
-
-// Download fetches tag's binary for this machine into a new file in dir,
-// checks it against the release's checksums.txt and makes it executable.
-// It returns the file's path; the caller moves it into place.
-func Download(tag, dir string) (string, error) {
-	base := DownloadsURL() + "/download/" + tag + "/"
-	sums, err := fetch(base + "checksums.txt")
-	if err != nil {
-		return "", err
-	}
-	want, err := sumFor(sums, Asset())
-	if err != nil {
-		return "", err
-	}
-	bin, err := fetch(base + Asset())
-	if err != nil {
-		return "", err
-	}
-	got := sha256.Sum256(bin)
-	if hex.EncodeToString(got[:]) != want {
-		return "", fmt.Errorf("%s doesn't match the release's checksum; not installing it", Asset())
-	}
-	f, err := os.CreateTemp(dir, ".lasagna-update-*")
-	if err != nil {
-		return "", err
-	}
-	if _, err := f.Write(bin); err != nil {
-		f.Close()
-		os.Remove(f.Name())
-		return "", err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(f.Name())
-		return "", err
-	}
-	if err := os.Chmod(f.Name(), 0o755); err != nil {
-		os.Remove(f.Name())
-		return "", err
-	}
-	return f.Name(), nil
-}
 
 // ErrNoAsset means a release has no file of that name.
 var ErrNoAsset = errors.New("the release has no such file")

@@ -141,18 +141,12 @@ func unwrap(line string) (string, bool) {
 // separators split a shell line into its simple commands.
 var separators = regexp.MustCompile(`&&|\|\||;|\||&|\n`)
 
-// Route decides where command runs for a work whose builds go to a box.
-// cwd is the agent's directory; worktrees are the work's own worktrees,
-// the only places synced to the box; extra is more heavy programs this
-// repo names (config build_box.heavy); docker says the box runs Docker. A
-// line goes to the box when it has a heavy command and nothing that needs
-// this Mac.
-func Route(command, cwd string, worktrees, extra []string, docker bool) Decision {
-	return RouteWith(command, cwd, worktrees, Rules{Extra: extra, Docker: docker})
-}
-
-// RouteWith is Route with every rule given: the person's own list of
-// heavy commands, as well as the repo's.
+// RouteWith decides where command runs for a work whose builds go to a
+// box. cwd is the agent's directory; worktrees are the work's own
+// worktrees, the only places synced to the box; r holds the heavy commands
+// (the repo's config build_box.heavy and the person's own) and whether the
+// box runs Docker. A line goes to the box when it has a heavy command and
+// nothing that needs this Mac.
 func RouteWith(command, cwd string, worktrees []string, r Rules) Decision {
 	docker := r.Docker
 	line := strings.TrimSpace(command)

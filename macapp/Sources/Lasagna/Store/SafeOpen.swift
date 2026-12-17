@@ -1,0 +1,140 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Opening files that came from a work: an attachment's name and bytes can
+/// come from a box we don't trust, so nothing that could run is opened, and
+/// only images and PDFs open straight away. Anything else is shown in Finder.
+enum SafeFile {
+    /// Extensions that run code, install things or point somewhere else
+    /// when opened, whatever UTType says about them.
+    static let refusedExtensions: Set<String> = [
+        "app", "command", "tool", "sh", "pkg", "mpkg", "dmg", "terminal",
+        "webloc", "inetloc", "fileloc", "workflow", "scpt", "scptd", "applescript",
+        "jar", "action", "prefpane", "kext", "osax", "bundle", "plugin",
+    ]
+
+    /// Whether a file name's type could run code when opened.
+    static func runsCode(_ name: String) -> Bool {
+        let ext = (name as NSString).pathExtension.lowercased()
+        if refusedExtensions.contains(ext) { return true }
+        guard let t = UTType(filenameExtension: ext) else { return false }
+        return [.executable, .applicationBundle, .script, .package].contains { t.conforms(to: $0) }
+    }
+
+    /// Why a file won't be opened, or nil if it may be.
+    static func refusal(_ url: URL) -> String? {
+        let name = url.lastPathComponent
+        if runsCode(name) { return "Lasagna won't open \u{201C}\(name)\u{201D}: it could run code." }
+        var dir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &dir) {
+            if dir.boolValue { return "Lasagna won't open \u{201C}\(name)\u{201D}: it's a folder." }
+            if FileManager.default.isExecutableFile(atPath: url.path) {
+                return "Lasagna won't open \u{201C}\(name)\u{201D}: it could run code."
+            }
+        }
+        return nil
+    }
+
+    /// Images (but not SVG, which can carry script) and PDFs open in their
+    /// viewer; everything else is only shown.
+    static func opensDirectly(_ url: URL) -> Bool {
+        guard let t = UTType(filenameExtension: url.pathExtension.lowercased()) else { return false }
+        if t.conforms(to: .svg) { return false }
+        return t.conforms(to: .image) || t.conforms(to: .pdf)
+    }
+
+    /// The name a remote attachment is saved under: its last part only, and
+    /// nil when that's empty, a dot name, or a type that could run code.
+    static func remoteName(_ name: String) -> String? {
+        let last = (name as NSString).lastPathComponent
+        guard !last.isEmpty, last != "/", !last.hasPrefix("."), !last.contains("\0"), !runsCode(last) else { return nil }
+        return last
+    }
+
+    /// Writes a remote attachment's bytes to a folder of its own, marked as
+    /// downloaded so Gatekeeper checks it like any other download.
+    static func saveRemote(name: String, data: Data, in base: URL = FileManager.default.temporaryDirectory) -> URL? {
+        guard let name = remoteName(name) else { return nil }
+        let dir = base.appendingPathComponent(UUID().uuidString)
+        let url = dir.appendingPathComponent(name)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try data.write(to: url)
+            try quarantine(url)
+        } catch {
+            try? FileManager.default.removeItem(at: dir)
+            return nil
+        }
+        return url
+    }
+
+    /// Sets com.apple.quarantine on the file, as a browser does.
+    static func quarantine(_ url: URL) throws {
+        var values = URLResourceValues()
+        values.quarantineProperties = [
+            kLSQuarantineAgentNameKey as String: "Lasagna",
+            kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload as String,
+        ]
+        var u = url
+        try u.setResourceValues(values)
+    }
+
+    /// A local attachment's file: the path under the work's folder, with
+    /// symlinks resolved, and nil if that lands outside the folder.
+    static func inside(folder: String, path: String) -> URL? {
+        let base = URL(fileURLWithPath: folder).standardizedFileURL.resolvingSymlinksInPath()
+        let file = base.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
+        let root = base.path.hasSuffix("/") ? base.path : base.path + "/"
+        return file.path.hasPrefix(root) ? file : nil
+    }
+
+    /// Opens an image or PDF; shows anything else in Finder. Returns why it
+    /// refused, if it did.
+    @MainActor @discardableResult
+    static func open(_ url: URL) -> String? {
+        if let why = refusal(url) { return why }
+        if opensDirectly(url) {
+            NSWorkspace.shared.open(url)
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+        return nil
+    }
+}
+
+/// Opening links that came from a work (PRs, tickets, docs, terminal
+/// links): only web pages, never file:, app or other custom schemes.
+enum SafeURL {
+    /// The link as an http(s) URL with a host, or nil.
+    static func web(_ link: String) -> URL? {
+        guard let u = URL(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = u.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = u.host, !host.isEmpty else { return nil }
+        return u
+    }
+
+    /// The link as an https URL on one of these hosts (or, for a host
+    /// written "*.example.com", a subdomain of it), or nil.
+    static func web(_ link: String, hosts: [String]) -> URL? {
+        guard let u = web(link), u.scheme?.lowercased() == "https", let host = u.host?.lowercased() else { return nil }
+        let ok = hosts.contains { h in
+            h.hasPrefix("*.") ? host.hasSuffix(h.dropFirst(1)) : host == h
+        }
+        return ok ? u : nil
+    }
+
+    /// Where a box's GitHub and Claude sign-ins may send the browser.
+    static let gitHubSignIn = ["github.com"]
+    static let claudeSignIn = ["claude.ai", "anthropic.com", "*.anthropic.com"]
+
+    /// For links in the agent's markdown: web pages open, the rest don't.
+    static let action = OpenURLAction { url in
+        web(url.absoluteString) == nil ? .discarded : .systemAction
+    }
+
+    /// Opens the link in the browser if it's a web page; otherwise nothing.
+    @MainActor static func open(_ link: String) {
+        if let u = web(link) { NSWorkspace.shared.open(u) }
+    }
+}

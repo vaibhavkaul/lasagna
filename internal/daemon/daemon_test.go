@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
-
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/client"
 	"github.com/vaibhavkaul/lasagna/internal/daemon"
@@ -369,36 +367,6 @@ func TestWorkLinks(t *testing.T) {
 	}
 }
 
-func TestAttachStreamRoundTrip(t *testing.T) {
-	c, _ := start(t)
-	w, err := c.Create(api.CreateWork{Summary: "stream", Command: "sh"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	conn, err := c.Attach(ctx, w.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.CloseNow()
-	if err := conn.Write(ctx, websocket.MessageText, []byte(`{"type":"resize","cols":100,"rows":30}`)); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(300 * time.Millisecond)
-	if err := conn.Write(ctx, websocket.MessageBinary, []byte("echo hello-from-stream\r")); err != nil {
-		t.Fatal(err)
-	}
-	var seen strings.Builder
-	for !strings.Contains(seen.String(), "hello-from-stream\r\n") || strings.Count(seen.String(), "hello-from-stream") < 2 {
-		_, data, err := conn.Read(ctx)
-		if err != nil {
-			t.Fatalf("reading stream: %v; got %q", err, seen.String())
-		}
-		seen.Write(data)
-	}
-}
-
 // The poller fills in each repo's PRs (with CI summed up) and pushes the
 // work as updated; a repo it can't map to GitHub is noted on the work.
 func TestRefreshPRs(t *testing.T) {
@@ -597,5 +565,21 @@ func checkMouse(t *testing.T, mouse *bool, want string) {
 	got, err := srv.Tmux.Run("show-options", "-gv", "mouse")
 	if err != nil || strings.TrimSpace(got) != want {
 		t.Fatalf("mouse = %q (%v), want %q", strings.TrimSpace(got), err, want)
+	}
+}
+
+// A PATCH with an empty body changes nothing and answers with the work;
+// one with only a blank summary is refused.
+func TestPatchEmptyBody(t *testing.T) {
+	c, _, _ := startServer(t)
+	w, err := c.Create(api.CreateWork{Summary: "patch", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp := req(t, c, "PATCH", "/works/"+w.ID, `{}`, true, nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("empty patch: %d, want 200", resp.StatusCode)
+	}
+	if resp := req(t, c, "PATCH", "/works/"+w.ID, `{"summary":" "}`, true, nil); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("blank summary: %d, want 400", resp.StatusCode)
 	}
 }

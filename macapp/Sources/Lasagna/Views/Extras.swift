@@ -202,8 +202,7 @@ struct CopyButton: View {
 
     var body: some View {
         Button {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+            Pasteboard.copy(text)
             copied = true
             Task {
                 try? await Task.sleep(nanoseconds: 1_400_000_000)

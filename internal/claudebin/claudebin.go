@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/shell"
 )
 
 // Name is the command Lasagna falls back to when it found no claude.
@@ -129,7 +130,7 @@ func (f Finder) Check() api.ClaudeInstall {
 	if f.Quarantined(f.RealPath(use)) {
 		in.Issues = append(in.Issues, api.ClaudeIssue{
 			Problem: fmt.Sprintf("%s has macOS's quarantine flag, so it can freeze at launch waiting for a dialog a background agent can't show", use),
-			Fix:     "xattr -d com.apple.quarantine " + shellQuote(f.RealPath(use)),
+			Fix:     "xattr -d com.apple.quarantine " + shell.QuoteIfNeeded(f.RealPath(use)),
 		})
 	}
 	type found struct{ path, version string }
@@ -236,18 +237,11 @@ func removal(real, p string) string {
 	if strings.Contains(real, "/node_modules/") {
 		return "npm uninstall -g @anthropic-ai/claude-code"
 	}
-	return "rm " + shellQuote(p)
-}
-
-func shellQuote(s string) string {
-	if s != "" && !strings.ContainsAny(s, " '\"\\$`!*?[]{}()<>|&;#~") {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return "rm " + shell.QuoteIfNeeded(p)
 }
 
 // Command is p as the first word of a shell command line.
-func Command(p string) string { return shellQuote(p) }
+func Command(p string) string { return shell.QuoteIfNeeded(p) }
 
 func executable(p string) bool {
 	info, err := os.Stat(p)

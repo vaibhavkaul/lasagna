@@ -48,11 +48,13 @@ struct ModelChip: View {
     let disabled: Bool
     @State private var askOther = false
     @State private var other = ""
+    /// The user's Claude settings, read off the main thread on appear.
+    @State private var settings = ClaudeModels()
 
     var body: some View {
         let model = store.agentState(work.id)?.model
         Menu {
-            ForEach(ModelName.choices(current: model)) { m in
+            ForEach(ModelName.choices(current: model, settings: settings)) { m in
                 Button {
                     store.setModel(work.id, alias: m.id)
                 } label: {
@@ -84,6 +86,7 @@ struct ModelChip: View {
         } message: {
             Text("Lasagna sends /model with it. Claude Code says if your account can't use it.")
         }
+        .task { settings = await Task.detached { ClaudeModels.read() }.value }
     }
 }
 

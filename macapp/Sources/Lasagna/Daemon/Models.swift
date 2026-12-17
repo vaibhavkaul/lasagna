@@ -233,9 +233,21 @@ struct NodeUpdate: Codable, Hashable {
     }
 }
 
+/// What an event on GET /events is about.
+enum EventType: String, Codable {
+    case snapshot, created, updated, removed, status, chat, box, prompt
+    case nodes, update, workflows, workflow, teammates, pair, notify, appearance, delivery
+    /// A newer daemon's event, which the app skips.
+    case unknown
+
+    init(from decoder: Decoder) throws {
+        self = EventType(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+    }
+}
+
 /// One message on GET /events. Types the app doesn't know are skipped.
 struct Event: Codable {
-    var type: String
+    var type: EventType
     var works: [Work]?
     var work: Work?
     var id: String?
@@ -277,7 +289,6 @@ enum ChatKind {
     static let assistant = "assistant"
     static let tools = "tools"
     static let question = "question"
-    static let approval = "approval"
     static let note = "note"
     static let workflow = "workflow"
     static let prereview = "prereview"
@@ -298,10 +309,6 @@ struct ChatItem: Codable, Hashable, Identifiable {
     var options: [String]?
     var multi: Bool?
     var answered: Bool?
-    var source: String?
-    var tool: String?
-    var input: String?
-    var pending: Bool?
     var truncated: Bool?
     /// A workflow's firing, on a workflow item.
     var workflow: WorkflowRun?
@@ -526,7 +533,7 @@ struct BuildBox: Codable, Hashable {
     /// fails it with the reason.
     var fallback: String?
 
-    var title: String { (name ?? "").isEmpty ? id : name! }
+    var title: String { name.nonEmpty ?? id }
     static let thisMac = BuildBox(provider: "", id: "")
 }
 
@@ -640,7 +647,7 @@ struct WebStatus: Codable, Hashable {
     var error: String?
 
     /// The link to give a browser: the network one when it is served.
-    var url: String { (urlNetwork?.isEmpty == false ? urlNetwork : urlLocal) ?? "" }
+    var url: String { urlNetwork.nonEmpty ?? urlLocal ?? "" }
 }
 
 /// One address the web UI is served on for other devices: an interface
@@ -693,6 +700,12 @@ extension ChatItem {
         guard let at else { return nil }
         if let d = plain.date(from: at) { return d }
         return fractional.date(from: at)
+    }
+
+    /// An item the app puts in a chat itself, from a daemon's answer,
+    /// until the chat's own copy of it comes.
+    static func synthetic(id: String, kind: String, at date: Date) -> ChatItem {
+        ChatItem(id: id, kind: kind, at: plain.string(from: date))
     }
 
     /// Made once: a formatter is slow to make, and chat views read times

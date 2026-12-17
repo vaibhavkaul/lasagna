@@ -127,25 +127,6 @@ func Reviewers(tms []api.Teammate, suggested []api.WorkReviewer, onPR []string, 
 	return out
 }
 
-// Likely orders teammates for the Pre-review menu: the work's reviewers
-// first, then everyone else by name.
-func Likely(tms []api.Teammate, r api.WorkReviewers) []api.Teammate {
-	var out []api.Teammate
-	seen := map[string]bool{}
-	for _, w := range r.Reviewers {
-		if t, ok := Find(tms, w.Login); ok {
-			out = append(out, t)
-			seen[strings.ToLower(t.Login)] = true
-		}
-	}
-	for _, t := range tms {
-		if !seen[strings.ToLower(t.Login)] {
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
 // Per-person caps on the CLAUDE.md section.
 const (
 	mdPeople = 4

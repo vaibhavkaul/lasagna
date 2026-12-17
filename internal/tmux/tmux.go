@@ -2,17 +2,21 @@
 package tmux
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
+
+	"github.com/vaibhavkaul/lasagna/internal/shell"
 )
 
 // Tmux is one tmux server, named by its -L socket.
 type Tmux struct {
 	Socket string
-	// Config, when set, is passed as -f. The bench uses /dev/null so a
-	// user's tmux.conf can't change what it measures.
+	// Config, when set, is passed as -f. Tests use /dev/null so a user's
+	// tmux.conf can't change what they see.
 	Config string
 }
 
@@ -31,9 +35,18 @@ func (t Tmux) Command(args ...string) *exec.Cmd {
 	return c
 }
 
+// RunTimeout bounds one Run: tmux answers at once, so a command still
+// going is a server that stopped answering.
+const RunTimeout = 30 * time.Second
+
 // Run runs a tmux command and returns its output without the last newline.
 func (t Tmux) Run(args ...string) (string, error) {
-	out, err := t.Command(args...).CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), RunTimeout)
+	defer cancel()
+	c := exec.CommandContext(ctx, "tmux", t.args(args)...)
+	c.Env = EnvWithoutTmux()
+	c.WaitDelay = time.Second
+	out, err := c.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("tmux %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
@@ -64,6 +77,4 @@ func EnvWithoutTmux() []string {
 }
 
 // Quote quotes s for the shell command strings tmux runs.
-func Quote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
+func Quote(s string) string { return shell.Quote(s) }

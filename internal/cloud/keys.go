@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/vaibhavkaul/lasagna/internal/fsutil"
 )
 
 // Keys keeps each provider's API key in Lasagna's home, one file per
@@ -71,23 +73,7 @@ func (k Keys) Save(provider, key string) error {
 	if err := os.Chmod(k.Dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(k.Dir, "."+provider+"-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.WriteString(key + "\n"); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), k.path(provider))
+	return fsutil.WriteFile(k.path(provider), []byte(key+"\n"), 0o600)
 }
 
 // Remove deletes a provider's saved key. A key from the environment stays.

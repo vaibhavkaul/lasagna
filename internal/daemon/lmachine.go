@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -80,17 +81,53 @@ var (
 // sign-ins, the lifecycle loop and the handlers all write them.
 var machineMu sync.Mutex
 
-// updateBox changes a box's record under machineMu and saves it.
-func (s *Server) updateBox(id string, f func(r *boxRecord)) boxRecord {
+// updateBox changes a box's record under machineMu and saves it. A box
+// whose record is gone (it was deleted meanwhile) is left gone.
+func (s *Server) updateBox(id string, f func(r *boxRecord)) bool {
+	machineMu.Lock()
+	defer machineMu.Unlock()
+	rec, ok := s.boxRecord(id)
+	if !ok {
+		return false
+	}
+	f(&rec)
+	s.writeBox(id, rec)
+	return true
+}
+
+// updateMachine changes the machine part of a box's record, if the box is
+// still there and still a machine.
+func (s *Server) updateMachine(id string, f func(m *machineRecord)) bool {
+	changed := false
+	s.updateBox(id, func(r *boxRecord) {
+		if r.Machine != nil {
+			f(r.Machine)
+			changed = true
+		}
+	})
+	return changed
+}
+
+// upsertBox is updateBox for a box that may have no record yet: one being
+// made, or adopted as a machine.
+func (s *Server) upsertBox(id string, f func(r *boxRecord)) {
 	machineMu.Lock()
 	defer machineMu.Unlock()
 	rec, _ := s.boxRecord(id)
 	f(&rec)
 	s.writeBox(id, rec)
-	return rec
 }
 
 func (r boxRecord) isMachine() bool { return r.Role == api.RoleMachine && r.Machine != nil }
+
+// machine is the record's machine part, empty when it has none (the box
+// was deleted, or stopped being a machine, while a caller waited).
+func (r boxRecord) machine() machineRecord {
+	if r.Machine == nil {
+		return machineRecord{}
+	}
+	return *r.Machine
+}
 
 // stage finds a stage in a machine record, adding the missing ones.
 func (m *machineRecord) stage(name string) *api.MachineStage {
@@ -177,11 +214,6 @@ func (s *Server) machineProvider(name string) cloud.Provider {
 	return s.provider(name)
 }
 
-// canSleep reports whether Lasagna can stop and start a machine.
-func canSleep(provider string, m cloud.Machine) bool {
-	return provider != cloud.SSHProviderName && !m.Ephemeral
-}
-
 // ---- making a machine ----
 
 // MakeMachine makes a box a Lasagna machine: one of Lasagna's build boxes
@@ -199,7 +231,7 @@ func (s *Server) MakeMachine(ctx context.Context, req api.MakeMachine) (api.Mach
 	}
 	p := s.provider(req.Provider)
 	if p == nil {
-		return api.MachineSetup{}, errors.New(req.Provider + " isn't set up: add its API key in Settings > Providers")
+		return api.MachineSetup{}, badRequest(req.Provider + " isn't set up: add its API key in Settings > Providers")
 	}
 	if req.New != nil {
 		n := *req.New
@@ -212,14 +244,14 @@ func (s *Server) MakeMachine(ctx context.Context, req api.MakeMachine) (api.Mach
 		return s.machineSetup(req.Provider, box.ID), nil
 	}
 	if req.ID == "" {
-		return api.MachineSetup{}, errors.New("which box? give its id, an SSH host alias, or a new box")
+		return api.MachineSetup{}, badRequest("which box? give its id, an SSH host alias, or a new box")
 	}
 	m, err := p.Get(ctx, req.ID)
 	if err != nil {
 		return api.MachineSetup{}, err
 	}
 	if m.Ephemeral {
-		return api.MachineSetup{}, errors.New("that box loses its disk when it stops, so it can't sleep and wake as a Lasagna machine: make a persistent one")
+		return api.MachineSetup{}, badRequest("that box loses its disk when it stops, so it can't sleep and wake as a Lasagna machine: make a persistent one")
 	}
 	name := cloud.CleanName(m.Name)
 	if m.Labels[cloud.Label] == "" {
@@ -230,7 +262,7 @@ func (s *Server) MakeMachine(ctx context.Context, req api.MakeMachine) (api.Mach
 		}
 		l, ok := p.(cloud.Labeler)
 		if !ok {
-			return api.MachineSetup{}, errors.New(req.Provider + " can't label a box, so Lasagna can't adopt one")
+			return api.MachineSetup{}, badRequest(req.Provider + " can't label a box, so Lasagna can't adopt one")
 		}
 		labels := map[string]string{}
 		for k, v := range m.Labels {
@@ -257,7 +289,7 @@ func (s *Server) MakeMachine(ctx context.Context, req api.MakeMachine) (api.Mach
 
 // markMachine gives a box the machine role (once) and starts its stages.
 func (s *Server) markMachine(p cloud.Provider, id, name string, sleep int) {
-	s.updateBox(id, func(r *boxRecord) {
+	s.upsertBox(id, func(r *boxRecord) {
 		r.Provider = p.Name()
 		r.Role = api.RoleMachine
 		if r.Machine == nil {
@@ -283,16 +315,16 @@ func (s *Server) addSSHMachine(ctx context.Context, alias string) (api.MachineSe
 		known = known || a == alias
 	}
 	if !known {
-		return api.MachineSetup{}, fmt.Errorf("no host %q in ~/.ssh/config", alias)
+		return api.MachineSetup{}, badRequestf("no host %q in ~/.ssh/config", alias)
 	}
 	id := cloud.SSHHostID(alias)
 	name := cloud.CleanName(alias)
 	if rec, ok := s.boxRecord(id); !ok || rec.Machine == nil {
 		if s.takenNames(ctx)[name] {
-			return api.MachineSetup{}, fmt.Errorf("a machine is already called %s", name)
+			return api.MachineSetup{}, badRequestf("a machine is already called %s", name)
 		}
 	}
-	s.updateBox(id, func(r *boxRecord) {
+	s.upsertBox(id, func(r *boxRecord) {
 		r.Provider, r.Role = cloud.SSHProviderName, api.RoleMachine
 		if r.Machine == nil {
 			r.Machine = newMachineRecord(name, 0)
@@ -371,7 +403,10 @@ func (s *Server) runMachine(id string) {
 		return
 	}
 	for _, name := range api.MachineStages {
-		rec, _ = s.boxRecord(id)
+		// Destroy can remove the record between stages.
+		if rec, ok = s.boxRecord(id); !ok || !rec.isMachine() {
+			return
+		}
 		st := *rec.Machine.stage(name)
 		var err error
 		switch name {
@@ -543,8 +578,7 @@ func (s *Server) boxSSH(ctx context.Context, p cloud.Provider, id, command strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, machineStepTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, sshProgram, "-F", boxsync.ConfigPath(s.StateDir), "-o", "BatchMode=yes", "-T",
-		boxsync.Alias(id), machineEnv+command)
+	cmd := exec.CommandContext(ctx, sshProgram, sshArgs(boxsync.ConfigPath(s.StateDir), boxsync.Alias(id), machineEnv+command)...)
 	if stdin != nil {
 		cmd.Stdin = stdin
 	}
@@ -564,7 +598,10 @@ func (s *Server) boxSSH(ctx context.Context, p cloud.Provider, id, command strin
 // is a development build), its config, its daemon (a systemd unit where
 // there is one), the transport, and the join.
 func (s *Server) machineConnect(p cloud.Provider, id string) error {
-	rec, _ := s.boxRecord(id)
+	rec, ok := s.boxRecord(id)
+	if !ok || !rec.isMachine() {
+		return badRequest("it isn't a Lasagna machine any more")
+	}
 	name := rec.Machine.Name
 	step := func(what string) {
 		s.setStage(id, api.StageConnect, func(st *api.MachineStage) { st.State, st.Step, st.Error = api.StageRunning, what, "" })
@@ -600,13 +637,13 @@ func (s *Server) machineConnect(p cloud.Provider, id string) error {
 	if login.ReverseForward {
 		transport = api.TransportForward
 	}
-	s.updateBox(id, func(r *boxRecord) { r.Machine.Systemd, r.Machine.Transport = systemd, transport })
+	s.updateMachine(id, func(m *machineRecord) { m.Systemd, m.Transport = systemd, transport })
 	if err := s.startTransport(p, id, 60*time.Second); err != nil {
 		return s.failStage(id, api.StageConnect, err, "")
 	}
 	if _, on := s.machineNode(name); !on {
 		step("joining this Mac")
-		code := s.newInvite()
+		code := s.newInvite(name, false)
 		if out, err := s.boxSSH(ctx, p, id, cloud.JoinCommand(code, name), nil); err != nil {
 			return s.failStage(id, api.StageConnect, errors.New("lasagna join failed"), tail(out, 20))
 		}
@@ -622,7 +659,7 @@ func (s *Server) machineConnect(p cloud.Provider, id string) error {
 		}
 	}
 	n, _ := s.machineNode(name)
-	s.updateBox(id, func(r *boxRecord) { r.Machine.NodeID = n.ID })
+	s.updateMachine(id, func(m *machineRecord) { m.NodeID = n.ID })
 	s.setStage(id, api.StageConnect, func(st *api.MachineStage) {
 		st.State, st.Step, st.Detail = api.StageDone, "", "joined as "+name+" over "+transport
 	})
@@ -726,11 +763,11 @@ func (s *Server) machineSetup(provider, id string) api.MachineSetup {
 func (s *Server) findMachine(provider, id string) (cloud.Provider, boxRecord, error) {
 	rec, ok := s.boxRecord(id)
 	if !ok || !rec.isMachine() || rec.Provider != provider {
-		return nil, rec, fmt.Errorf("%s isn't a Lasagna machine", id)
+		return nil, rec, badRequestf("%s isn't a Lasagna machine", id)
 	}
 	p := s.machineProvider(provider)
 	if p == nil {
-		return nil, rec, errors.New(provider + " isn't set up")
+		return nil, rec, badRequest(provider + " isn't set up")
 	}
 	return p, rec, nil
 }
@@ -818,8 +855,7 @@ func (s *Server) machineRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) 
 
 func (s *Server) makeMachineHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.MakeMachine
-	if err := decode(r, &req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	out, err := s.MakeMachine(r.Context(), req)
@@ -842,9 +878,9 @@ func (s *Server) machineResumeHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A failed stage runs again from the start.
-	s.updateBox(id, func(rec *boxRecord) {
-		for i := range rec.Machine.Stages {
-			if st := &rec.Machine.Stages[i]; st.State == api.StageFailed || (st.State == api.StageRunning && !s.machineRunning(id)) {
+	s.updateMachine(id, func(m *machineRecord) {
+		for i := range m.Stages {
+			if st := &m.Stages[i]; st.State == api.StageFailed || (st.State == api.StageRunning && !s.machineRunning(id)) {
 				st.State = api.StagePending
 			}
 		}
@@ -892,11 +928,14 @@ func (s *Server) machineSleepHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req api.SetSleep
-	if err := decode(r, &req); err != nil || req.SleepMinutes < 1 || provider == cloud.SSHProviderName {
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.SleepMinutes < 1 || provider == cloud.SSHProviderName {
 		http.Error(w, "sleep_minutes is 1 or more, for a machine Lasagna can stop", http.StatusBadRequest)
 		return
 	}
-	s.updateBox(id, func(rec *boxRecord) { rec.Machine.SleepMinutes = req.SleepMinutes })
+	s.updateMachine(id, func(m *machineRecord) { m.SleepMinutes = req.SleepMinutes })
 	writeJSON(w, http.StatusOK, s.machineSetup(provider, id))
 }
 
@@ -913,7 +952,7 @@ func (s *Server) adoptable(ctx context.Context) []api.AdoptableBox {
 			rec, _ := s.boxRecord(m.ID)
 			role := ""
 			if lasagna {
-				role = firstNonEmpty(rec.Role, api.RoleBuild)
+				role = cmp.Or(rec.Role, api.RoleBuild)
 			}
 			out = append(out, api.AdoptableBox{Provider: kp.name, ID: m.ID, Name: m.Name, State: m.State,
 				VCPU: m.VCPU, MemoryGiB: m.MemoryGiB, DiskGiB: m.DiskGiB, Lasagna: lasagna, Role: role,
@@ -999,7 +1038,7 @@ func (s *Server) sshHostsHandler(w http.ResponseWriter, r *http.Request) {
 func (s *Server) needConnected(id string) error {
 	rec, _ := s.boxRecord(id)
 	if rec.Machine == nil || rec.Machine.stage(api.StageConnect).State != api.StageDone {
-		return errors.New("it isn't connected yet: wait for Install and Connect, or resume them")
+		return badRequest("it isn't connected yet: wait for Install and Connect, or resume them")
 	}
 	return nil
 }

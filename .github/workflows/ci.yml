@@ -31,6 +31,11 @@ jobs:
       - name: Formatting
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
 
+      # Bugs vet doesn't catch (unused code, regexps that don't compile,
+      # loops that always stop at once); staticcheck.conf picks the checks.
+      - name: Staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+
       # The web UI's bundle is checked in; it must match its sources.
       - name: Web bundle up to date
         run: |
@@ -40,6 +45,12 @@ jobs:
             echo "internal/web/dist is stale: run go run ./cmd/webbuild and commit it"
             exit 1
           fi
+
+      # The web UI's TypeScript, type-checked against the small hand-written
+      # declarations in internal/web/types. No package.json: npx fetches
+      # the compiler.
+      - name: Web type check
+        run: npx --yes -p typescript@5 tsc -p internal/web --noEmit
 
       - name: Test
         run: go test ./...

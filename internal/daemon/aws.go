@@ -56,7 +56,7 @@ func (s *Server) removeAWSSettings() error {
 // steps), with the machine keys' folder.
 func (s *Server) awsFor(set api.AWSSettings) (*cloud.AWS, error) {
 	if strings.TrimSpace(set.Profile) == "" {
-		return nil, errors.New("choose an AWS profile")
+		return nil, badRequest("choose an AWS profile")
 	}
 	a := awsFromSettings(set)
 	a.KeyDir = s.awsKeyDir()
@@ -95,7 +95,7 @@ func (s *Server) awsProfile(name string) (api.AWSProfile, error) {
 			return p, nil
 		}
 	}
-	return api.AWSProfile{}, errors.New("no AWS profile called " + name)
+	return api.AWSProfile{}, badRequest("no AWS profile called " + name)
 }
 
 // lockedBuffer collects a command's output while it runs.
@@ -128,7 +128,7 @@ func (s *Server) AWSSignIn(name string) (api.AWSSignInStarted, error) {
 		return api.AWSSignInStarted{}, err
 	}
 	if p.Kind != api.AWSKindSSO {
-		return api.AWSSignInStarted{}, errors.New(name + " doesn't sign in through SSO")
+		return api.AWSSignInStarted{}, badRequest(name + " doesn't sign in through SSO")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	cmd, err := cloud.AWSSignInCommand(ctx, name)
@@ -239,16 +239,16 @@ func (s *Server) AWSNetworks(ctx context.Context, set api.AWSSettings) ([]api.AW
 func (s *Server) SetAWS(ctx context.Context, set api.AWSSettings) (api.Provider, error) {
 	set.Profile = strings.TrimSpace(set.Profile)
 	if set.Profile == "" {
-		return api.Provider{}, errors.New("choose an AWS profile")
+		return api.Provider{}, badRequest("choose an AWS profile")
 	}
 	if set.Arch != "" && set.Arch != "amd64" && set.Arch != "arm64" {
-		return api.Provider{}, errors.New("the architecture is amd64 or arm64")
+		return api.Provider{}, badRequest("the architecture is amd64 or arm64")
 	}
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	_, err := newAWS(set).Check(cctx)
 	cancel()
 	if err != nil {
-		return api.Provider{}, errors.New("the profile didn't work: " + err.Error())
+		return api.Provider{}, badRequest("the profile didn't work: " + err.Error())
 	}
 	if err := os.MkdirAll(filepath.Dir(s.awsSettingsPath()), 0o700); err != nil {
 		return api.Provider{}, err
@@ -263,11 +263,7 @@ func (s *Server) SetAWS(ctx context.Context, set api.AWSSettings) (api.Provider,
 
 func decodeAWS[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
 	var v T
-	if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
-		return v, false
-	}
-	return v, true
+	return v, decode(w, r, &v)
 }
 
 func (s *Server) awsProfilesHandler(w http.ResponseWriter, r *http.Request) {

@@ -5,20 +5,14 @@
 // take" menu, the take's chat card, and "Who will review this".
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, showToast, Sheet, SentLine } from './common';
+import { api, enc, wpath, fail, showToast, Sheet, SentLine, usePopover, ago, plural, useAction, initials, hue, safeHref } from './common';
+import { firstName, display, hasProfile } from './logic';
 
 type Teammate = any;
 
 const tpath = (login: string) => '/teammates/' + enc(login);
-export const firstName = (t: any) => ((t?.name || '').trim().split(/\s+/)[0] || t?.login || '');
-export const display = (t: any) => (t?.name || '').trim() || t?.login || '';
 
-function personInitials(t: any) {
-  const words = display(t).split(/[\s_-]+/).filter(Boolean);
-  return (words.length >= 2 ? words[0][0] + words[1][0] : display(t).slice(0, 2)).toUpperCase();
-}
 const AV_HUES = ['#a78bfa', '#34d399', '#fbbf24', '#60a5fa', '#f472b6', '#2dd4bf', '#fb923c'];
-function avHue(s: string) { let n = 0; for (const c of s) n += c.codePointAt(0) || 0; return AV_HUES[n % AV_HUES.length]; }
 
 // "Dana's", or "James'" for a name ending in s.
 export const possessive = (n: string) => (n.endsWith('s') ? n + "'" : n + "'s");
@@ -31,11 +25,11 @@ export const profilesOf = (names: string[]) => {
   return joined + (names.length === 1 ? ' profile' : ' profiles');
 };
 // "Dana Ortiz's review profile (simulated)": what an avatar says aloud.
-export const profileLabel = (t: any) => possessive(display(t)) + ' review profile (simulated)';
+const profileLabel = (t: any) => possessive(display(t)) + ' review profile (simulated)';
 
 // The robot badge's size for an avatar's: about 60% of a small one, a
 // third of a large one, never under 10px.
-export const badgeSize = (size: number) => Math.round(Math.max(10, Math.min(size * 0.6, 8 + size * 0.24)));
+const badgeSize = (size: number) => Math.round(Math.max(10, Math.min(size * 0.6, 8 + size * 0.24)));
 
 // A review profile's avatar: the person's GitHub picture as kept on this
 // Mac, or their initials, with a robot badge on its top-right so it never
@@ -66,31 +60,18 @@ function AvatarFace({ t, size }: { t: any; size: number }) {
   if (url && !broken) {
     return <img class="tm-av" style={st} src={url} alt="" referrerpolicy="no-referrer" onError={() => setBroken(true)} />;
   }
-  const c = avHue(login);
-  return <span class="tm-av" style={`${st};color:${c};background:${c}29`} aria-hidden="true">{personInitials(t)}</span>;
+  const c = hue(login, AV_HUES);
+  return <span class="tm-av" style={`${st};color:${c};background:${c}29`} aria-hidden="true">{initials(display(t))}</span>;
 }
 
-function agoText(unix: number) {
-  if (!unix) return '';
-  const s = Math.floor(Date.now() / 1000 - unix);
-  if (s < 60) return 'just now';
-  if (s < 3600) return Math.floor(s / 60) + ' min ago';
-  if (s < 86400) return Math.floor(s / 3600) + 'h ago';
-  const d = Math.floor(s / 86400);
-  if (d < 7) return d === 1 ? 'yesterday' : d + ' days ago';
-  const w = Math.floor(d / 7);
-  return w < 5 ? (w === 1 ? '1 week ago' : w + ' weeks ago') : new Date(unix * 1000).toLocaleDateString();
-}
-const plural = (n: number, one: string, many: string) => (n === 1 ? '1 ' + one : n + ' ' + many);
-export const counts = (t: any) => plural(t.read_comments || 0, 'review comment', 'review comments') + ' and ' + plural(t.read_prs || 0, 'PR', 'PRs');
+const counts = (t: any) => plural(t.read_comments || 0, 'review comment', 'review comments') + ' and ' + plural(t.read_prs || 0, 'PR', 'PRs');
 const repoShort = (r: string) => r.split('/').pop() || r;
 const SINCE: Record<string, string> = { '3m': 'the last 3 months', '6m': 'the last 6 months', '1y': 'the last year', '2y': 'the last 2 years' };
 const SINCE_OPTS: [string, string][] = [['3m', '3 months'], ['6m', '6 months'], ['1y', '1 year'], ['2y', '2 years']];
 const SINCE_SHORT: Record<string, string> = { '3m': 'last 3 months', '6m': 'last 6 months', '1y': 'last 12 months', '2y': 'last 2 years' };
 // "last 12 months · appian-server, api": what a profile learns from.
-export const settingsText = (t: any) => [SINCE_SHORT[t.since] || SINCE_SHORT['6m'], (t.repos || []).map(repoShort).join(', ')].filter(Boolean).join(' · ')
+const settingsText = (t: any) => [SINCE_SHORT[t.since] || SINCE_SHORT['6m'], (t.repos || []).map(repoShort).join(', ')].filter(Boolean).join(' · ')
   + (t.comments === false ? ' · PRs only' : t.prs === false ? ' · review comments only' : '');
-const built = (t: any) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0;
 
 // The teammates' list, kept fresh from "teammates" events by the app.
 export function useTeammates(live: boolean, fromEvent: any) {
@@ -158,7 +139,7 @@ function Card({ t, onOpen, onRefresh }: { t: Teammate; onOpen: () => void; onRef
           <div class="tm-name">{profileOf(display(t))}</div>
           <div class="small muted tm-sub">@{t.login}{(t.repos || []).length ? ' · ' + t.repos.map(repoShort).join(', ') : ''}</div>
         </div>
-        {!b && t.updated > 0 && <span class="small faint">{agoText(t.updated)}</span>}
+        {!b && t.updated > 0 && <span class="small faint">{ago(t.updated, { style: 'long' })}</span>}
       </div>
       {b ? (
         <Fragment>
@@ -192,7 +173,7 @@ function AddTeammate({ onCancel, onDone }: { onCancel: () => void; onDone: () =>
   const [addingOther, setAddingOther] = useState(false);
   const [comments, setComments] = useState(true);
   const [prs, setPrs] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction();
   const seq = useRef(0);
   useEffect(() => {
     const l = login.trim().replace(/^@/, '');
@@ -218,14 +199,11 @@ function AddTeammate({ onCancel, onDone }: { onCancel: () => void; onDone: () =>
     return () => clearTimeout(t);
   }, [login, since]);
   const repos = [...Object.keys(picked).filter((k) => picked[k]), ...other];
-  const build = async () => {
-    setBusy(true);
-    try {
-      await api('/teammates', { method: 'POST', body: { login: look?.login || login.trim(), repos, since, comments, prs } });
-      showToast('Building ' + (look?.name || look?.login || login) + "'s profile");
-      onDone();
-    } catch (e) { fail(e); } finally { setBusy(false); }
-  };
+  const build = () => run(async () => {
+    await api('/teammates', { method: 'POST', body: { login: look?.login || login.trim(), repos, since, comments, prs } });
+    showToast('Building ' + (look?.name || look?.login || login) + "'s profile");
+    onDone();
+  });
   const addOther = () => {
     const v = otherText.trim().replace(/^https:\/\/github\.com\//, '');
     if (/^[\w.-]+\/[\w.-]+$/.test(v) && !other.includes(v)) setOther([...other, v]);
@@ -294,7 +272,7 @@ function RefreshTeammate({ t, onDone }: { t: Teammate; onDone: () => void }) {
   const [addingOther, setAddingOther] = useState(false);
   const [comments, setComments] = useState(t.comments !== false);
   const [prs, setPrs] = useState(t.prs !== false);
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction();
   const seq = useRef(0);
   // The same lookup as adding: the repos Lasagna knows, with their counts
   // over the range picked.
@@ -307,14 +285,11 @@ function RefreshTeammate({ t, onDone }: { t: Teammate; onDone: () => void }) {
   const known = (hits || []).map((h: any) => h.repo.toLowerCase());
   const saved = (t.repos || []).filter((r: string) => !known.includes(r.toLowerCase()));
   const repos = [...Object.keys(picked).filter((k) => picked[k]), ...other];
-  const go = async () => {
-    setBusy(true);
-    try {
-      await api(tpath(t.login) + '/refresh', { method: 'POST', body: { repos, since, comments, prs } });
-      showToast('Building ' + display(t) + "'s profile again");
-      onDone();
-    } catch (e) { fail(e); } finally { setBusy(false); }
-  };
+  const go = () => run(async () => {
+    await api(tpath(t.login) + '/refresh', { method: 'POST', body: { repos, since, comments, prs } });
+    showToast('Building ' + display(t) + "'s profile again");
+    onDone();
+  });
   const addOther = () => {
     const v = otherText.trim().replace(/^https:\/\/github\.com\//, '');
     if (/^[\w.-]+\/[\w.-]+$/.test(v) && !other.includes(v) && !picked[v]) setOther([...other, v]);
@@ -391,13 +366,13 @@ function Profile({ t, works, onBack, onClose, onRefresh }: { t: Teammate; works:
         <div style="flex:1;min-width:200px">
           <h2 class="wf-h" style="margin:0">{possessive(display(t))} review profile</h2>
           <div class="small muted">Simulated from @{t.login}'s GitHub history
-            {t.updated > 0 && ` · from ${counts(t)} in ${(t.repos || []).map(repoShort).join(' and ')} · updated ${agoText(t.updated)}`}
+            {t.updated > 0 && ` · from ${counts(t)} in ${(t.repos || []).map(repoShort).join(' and ')} · updated ${ago(t.updated, { style: 'long' })}`}
             {t.capped && ` · read ${t.capped}`}</div>
           <div class="small faint">{settingsText(t)}</div>
         </div>
         <button class="btn" onClick={refresh} disabled={!!t.build} title="Change how far back and which repos, then build again (alt-click: build again as it is)">{t.build ? 'Building…' : 'Refresh…'}</button>
         <span style="position:relative">
-          <button class="btn primary" disabled={!built(t)} onClick={() => setPicking(!picking)}>Get a take on a work…</button>
+          <button class="btn primary" disabled={!hasProfile(t)} onClick={() => setPicking(!picking)}>Get a take on a work…</button>
           {picking && (
             <div class="pop tm-pop" style="right:0;top:36px">
               {open.length === 0 && <div class="small muted" style="padding:8px">No open works.</div>}
@@ -472,7 +447,7 @@ function Section({ t, section, title, lines, ranked, counted }: any) {
           <div style="flex:1;min-width:0">
             <div>{l.text}{counted && l.count > 0 && <span class="faint"> ({l.count} times)</span>}{l.mine && <span class="tm-mine">YOUR EDIT</span>}</div>
             {(l.evidence || []).length > 0 && <div class="small muted">e.g. {l.evidence.map((u: string, i: number) => (
-              <Fragment key={u}>{i > 0 && ', '}<a href={u} target="_blank" rel="noopener">{evLabel(u)}</a></Fragment>))}</div>}
+              <Fragment key={u}>{i > 0 && ', '}<a href={safeHref(u)} target="_blank" rel="noopener">{evLabel(u)}</a></Fragment>))}</div>}
           </div>
           <button class="icon tm-ic" aria-label="Edit this line" title="Edit" onClick={() => { setEditing(l.id); setText(l.text); }}>✎</button>
           <button class="icon tm-ic" aria-label="Delete this line" title="Delete" onClick={() => save(l.id, true)}>×</button>
@@ -527,8 +502,8 @@ export async function startTake(w: any, t: any, extra: any = {}) {
 
 // Teammates in the order a work's menus offer them: its reviewers, then
 // everyone else.
-export async function likelyFor(w: any, tms: Teammate[]): Promise<{ likely: Teammate[]; rest: Teammate[] }> {
-  const usable = tms.filter(built);
+async function likelyFor(w: any, tms: Teammate[]): Promise<{ likely: Teammate[]; rest: Teammate[] }> {
+  const usable = tms.filter(hasProfile);
   let logins: string[] = [];
   try { logins = ((await api(wpath(w.id) + '/reviewers')).reviewers || []).map((r: any) => r.login.toLowerCase()); } catch { /* none */ }
   const likely = logins.map((l) => usable.find((t) => t.login.toLowerCase() === l)).filter(Boolean);
@@ -541,14 +516,9 @@ export function TakeMenu({ w, tms }: { w: any; tms: Teammate[] | null }) {
   const [got, setGot] = useState<{ likely: Teammate[]; rest: Teammate[]; helpers: string[] } | null>(null);
   const ref = useRef<HTMLSpanElement>(null);
   const why = takeBlocker(w, useNodes(!!w.node));
-  useEffect(() => {
-    if (!open) return;
-    likelyFor(w, tms || []).then(async (l) => setGot({ ...l, helpers: await helperNames() }));
-    const off = (e: any) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
-    window.addEventListener('mousedown', off);
-    return () => window.removeEventListener('mousedown', off);
-  }, [open, w.id]);
-  if (!tms || tms.filter(built).length === 0 || w.status === 'completed') return null;
+  useEffect(() => { if (open) likelyFor(w, tms || []).then(async (l) => setGot({ ...l, helpers: await helperNames() })); }, [open, w.id]);
+  usePopover(ref, open, setOpen);
+  if (!tms || tms.filter(hasProfile).length === 0 || w.status === 'completed') return null;
   const go = (t: any, helper?: string) => { setOpen(false); startTake(w, t, helper ? { helper } : {}); };
   const first = got ? (got.likely[0] || got.rest[0]) : null;
   const row = (t: any) => <button key={t.login} class="tm-pop-i" role="menuitem" onClick={() => go(t)}><Avatar t={t} size={20} />{profileOf(display(t))}</button>;
@@ -584,14 +554,14 @@ export function MessageTake({ w, it, tms }: { w: any; it: any; tms: Teammate[] |
   const [got, setGot] = useState<Teammate[] | null>(null);
   const why = takeBlocker(w, useNodes(!!w.node));
   useEffect(() => { if (open) likelyFor(w, tms || []).then((l) => setGot([...l.likely, ...l.rest])); }, [open]);
-  if (!tms || tms.filter(built).length === 0 || w.status === 'completed') return null;
+  if (!tms || tms.filter(hasProfile).length === 0 || w.status === 'completed') return null;
   return (
     <span class="msg-take">
       <button class="copy" onClick={() => setOpen(!open)} disabled={!!why} title={why || "Get a review profile's take on this message"}>✦ Take</button>
       {open && (
         <div class="pop tm-pop" style="left:0;top:24px;min-width:220px" onMouseLeave={() => setOpen(false)}>
           {!got ? <div style="padding:8px"><span class="spin" /></div> : got.map((t) => (
-            <button key={t.login} class="tm-pop-i" onClick={() => { setOpen(false); startTake(w, t, { message: it.markdown || it.text || '', message_id: it.id }); }}>
+            <button key={t.login} class="tm-pop-i" onClick={() => { setOpen(false); startTake(w, t, { message: it.markdown || it.text || '' }); }}>
               <Avatar t={t} size={20} />Get a take from {profileOf(firstName(t))} on this</button>
           ))}
         </div>
@@ -607,17 +577,14 @@ const codeStage = (s: string) => s === 'changes' || s === 'pr';
 export function TakeCard({ it, w }: { it: any; w: any }) {
   const p = it.prereview || {};
   const [checked, setChecked] = useState<Record<string, boolean>>({});
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction();
   useEffect(() => { const c: Record<string, boolean> = {}; for (const f of p.findings || []) c[f.id] = true; setChecked(c); }, [p.id, (p.findings || []).length]);
   const who = { login: p.login, name: p.name, avatar: p.avatar };
   const name = display(who);
   const first = firstName(who);
   const ro = !!w?.offline;
   const roWhy = ro ? `${w.node || 'That machine'} is offline` : '';
-  const post = async (what: string, body?: any) => {
-    setBusy(true);
-    try { await api(wpath(w.id) + '/prereviews/' + enc(p.id) + '/' + what, { method: 'POST', body }); } catch (e) { fail(e); } finally { setBusy(false); }
-  };
+  const post = (what: string, body?: any) => run(() => api(wpath(w.id) + '/prereviews/' + enc(p.id) + '/' + what, { method: 'POST', body }));
   if (p.state === 'dismissed') {
     return <div class="small faint tm-dismissed"><Avatar t={who} size={16} /> Take from {profileOf(first)} {stageText(p)}, dismissed</div>;
   }
@@ -650,7 +617,7 @@ export function TakeCard({ it, w }: { it: any; w: any }) {
           <div class="small" style="font-weight:600">What {possessive(first)} PR comments likely mean</div>
           {p.explains.map((e: any) => (
             <div key={e.url} class="small">
-              <a href={e.url} target="_blank" rel="noopener">“{e.comment}”</a>{e.file && <span class="faint mono"> {e.file}</span>}
+              <a href={safeHref(e.url)} target="_blank" rel="noopener">“{e.comment}”</a>{e.file && <span class="faint mono"> {e.file}</span>}
               <div class="muted">{e.means}</div>
             </div>
           ))}

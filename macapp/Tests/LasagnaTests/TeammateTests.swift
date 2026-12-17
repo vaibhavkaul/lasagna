@@ -3,14 +3,14 @@ import XCTest
 
 final class TeammateTests: XCTestCase {
     /// "Get <name>'s take on this" on a chat message sends exactly that
-    /// message, and its id.
+    /// message.
     func testMessageTakePayload() throws {
         var item = ChatItem(id: "u-42", kind: ChatKind.assistant)
         item.markdown = "Plan: 1. Add a retry table. 2. Resend failed webhooks."
         let req = StartPreReview.on(item, as: "dortiz")
-        XCTAssertEqual(req, StartPreReview(login: "dortiz", message: item.markdown, messageId: "u-42"))
+        XCTAssertEqual(req, StartPreReview(login: "dortiz", message: item.markdown))
         let json = try JSONSerialization.jsonObject(with: JSON.encoder.encode(req)) as? [String: Any]
-        XCTAssertEqual(json?["message_id"] as? String, "u-42")
+        XCTAssertNil(json?["message_id"])
         XCTAssertEqual(json?["login"] as? String, "dortiz")
     }
 

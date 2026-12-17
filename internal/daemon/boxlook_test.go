@@ -35,8 +35,8 @@ func TestBoxLook(t *testing.T) {
 	})()
 	home := t.TempDir()
 	ssh := filepath.Join(t.TempDir(), "ssh")
-	// ssh -F <config> -o BatchMode=yes <alias> <command>: only looks run.
-	script := "#!/bin/sh\ncase \"$6\" in \"sh -c \"*) ;; *) exit 1 ;; esac\ncd '" + home + "' && HOME='" + home + "' exec /bin/sh -c \"$6\"\n"
+	// ssh -F <config> -o BatchMode=yes -T <alias> <command>: only looks run.
+	script := "#!/bin/sh\ncase \"$7\" in \"sh -c \"*) ;; *) exit 1 ;; esac\ncd '" + home + "' && HOME='" + home + "' exec /bin/sh -c \"$7\"\n"
 	if err := os.WriteFile(ssh, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -119,74 +119,65 @@ func Open(path string) (*Store, error) {
 	}
 	// One writer at a time is plenty for a node, and avoids SQLITE_BUSY.
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema); err != nil {
+	st := &Store{db: db}
+	if err := st.migrate(); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("creating schema: %w", err)
+		return nil, err
 	}
-	for _, c := range []struct{ name, decl string }{
-		{"status_detail", "TEXT NOT NULL DEFAULT ''"},
-		{"completed_at", "INTEGER NOT NULL DEFAULT 0"},
-		{"parent_id", "TEXT NOT NULL DEFAULT ''"},
-		{"handoff", "TEXT NOT NULL DEFAULT ''"},
-		{"ticket_space", "TEXT NOT NULL DEFAULT ''"},
-	} {
-		if err := addColumn(db, "works", c.name, c.decl); err != nil {
-			db.Close()
-			return nil, fmt.Errorf("adding works.%s: %w", c.name, err)
-		}
-	}
+	return st, nil
+}
+
+// columns are the ones added since their tables were first made, so a
+// database from an older Lasagna gets them. One already there is left
+// alone.
+var columns = []struct{ table, name, decl string }{
+	{"works", "status_detail", "TEXT NOT NULL DEFAULT ''"},
+	{"works", "completed_at", "INTEGER NOT NULL DEFAULT 0"},
+	{"works", "parent_id", "TEXT NOT NULL DEFAULT ''"},
+	{"works", "handoff", "TEXT NOT NULL DEFAULT ''"},
+	{"works", "ticket_space", "TEXT NOT NULL DEFAULT ''"},
 	// The agent's transcript, as its hooks last gave it: NULL until one says.
-	if err := addColumn(db, "works", "transcript", "TEXT"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("adding works.transcript: %w", err)
-	}
+	{"works", "transcript", "TEXT"},
 	// Whether a work's build box runs Docker, so docker commands go there.
-	if err := addColumn(db, "work_build_box", "docker", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("adding work_build_box.docker: %w", err)
-	}
+	{"work_build_box", "docker", "INTEGER NOT NULL DEFAULT 0"},
 	// Pinned works stay at the top of the app's sidebar.
-	if err := addColumn(db, "works", "pinned", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("adding works.pinned: %w", err)
-	}
+	{"works", "pinned", "INTEGER NOT NULL DEFAULT 0"},
 	// A work's own Approvals setting: on, off, or '' for the settings.
-	if err := addColumn(db, "works", "auto_approve", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("adding works.auto_approve: %w", err)
-	}
-	if err := addColumn(db, "work_tickets", "checked_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("adding work_tickets.checked_at: %w", err)
-	}
+	{"works", "auto_approve", "TEXT NOT NULL DEFAULT ''"},
+	{"work_tickets", "checked_at", "INTEGER NOT NULL DEFAULT 0"},
 	// A linked PR's comments and reviews, counted for workflows.
-	if err := addColumn(db, "work_prs", "comments", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("adding work_prs.comments: %w", err)
-	}
-	if err := addColumn(db, "work_prs", "failing", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("adding work_prs.failing: %w", err)
+	{"work_prs", "comments", "INTEGER NOT NULL DEFAULT 0"},
+	{"work_prs", "failing", "TEXT NOT NULL DEFAULT ''"},
+	// A Before rule's round: the takes it held a PR or commit for.
+	{"workflow_runs", "before", "TEXT NOT NULL DEFAULT ''"},
+	// A plan rule's round: the takes on a plan, with it.
+	{"workflow_runs", "planning", "TEXT NOT NULL DEFAULT ''"},
+	// Whether a node joined over the network, which keeps the network
+	// listener up; a cloud machine joins through its tunnel or relay
+	// instead. Nodes from before this was kept are taken to be on the
+	// network.
+	{"nodes", "lan", "INTEGER NOT NULL DEFAULT 1"},
+}
+
+// migrate makes the tables, brings an older database's up to date, and
+// settles what a stopped daemon left running.
+func (s *Store) migrate() error {
+	db := s.db
+	if _, err := db.Exec(schema); err != nil {
+		return fmt.Errorf("creating schema: %w", err)
 	}
 	if _, err := db.Exec(runsSchema); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("creating workflow_runs: %w", err)
+		return fmt.Errorf("creating workflow_runs: %w", err)
 	}
-	// A Before rule's round: the takes it held a PR or commit for.
-	if err := addColumn(db, "workflow_runs", "before", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("adding workflow_runs.before: %w", err)
-	}
-	// A plan rule's round: the takes on a plan, with it.
-	if err := addColumn(db, "workflow_runs", "planning", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("adding workflow_runs.planning: %w", err)
+	for _, c := range columns {
+		if err := addColumn(db, c.table, c.name, c.decl); err != nil {
+			return fmt.Errorf("adding %s.%s: %w", c.table, c.name, err)
+		}
 	}
 	// A round that was holding when the daemon stopped never finishes; the
 	// agent's next try starts a new one.
 	if _, err := db.Exec(`UPDATE workflow_runs SET state = 'failed', error = 'Lasagna stopped while it ran.' WHERE state = 'running' AND before != ''`); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("closing workflow rounds: %w", err)
+		return fmt.Errorf("closing workflow rounds: %w", err)
 	}
 	// A plan Lasagna holds for Start, a plan being revised for the user's
 	// feedback, and takes back after approval carry on after a restart: the
@@ -195,36 +186,28 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(`UPDATE workflow_runs SET state = 'done', planning = json_set(planning, '$.phase', 'ended', '$.note', 'Lasagna restarted while this plan waited.')
 		WHERE planning != '' AND json_extract(planning, '$.phase') NOT IN ('approved', 'ended', 'starting', 'after', 'sent')
 		AND COALESCE(json_extract(planning, '$.held'), 0) = 0`); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("closing plan rounds: %w", err)
+		return fmt.Errorf("closing plan rounds: %w", err)
 	}
 	// Takes that ran when the daemon stopped never come back.
 	if _, err := db.Exec(`UPDATE workflow_runs SET state = 'done' WHERE planning != '' AND state = 'running'`); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("closing plan takes: %w", err)
+		return fmt.Errorf("closing plan takes: %w", err)
 	}
-	st := &Store{db: db}
-	if err := st.openTeammates(); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("creating teammates tables: %w", err)
+	if err := s.openTeammates(); err != nil {
+		return fmt.Errorf("creating teammates tables: %w", err)
 	}
-	if err := st.openPairing(); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("creating pairing tables: %w", err)
+	if err := s.openPairing(); err != nil {
+		return fmt.Errorf("creating pairing tables: %w", err)
 	}
 	if _, err := db.Exec(deliveriesSchema); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("creating deliveries tables: %w", err)
+		return fmt.Errorf("creating deliveries tables: %w", err)
 	}
 	if _, err := db.Exec(approvalsSchema); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("creating approvals table: %w", err)
+		return fmt.Errorf("creating approvals table: %w", err)
 	}
-	if err := st.moveLinks(); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("moving PR and ticket links: %w", err)
+	if err := s.moveLinks(); err != nil {
+		return fmt.Errorf("moving PR and ticket links: %w", err)
 	}
-	return st, nil
+	return nil
 }
 
 // moveLinks turns docs that are really pull requests or Jira issues into
@@ -839,7 +822,8 @@ var ErrNoNode = errors.New("no such node")
 
 // AddNode keeps a joined node with its token's hash (never the token). A
 // node of the same name is replaced: it is the same machine joining again.
-func (s *Store) AddNode(n api.Node, tokenHash string) error {
+// lan says it joined over the network.
+func (s *Store) AddNode(n api.Node, tokenHash string, lan bool) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -848,8 +832,8 @@ func (s *Store) AddNode(n api.Node, tokenHash string) error {
 	if _, err := tx.Exec(`DELETE FROM nodes WHERE name = ?`, n.Name); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO nodes (id, name, token_hash, version, last_seen, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		n.ID, n.Name, tokenHash, n.Version, n.LastSeen, n.Created); err != nil {
+	if _, err := tx.Exec(`INSERT INTO nodes (id, name, token_hash, version, last_seen, created_at, lan) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		n.ID, n.Name, tokenHash, n.Version, n.LastSeen, n.Created, lan); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -882,6 +866,13 @@ func (s *Store) Nodes() ([]api.Node, error) {
 		out = append(out, n)
 	}
 	return out, rows.Err()
+}
+
+// AnyLANNode reports whether some node joined over the network.
+func (s *Store) AnyLANNode() (bool, error) {
+	var any bool
+	err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM nodes WHERE lan = 1)`).Scan(&any)
+	return any, err
 }
 
 // NodeByToken finds the node whose token hashes to tokenHash.

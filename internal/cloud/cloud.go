@@ -1,7 +1,7 @@
-// Package cloud makes machines at cloud providers for builds: Lasagna's
-// agents stay on the person's Mac, and only commands run on these. A
-// provider makes, starts, stops and deletes them, and runs a command on
-// one (for the first-boot install now, and builds later).
+// Package cloud makes machines at cloud providers: build boxes, where a
+// Mac's builds and tests run, and cloud Lasagna machines, where agents
+// run under their own daemon. A provider makes, starts, stops and
+// deletes them, and runs a command on one.
 package cloud
 
 import (
@@ -132,6 +132,11 @@ type SSHLogin struct {
 	// ProxyCommand reaches the machine through something else (a bastion,
 	// AWS Session Manager); empty connects directly.
 	ProxyCommand string
+	// HostKeyAlias and KnownHostsFile, when set, pin the machine's host
+	// key under that name in that file, not under its address: an EC2
+	// machine gets a new IP when it starts again, and IPs are reused.
+	HostKeyAlias   string
+	KnownHostsFile string
 	// ReverseForward says the machine's sshd allows remote forwards
 	// (ssh -R), so a Lasagna machine reaches its main through one. Without
 	// it (Daytona's gateway refuses them) Lasagna relays over the ssh

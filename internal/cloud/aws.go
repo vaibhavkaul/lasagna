@@ -416,14 +416,6 @@ func (a *AWS) subnet(ctx context.Context, c awsAPI, instanceType string) (subnet
 	return "", "", fmt.Errorf("no default subnet offers %s", instanceType)
 }
 
-func (a *AWS) region(ctx context.Context) string {
-	cfg, err := a.conf(ctx)
-	if err != nil {
-		return a.Region
-	}
-	return cfg.Region
-}
-
 func (a *AWS) arch() string {
 	if a.Arch == "arm64" {
 		return "arm64"
@@ -893,13 +885,13 @@ func (a *AWS) instance(ctx context.Context, c awsAPI, id string) (ec2Instance, e
 	if err != nil {
 		return ec2Instance{}, a.awsErr(err)
 	}
-	for _, in := range list {
-		if tagValue(in.Tags, Label) != "1" {
-			return ec2Instance{}, fmt.Errorf("%w: %s isn't a Lasagna machine", ErrNotFound, id)
-		}
-		return in, nil
+	if len(list) == 0 {
+		return ec2Instance{}, fmt.Errorf("%w: %s", ErrNotFound, id)
 	}
-	return ec2Instance{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+	if tagValue(list[0].Tags, Label) != "1" {
+		return ec2Instance{}, fmt.Errorf("%w: %s isn't a Lasagna machine", ErrNotFound, id)
+	}
+	return list[0], nil
 }
 
 func (a *AWS) Get(ctx context.Context, id string) (Machine, error) {
@@ -985,12 +977,8 @@ func (a *AWS) Delete(ctx context.Context, id string) error {
 	if err := c.instanceAction(ctx, "TerminateInstances", false, id); err != nil {
 		return a.awsErr(err)
 	}
-	if key := tagValue(in.Tags, awsTagKey); key != "" {
-		if err := c.ec2(ctx, "DeleteKeyPair", url.Values{"KeyName": {key}}, nil); err != nil {
-			return a.awsErr(err)
-		}
-		_ = os.Remove(a.keyPath(key))
-	}
+	// The instance is gone either way, so the group's cleanup starts and
+	// the private key goes even when AWS keeps the key pair.
 	if sg := tagValue(in.Tags, awsTagSG); sg != "" {
 		a.cleanup.Add(1)
 		go func() {
@@ -998,7 +986,16 @@ func (a *AWS) Delete(ctx context.Context, id string) error {
 			_ = a.deleteGroupWhenFree(c, id, sg)
 		}()
 	}
-	return nil
+	var errs []error
+	if key := tagValue(in.Tags, awsTagKey); key != "" {
+		if err := c.ec2(ctx, "DeleteKeyPair", url.Values{"KeyName": {key}}, nil); err != nil {
+			errs = append(errs, a.awsErr(err))
+		}
+		if err := os.Remove(a.keyPath(key)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // WaitCleanup waits for Delete's background work (security groups).
@@ -1071,6 +1068,7 @@ func (a *AWS) SSH(ctx context.Context, id string) (SSHLogin, error) {
 		return SSHLogin{}, fmt.Errorf("this machine's ssh key isn't on this Mac (%s)", key)
 	}
 	login := SSHLogin{Port: 22, User: a.sshUser(), IdentityFile: key, ReverseForward: true,
+		HostKeyAlias: id, KnownHostsFile: filepath.Join(a.KeyDir, "known_hosts"),
 		// Nothing expires; an hour makes the daemon look again, for a new IP.
 		Expires: time.Now().Add(time.Hour)}
 	if tagValue(in.Tags, awsTagSSM) == "1" {
@@ -1099,12 +1097,12 @@ func (a *AWS) ssmProxyCommand(region string) string {
 }
 
 // SSHArgs are ssh's options for a login, before the command: its key,
-// proxy, a known-hosts file of Lasagna's keyed by the machine (EC2 reuses
+// proxy, the known-hosts file and host key alias SSH gives it (EC2 reuses
 // IPs), and keep-alives.
 func (a *AWS) SSHArgs(id string, l SSHLogin) []string {
 	args := []string{"-p", strconv.Itoa(l.Port), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
-		"-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + filepath.Join(a.KeyDir, "known_hosts"),
-		"-o", "HostKeyAlias=" + id, "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30", "-o", "LogLevel=ERROR"}
+		"-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + l.KnownHostsFile,
+		"-o", "HostKeyAlias=" + l.HostKeyAlias, "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30", "-o", "LogLevel=ERROR"}
 	if l.IdentityFile != "" {
 		args = append(args, "-i", l.IdentityFile)
 	}
@@ -1135,7 +1133,11 @@ func (a *AWS) Run(ctx context.Context, id, command string, timeout time.Duration
 		var out bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &out
 		err := cmd.Run()
+		ctxErr := rctx.Err()
 		cancel()
+		if err != nil && ctxErr != nil {
+			return Result{}, fmt.Errorf("ssh to %s: %w: %s", id, ctxErr, strings.TrimSpace(out.String()))
+		}
 		code := 0
 		if err != nil {
 			var ee *exec.ExitError

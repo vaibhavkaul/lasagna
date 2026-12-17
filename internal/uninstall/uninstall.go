@@ -11,13 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/config"
+	"github.com/vaibhavkaul/lasagna/internal/pidfile"
 	"github.com/vaibhavkaul/lasagna/internal/store"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
 	"github.com/vaibhavkaul/lasagna/internal/work"
@@ -176,24 +176,9 @@ func Run(p Plan, w io.Writer) error {
 // StopDaemon stops the daemon whose pid file is in home, when that process
 // is still a lasagna daemon.
 func StopDaemon(home string) (bool, error) {
-	b, err := os.ReadFile(config.PIDPath(home))
-	if err != nil {
-		return false, nil
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil || pid <= 0 {
-		return false, nil
-	}
-	cmd, err := exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
-	if err != nil || !strings.Contains(string(cmd), "lasagna") || !strings.Contains(string(cmd), "daemon") {
+	proc := pidfile.Signal(config.PIDPath(home), syscall.SIGTERM, "lasagna", "daemon")
+	if proc == nil {
 		return false, nil // gone, or the pid now belongs to something else
-	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return false, nil
-	}
-	if err := proc.Signal(syscall.SIGTERM); err != nil {
-		return false, nil
 	}
 	for i := 0; i < 40; i++ {
 		if proc.Signal(syscall.Signal(0)) != nil {

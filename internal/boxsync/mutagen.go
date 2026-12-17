@@ -9,19 +9,23 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/vaibhavkaul/lasagna/internal/pidfile"
 )
 
 // Ignores are never synced: what builds make (they stay on the box, which
-// is what makes it fast) and secrets (.env files never leave the Mac).
+// is what makes it fast), secrets (.env files never leave the Mac), and
+// tool settings that run commands or load code (a box can't write them
+// into the Mac's worktrees for Claude, direnv or an editor to run).
 var Ignores = []string{
 	"node_modules", "build", "dist", "target", ".gradle", ".next", ".turbo",
 	".venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".parcel-cache",
 	".env", ".env.*", "*.env",
+	".claude", ".mcp.json", ".envrc", ".vscode", ".idea",
 }
 
 // Labels mark Lasagna's sessions, so it lists and changes only its own.
@@ -292,12 +296,6 @@ func (m Mutagen) Unforward(ctx context.Context, boxID string, remotePort int) er
 	return err
 }
 
-// Installed reports whether the mutagen program is on PATH.
-func Installed() bool {
-	_, err := exec.LookPath("mutagen")
-	return err == nil
-}
-
 // DataDir is Lasagna's Mutagen data directory under its state dir.
 func DataDir(stateDir string) string { return filepath.Join(stateDir, "mutagen") }
 
@@ -346,7 +344,8 @@ func (m Mutagen) ensureDaemon(ctx context.Context, bin string) error {
 	if err := d.Start(); err != nil {
 		return fmt.Errorf("starting Lasagna's Mutagen daemon: %w", err)
 	}
-	_ = os.WriteFile(filepath.Join(m.DataDir, "daemon.pid"), []byte(strconv.Itoa(d.Process.Pid)), 0o600)
+	pidPath := filepath.Join(m.DataDir, "daemon.pid")
+	_ = pidfile.Write(pidPath, d.Process.Pid)
 	go func() { _ = d.Wait() }()
 	var last error
 	for i := 0; i < 20; i++ {
@@ -355,6 +354,10 @@ func (m Mutagen) ensureDaemon(ctx context.Context, bin string) error {
 			return nil
 		}
 	}
+	// A daemon that never answered would hold the data directory's lock,
+	// so the next try couldn't start one either.
+	_ = d.Process.Kill()
+	_ = os.Remove(pidPath)
 	return fmt.Errorf("Lasagna's Mutagen daemon didn't start (see %s): %v", filepath.Join(m.DataDir, "daemon.log"), last)
 }
 
@@ -362,17 +365,10 @@ func (m Mutagen) ensureDaemon(ctx context.Context, bin string) error {
 // directory, by the pid it saved. Never `mutagen daemon stop`: that stops
 // the person's default Mutagen daemon whatever MUTAGEN_DATA_DIRECTORY says.
 func (m Mutagen) StopDaemon() error {
-	b, err := os.ReadFile(filepath.Join(m.DataDir, "daemon.pid"))
-	if err != nil {
+	path := filepath.Join(m.DataDir, "daemon.pid")
+	if _, ok := pidfile.Read(path); !ok {
 		return nil
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil || pid <= 1 {
-		return nil
-	}
-	p, err := os.FindProcess(pid)
-	if err == nil {
-		_ = p.Signal(syscall.SIGTERM)
-	}
-	return os.Remove(filepath.Join(m.DataDir, "daemon.pid"))
+	pidfile.Signal(path, syscall.SIGTERM, "mutagen", "daemon")
+	return os.Remove(path)
 }

@@ -72,7 +72,7 @@ struct MachinesSettings: View {
             await store.refreshProviders()
             while !Task.isCancelled {
                 await store.refreshMachines()
-                await store.refreshSide()
+                await store.refreshNodes()
                 try? await Task.sleep(for: .seconds(4))
             }
         }
@@ -135,7 +135,7 @@ struct MachinesSettings: View {
                         .font(.ui(size: 11)).foregroundStyle(Palette.faint)
                 }
                 if let error {
-                    Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                    ErrorText(error)
                 }
             }
         } else {
@@ -157,8 +157,7 @@ struct MachinesSettings: View {
                     Text(invite.command).font(Theme.mono).textSelection(.enabled).lineLimit(2)
                     Spacer()
                     Button("Copy") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(invite.command, forType: .string)
+                        Pasteboard.copy(invite.command)
                     }
                     .buttonStyle(LasagnaButton())
                 }
@@ -460,7 +459,7 @@ struct MachineSidebarRow: View {
                     if row.busy {
                         ProgressView().controlSize(.mini)
                     } else if showsDot {
-                        Circle().fill(row.dot.color).frame(width: 7, height: 7)
+                        StatusDot(color: row.dot.color)
                     }
                 }
                 .frame(width: 12)
@@ -503,8 +502,7 @@ struct ClaudeInstallSection: View {
                         Text(issue.fix).font(Theme.mono).textSelection(.enabled).lineLimit(3)
                         Spacer()
                         Button("Copy") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(issue.fix, forType: .string)
+                            Pasteboard.copy(issue.fix)
                         }
                         .buttonStyle(LasagnaButton())
                     }

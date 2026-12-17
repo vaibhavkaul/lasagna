@@ -259,7 +259,7 @@ final class PerformanceTests: XCTestCase {
         draws = []
         for n in 0..<8 {
             RenderCount.reset()
-            var ev = Event(type: "status")
+            var ev = Event(type: .status)
             ev.id = StressFixture.longID
             ev.status = n % 2 == 0 ? Status.idle : Status.working
             draws.append(ms {

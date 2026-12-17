@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"errors"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -12,9 +11,6 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/links"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 )
-
-// validID is what a work id looks like.
-var validID = regexp.MustCompile(`^w-[0-9a-f]{4,}$`)
 
 // PollEvery is how often tickets and PRs are fetched when nothing changes.
 const PollEvery = 60 * time.Second

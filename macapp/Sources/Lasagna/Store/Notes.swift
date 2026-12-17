@@ -62,7 +62,7 @@ struct NoteDiff: Equatable {
                          title: w.summary, body: "", workID: id)
             if p.kind == PromptKind.permission {
                 n.category = NoteCategory.permission
-                n.body = "Asks permission: \(p.tool?.isEmpty == false ? p.tool! : "a tool")" +
+                n.body = "Asks permission: \(p.tool.nonEmpty ?? "a tool")" +
                     (p.input.map { $0.isEmpty ? "" : "\n" + $0 } ?? "")
                 n.info["seen"] = p.seen ?? ""
                 n.info["allow"] = p.options?.first?.key ?? ""

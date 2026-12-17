@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -28,6 +29,43 @@ type Client struct {
 	Token string
 	// HTTP is used when set; the default client otherwise.
 	HTTP *http.Client
+	// ctx, set by WithContext, bounds every call.
+	ctx context.Context
+}
+
+// DefaultTimeout bounds a call whose context has no deadline of its own,
+// so a daemon that stopped answering can't hang its caller. It is long
+// enough for the calls that wait on the user (an approval waits three
+// minutes). Calls that run a machine's or a move's whole job have no
+// default bound, and the event and screen streams end with their context.
+const DefaultTimeout = 10 * time.Minute
+
+// WithContext is c with every call bounded by ctx: an MCP tool call ends
+// when Claude Code gives up on it.
+func (c *Client) WithContext(ctx context.Context) *Client {
+	cc := *c
+	cc.ctx = ctx
+	return &cc
+}
+
+// context is a call's context: the client's, bounded by DefaultTimeout
+// unless it has a deadline already or the call is long.
+func (c *Client) context(long bool) (context.Context, context.CancelFunc) {
+	ctx := c.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Deadline(); ok || long {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, DefaultTimeout)
+}
+
+func (c *Client) httpClient() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return http.DefaultClient
 }
 
 // Socket returns a client for a daemon's unix socket, which needs no token:
@@ -57,6 +95,18 @@ func Local() (*Client, error) {
 }
 
 func (c *Client) do(method, path string, body any, out any) error {
+	return c.call(false, method, path, body, out)
+}
+
+// doLong is do for a call that runs a long job, such as making a machine
+// or waiting for a build box: only the client's own context bounds it.
+func (c *Client) doLong(method, path string, body any, out any) error {
+	return c.call(true, method, path, body, out)
+}
+
+func (c *Client) call(long bool, method, path string, body any, out any) error {
+	ctx, cancel := c.context(long)
+	defer cancel()
 	var r io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -65,17 +115,13 @@ func (c *Client) do(method, path string, body any, out any) error {
 		}
 		r = bytes.NewReader(b)
 	}
-	req, err := http.NewRequest(method, c.Base+path, r)
+	req, err := http.NewRequestWithContext(ctx, method, c.Base+path, r)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Content-Type", "application/json")
-	hc := c.HTTP
-	if hc == nil {
-		hc = http.DefaultClient
-	}
-	resp, err := hc.Do(req)
+	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return err
 	}
@@ -207,17 +253,15 @@ func (c *Client) Start(id string) (api.Work, error) {
 
 // AttachImage uploads an image to a work. name is what the user called it.
 func (c *Client) AttachImage(id, name string, data []byte) (api.Attachment, error) {
-	req, err := http.NewRequest("POST", c.Base+"/works/"+url.PathEscape(id)+"/attachments?name="+url.QueryEscape(name), bytes.NewReader(data))
+	ctx, cancel := c.context(false)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "POST", c.Base+"/works/"+url.PathEscape(id)+"/attachments?name="+url.QueryEscape(name), bytes.NewReader(data))
 	if err != nil {
 		return api.Attachment{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Content-Type", "application/octet-stream")
-	hc := c.HTTP
-	if hc == nil {
-		hc = http.DefaultClient
-	}
-	resp, err := hc.Do(req)
+	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return api.Attachment{}, err
 	}
@@ -369,11 +413,6 @@ func (c *Client) events(ctx context.Context, path string, fn func(api.Event)) er
 	}
 }
 
-// Attach opens a work's terminal stream.
-func (c *Client) Attach(ctx context.Context, id string) (*websocket.Conn, error) {
-	return c.dial(ctx, "/works/"+url.PathEscape(id)+"/attach")
-}
-
 // Screen opens a work's agent pane as a stream of frames (GET
 // /works/{id}/screen), another machine's work included.
 func (c *Client) Screen(ctx context.Context, id string) (*websocket.Conn, error) {
@@ -439,6 +478,11 @@ func (c *Client) Repos() ([]work.RepoRef, error) {
 	return r, err
 }
 
+// Hook tells the daemon about one hook event of a work's lead agent.
+func (c *Client) Hook(h api.Hook) error {
+	return c.do("POST", "/hooks", h, nil)
+}
+
 // Guard asks the daemon about one tool call of a work's agent.
 func (c *Client) Guard(g api.Guard) (api.GuardDecision, error) {
 	var d api.GuardDecision
@@ -498,10 +542,11 @@ func (c *Client) Nodes() ([]api.Node, error) {
 	return out, err
 }
 
-// Invite makes a one-time code another machine joins this one with.
-func (c *Client) Invite() (api.NodeInvite, error) {
+// Invite makes a one-time code another machine joins this one with; a
+// name ties it to that machine (see api.MakeInvite).
+func (c *Client) Invite(name string) (api.NodeInvite, error) {
 	var out api.NodeInvite
-	err := c.do("POST", "/nodes/invite", nil, &out)
+	err := c.do("POST", "/nodes/invite", api.MakeInvite{Name: name}, &out)
 	return out, err
 }
 
@@ -575,14 +620,14 @@ func (c *Client) AWSProfiles() ([]api.AWSProfile, error) {
 // AWSSignIn is POST /providers/aws/signin: starts `aws sso login`.
 func (c *Client) AWSSignIn(profile string) (api.AWSSignInStarted, error) {
 	var out api.AWSSignInStarted
-	err := c.do(http.MethodPost, "/providers/aws/signin", api.AWSSignIn{Profile: profile}, &out)
+	err := c.doLong(http.MethodPost, "/providers/aws/signin", api.AWSSignIn{Profile: profile}, &out)
 	return out, err
 }
 
 // AWSSetupSSO is POST /providers/aws/sso.
 func (c *Client) AWSSetupSSO(req api.AWSSSOSetup) (api.AWSProfile, error) {
 	var out api.AWSProfile
-	err := c.do(http.MethodPost, "/providers/aws/sso", req, &out)
+	err := c.doLong(http.MethodPost, "/providers/aws/sso", req, &out)
 	return out, err
 }
 
@@ -625,7 +670,7 @@ func (c *Client) ScanRepos(repos []string) (api.ScanResult, error) {
 // NewMachine is POST /machines/new.
 func (c *Client) NewMachine(req api.NewMachine) (api.CloudBox, error) {
 	var out api.CloudBox
-	err := c.do(http.MethodPost, "/machines/new", req, &out)
+	err := c.doLong(http.MethodPost, "/machines/new", req, &out)
 	return out, err
 }
 
@@ -634,9 +679,9 @@ func (c *Client) NewMachine(req api.NewMachine) (api.CloudBox, error) {
 func (c *Client) CloudMachine(provider, id, action string) error {
 	path := "/machines/cloud/" + url.PathEscape(provider) + "/" + url.PathEscape(id)
 	if action == "delete" {
-		return c.do(http.MethodDelete, path, nil, nil)
+		return c.doLong(http.MethodDelete, path, nil, nil)
 	}
-	return c.do(http.MethodPost, path+"/"+action, nil, nil)
+	return c.doLong(http.MethodPost, path+"/"+action, nil, nil)
 }
 
 // Machines is GET /machines: this machine, joined ones and cloud ones.
@@ -664,7 +709,7 @@ func (c *Client) PrepareBox(id string, wait bool) (p api.BoxPrepare, waking bool
 	if wait {
 		path += "?wait=1"
 	}
-	err = c.do("POST", path, nil, &p)
+	err = c.doLong("POST", path, nil, &p)
 	return p, err == nil && !wait && !p.Local && p.Alias == "", err
 }
 
@@ -676,6 +721,12 @@ func (c *Client) BoxProgress(id string) (string, error) {
 	}
 	err := c.do("GET", "/works/"+url.PathEscape(id)+"/box/progress", nil, &out)
 	return out.Note, err
+}
+
+// RenewBox tells the daemon a command's run on a work's box still runs,
+// so it keeps holding the box.
+func (c *Client) RenewBox(id, run string) error {
+	return c.do("POST", "/works/"+url.PathEscape(id)+"/box/alive", api.BoxDone{Run: run}, nil)
 }
 
 // DoneBox ends a command's run on a work's box.
@@ -707,14 +758,14 @@ func (c *Client) SetBoxCommands(req api.SetBoxCommands) (api.BoxCommands, error)
 // ResizeBox is POST /machines/cloud/{provider}/{id}/resize: a new box of
 // that size takes the old one's place, in the background.
 func (c *Client) ResizeBox(provider, id string, req api.ResizeBox) error {
-	return c.do(http.MethodPost, "/machines/cloud/"+url.PathEscape(provider)+"/"+url.PathEscape(id)+"/resize", req, nil)
+	return c.doLong(http.MethodPost, "/machines/cloud/"+url.PathEscape(provider)+"/"+url.PathEscape(id)+"/resize", req, nil)
 }
 
 // UpdateNode is POST /nodes/{id}/update: the joined machine runs its own
 // `lasagna update`, in the background.
 func (c *Client) UpdateNode(idOrName string) (api.Node, error) {
 	var out api.Node
-	err := c.do(http.MethodPost, "/nodes/"+url.PathEscape(idOrName)+"/update", nil, &out)
+	err := c.doLong(http.MethodPost, "/nodes/"+url.PathEscape(idOrName)+"/update", nil, &out)
 	return out, err
 }
 
@@ -722,7 +773,7 @@ func (c *Client) UpdateNode(idOrName string) (api.Node, error) {
 // behind and can be updated from here.
 func (c *Client) UpdateNodes() ([]api.Node, error) {
 	var out []api.Node
-	err := c.do(http.MethodPost, "/nodes/update-all", nil, &out)
+	err := c.doLong(http.MethodPost, "/nodes/update-all", nil, &out)
 	return out, err
 }
 
@@ -731,7 +782,7 @@ func (c *Client) UpdateNodes() ([]api.Node, error) {
 // is it there with the backups made of those branches.
 func (c *Client) MoveWork(id, machine string, replace bool) (api.Moved, error) {
 	var out api.Moved
-	err := c.do(http.MethodPost, "/works/"+url.PathEscape(id)+"/move", api.MoveWork{Machine: machine, Replace: replace}, &out)
+	err := c.doLong(http.MethodPost, "/works/"+url.PathEscape(id)+"/move", api.MoveWork{Machine: machine, Replace: replace}, &out)
 	return out, err
 }
 
@@ -748,14 +799,6 @@ func (c *Client) Workflows() (api.WorkflowList, error) {
 	var l api.WorkflowList
 	err := c.do("GET", "/workflows", nil, &l)
 	return l, err
-}
-
-// WorkflowCatalog is every trigger, scope and action, and this machine's
-// values for them.
-func (c *Client) WorkflowCatalog() (api.WorkflowCatalog, error) {
-	var cat api.WorkflowCatalog
-	err := c.do("GET", "/workflows/catalog", nil, &cat)
-	return cat, err
 }
 
 // ParseWorkflow turns a sentence into a draft rule.
@@ -786,24 +829,6 @@ func (c *Client) SetWorkflowOn(idOrName string, on bool) (api.Workflow, error) {
 // DeleteWorkflow removes a rule, by id or name.
 func (c *Client) DeleteWorkflow(idOrName string) error {
 	return c.do("DELETE", "/workflows/"+url.PathEscape(idOrName), nil, nil)
-}
-
-// WorkflowRuns lists a work's firings, oldest first.
-func (c *Client) WorkflowRuns(id string) ([]api.WorkflowRun, error) {
-	var runs []api.WorkflowRun
-	err := c.do("GET", "/works/"+url.PathEscape(id)+"/workflow-runs", nil, &runs)
-	return runs, err
-}
-
-// DecideRun runs an ask-first firing now, or skips it.
-func (c *Client) DecideRun(workID, runID string, run bool) (api.WorkflowRun, error) {
-	do := "skip"
-	if run {
-		do = "run"
-	}
-	var out api.WorkflowRun
-	err := c.do("POST", "/works/"+url.PathEscape(workID)+"/workflow-runs/"+url.PathEscape(runID)+"/"+do, nil, &out)
-	return out, err
 }
 
 // ProblemsError is a workflow the daemon wouldn't save, and why.

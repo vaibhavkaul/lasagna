@@ -27,7 +27,7 @@ import (
 
 // oldTakesNode is what a node from before teammates' takes answers.
 func oldTakesNode(name string) error {
-	return fmt.Errorf("Update %s to use review profiles' takes on its works", name)
+	return badRequestf("Update %s to use review profiles' takes on its works", name)
 }
 
 // takesNode is the joined machine a remote work is on, when it is
@@ -42,7 +42,7 @@ func (s *Server) takesNode(id string) (api.Node, error) {
 		n, on, err = s.nodeNamed(name)
 	}
 	if err != nil || !on {
-		return n, fmt.Errorf("%s is offline", name)
+		return n, badRequestf("%s is offline", name)
 	}
 	if n = s.withLive(n); !n.HasFeature(api.FeatureTakes) {
 		return n, oldTakesNode(name)
@@ -64,7 +64,7 @@ func (s *Server) takeWork(ctx context.Context, id string) (api.Work, error) {
 		return w, store.ErrNotFound
 	}
 	if w.Offline {
-		return w, fmt.Errorf("%s is offline", w.Node)
+		return w, badRequestf("%s is offline", w.Node)
 	}
 	return w, nil
 }
@@ -247,8 +247,7 @@ func (s *Server) reviewersNoteHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req api.ReviewersNote
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	putReviewersNote(wk, req.Markdown)

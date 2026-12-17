@@ -58,7 +58,7 @@ struct OnBoxBadge: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: "server.rack").font(.ui(size: 9, weight: .semibold))
-            Text((count > 1 ? "\(count) on " : "") + ((name ?? "").isEmpty ? "build box" : name!))
+            Text((count > 1 ? "\(count) on " : "") + (name.nonEmpty ?? "build box"))
         }
         .font(.ui(size: 11, weight: .semibold))
         .foregroundStyle(Palette.box)
@@ -66,7 +66,7 @@ struct OnBoxBadge: View {
         .frame(height: 18)
         .background(Palette.box.opacity(0.16), in: Pill())
         .fixedSize()
-        .help("Ran on build box \((name ?? "").isEmpty ? "" : name!)")
+        .help("Ran on build box \(name ?? "")")
     }
 }
 
@@ -217,7 +217,7 @@ struct BoxSyncSection: View {
                     heading("Sync")
                     ForEach(health, id: \.name) { h in
                         HStack(spacing: 6) {
-                            Circle().fill(Self.color(h)).frame(width: 6, height: 6)
+                            StatusDot(color: Self.color(h), size: 6)
                             Text(Self.repo(h.name)).foregroundStyle(Palette.text2)
                             Text(Self.state(h)).foregroundStyle(Palette.muted).lineLimit(1)
                         }
@@ -245,7 +245,7 @@ struct BoxSyncSection: View {
     }
 
     private func heading(_ s: String) -> some View {
-        Text(s).font(.ui(size: 11, weight: .semibold)).foregroundStyle(Palette.muted)
+        Text(s).font(Theme.sectionTitle).foregroundStyle(Palette.muted)
     }
 
     /// "web" from "lasagna-w-cac8-web".

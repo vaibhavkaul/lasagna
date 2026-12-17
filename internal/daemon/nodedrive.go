@@ -29,7 +29,7 @@ import (
 
 // errOldNode means the node answered that it doesn't know a request: it
 // runs a Lasagna from before driving works from the main.
-var errOldNode = errors.New("runs an older Lasagna: run `lasagna update` on it")
+var errOldNode = badRequest("runs an older Lasagna: run `lasagna update` on it")
 
 // splitRemote splits a main's id for a node's work into the node's name and
 // the node's own id for it.
@@ -42,7 +42,7 @@ func splitRemote(id string) (node, local string) {
 func (s *Server) nodeNamed(name string) (api.Node, bool, error) {
 	n, err := s.Store.FindNode(name)
 	if err != nil {
-		return n, false, fmt.Errorf("no machine called %s has joined this one", name)
+		return n, false, badRequestf("no machine called %s has joined this one", name)
 	}
 	h := s.hub()
 	h.mu.Lock()
@@ -56,7 +56,7 @@ func (s *Server) callHTTP(ctx context.Context, n api.Node, req api.NodeHTTP) (ap
 	var res api.NodeHTTPRes
 	body, err := s.Call(ctx, n.ID, "http", req)
 	if errors.Is(err, ErrNodeOffline) {
-		return res, fmt.Errorf("%s is offline", n.Name)
+		return res, badRequestf("%s is offline", n.Name)
 	}
 	if err != nil && strings.HasPrefix(err.Error(), "unknown method") {
 		return res, fmt.Errorf("%s %w", n.Name, errOldNode)
@@ -154,11 +154,36 @@ func (s *Server) forward(w http.ResponseWriter, ctx context.Context, n api.Node,
 			}
 		}
 	}
-	if res.ContentType != "" {
-		w.Header().Set("Content-Type", res.ContentType)
+	// The node's own Content-Type is never passed on: this machine decides
+	// what its answer is served as.
+	if n, ok := attachmentNumber(req); ok && res.Status < 300 {
+		ext, _ := attach.Sniff(out)
+		serveAttachment(w, res.Status, "attachment-"+n+ext, out)
+		return
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if res.Status < 300 {
+		w.Header().Set("Content-Type", "application/json")
+	} else {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	}
 	w.WriteHeader(res.Status)
 	_, _ = w.Write(out)
+}
+
+// attachmentNumber is the attachment a call fetches (GET
+// /works/{id}/attachments/{n}), when it is one: only its digits.
+func attachmentNumber(req api.NodeHTTP) (string, bool) {
+	f := strings.Split(strings.Trim(req.Path, "/"), "/")
+	if req.Method != http.MethodGet || len(f) != 4 || f[0] != "works" || f[2] != "attachments" || f[3] == "" {
+		return "", false
+	}
+	for _, c := range f[3] {
+		if c < '0' || c > '9' {
+			return "", false
+		}
+	}
+	return f[3], true
 }
 
 // remoteAnswer gives the ids in a node's answer the node's prefix.
@@ -404,8 +429,7 @@ func (s *Server) mainMux() *http.ServeMux {
 // Claude: the main can't choose what runs here.
 func (s *Server) createForMain(w http.ResponseWriter, r *http.Request) {
 	var req api.CreateWork
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	req.Command, req.Node = "", ""

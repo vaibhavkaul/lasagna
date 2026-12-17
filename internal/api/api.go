@@ -490,7 +490,6 @@ const (
 	ChatAssistant = "assistant"
 	ChatTools     = "tools"
 	ChatQuestion  = "question"
-	ChatApproval  = "approval"
 	ChatNote      = "note"
 	// ChatApproved is one of Lasagna's approvals once answered after the
 	// agent's call stopped waiting, or approved by the user's setting.
@@ -518,11 +517,6 @@ type ChatItem struct {
 	Options  []string `json:"options,omitempty"`
 	Multi    bool     `json:"multi,omitempty"`
 	Answered bool     `json:"answered,omitempty"`
-	// Source, Tool, Input and Pending are an approval.
-	Source  string `json:"source,omitempty"`
-	Tool    string `json:"tool,omitempty"`
-	Input   string `json:"input,omitempty"`
-	Pending bool   `json:"pending,omitempty"`
 	// Truncated says the item was cut to fit MaxChatItem.
 	Truncated bool `json:"truncated,omitempty"`
 	// Workflow is a workflow's firing, on a workflow item.
@@ -1134,6 +1128,14 @@ type NodeInvite struct {
 	Expires int64  `json:"expires"`
 	// Warning says when the address only works from this machine.
 	Warning string `json:"warning,omitempty"`
+}
+
+// MakeInvite is the optional body of POST /nodes/invite. Name ties the
+// invite to the machine that will join with it: only such an invite lets
+// a machine join under the name of one that has already joined (the same
+// machine joining again). Without it, the name must be new.
+type MakeInvite struct {
+	Name string `json:"name,omitempty"`
 }
 
 // NodeJoin is POST /nodes/join, sent by a joining machine's daemon.

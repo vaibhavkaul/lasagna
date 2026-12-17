@@ -8,7 +8,7 @@ struct ApprovalCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("APPROVAL NEEDED")
-                .font(.ui(size: 11, weight: .semibold))
+                .font(Theme.sectionTitle)
                 .kerning(0.6)
                 .foregroundStyle(Palette.warning)
             Text(approval.isPR ? "Open a pull request" : "Create a ticket")

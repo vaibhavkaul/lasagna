@@ -10,7 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,13 +23,14 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
-	"github.com/creack/pty"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/attach"
+	"github.com/vaibhavkaul/lasagna/internal/cloud"
 	"github.com/vaibhavkaul/lasagna/internal/links"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/store"
+	"github.com/vaibhavkaul/lasagna/internal/teammates"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
 	"github.com/vaibhavkaul/lasagna/internal/work"
 	"github.com/vaibhavkaul/lasagna/internal/worktree"
@@ -99,8 +103,14 @@ type Server struct {
 	// its own tools, by work id, as expiry times.
 	grants map[string][]time.Time
 
-	mu       sync.Mutex
-	subs     map[chan api.Event]struct{}
+	// configMu serializes changes to the config file; see updateConfig.
+	configMu sync.Mutex
+
+	mu   sync.Mutex
+	subs map[chan api.Event]struct{}
+	// chatSubs are the subscribers that also get chat and prompt events,
+	// under mu.
+	chatSubs map[chan api.Event]struct{}
 	setup    sync.Once
 	kick     chan struct{}
 	kickInit sync.Once
@@ -124,7 +134,46 @@ type Server struct {
 }
 
 // Handler returns the daemon's HTTP routes behind the bearer token.
-func (s *Server) Handler() http.Handler { return s.routes(s.auth) }
+func (s *Server) Handler() http.Handler { return s.checkHost(s.routes(s.auth)) }
+
+// checkHost answers only requests addressed to this machine by a name it
+// knows: loopback (127.0.0.1, localhost, ::1), the address the request
+// came in on when it is named by number, or the configured web.host. A
+// web page on another site that rebinds its own name to this machine's
+// address still sends its own name, and is turned away.
+func (s *Server) checkHost(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.knownHost(r) {
+			http.Error(w, "this daemon doesn't answer to "+r.Host, http.StatusMisdirectedRequest)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) knownHost(r *http.Request) bool {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+	switch host {
+	case "127.0.0.1", "localhost", "::1":
+		return true
+	case "":
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if a, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+			if local, _, err := net.SplitHostPort(a.String()); err == nil {
+				return ip.Equal(net.ParseIP(local))
+			}
+		}
+		return false
+	}
+	web := strings.ToLower(strings.TrimSpace(s.config().Web.Host))
+	return web != "" && host == web
+}
 
 // LocalHandler is the same routes without the token, for the unix socket in
 // the state dir: only this user can reach it.
@@ -160,6 +209,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("POST /works/{id}/tickets/new", guard(s.newTicketHandler))
 	mux.HandleFunc("POST /works/{id}/prs", guard(s.openPRHandler))
 	mux.HandleFunc("POST /works/{id}/box/prepare", guard(s.boxPrepareHandler))
+	mux.HandleFunc("POST /works/{id}/box/alive", guard(s.boxAliveHandler))
 	mux.HandleFunc("POST /works/{id}/box/done", guard(s.boxDoneHandler))
 	mux.HandleFunc("GET /works/{id}/box/progress", guard(s.boxProgressHandler))
 	mux.HandleFunc("POST /works/{id}/box/look", guard(s.boxLookHandler))
@@ -182,8 +232,6 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("DELETE /works/{id}/links/{n}", guard(s.remoteOr(answerWork, s.deleteLinkHandler)))
 	mux.HandleFunc("POST /hooks", guard(s.hookHandler))
 	mux.HandleFunc("GET /events", guard(s.eventsHandler))
-	mux.HandleFunc("GET /works/{id}/attach", guard(s.attachHandler))
-	mux.HandleFunc("GET /view/{id}", guard(s.viewHandler))
 	// Other machines join and connect with their own proof (an invite
 	// code, a node token), not the daemon's token.
 	mux.HandleFunc("POST /nodes/join", s.joinHandler)
@@ -234,28 +282,67 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		// A browser signed in to the web UI carries a session cookie.
-		if s.webSignedIn(r) {
+		if s.hasToken(r) {
 			next(w, r)
 			return
 		}
-		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if got == "" {
-			got = r.URL.Query().Get("token")
-		}
-		if subtle.ConstantTimeCompare([]byte(got), []byte(s.Token)) != 1 {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		// A browser signed in to the web UI carries a session cookie. Any
+		// page on this host sends it too (cookies don't care about the
+		// port), so a change must also come from the web UI's own origin.
+		if s.webSignedIn(r) {
+			if why := crossSite(r); why != "" {
+				http.Error(w, why, http.StatusForbidden)
+				return
+			}
+			next(w, r)
 			return
 		}
-		next(w, r)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 	}
 }
 
-// Watch marks works whose tmux session has gone as ended, and runs until
-// ctx ends.
+// hasToken reports whether a request carries the daemon's token, as a
+// bearer token (the CLI and the Mac app) or in ?token=.
+func (s *Server) hasToken(r *http.Request) bool {
+	got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if got == "" {
+		got = r.URL.Query().Get("token")
+	}
+	return got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(s.Token)) == 1
+}
+
+// crossSite says why a request signed in by the session cookie can't
+// change anything, or "" when it may. Reads always may. A change must have
+// a JSON body (or an image, for an upload), which a plain HTML form or a
+// no-CORS fetch can't send, and come from this daemon's own origin.
+func crossSite(r *http.Request) string {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return ""
+	}
+	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	upload := r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/attachments")
+	if ct != "application/json" && !(upload && (ct == "application/octet-stream" || strings.HasPrefix(ct, "image/"))) {
+		return "a change from the web UI must be sent as application/json"
+	}
+	if o := r.Header.Get("Origin"); o != "" {
+		u, err := url.Parse(o)
+		if err != nil || !strings.EqualFold(u.Host, r.Host) {
+			return "a change from the web UI must come from its own page"
+		}
+		return ""
+	}
+	if r.Header.Get("Sec-Fetch-Site") == "same-origin" {
+		return ""
+	}
+	return "a change from the web UI must come from its own page"
+}
+
 // Reap marks works whose session is gone as ended, once.
 func (s *Server) Reap() { s.reap() }
 
+// Watch marks works whose tmux session has gone as ended, and runs until
+// ctx ends.
 func (s *Server) Watch(ctx context.Context) {
 	t := time.NewTicker(2 * time.Second)
 	defer t.Stop()
@@ -274,19 +361,53 @@ func (s *Server) Watch(ctx context.Context) {
 func (s *Server) Works() ([]api.Work, error) {
 	// Under amu, each work's status and its approvals are read together.
 	s.amu.Lock()
-	defer s.amu.Unlock()
 	works, err := s.Store.List()
-	for i := range works {
-		works[i].Approvals = s.pendingLocked(works[i].ID)
-		s.wfDecorate(&works[i])
-		s.pairDecorate(&works[i])
-	}
+	pending := s.pendingByWorkLocked()
+	s.amu.Unlock()
+	s.decorateAll(works, pending)
 	return works, err
 }
 
 func (s *Server) config() setup.Config {
 	cfg, _ := setup.Load(s.StateDir)
 	return cfg
+}
+
+// forgetWork is the end of a work that is deleted, completed or moved
+// away: what the daemon keeps about it in memory goes (waiting approvals
+// are answered no, its pair's timers and its plan rounds stop) and the
+// clients drop it.
+func (s *Server) forgetWork(id string) {
+	s.dropApprovals(id)
+	s.forgetPair(id)
+	s.forgetPlans(id)
+	s.forgetChat(id)
+	s.mu.Lock()
+	delete(s.held, id)
+	s.broadcastLocked(api.Event{Type: "removed", ID: id})
+	s.mu.Unlock()
+}
+
+// errNoChange is what an updateConfig change returns to save nothing.
+var errNoChange = errors.New("no change")
+
+// updateConfig loads the config, lets change edit it and saves the result,
+// holding configMu throughout so two changes made together can't each
+// save over the other. A machine that isn't set up has no config: with
+// create, change starts from an empty one; without, updateConfig returns
+// an error wrapping os.ErrNotExist and changes nothing. When change
+// returns an error (errNoChange included) nothing is saved.
+func (s *Server) updateConfig(create bool, change func(*setup.Config) error) error {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	cfg, err := setup.Load(s.StateDir)
+	if err != nil && (!create || !errors.Is(err, os.ErrNotExist)) {
+		return err
+	}
+	if err := change(&cfg); err != nil {
+		return err
+	}
+	return setup.Save(s.StateDir, cfg)
 }
 
 // isClaude reports whether command starts Claude Code, which then gets the
@@ -312,7 +433,7 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	defer s.changing.Unlock()
 	summary := strings.TrimSpace(req.Summary)
 	if summary == "" {
-		return api.Work{}, errors.New("a work needs a summary")
+		return api.Work{}, badRequest("a work needs a summary")
 	}
 	if req.ParentID != "" {
 		if _, err := s.Store.Get(req.ParentID); err != nil {
@@ -328,6 +449,12 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 		var err error
 		if mate, err = s.pairMate(req.Pair); err != nil {
 			return api.Work{}, fmt.Errorf("pairing with %s: %w", req.Pair, err)
+		}
+	}
+	box := req.BuildBox
+	if box != nil && box.ID != "" {
+		if err := s.checkBuildBox(box); err != nil {
+			return api.Work{}, err
 		}
 	}
 
@@ -400,39 +527,47 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	if req.Queue {
 		status = api.StatusQueued
 	}
-	w, err := s.Store.Insert(api.Work{ID: id, Summary: summary, Folder: folder, Session: id, Status: status,
-		ParentID: req.ParentID, Handoff: strings.TrimSpace(req.Handoff), TicketSpace: ticketSpace})
-	if err != nil {
+	if _, err := s.Store.Insert(api.Work{ID: id, Summary: summary, Folder: folder, Session: id, Status: status,
+		ParentID: req.ParentID, Handoff: strings.TrimSpace(req.Handoff), TicketSpace: ticketSpace}); err != nil {
+		_ = os.RemoveAll(folder)
+		return api.Work{}, err
+	}
+	// From here a failure takes the half-made work away again.
+	fail := func(err error) (api.Work, error) {
+		s.forgetPair(id)
+		s.abandon(api.Work{ID: id, Session: id, Folder: folder})
 		return api.Work{}, err
 	}
 	for _, t := range tickets {
 		if err := s.Store.AddTicket(id, t); err != nil {
-			return api.Work{}, err
+			return fail(err)
 		}
 	}
 	if refreshErr != "" {
 		_, _ = s.Store.SetError(id, refreshErr)
 	}
-	if w, err = s.Store.Get(id); err != nil {
-		return api.Work{}, err
+	// Read back with its tickets and error.
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return fail(err)
 	}
 	if err := work.WriteClaudeMD(w); err != nil {
-		return api.Work{}, err
+		return fail(err)
 	}
 	if mate.Login != "" {
 		// Before the agent starts, so its CLAUDE.md says who pairs.
 		if err := s.setPair(w, mate, ""); err != nil {
-			return api.Work{}, err
+			return fail(err)
 		}
 	}
 	if isClaude(command) {
 		if err := s.setUpHelpers(w, req.Helpers); err != nil {
-			return api.Work{}, err
+			return fail(err)
 		}
 	}
-	if req.BuildBox != nil && req.BuildBox.ID != "" {
-		if w, err = s.SetBuildBox(id, req.BuildBox); err != nil {
-			return api.Work{}, err
+	if box != nil && box.ID != "" {
+		if w, err = s.setBuildBox(id, box); err != nil {
+			return fail(err)
 		}
 	}
 	switch {
@@ -450,8 +585,7 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 		s.mu.Unlock()
 	default:
 		if err := s.start(w, command, s.firstPrompt(w)); err != nil {
-			s.abandon(w)
-			return api.Work{}, err
+			return fail(err)
 		}
 	}
 	s.publish("created", w)
@@ -483,9 +617,7 @@ func (s *Server) abandon(w api.Work) {
 	_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
 	_ = s.Store.Delete(w.ID)
 	_ = os.RemoveAll(w.Folder)
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "removed", ID: w.ID})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "removed", ID: w.ID})
 }
 
 // Start starts the agent of a work made with Hold, asking it first about
@@ -548,7 +680,7 @@ func (s *Server) Resume(id string) (api.Work, error) {
 		return w, err
 	}
 	if w.Status != api.StatusEnded {
-		return w, fmt.Errorf("work %s is %s, not ended", id, w.Status)
+		return w, badRequestf("work %s is %s, not ended", id, w.Status)
 	}
 	// An ended agent's session is normally gone; make sure.
 	_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
@@ -613,35 +745,52 @@ func (s *Server) firstPrompt(w api.Work) string {
 // the parent's images it names. A work that copies images and isn't queued
 // is started only once they are in, so its first prompt names them.
 func (s *Server) CreateWork(req api.CreateWork) (api.Work, error) {
-	start := false
-	if len(req.CopyAttachments) > 0 && !req.Queue && !req.Hold {
-		req.Hold, start = true, true
+	if len(req.CopyAttachments) == 0 {
+		return s.Create(req)
 	}
-	w, err := s.Create(req)
-	if err != nil || len(req.CopyAttachments) == 0 {
-		return w, err
-	}
+	// The parent's attachments are found first, so a name it doesn't have
+	// makes no work at all.
 	parent, err := s.Store.Get(req.ParentID)
 	if err != nil {
-		return w, err
+		return api.Work{}, err
 	}
+	var copies []api.Attachment
 	for _, name := range req.CopyAttachments {
 		found := false
 		for _, a := range parent.Attachments {
-			if a.Name != name && filepath.Base(a.Path) != name {
-				continue
-			}
-			found = true
-			data, err := os.ReadFile(filepath.Join(parent.Folder, a.Path))
-			if err != nil {
-				return w, err
-			}
-			if _, err := s.AddAttachment(w.ID, a.Name, data); err != nil {
-				return w, err
+			if a.Name == name || filepath.Base(a.Path) == name {
+				copies, found = append(copies, a), true
 			}
 		}
 		if !found {
-			return w, fmt.Errorf("work %s has no attachment %q", parent.ID, name)
+			return api.Work{}, badRequestf("work %s has no attachment %q", parent.ID, name)
+		}
+	}
+	start := false
+	if !req.Queue && !req.Hold {
+		req.Hold, start = true, true
+	}
+	w, err := s.Create(req)
+	if err != nil {
+		return w, err
+	}
+	for _, a := range copies {
+		var data []byte
+		path, err := attachmentFile(parent.Folder, a)
+		if err == nil {
+			data, err = os.ReadFile(path)
+		}
+		if err == nil {
+			_, err = s.AddAttachment(w.ID, a.Name, data)
+		}
+		if err != nil {
+			// The work never started: take it away again.
+			s.mu.Lock()
+			delete(s.held, w.ID)
+			s.mu.Unlock()
+			s.forgetPair(w.ID)
+			s.abandon(w)
+			return api.Work{}, err
 		}
 	}
 	if start {
@@ -657,6 +806,7 @@ func (s *Server) AddAttachment(id, name string, data []byte) (api.Attachment, er
 	if err := attach.Check(data); err != nil {
 		return api.Attachment{}, err
 	}
+	name = attach.CleanName(name)
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	w, err := s.Store.Get(id)
@@ -773,14 +923,15 @@ func (s *Server) start(w api.Work, command, prompt string) error {
 func (s *Server) Get(id string) (api.Work, error) {
 	// Under amu, the work's status and its approvals are read together.
 	s.amu.Lock()
-	defer s.amu.Unlock()
 	w, err := s.Store.Get(id)
+	pending := s.pendingLocked(id)
+	s.amu.Unlock()
 	if err != nil {
 		return w, err
 	}
-	w.Approvals = s.pendingLocked(id)
-	s.wfDecorate(&w)
-	return w, nil
+	ws := []api.Work{w}
+	s.decorateAll(ws, map[string][]api.Approval{id: pending})
+	return ws[0], nil
 }
 
 // SetSummary changes a work's summary and rewrites its CLAUDE.md. Branches
@@ -790,7 +941,7 @@ func (s *Server) SetSummary(id, summary string) (api.Work, error) {
 	defer s.changing.Unlock()
 	summary = strings.TrimSpace(summary)
 	if summary == "" {
-		return api.Work{}, errors.New("a work needs a summary")
+		return api.Work{}, badRequest("a work needs a summary")
 	}
 	if err := s.Store.SetSummary(id, summary); err != nil {
 		return api.Work{}, err
@@ -834,7 +985,7 @@ func (s *Server) AddRepo(id, name string) (api.Work, error) {
 		for _, r := range cfg.Repos {
 			names = append(names, r.Name)
 		}
-		return api.Work{}, fmt.Errorf("%q is not a repo of the work dir (%s); run `lasagna setup` if it is new", name, strings.Join(names, ", "))
+		return api.Work{}, badRequestf("%q is not a repo of the work dir (%s); run `lasagna setup` if it is new", name, strings.Join(names, ", "))
 	}
 	repo, err := worktree.Open(ref.Path)
 	if err != nil {
@@ -858,7 +1009,7 @@ func (s *Server) LinkTicket(id string, req api.LinkTicket) (api.Work, error) {
 	defer s.changing.Unlock()
 	key := strings.ToUpper(strings.TrimSpace(req.Key))
 	if !work.IsKey(key) {
-		return api.Work{}, fmt.Errorf("%q is not an issue key", key)
+		return api.Work{}, badRequestf("%q is not an issue key", key)
 	}
 	if _, err := s.Store.Get(id); err != nil {
 		return api.Work{}, err
@@ -871,7 +1022,7 @@ func (s *Server) LinkTicket(id string, req api.LinkTicket) (api.Work, error) {
 			return api.Work{}, err
 		}
 		if f, ok := found[key]; ok {
-			t.Title, t.Status, t.URL = f.Title, f.Status, f.URL
+			t.Title, t.Status, t.URL = f.Title, f.Status, webOnly(f.URL)
 		}
 		if err := s.Store.AddTicket(id, t); err != nil {
 			return api.Work{}, err
@@ -880,7 +1031,7 @@ func (s *Server) LinkTicket(id string, req api.LinkTicket) (api.Work, error) {
 	}
 	// Without acli the agent read the ticket with its own tools: keep what
 	// it says, and when, so the UIs can show how old the status is.
-	t.Title, t.Status, t.URL = strings.TrimSpace(req.Title), strings.TrimSpace(req.Status), strings.TrimSpace(req.URL)
+	t.Title, t.Status, t.URL = strings.TrimSpace(req.Title), strings.TrimSpace(req.Status), webOnly(strings.TrimSpace(req.URL))
 	if t.Status != "" || t.Title != "" {
 		t.Checked = time.Now().Unix()
 	}
@@ -907,9 +1058,7 @@ func (s *Server) changed(id string) (api.Work, error) {
 
 func (s *Server) publish(kind string, w api.Work) {
 	w = s.decorate(w)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.broadcast(api.Event{Type: kind, Work: &w})
+	s.emit(api.Event{Type: kind, Work: &w})
 }
 
 // StatusFor maps a Claude Code hook event to a work status. Empty means the
@@ -1149,9 +1298,7 @@ func (s *Server) setStatus(id, status, detail string) error {
 	if err != nil || !changed {
 		return err
 	}
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "status", ID: id, Status: status, Detail: detail})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "status", ID: id, Status: status, Detail: detail})
 	s.promptStatus(id, status, detail)
 	s.followChat(id, status)
 	return nil
@@ -1193,11 +1340,7 @@ func (s *Server) Delete(id string, remove bool) error {
 	if err := s.Store.Delete(id); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	delete(s.held, id)
-	s.broadcast(api.Event{Type: "removed", ID: id})
-	s.mu.Unlock()
-	s.forgetChat(id)
+	s.forgetWork(id)
 	return nil
 }
 
@@ -1244,9 +1387,12 @@ func (s *Server) reap() {
 }
 
 func (s *Server) listHandler(w http.ResponseWriter, r *http.Request) {
-	works, err := s.AllWorks()
+	var works []api.Work
+	var err error
 	if r.URL.Query().Get("status") == api.StatusCompleted {
 		works, err = s.Store.Completed()
+	} else {
+		works, err = s.AllWorks()
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -1271,8 +1417,7 @@ func (s *Server) getHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) createHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.CreateWork
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	if req.Node != "" && req.Pair != "" {
@@ -1287,41 +1432,54 @@ func (s *Server) createHandler(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusCreated, wk, err)
 }
 
+// patchHandler applies each field the body gives, in turn, and answers
+// once with the work as the last change left it (or the first error). A
+// blank summary next to other fields leaves the summary as it is (clients
+// send one with every patch); on its own it is refused. An empty body
+// changes nothing.
 func (s *Server) patchHandler(w http.ResponseWriter, r *http.Request) {
+	var raw json.RawMessage
+	if !decode(w, r, &raw) {
+		return
+	}
 	var req api.Patch
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var given struct {
+		Summary *string `json:"summary"`
+	}
+	if err := errors.Join(json.Unmarshal(raw, &req), json.Unmarshal(raw, &given)); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	id := r.PathValue("id")
+	var changes []func() (api.Work, error)
 	if req.BuildBox != nil {
-		wk, err := s.SetBuildBox(r.PathValue("id"), req.BuildBox)
-		if err != nil || (req.Pinned == nil && req.AutoApprove == nil && strings.TrimSpace(req.Summary) == "") {
-			reply(w, http.StatusOK, wk, err)
-			return
-		}
+		changes = append(changes, func() (api.Work, error) { return s.SetBuildBox(id, req.BuildBox) })
 	}
 	if req.Pinned != nil {
-		wk, err := s.SetPinned(r.PathValue("id"), *req.Pinned)
-		if err != nil || (req.AutoApprove == nil && strings.TrimSpace(req.Summary) == "") {
-			reply(w, http.StatusOK, wk, err)
-			return
-		}
+		changes = append(changes, func() (api.Work, error) { return s.SetPinned(id, *req.Pinned) })
 	}
 	if req.AutoApprove != nil {
-		wk, err := s.SetAutoApprove(r.PathValue("id"), *req.AutoApprove)
-		if err != nil || strings.TrimSpace(req.Summary) == "" {
-			reply(w, http.StatusOK, wk, err)
-			return
+		changes = append(changes, func() (api.Work, error) { return s.SetAutoApprove(id, *req.AutoApprove) })
+	}
+	if strings.TrimSpace(req.Summary) != "" || (len(changes) == 0 && given.Summary != nil) {
+		changes = append(changes, func() (api.Work, error) { return s.SetSummary(id, req.Summary) })
+	}
+	if len(changes) == 0 {
+		changes = append(changes, func() (api.Work, error) { return s.Get(id) })
+	}
+	var wk api.Work
+	var err error
+	for _, change := range changes {
+		if wk, err = change(); err != nil {
+			break
 		}
 	}
-	wk, err := s.SetSummary(r.PathValue("id"), req.Summary)
 	reply(w, http.StatusOK, wk, err)
 }
 
 func (s *Server) addRepoHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.AddRepo
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	wk, err := s.AddRepo(r.PathValue("id"), req.Repo)
@@ -1330,8 +1488,7 @@ func (s *Server) addRepoHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) linkTicketHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.LinkTicket
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	wk, err := s.LinkTicket(r.PathValue("id"), req)
@@ -1369,12 +1526,68 @@ func (s *Server) attachmentFileHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, a := range wk.Attachments {
-		if fmt.Sprint(a.N) == r.PathValue("n") {
-			http.ServeFile(w, r, filepath.Join(wk.Folder, a.Path))
+		if fmt.Sprint(a.N) != r.PathValue("n") {
+			continue
+		}
+		path, err := attachmentFile(wk.Folder, a)
+		var data []byte
+		if err == nil {
+			data, err = os.ReadFile(path)
+		}
+		if err != nil {
+			http.Error(w, "no such attachment", http.StatusNotFound)
 			return
 		}
+		serveAttachment(w, http.StatusOK, filepath.Base(path), data)
+		return
 	}
 	http.Error(w, "no such attachment", http.StatusNotFound)
+}
+
+// attachmentFile is where an attachment's bytes are: its path inside the
+// work's folder. A path that leads outside the folder, by .. or a link,
+// is refused.
+func attachmentFile(folder string, a api.Attachment) (string, error) {
+	errOutside := badRequestf("attachment %d isn't in the work's folder", a.N)
+	if a.Path == "" || filepath.IsAbs(a.Path) {
+		return "", errOutside
+	}
+	root, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		return "", err
+	}
+	full, err := filepath.EvalSymlinks(filepath.Join(folder, a.Path))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(root, full)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", errOutside
+	}
+	return full, nil
+}
+
+// serveAttachment writes an attachment's bytes so a browser never runs
+// them: an image type only for the images Lasagna takes (octet-stream for
+// anything else), no sniffing, a sandbox, and a download for anything that
+// isn't one of those images, which can open in a tab.
+func serveAttachment(w http.ResponseWriter, status int, name string, data []byte) {
+	h := w.Header()
+	ct := attach.ContentType(data)
+	h.Set("Content-Type", ct)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "sandbox")
+	name = attach.CleanName(name)
+	if name == "" {
+		name = "attachment"
+	}
+	disposition := "attachment"
+	if strings.HasPrefix(ct, "image/") {
+		disposition = "inline"
+	}
+	h.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": name}))
+	w.WriteHeader(status)
+	_, _ = w.Write(data)
 }
 
 func (s *Server) deleteHandler(w http.ResponseWriter, r *http.Request) {
@@ -1400,13 +1613,69 @@ func (s *Server) deleteHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// reply writes v, or err with 404 for an unknown work and 400 otherwise.
-func reply(w http.ResponseWriter, status int, v any, err error) {
+// statusErr is an error answered with a status of its own rather than
+// errStatus's default.
+type statusErr struct {
+	code int
+	err  error
+}
+
+func (e *statusErr) Error() string { return e.err.Error() }
+func (e *statusErr) Unwrap() error { return e.err }
+
+// badRequest is an error the person can fix by asking differently, or at
+// another time: it is answered 400.
+func badRequest(msg string) error { return &statusErr{http.StatusBadRequest, errors.New(msg)} }
+
+// badRequestf is badRequest with a format.
+func badRequestf(format string, a ...any) error {
+	return &statusErr{http.StatusBadRequest, fmt.Errorf(format, a...)}
+}
+
+// conflict is an error about the state something is in now: it is
+// answered 409.
+func conflict(msg string) error { return &statusErr{http.StatusConflict, errors.New(msg)} }
+
+// errStatus is the status an error is answered with: its own when it has
+// one, then by what it is, and 500 for anything else, a failure the
+// person can't fix by asking differently.
+func errStatus(err error) int {
+	var se *statusErr
+	var held *heldError
+	var bad *badAnswer
 	switch {
-	case errors.Is(err, store.ErrNotFound):
-		http.Error(w, err.Error(), http.StatusNotFound)
+	case errors.As(err, &se):
+		return se.code
+	case errors.Is(err, ErrDeclined), errors.As(err, &held):
+		// The user's no, or a Before rule's hold: the agent reads the
+		// reason rather than a server error.
+		return http.StatusForbidden
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrNoRun), errors.Is(err, store.ErrNoPreReview),
+		errors.Is(err, store.ErrNoPairItem), errors.Is(err, teammates.ErrNoTeammate), errors.Is(err, teammates.ErrNoLine),
+		errors.Is(err, errNoRule), errors.Is(err, links.ErrNotFound), errors.Is(err, cloud.ErrNotFound):
+		return http.StatusNotFound
+	case errors.Is(err, errStale), errors.Is(err, errNoPlanRound), errors.Is(err, errBuilding), errors.Is(err, errTakeState),
+		errors.Is(err, errNotPending), errors.Is(err, errNothingWaits):
+		return http.StatusConflict
+	case errors.As(err, &bad), errors.Is(err, errNoConcerns), errors.Is(err, errNoFeedback), errors.Is(err, errRemotePlan),
+		errors.Is(err, errNoProfile):
+		return http.StatusBadRequest
+	}
+	return http.StatusInternalServerError
+}
+
+// reply answers a request: err with errStatus's status, or else v as JSON
+// with status (only the status when v is nil). A rule's problems go as
+// JSON, for the clients to list.
+func reply(w http.ResponseWriter, status int, v any, err error) {
+	var pe *ProblemsError
+	switch {
+	case errors.As(err, &pe):
+		writeJSON(w, http.StatusBadRequest, api.WorkflowProblems{Problems: pe.Problems})
 	case err != nil:
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		http.Error(w, err.Error(), errStatus(err))
+	case v == nil:
+		w.WriteHeader(status)
 	default:
 		writeJSON(w, status, v)
 	}
@@ -1414,8 +1683,7 @@ func reply(w http.ResponseWriter, status int, v any, err error) {
 
 func (s *Server) hookHandler(w http.ResponseWriter, r *http.Request) {
 	var h api.Hook
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&h); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &h) {
 		return
 	}
 	if err := s.Hook(h); err != nil {
@@ -1425,10 +1693,19 @@ func (s *Server) hookHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// broadcast sends ev to every subscriber; the caller holds s.mu. A
+// emit sends events to every subscriber, in order, taking s.mu.
+func (s *Server) emit(evs ...api.Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ev := range evs {
+		s.broadcastLocked(ev)
+	}
+}
+
+// broadcastLocked sends ev to every subscriber; the caller holds s.mu. A
 // subscriber that has fallen behind loses the event rather than blocking.
 // Chat and prompt events go only to the subscribers that asked for them.
-func (s *Server) broadcast(ev api.Event) {
+func (s *Server) broadcastLocked(ev api.Event) {
 	if (ev.Type == "created" || ev.Type == "updated") && ev.Work != nil && ev.Work.Status == api.StatusCompleted {
 		// A completed work is gone from every list: clients drop it rather
 		// than show (or add back) its record.
@@ -1437,7 +1714,7 @@ func (s *Server) broadcast(ev api.Event) {
 	}
 	subs := s.subs
 	if chatEvent(ev.Type) {
-		subs = s.chatSubsLocked()
+		subs = s.chatSubs
 	}
 	for ch := range subs {
 		select {
@@ -1482,82 +1759,33 @@ func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// attachHandler streams a work's terminal: a tmux client runs in a PTY here,
-// its output goes to the WebSocket as binary messages, binary messages
-// coming back are typed into it, and a text message {"type":"resize"} sizes it.
-func (s *Server) attachHandler(w http.ResponseWriter, r *http.Request) {
-	wk, err := s.Store.Get(r.PathValue("id"))
-	if err != nil {
-		http.Error(w, "no such work", http.StatusNotFound)
-		return
-	}
-	if _, err := s.Tmux.Run("has-session", "-t", "="+wk.Session); err != nil {
-		http.Error(w, "work has no session", http.StatusNotFound)
-		return
-	}
-	c, err := websocket.Accept(w, r, nil)
-	if err != nil {
-		return
-	}
-	defer c.CloseNow()
-	c.SetReadLimit(1 << 20)
-
-	cmd := s.Tmux.Command("attach-session", "-t", "="+wk.Session)
-	cmd.Env = append(cmd.Env, "TERM=xterm-256color")
-	f, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 80, Rows: 24})
-	if err != nil {
-		_ = c.Close(websocket.StatusInternalError, err.Error())
-		return
-	}
-	defer func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		_ = f.Close()
-	}()
-
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	go func() {
-		defer cancel()
-		buf := make([]byte, 32*1024)
-		for {
-			n, err := f.Read(buf)
-			if n > 0 {
-				if werr := c.Write(ctx, websocket.MessageBinary, buf[:n]); werr != nil {
-					return
-				}
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
-	for {
-		typ, data, err := c.Read(ctx)
-		if err != nil {
-			return
-		}
-		if typ == websocket.MessageText {
-			var rs api.Resize
-			if json.Unmarshal(data, &rs) == nil && rs.Type == "resize" && rs.Cols > 0 && rs.Rows > 0 {
-				_ = pty.Setsize(f, &pty.Winsize{Cols: uint16(rs.Cols), Rows: uint16(rs.Rows)})
-			}
-			continue
-		}
-		if _, err := f.Write(data); err != nil {
-			if !errors.Is(err, io.EOF) {
-				return
-			}
-		}
-	}
-}
-
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func decode(r *http.Request, v any) error {
-	return json.NewDecoder(r.Body).Decode(v)
+// maxBody is the most a JSON request body may hold. Attachments, which
+// are bigger, are read by their own handlers with their own limit.
+const maxBody = 1 << 20
+
+// decode reads a JSON request body of at most maxBody bytes into v. When
+// it can't, it answers 400 with the reason and returns false.
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(v); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+// decodeOptional is decode for a request whose body may be left out: an
+// empty body leaves v as it was.
+func decodeOptional(w http.ResponseWriter, r *http.Request, v any) bool {
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(v)
+	if err != nil && !errors.Is(err, io.EOF) {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return false
+	}
+	return true
 }

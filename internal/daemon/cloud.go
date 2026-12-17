@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -182,10 +181,10 @@ func knownProvider(name string) bool {
 // returned. The key is never logged or sent back.
 func (s *Server) SetProviderKey(ctx context.Context, name, key string) (api.Provider, error) {
 	if !knownProvider(name) {
-		return api.Provider{}, errors.New("unknown provider " + name)
+		return api.Provider{}, badRequest("unknown provider " + name)
 	}
 	if name == "aws" {
-		return api.Provider{}, errors.New("AWS uses a profile, not a key: PUT /providers/aws")
+		return api.Provider{}, badRequest("AWS uses a profile, not a key: PUT /providers/aws")
 	}
 	key = strings.TrimSpace(key)
 	if key == "" {
@@ -195,7 +194,7 @@ func (s *Server) SetProviderKey(ctx context.Context, name, key string) (api.Prov
 	_, err := newProvider(name, key).Check(cctx)
 	cancel()
 	if err != nil {
-		return api.Provider{}, errors.New("the key didn't work: " + err.Error())
+		return api.Provider{}, badRequest("the key didn't work: " + err.Error())
 	}
 	if err := s.keys().Save(name, key); err != nil {
 		return api.Provider{}, err
@@ -216,8 +215,7 @@ func (s *Server) providerStatus(ctx context.Context, name string) api.Provider {
 
 func (s *Server) setProviderHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.SetProviderKey
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	p, err := s.SetProviderKey(r.Context(), r.PathValue("name"), req.Key)
@@ -256,7 +254,7 @@ func (s *Server) Scan(names []string) (api.ScanResult, error) {
 	for _, n := range names {
 		p, ok := byName[n]
 		if !ok {
-			return api.ScanResult{}, errors.New("no repo named " + n + " in the work dir")
+			return api.ScanResult{}, badRequest("no repo named " + n + " in the work dir")
 		}
 		paths = append(paths, p)
 	}
@@ -440,10 +438,10 @@ func (s *Server) NewMachine(ctx context.Context, req api.NewMachine) (api.CloudB
 func (s *Server) newBox(ctx context.Context, req api.NewMachine, machine *machineRecord) (api.CloudBox, error) {
 	p := s.provider(req.Provider)
 	if p == nil {
-		return api.CloudBox{}, errors.New(req.Provider + " isn't set up: add its API key in Settings > Providers")
+		return api.CloudBox{}, badRequest(req.Provider + " isn't set up: add its API key in Settings > Providers")
 	}
 	if req.VCPU < 1 || req.MemoryGiB < 1 {
-		return api.CloudBox{}, errors.New("choose at least 1 vCPU and 1 GiB of memory")
+		return api.CloudBox{}, badRequest("choose at least 1 vCPU and 1 GiB of memory")
 	}
 	labels := map[string]string{}
 	if len(req.Repos) > 0 {
@@ -454,13 +452,13 @@ func (s *Server) newBox(ctx context.Context, req api.NewMachine, machine *machin
 	}
 	name := cloud.CleanName(req.Name)
 	if strings.TrimSpace(req.Name) != "" && name == "" {
-		return api.CloudBox{}, errors.New("the name needs letters or digits")
+		return api.CloudBox{}, badRequest("the name needs letters or digits")
 	}
 	taken := s.takenNames(ctx)
 	if name == "" {
 		name = cloud.PastaName(taken, nil)
 	} else if taken[name] {
-		return api.CloudBox{}, fmt.Errorf("a machine is already called %s", name)
+		return api.CloudBox{}, badRequestf("a machine is already called %s", name)
 	}
 	spec := cloud.Spec{Name: name, VCPU: req.VCPU, MemoryGiB: req.MemoryGiB,
 		DiskGiB: cloud.DefaultDiskGiB, AutoStopMinutes: req.AutoStopMinutes, Labels: labels, Docker: api.WantsDocker(req.Needs)}
@@ -477,7 +475,7 @@ func (s *Server) newBox(ctx context.Context, req api.NewMachine, machine *machin
 	}
 	if machine != nil {
 		machine.Name = name
-		s.updateBox(m.ID, func(r *boxRecord) {
+		s.upsertBox(m.ID, func(r *boxRecord) {
 			*r = boxRecord{Provider: req.Provider, Phase: api.PhaseCreating, Needs: req.Needs, Role: api.RoleMachine, Machine: machine}
 		})
 		return s.cloudBox(p, m, req.Provider), nil
@@ -489,10 +487,10 @@ func (s *Server) newBox(ctx context.Context, req api.NewMachine, machine *machin
 
 // bringUp waits for a new machine to run, then installs what it needs.
 func (s *Server) bringUp(p cloud.Provider, id string, needs []api.Need) {
-	rec, _ := s.boxRecord(id)
+	// Only the install's own fields change: a Stop or Destroy pressed
+	// meanwhile keeps its pending state, and a deleted box stays deleted.
 	fail := func(msg, tail string) {
-		rec.Phase, rec.Error, rec.LogTail, rec.Step = api.PhaseFailed, msg, tail, ""
-		s.saveBox(id, rec)
+		s.updateBox(id, func(r *boxRecord) { r.Phase, r.Error, r.LogTail, r.Step = api.PhaseFailed, msg, tail, "" })
 	}
 	deadline := time.Now().Add(bootTimeout)
 	for {
@@ -516,14 +514,14 @@ func (s *Server) bringUp(p cloud.Provider, id string, needs []api.Need) {
 		}
 		break
 	}
-	s.install(p, id, needs, &rec, fail)
+	s.install(p, id, needs, fail)
 }
 
 // install runs the first-boot install on a running box and follows it:
 // the script is started detached (cloud.StartSetup), then short commands
 // read its step and, once it ends, its exit code. The box is ready only
 // when the script exited 0 and its ready marker is there.
-func (s *Server) install(p cloud.Provider, id string, needs []api.Need, rec *boxRecord, fail func(msg, tail string)) {
+func (s *Server) install(p cloud.Provider, id string, needs []api.Need, fail func(msg, tail string)) {
 	run := func(cmd string, t time.Duration) (cloud.Result, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), t+30*time.Second)
 		defer cancel()
@@ -535,8 +533,10 @@ func (s *Server) install(p cloud.Provider, id string, needs []api.Need, rec *box
 		}
 		return ""
 	}
-	rec.Phase, rec.Step, rec.Error, rec.LogTail, rec.Verified, rec.Versions = api.PhaseInstalling, "", "", "", false, ""
-	s.saveBox(id, *rec)
+	s.updateBox(id, func(r *boxRecord) {
+		r.Phase, r.Step, r.Error, r.LogTail, r.Verified, r.Versions = api.PhaseInstalling, "", "", "", false, ""
+	})
+	step := ""
 	res, err := run(cloud.StartSetup(cloud.Bootstrap(needs)), 2*time.Minute)
 	switch {
 	case err != nil:
@@ -558,9 +558,9 @@ func (s *Server) install(p cloud.Provider, id string, needs []api.Need, rec *box
 			continue // a blip; ask again
 		}
 		st := cloud.ParseSetup(res.Output)
-		if st.Step != "" && st.Step != rec.Step {
-			rec.Step = st.Step
-			s.saveBox(id, *rec)
+		if st.Step != "" && st.Step != step {
+			step = st.Step
+			s.updateBox(id, func(r *boxRecord) { r.Step = step })
 		}
 		if !st.Done {
 			if time.Now().After(deadline) {
@@ -578,15 +578,17 @@ func (s *Server) install(p cloud.Provider, id string, needs []api.Need, rec *box
 			fail("the install ended but its ready marker isn't there", logTail())
 			return
 		}
-		rec.Phase, rec.Step, rec.Error, rec.LogTail = api.PhaseReady, "", "", ""
-		rec.Verified, rec.Versions = true, strings.TrimSpace(chk.Output)
+		versions := strings.TrimSpace(chk.Output)
 		if api.WantsDocker(needs) {
 			// Docker not coming up leaves the box usable; the versions say so.
 			if st := waitDocker(p, id, dockerWait); st != "" {
-				rec.Versions += "\ndocker engine: " + st
+				versions += "\ndocker engine: " + st
 			}
 		}
-		s.saveBox(id, *rec)
+		s.updateBox(id, func(r *boxRecord) {
+			r.Phase, r.Step, r.Error, r.LogTail = api.PhaseReady, "", "", ""
+			r.Verified, r.Versions = true, versions
+		})
 		return
 	}
 }
@@ -596,7 +598,7 @@ func (s *Server) install(p cloud.Provider, id string, needs []api.Need, rec *box
 func (s *Server) Rerun(ctx context.Context, provider, id string) error {
 	p := s.provider(provider)
 	if p == nil {
-		return errors.New(provider + " isn't set up")
+		return badRequest(provider + " isn't set up")
 	}
 	m, err := p.Get(ctx, id)
 	if err != nil {
@@ -625,8 +627,7 @@ func (s *Server) rerunHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) newMachineHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.NewMachine
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	box, err := s.NewMachine(r.Context(), req)
@@ -748,36 +749,40 @@ func (s *Server) cloudMachines(ctx context.Context) []api.Machine {
 func (s *Server) cloudAction(ctx context.Context, provider, id, action string) error {
 	p := s.machineProvider(provider)
 	if p == nil {
-		return errors.New(provider + " isn't set up")
+		return badRequest(provider + " isn't set up")
 	}
 	if provider == cloud.SSHProviderName {
 		if action != "delete" {
-			return errors.New("Lasagna can't start or stop a host from ~/.ssh/config")
+			return badRequest("Lasagna can't start or stop a host from ~/.ssh/config")
 		}
 		// Forgetting it: signed out, its node removed, its record gone.
 		s.signOutMachine(p, id)
-		_ = os.Remove(s.boxPath(id))
-		s.forgetMachines()
+		s.forgetBox(id)
 		return nil
 	}
 	pending := map[string]string{"start": api.PendingStarting, "stop": api.PendingStopping, "delete": api.PendingDeleting}[action]
 	if pending == "" {
-		return errors.New("unknown action " + action)
-	}
-	rec, _ := s.boxRecord(id)
-	if rec.Pending != "" {
-		return errors.New("it's already " + rec.Pending)
+		return badRequest("unknown action " + action)
 	}
 	if action == "stop" && s.boxBusy(id) > 0 {
-		return errors.New("a command is running on it; stop it once that finishes")
+		return badRequest("a command is running on it; stop it once that finishes")
 	}
 	if s.resizing(id) {
-		return errors.New("it's being resized; wait for that to finish")
+		return badRequest("it's being resized; wait for that to finish")
 	}
-	rec.Provider = provider
-	rec.Pending, rec.PendingSince, rec.ActionError = pending, time.Now().Unix(), ""
-	rec.Resize = nil
-	s.saveBox(id, rec)
+	// Checked and set in one step, so two clicks can't both start it.
+	already := ""
+	s.upsertBox(id, func(r *boxRecord) {
+		if already = r.Pending; already != "" {
+			return
+		}
+		r.Provider = provider
+		r.Pending, r.PendingSince, r.ActionError = pending, time.Now().Unix(), ""
+		r.Resize = nil
+	})
+	if already != "" {
+		return badRequest("it's already " + already)
+	}
 	// The provider can take minutes: the action runs on, the machine shows
 	// it as pending meanwhile, and its record keeps that across restarts
 	// of the app (not the daemon: a restarted daemon picks up from the
@@ -792,16 +797,12 @@ func (s *Server) cloudAction(ctx context.Context, provider, id, action string) e
 func (s *Server) settle(p cloud.Provider, id, action string) {
 	done := func(msg string) {
 		if action == "delete" && msg == "" {
-			_ = os.Remove(s.boxPath(id))
-			_ = os.Remove(s.meterPath(id))
+			s.forgetBox(id)
 			// Works still pointing at it build on this Mac again.
 			s.detachBox(id)
-			s.forgetMachines()
 			return
 		}
-		rec, _ := s.boxRecord(id)
-		rec.Pending, rec.PendingSince, rec.ActionError = "", 0, msg
-		s.saveBox(id, rec)
+		s.updateBox(id, func(r *boxRecord) { r.Pending, r.PendingSince, r.ActionError = "", 0, msg })
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	var err error

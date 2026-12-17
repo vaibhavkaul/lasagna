@@ -35,7 +35,7 @@ struct ScreenFrame: Codable, Equatable {
 /// The work's agent pane, live: frames down, keys up. While it shows, the
 /// work's window is fitted to it through the screen stream's fit, and given
 /// back (unfit, then the stream closed) when it hides, so the daemon's
-/// viewer counting hands the window back to the TUI.
+/// viewer counting lets the window follow its tmux clients again.
 struct TerminalPane: View {
     @Environment(AppStore.self) private var store
     let work: Work
@@ -58,7 +58,8 @@ struct TerminalPane: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                TerminalRepresentable(client: store.client, workID: work.id, ended: $ended, scrolledBack: $scrolledBack,
+                TerminalRepresentable(client: store.client, workID: work.id, remote: work.isRemote,
+                                      ended: $ended, scrolledBack: $scrolledBack,
                                       look: Palette.terminal, dark: scheme == .dark)
                     .id(work.id)
                     .padding(10)
@@ -113,6 +114,9 @@ struct ScrolledBackChip: View {
 struct TerminalRepresentable: NSViewRepresentable {
     let client: DaemonClient
     let workID: String
+    /// The work runs on another machine: its output can't use this Mac's
+    /// clipboard.
+    var remote = false
     @Binding var ended: String?
     @Binding var scrolledBack: Bool
     /// The theme's terminal colours, and whether they're drawn dark: the
@@ -121,7 +125,7 @@ struct TerminalRepresentable: NSViewRepresentable {
     var dark = false
 
     func makeCoordinator() -> ScreenStream {
-        let stream = ScreenStream(client: client, workID: workID) { why in
+        let stream = ScreenStream(client: client, workID: workID, remote: remote) { why in
             DispatchQueue.main.async { ended = why }
         }
         stream.onScrolled = { back in
@@ -183,11 +187,15 @@ struct TerminalRepresentable: NSViewRepresentable {
 }
 
 /// The screen stream of one work, drawn into a SwiftTerm view.
-final class ScreenStream: NSObject, TerminalViewDelegate, @unchecked Sendable {
+@MainActor
+final class ScreenStream: NSObject, TerminalViewDelegate {
     private let client: DaemonClient
     private let workID: String
+    /// Runs on another machine: OSC 52 can't write or read the clipboard.
+    private let remote: Bool
     private let onEnd: (String?) -> Void
     private var task: URLSessionWebSocketTask?
+    private var receiving: Task<Void, Never>?
     private weak var view: SwiftTerm.TerminalView?
     private var size: (cols: Int, rows: Int) = (0, 0)
     private var closed = false
@@ -203,9 +211,10 @@ final class ScreenStream: NSObject, TerminalViewDelegate, @unchecked Sendable {
         self?.write(["t": "scroll", "lines": lines])
     }
 
-    init(client: DaemonClient, workID: String, onEnd: @escaping (String?) -> Void) {
+    init(client: DaemonClient, workID: String, remote: Bool = false, onEnd: @escaping (String?) -> Void) {
         self.client = client
         self.workID = workID
+        self.remote = remote
         self.onEnd = onEnd
     }
 
@@ -253,31 +262,31 @@ final class ScreenStream: NSObject, TerminalViewDelegate, @unchecked Sendable {
         receive()
     }
 
+    /// Reads frames until the socket fails or closes. Decoding is off the
+    /// main actor; drawing is on it.
     private func receive() {
-        task?.receive { [weak self] result in
-            guard let self else { return }
-            switch result {
-            case .success(let msg):
-                var data: Data?
-                switch msg {
-                case .string(let s): data = Data(s.utf8)
-                case .data(let d): data = d
-                @unknown default: break
-                }
-                if let data, let frame = try? JSONDecoder().decode(ScreenFrame.self, from: data) {
-                    DispatchQueue.main.async {
-                        self.saw(frame)
-                        self.view?.feed(text: frame.drawing)
-                    }
-                }
-                self.receive()
-            case .failure:
-                if !self.closed {
-                    let why = self.task?.closeReason.flatMap { String(data: $0, encoding: .utf8) }
-                    self.onEnd(why?.isEmpty == false ? why : "The terminal stream ended")
-                }
+        guard let t = task else { return }
+        receiving = Task { [weak self] in
+            while let msg = try? await t.receive() {
+                guard let frame = await Self.decode(msg) else { continue }
+                guard let self else { return }
+                self.saw(frame)
+                self.view?.feed(text: frame.drawing)
             }
+            guard let self, !self.closed else { return }
+            let why = t.closeReason.flatMap { String(data: $0, encoding: .utf8) }
+            self.onEnd(why.nonEmpty ?? "The terminal stream ended")
         }
+    }
+
+    nonisolated private static func decode(_ msg: URLSessionWebSocketTask.Message) async -> ScreenFrame? {
+        let data: Data
+        switch msg {
+        case .string(let s): data = Data(s.utf8)
+        case .data(let d): data = d
+        @unknown default: return nil
+        }
+        return try? JSONDecoder().decode(ScreenFrame.self, from: data)
     }
 
     private func write(_ obj: [String: Any]) {
@@ -318,17 +327,17 @@ final class ScreenStream: NSObject, TerminalViewDelegate, @unchecked Sendable {
     }
 
     func clipboardCopy(source: SwiftTerm.TerminalView, content: Data) {
-        guard let s = String(data: content, encoding: .utf8) else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(s, forType: .string)
+        guard !remote, let s = String(data: content, encoding: .utf8) else { return }
+        Pasteboard.copy(s)
     }
 
     func clipboardRead(source: SwiftTerm.TerminalView) -> Data? {
-        NSPasteboard.general.string(forType: .string).map { Data($0.utf8) }
+        guard !remote else { return nil }
+        return NSPasteboard.general.string(forType: .string).map { Data($0.utf8) }
     }
 
     func requestOpenLink(source: SwiftTerm.TerminalView, link: String, params: [String: String]) {
-        if let u = URL(string: link) { NSWorkspace.shared.open(u) }
+        SafeURL.open(link)
     }
 
     func setTerminalTitle(source: SwiftTerm.TerminalView, title: String) {}

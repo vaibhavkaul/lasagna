@@ -2,9 +2,11 @@ package work
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
@@ -90,6 +92,29 @@ func TestPreTrustNewFile(t *testing.T) {
 	}
 }
 
+// The daemon pre-trusts several works' folders at once: every folder ends
+// up trusted.
+func TestPreTrustConcurrent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".claude.json")
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := PreTrust(path, fmt.Sprintf("/w/%d", i)); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	b, _ := os.ReadFile(path)
+	for i := range 8 {
+		if !strings.Contains(string(b), fmt.Sprintf(`"/w/%d"`, i)) {
+			t.Errorf("/w/%d isn't trusted: %s", i, b)
+		}
+	}
+}
+
 func TestClaudeMD(t *testing.T) {
 	md := ClaudeMD(api.Work{ID: "w-1", Summary: "Fix login"})
 	for _, want := range []string{"Lasagna work w-1", "Fix login", "`work_get`", "`ticket_create`", "`ticket_link`", "`work_set_summary`", "`pr_create`", "asks the user in its app",
@@ -105,11 +130,11 @@ func TestClaudeMD(t *testing.T) {
 
 func TestAttachmentsInFirstPrompt(t *testing.T) {
 	w := api.Work{ID: "w-1", Summary: "Login is cut off"}
-	if got := FirstPrompt(w); got != "Login is cut off" {
+	if got := FirstPromptFrom(w, ""); got != "Login is cut off" {
 		t.Fatalf("FirstPrompt without images = %q", got)
 	}
 	w.Attachments = []api.Attachment{{N: 1, Path: "attachments/1-shot.png"}, {N: 2, Path: "attachments/2-more.png"}}
-	if got := FirstPrompt(w); !strings.Contains(got, "Screenshots attached for this work: attachments/1-shot.png, attachments/2-more.png. Read them first.") {
+	if got := FirstPromptFrom(w, ""); !strings.Contains(got, "Screenshots attached for this work: attachments/1-shot.png, attachments/2-more.png. Read them first.") {
 		t.Fatalf("FirstPrompt = %q", got)
 	}
 }

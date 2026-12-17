@@ -110,7 +110,7 @@ func TestTools(t *testing.T) {
 		Attachments: []api.Attachment{{N: 1, Name: "shot.png", Path: "attachments/1-shot.png"}}}}
 	ctx := context.Background()
 	st, ct := mcp.NewInMemoryTransports()
-	if _, err := New(f, "w-1").Connect(ctx, st, nil); err != nil {
+	if _, err := New(func(context.Context) Backend { return f }, "w-1").Connect(ctx, st, nil); err != nil {
 		t.Fatal(err)
 	}
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(ctx, ct, nil)
@@ -230,7 +230,7 @@ func TestAskTeammate(t *testing.T) {
 	f := &fake{w: api.Work{ID: "w-1", Summary: "Retry failed invoice webhooks"}}
 	ctx := context.Background()
 	st, ct := mcp.NewInMemoryTransports()
-	if _, err := New(f, "w-1").Connect(ctx, st, nil); err != nil {
+	if _, err := New(func(context.Context) Backend { return f }, "w-1").Connect(ctx, st, nil); err != nil {
 		t.Fatal(err)
 	}
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(ctx, ct, nil)

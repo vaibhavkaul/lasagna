@@ -46,3 +46,14 @@ func UseAWS(f func(set api.AWSSettings) cloud.Provider) (restore func()) {
 	newAWS = f
 	return func() { newAWS = old }
 }
+
+// MachineInvite is the invite a cloud machine joins with, through its
+// tunnel or relay (tests).
+func (s *Server) MachineInvite(name string) string { return s.newInvite(name, false) }
+
+// ListensOnNetwork reports whether the network listener is up (tests).
+func (s *Server) ListensOnNetwork() bool {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	return s.web.srv != nil
+}

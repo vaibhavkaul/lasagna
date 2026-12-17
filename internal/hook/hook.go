@@ -5,16 +5,14 @@
 package hook
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
-	"net"
-	"net/http"
 	"os"
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/client"
 )
 
 // Timeout bounds the whole hook.
@@ -28,22 +26,7 @@ func Send(ctx context.Context, socket, workID, event string, stdin io.Reader) er
 		b, _ := io.ReadAll(io.LimitReader(stdin, 1<<20))
 		_ = json.Unmarshal(b, &payload)
 	}
-	body, err := json.Marshal(api.Hook{Work: workID, Event: event, Payload: payload})
-	if err != nil {
-		return err
-	}
-	c := unixClient(socket)
-	req, err := http.NewRequestWithContext(ctx, "POST", "http://lasagna/hooks", bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.Do(req)
-	if err != nil {
-		return err
-	}
-	resp.Body.Close()
-	return nil
+	return client.Socket(socket).WithContext(ctx).Hook(api.Hook{Work: workID, Event: event, Payload: payload})
 }
 
 // Run is the command. It always exits 0.
@@ -53,7 +36,9 @@ func Run(args []string) {
 		return
 	}
 	if args[0] == "guard" {
-		Guard(socketAsker{socket}, workID, os.Stdin, os.Stdout)
+		ctx, cancel := context.WithTimeout(context.Background(), GuardTimeout)
+		defer cancel()
+		Guard(client.Socket(socket).WithContext(ctx), workID, os.Stdin, os.Stdout)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
@@ -110,42 +95,4 @@ func Guard(a Asker, workID string, stdin io.Reader, stdout io.Writer) {
 		return
 	}
 	_ = json.NewEncoder(stdout).Encode(map[string]any{"hookSpecificOutput": out})
-}
-
-type socketAsker struct {
-	socket string
-}
-
-func (s socketAsker) Guard(g api.Guard) (api.GuardDecision, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), GuardTimeout)
-	defer cancel()
-	body, err := json.Marshal(g)
-	if err != nil {
-		return api.GuardDecision{}, err
-	}
-	req, err := http.NewRequestWithContext(ctx, "POST", "http://lasagna/guard", bytes.NewReader(body))
-	if err != nil {
-		return api.GuardDecision{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := unixClient(s.socket).Do(req)
-	if err != nil {
-		return api.GuardDecision{}, err
-	}
-	defer resp.Body.Close()
-	var d api.GuardDecision
-	if resp.StatusCode >= 300 {
-		return d, nil
-	}
-	err = json.NewDecoder(resp.Body).Decode(&d)
-	return d, err
-}
-
-func unixClient(socket string) *http.Client {
-	return &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", socket)
-		},
-	}}
 }

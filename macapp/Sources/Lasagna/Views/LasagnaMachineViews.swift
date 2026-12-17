@@ -129,8 +129,7 @@ struct StageRow: View {
 
     private var took: String? {
         guard stage.state == StageState.done, let s = stage.started, let e = stage.ended, e >= s else { return nil }
-        let d = Int(e - s)
-        return d < 60 ? "\(d)s" : "\(d / 60)m \(d % 60)s"
+        return Formatting.duration(seconds: Int(e - s))
     }
 
     @ViewBuilder private var icon: some View {
@@ -160,10 +159,9 @@ struct LasagnaMachineCard: View {
     /// Set by snapshots: what the Repos and Claude setup steps list.
     var previewRepos: [RepoOption]?
     var previewClaude: [ClaudeItem]?
-    @State private var asking = false
     @State private var confirmDestroy = false
     @State private var confirmSleep = false
-    @State private var error: String?
+    @State private var action = ActionState()
 
     private var setup: MachineSetup? { box.machine }
     private var isSSH: Bool { box.provider == "ssh" }
@@ -202,9 +200,8 @@ struct LasagnaMachineCard: View {
                 sleepSection(setup)
             }
             actions
-            if let error = error ?? box.actionError, !error.isEmpty {
-                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+            if let error = action.error ?? box.actionError, !error.isEmpty {
+                ErrorText(error)
             }
         }
         .padding(14)
@@ -247,7 +244,7 @@ struct LasagnaMachineCard: View {
                     if waking || box.isDestroying || (setup.map { $0.current?.state == StageState.running } ?? false) {
                         ProgressView().controlSize(.mini)
                     } else {
-                        Circle().fill(CloudMachineFormat.dot(box).color).frame(width: 7, height: 7)
+                        StatusDot(color: CloudMachineFormat.dot(box).color)
                     }
                     Text(CloudMachineFormat.status(box, waking: waking)).lineLimit(1)
                 }
@@ -385,7 +382,7 @@ struct LasagnaMachineCard: View {
                         act { _ = try await store.client.setMachineSleep(box.provider, box.id, minutes: m) }
                     })) {
                         ForEach(Self.sleepChoices(s.sleepMinutes), id: \.self) { m in
-                            Text(CloudMachineFormat.minutes(m)).tag(m)
+                            Text(Formatting.minutes(m)).tag(m)
                         }
                     }
                     .labelsHidden().fixedSize()
@@ -425,41 +422,30 @@ struct LasagnaMachineCard: View {
             Button(isSSH ? "Forget…" : "Destroy…") { confirmDestroy = true }
                 .buttonStyle(LasagnaButton(kind: .danger))
                 .help(isSSH ? "Signs it out of GitHub and Claude, then forgets the host" : "Signs it out of GitHub and Claude, then deletes the box")
-            if asking { ProgressView().controlSize(.small) }
+            if action.busy { ProgressView().controlSize(.small) }
             Spacer()
         }
-        .disabled(asking || box.isDestroying)
+        .disabled(action.busy || box.isDestroying)
     }
 
     private func sleepNow(force: Bool) {
         guard live else { return }
-        asking = true
-        error = nil
-        Task {
+        action.run {
             do {
                 _ = try await store.client.sleepMachineNow(box.provider, box.id, force: force)
-                await store.refreshMachines()
             } catch let e as DaemonError where e.status == 409 && !force {
                 confirmSleep = true
-            } catch {
-                self.error = error.localizedDescription
+                return
             }
-            asking = false
+            await store.refreshMachines()
         }
     }
 
     private func act(_ f: @escaping () async throws -> Void) {
         guard live else { return }
-        asking = true
-        error = nil
-        Task {
-            do {
-                try await f()
-                await store.refreshMachines()
-            } catch {
-                self.error = error.localizedDescription
-            }
-            asking = false
+        action.run {
+            try await f()
+            await store.refreshMachines()
         }
     }
 }
@@ -479,8 +465,7 @@ struct MakeMachineSheet: View {
     var live = true
     let done: (Bool) -> Void
     @State private var sleepMinutes = 30
-    @State private var asking = false
-    @State private var error: String?
+    @State private var action = ActionState()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -503,22 +488,21 @@ struct MakeMachineSheet: View {
             HStack(spacing: 8) {
                 Text("Sleeps").font(.ui(size: 13)).foregroundStyle(Palette.text2)
                 Picker("", selection: $sleepMinutes) {
-                    ForEach([15, 30, 60, 120], id: \.self) { Text(CloudMachineFormat.minutes($0)).tag($0) }
+                    ForEach([15, 30, 60, 120], id: \.self) { Text(Formatting.minutes($0)).tag($0) }
                 }
                 .labelsHidden().fixedSize()
                 Text("after its last work goes idle").font(.ui(size: 13)).foregroundStyle(Palette.text2)
             }
-            if let error {
-                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+            if let error = action.error {
+                ErrorText(error)
             }
             HStack(spacing: 8) {
                 Button("Cancel") { done(false) }.buttonStyle(LasagnaButton(kind: .quiet))
                 Spacer()
-                if asking { ProgressView().controlSize(.small) }
+                if action.busy { ProgressView().controlSize(.small) }
                 Button(adopting ? "Add it" : "Make it a Lasagna machine") { make() }
                     .buttonStyle(LasagnaButton(kind: .primary))
-                    .disabled(asking)
+                    .disabled(action.busy)
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -536,17 +520,10 @@ struct MakeMachineSheet: View {
 
     private func make() {
         guard live else { return }
-        asking = true
-        error = nil
-        Task {
-            do {
-                _ = try await store.client.makeLasagnaMachine(MakeMachine(provider: provider, id: id, sleepMinutes: sleepMinutes))
-                await store.refreshMachines()
-                done(true)
-            } catch {
-                self.error = error.localizedDescription
-            }
-            asking = false
+        action.run {
+            _ = try await store.client.makeLasagnaMachine(MakeMachine(provider: provider, id: id, sleepMinutes: sleepMinutes))
+            await store.refreshMachines()
+            done(true)
         }
     }
 }
@@ -584,7 +561,7 @@ struct AdoptSandboxSheet: View {
                 .surface(Palette.canvas, radius: 10)
             }
             if let error {
-                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                ErrorText(error)
             }
             HStack {
                 Spacer()

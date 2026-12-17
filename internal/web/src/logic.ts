@@ -1,7 +1,8 @@
 // The web UI's rules that need no page: how tall the app is while a
 // phone's keyboard is up, where an @mention goes, how an approval and a
-// delivery read, and which pair items Send all takes. Kept free of the DOM
-// and of Preact so route_test.go can run them in node.
+// delivery read, which pair items Send all takes, and the agent's markdown
+// as HTML. Kept free of the DOM and of Preact so logic_test.go can run them
+// in node.
 
 // ---- the visible viewport ----------------------------------------------------
 
@@ -28,8 +29,9 @@ export function viewportFrame(v: Viewport): { height: number; shift: number; key
 
 export type Person = { login: string; name?: string; asks?: any[]; style?: any[]; blocks?: any[] };
 
-const displayOf = (t: Person) => (t.name || '').trim() || t.login;
-export const firstNameOf = (t: Person) => displayOf(t).split(/\s+/)[0] || t.login;
+// A person as shown: their name, else their login; and their first name.
+export const display = (t: Person) => (t.name || '').trim() || t.login || '';
+export const firstName = (t: Person) => display(t).split(/\s+/)[0] || t.login || '';
 // Whether a teammate's profile is built: only they can be asked.
 export const hasProfile = (t: Person) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0;
 const same = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
@@ -46,8 +48,8 @@ export function mentionQuery(text: string): string | null {
 // a profile whose first name, login or name starts with the query.
 export function mentionCandidates<T extends Person>(query: string, pair: string | undefined, people: T[]): T[] {
   const q = query.toLowerCase();
-  const found = people.filter(hasProfile).filter((t) => !q || firstNameOf(t).toLowerCase().startsWith(q)
-    || t.login.toLowerCase().startsWith(q) || displayOf(t).toLowerCase().startsWith(q));
+  const found = people.filter(hasProfile).filter((t) => !q || firstName(t).toLowerCase().startsWith(q)
+    || t.login.toLowerCase().startsWith(q) || display(t).toLowerCase().startsWith(q));
   return [...found.filter((t) => same(t.login, pair)), ...found.filter((t) => !same(t.login, pair))];
 }
 
@@ -59,7 +61,7 @@ export function mentionRoute(text: string, pair: string | undefined, people: Per
   if (!t.startsWith('@')) return null;
   const name = /^@(\S+)/.exec(t)?.[1] || '';
   if (!name) return null;
-  const matches = people.filter(hasProfile).filter((p) => same(firstNameOf(p), name) || same(p.login, name));
+  const matches = people.filter(hasProfile).filter((p) => same(firstName(p), name) || same(p.login, name));
   const who = matches.find((p) => same(p.login, pair)) || matches[0];
   if (!who) return null;
   return { login: who.login, question: t.slice(name.length + 1).trim() };
@@ -171,3 +173,84 @@ export const pairNewest = (items: { at?: number }[]) => items.reduce((m, x) => M
 // The user's own questions (from the tab or the composer) don't count.
 export const pairUnread = (items: { at?: number; via?: string; state?: string }[], seen: number) =>
   items.filter((x) => (x.at || 0) > seen && x.via !== 'tab' && x.via !== 'composer' && x.state !== 'thinking').length;
+
+// ---- markdown ------------------------------------------------------------
+
+// A small markdown renderer for the agent's replies: everything is escaped,
+// and only these tags are made: headings, paragraphs, lists, quotes, code,
+// tables, bold, italic, inline code and http(s) links.
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+// A line's inline markup. Code spans and links are made first and held as
+// \u0000<n>\u0000 placeholders, so bold and italic never reach inside them
+// (an underscore in a URL stays one); the text can't hold one of its own,
+// as NULs are dropped first.
+function inline(src: string): string {
+  const held: string[] = [];
+  const hold = (html: string) => { held.push(html); return `\u0000${held.length - 1}\u0000`; };
+  const put = (s: string) => s.replace(/\u0000(\d+)\u0000/g, (_m, i) => held[+i]);
+  let s = src.replace(/\u0000/g, '').replace(/`([^`]+)`/g, (_m, c) => hold(`<code>${esc(c)}</code>`));
+  s = esc(s);
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)\u0000]+)\)/g, (_m, t, u) => hold(`<a href="${u}" target="_blank" rel="noopener">${put(emphasis(t))}</a>`));
+  return put(emphasis(s));
+}
+function emphasis(s: string): string {
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
+  return s.replace(/(^|[\s(])_([^_\s][^_]*)_(?=[\s.,;:)!?]|$)/g, '$1<em>$2</em>');
+}
+
+export function markdown(src: string): string {
+  const lines = (src || '').replace(/\r/g, '').split('\n');
+  const out: string[] = [];
+  let i = 0;
+  const cells = (l: string) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+  while (i < lines.length) {
+    const l = lines[i];
+    if (/^\s*```/.test(l)) {
+      const body: string[] = [];
+      i++;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) body.push(lines[i++]);
+      i++;
+      out.push(`<pre><button type="button" class="copy" data-copy aria-label="Copy code">Copy</button><code>${esc(body.join('\n'))}</code></pre>`);
+      continue;
+    }
+    if (/^\s*$/.test(l)) { i++; continue; }
+    const hm = /^(#{1,6})\s+(.*)$/.exec(l);
+    if (hm) { const n = Math.min(3, hm[1].length); out.push(`<h${n}>${inline(hm[2])}</h${n}>`); i++; continue; }
+    if (l.includes('|') && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
+      const head = cells(l);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].includes('|') && lines[i].trim()) rows.push(cells(lines[i++]));
+      out.push('<div class="tbl"><table><thead><tr>' + head.map((c) => `<th>${inline(c)}</th>`).join('') + '</tr></thead><tbody>' +
+        rows.map((r) => '<tr>' + r.map((c) => `<td>${inline(c)}</td>`).join('') + '</tr>').join('') + '</tbody></table></div>');
+      continue;
+    }
+    if (/^\s*>/.test(l)) {
+      const q: string[] = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, ''));
+      out.push(`<blockquote>${inline(q.join(' '))}</blockquote>`);
+      continue;
+    }
+    if (/^\s*([-*+]|\d+[.)])\s+/.test(l)) {
+      const ordered = /^\s*\d/.test(l);
+      const items: string[] = [];
+      while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) {
+        let it = lines[i++].replace(/^\s*([-*+]|\d+[.)])\s+/, '');
+        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) it += ' ' + lines[i++].trim();
+        items.push(`<li>${inline(it)}</li>`);
+      }
+      out.push(ordered ? `<ol>${items.join('')}</ol>` : `<ul>${items.join('')}</ul>`);
+      continue;
+    }
+    const p: string[] = [];
+    while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,6}\s|>|[-*+]\s|\d+[.)]\s)/.test(lines[i])) {
+      if (lines[i].includes('|') && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) break;
+      p.push(lines[i++]);
+    }
+    if (p.length) out.push(`<p>${inline(p.join(' '))}</p>`);
+    else i++;
+  }
+  return out.join('');
+}

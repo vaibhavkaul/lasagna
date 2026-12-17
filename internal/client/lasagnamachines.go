@@ -16,7 +16,7 @@ func machinePath(provider, id string) string {
 // MakeMachine is POST /machines/lasagna: make a box a Lasagna machine.
 func (c *Client) MakeMachine(req api.MakeMachine) (api.MachineSetup, error) {
 	var out api.MachineSetup
-	return out, c.do(http.MethodPost, "/machines/lasagna", req, &out)
+	return out, c.doLong(http.MethodPost, "/machines/lasagna", req, &out)
 }
 
 // AdoptableBoxes is GET /machines/adoptable.
@@ -53,13 +53,13 @@ func (c *Client) MachineSetup(provider, id string) (api.MachineSetup, error) {
 // first that isn't done.
 func (c *Client) ResumeMachine(provider, id string) (api.MachineSetup, error) {
 	var out api.MachineSetup
-	return out, c.do(http.MethodPost, machinePath(provider, id)+"/resume", nil, &out)
+	return out, c.doLong(http.MethodPost, machinePath(provider, id)+"/resume", nil, &out)
 }
 
 // WakeMachine is POST .../machine/wake.
 func (c *Client) WakeMachine(provider, id string) (api.MachineSetup, error) {
 	var out api.MachineSetup
-	return out, c.do(http.MethodPost, machinePath(provider, id)+"/wake", nil, &out)
+	return out, c.doLong(http.MethodPost, machinePath(provider, id)+"/wake", nil, &out)
 }
 
 // SleepMachineNow is POST .../machine/sleep-now; force sleeps it even
@@ -92,19 +92,19 @@ func (c *Client) MachineSignIns(provider, id string, probe bool) (api.MachineSig
 // StartSignIn is POST .../machine/signin/{github|claude}.
 func (c *Client) StartSignIn(provider, id, tool string, req api.StartSignIn) (api.SignIn, error) {
 	var out api.SignIn
-	return out, c.do(http.MethodPost, machinePath(provider, id)+"/signin/"+url.PathEscape(tool), req, &out)
+	return out, c.doLong(http.MethodPost, machinePath(provider, id)+"/signin/"+url.PathEscape(tool), req, &out)
 }
 
 // SendClaudeCode is POST .../machine/signin/claude/code.
 func (c *Client) SendClaudeCode(provider, id, code string) (api.SignIn, error) {
 	var out api.SignIn
-	return out, c.do(http.MethodPost, machinePath(provider, id)+"/signin/claude/code", api.SignInCode{Code: code}, &out)
+	return out, c.doLong(http.MethodPost, machinePath(provider, id)+"/signin/claude/code", api.SignInCode{Code: code}, &out)
 }
 
 // CloneRepos is POST .../machine/repos.
 func (c *Client) CloneRepos(provider, id string, req api.MachineRepos) (api.MachineSetup, error) {
 	var out api.MachineSetup
-	return out, c.do(http.MethodPost, machinePath(provider, id)+"/repos", req, &out)
+	return out, c.doLong(http.MethodPost, machinePath(provider, id)+"/repos", req, &out)
 }
 
 // CopyClaude is POST .../machine/claude-setup.
@@ -113,17 +113,17 @@ func (c *Client) CopyClaude(provider, id string, items []string) (api.MachineSet
 	if items == nil {
 		items = []string{}
 	}
-	return out, c.do(http.MethodPost, machinePath(provider, id)+"/claude-setup", api.CopyClaude{Items: items}, &out)
+	return out, c.doLong(http.MethodPost, machinePath(provider, id)+"/claude-setup", api.CopyClaude{Items: items}, &out)
 }
 
 // CheckMachine is POST .../machine/check.
 func (c *Client) CheckMachine(provider, id string) (api.MachineSetup, error) {
 	var out api.MachineSetup
-	return out, c.do(http.MethodPost, machinePath(provider, id)+"/check", nil, &out)
+	return out, c.doLong(http.MethodPost, machinePath(provider, id)+"/check", nil, &out)
 }
 
 // FixMachineCheck is POST .../machine/check/fix.
 func (c *Client) FixMachineCheck(provider, id, name string) (api.MachineSetup, error) {
 	var out api.MachineSetup
-	return out, c.do(http.MethodPost, machinePath(provider, id)+"/check/fix", api.FixCheck{Name: name}, &out)
+	return out, c.doLong(http.MethodPost, machinePath(provider, id)+"/check/fix", api.FixCheck{Name: name}, &out)
 }

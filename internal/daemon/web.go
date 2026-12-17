@@ -73,8 +73,14 @@ func (s *Server) LoginCode() string {
 	st := s.webAuth()
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	now := st.now()
+	for c, exp := range st.codes {
+		if !now.Before(exp) {
+			delete(st.codes, c)
+		}
+	}
 	code := randomHex(16)
-	st.codes[code] = st.now().Add(loginCodeTTL)
+	st.codes[code] = now.Add(loginCodeTTL)
 	return code
 }
 
@@ -151,8 +157,9 @@ func (s *Server) webRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http
 		var req struct {
 			Token string `json:"token"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		// Anyone who can reach the daemon may ask: a sign-in is small.
+		r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+		if !decode(w, r, &req) {
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(req.Token)), []byte(s.Token)) != 1 {
@@ -226,7 +233,7 @@ func keepWork(to string, r *http.Request) string {
 // agentPane is the tmux target of a work's agent pane.
 func (s *Server) agentPane(w api.Work) (string, error) {
 	if _, err := s.Tmux.Run("has-session", "-t", "="+w.Session); err != nil {
-		return "", errors.New("this work has no running agent")
+		return "", badRequest("this work has no running agent")
 	}
 	target, err := s.Tmux.Run("show-options", "-v", "-t", "="+w.Session+":", "@lasagna_agent")
 	target = strings.TrimSpace(target)
@@ -256,8 +263,7 @@ func (s *Server) sendHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req Send
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	if req.Deliver && req.Enter && strings.TrimSpace(req.Text) != "" {
@@ -279,8 +285,8 @@ func (s *Server) sendHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// QuickKeys are the keys the web UI's buttons may press, by tmux name.
-var QuickKeys = map[string]bool{
+// quickKeys are the keys the web UI's buttons may press, by tmux name.
+var quickKeys = map[string]bool{
 	"Escape": true, "C-c": true, "Enter": true, "Tab": true, "BTab": true, "BSpace": true, "Space": true,
 	"Up": true, "Down": true, "Left": true, "Right": true,
 	"1": true, "2": true, "3": true, "4": true, "5": true, "y": true, "n": true,
@@ -296,8 +302,7 @@ func (s *Server) keysHandler(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Keys []string `json:"keys"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	if len(req.Keys) == 0 {
@@ -305,7 +310,7 @@ func (s *Server) keysHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, k := range req.Keys {
-		if !QuickKeys[k] {
+		if !quickKeys[k] {
 			http.Error(w, fmt.Sprintf("key %q isn't one the web UI may press", k), http.StatusBadRequest)
 			return
 		}
@@ -589,13 +594,6 @@ func (s *Server) releaseFit(v *paneView) {
 	}
 }
 
-// fitting reports whether a web viewer is fitting a session's window.
-func (s *Server) fitting(session string) bool {
-	s.fmu.Lock()
-	defer s.fmu.Unlock()
-	return len(s.fits[session]) > 0
-}
-
 // followClients makes a session's window follow the size of the client
 // looking at it again. Unsetting window-size is what does it: tmux's
 // resize-window -A would set the window back to "manual".
@@ -672,7 +670,7 @@ func (v *paneView) frames(ctx context.Context, send func([]byte) error) error {
 }
 
 // errPaneGone means a work's agent pane closed: its agent ended.
-var errPaneGone = errors.New("the agent's pane is gone")
+var errPaneGone = badRequest("the agent's pane is gone")
 
 // screenHandler streams the agent pane by reading the pane's contents and
 // sending what the browser types as keys. Another machine's work streams

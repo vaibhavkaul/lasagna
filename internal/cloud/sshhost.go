@@ -96,6 +96,8 @@ func (h *SSHHost) Run(ctx context.Context, id, command string, timeout time.Dura
 	out, err := exec.CommandContext(ctx, h.ssh(), HostArgs(a, command)...).CombinedOutput()
 	var ee *exec.ExitError
 	switch {
+	case err != nil && ctx.Err() != nil:
+		return Result{}, fmt.Errorf("ssh %s: %w: %s", a, ctx.Err(), strings.TrimSpace(string(out)))
 	case err == nil:
 		return Result{ExitCode: 0, Output: string(out)}, nil
 	case errors.As(err, &ee) && ee.ExitCode() != 255:
@@ -181,9 +183,22 @@ func ParseSSHG(out, home string, exists func(string) bool) SSHLogin {
 		if len(hops) > 1 {
 			cmd += " -J " + strings.Join(hops[:len(hops)-1], ",")
 		}
-		l.ProxyCommand = cmd + " -W [%h]:%p " + last
+		l.ProxyCommand = cmd + " -W [%h]:%p " + jumpDestination(last)
 	}
 	return l
+}
+
+// jumpDestination is a ProxyJump hop ([user@]host[:port]) as ssh's
+// destination argument, which takes a port only in ssh:// form.
+func jumpDestination(hop string) string {
+	if strings.HasPrefix(hop, "ssh://") {
+		return hop
+	}
+	host := hop[strings.LastIndex(hop, "@")+1:]
+	if strings.HasPrefix(host, "[") || strings.Count(host, ":") == 1 {
+		return "ssh://" + hop
+	}
+	return hop
 }
 
 // SSHConfigHosts lists the host aliases in an ssh config (and the files it

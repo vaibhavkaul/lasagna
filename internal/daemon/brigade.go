@@ -101,7 +101,7 @@ func (s *Server) CheckBrigadeIfDue() {
 // automatic update checks are on. Failures are silent.
 func (s *Server) WatchBrigade(ctx context.Context) {
 	for {
-		if s.updateConfig().Checks() {
+		if s.updatesConfig().Checks() {
 			s.CheckBrigadeIfDue()
 		}
 		select {

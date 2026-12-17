@@ -4,21 +4,14 @@
 // step by step, and deletes them. The chat shows each firing as a card.
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, showToast, Sheet, Switch, HttpError, SentLine } from './common';
-import { firstName, profileOf, profilesOf } from './teammates';
+import { api, enc, wpath, fail, showToast, Sheet, Switch, HttpError, SentLine, usePopover, ago, useAction, safeHref } from './common';
+import { profileOf, profilesOf } from './teammates';
+import { firstName } from './logic';
 
 type Rule = any;
 type Catalog = any;
 
 const blankRule = (): Rule => ({ name: '', on: true, trigger: { kind: '' }, scope: { kind: 'any' }, actions: [], once_per_pr: true, ask_first: false });
-
-function agoText(unix: number) {
-  const s = Math.floor(Date.now() / 1000 - unix);
-  if (s < 60) return 'just now';
-  if (s < 3600) return Math.floor(s / 60) + ' min ago';
-  if (s < 86400) return Math.floor(s / 3600) + 'h ago';
-  return Math.floor(s / 86400) + 'd ago';
-}
 
 // Groups a catalog list by its menu group, in order.
 function groups(list: any[]): [string, any[]][] {
@@ -42,15 +35,15 @@ function Options({ list }: { list: any[] }) {
 }
 
 // Before triggers run as the agent goes to open a PR or commit.
-export const isBefore = (kind?: string) => kind === 'before_pr' || kind === 'before_commit';
+const isBefore = (kind?: string) => kind === 'before_pr' || kind === 'before_commit';
 // "A plan is ready" runs as the agent presents its plan.
-export const isPlan = (kind?: string) => kind === 'plan_ready';
+const isPlan = (kind?: string) => kind === 'plan_ready';
 // Rules the guard runs (Before and plan rules) can't ask first.
 const guarded = (kind?: string) => isBefore(kind) || isPlan(kind);
 
 // The logins a take action names: teammates, or the one teammate of a rule
 // from an older daemon.
-export function takeLogins(a: any): string[] {
+function takeLogins(a: any): string[] {
   if (a?.teammates?.length) return a.teammates;
   return a?.teammate ? [a.teammate] : [];
 }
@@ -59,7 +52,7 @@ function withLogins(a: any, logins: string[]) {
   return { ...a, teammates: logins, teammate: logins[0] || undefined };
 }
 // A teammate's first name from the catalog, else the login.
-export function tmName(login: string, names?: Record<string, string>) {
+function tmName(login: string, names?: Record<string, string>) {
   return firstName({ login, name: names?.[login] || '' });
 }
 const tmNames = (logins: string[], cat: Catalog) => profilesOf(logins.map((l) => tmName(l, cat?.teammate_names)));
@@ -95,14 +88,7 @@ function TeammatesPick({ a, cat, onChange }: any) {
   const all: string[] = cat.teammates || [];
   // Logins the rule names that this machine no longer lists stay pickable.
   const list = [...all, ...logins.filter((l) => !all.includes(l))];
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: any) => { if (wrap.current && !wrap.current.contains(e.target)) setOpen(false); };
-    const esc = (e: any) => { if (e.key === 'Escape') setOpen(false); };
-    document.addEventListener('mousedown', away);
-    document.addEventListener('keydown', esc);
-    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
-  }, [open]);
+  usePopover(wrap, open, setOpen);
   const flip = (l: string) => onChange(withLogins(a, logins.includes(l) ? logins.filter((x) => x !== l) : [...logins, l]));
   return (
     <span class="wf-tm-wrap" ref={wrap}>
@@ -165,7 +151,7 @@ function ActionPill({ a, cat, trigger, onChange, onRemove }: any) {
 
 // A rule as one wrapping sentence of pills: When [trigger] in [scope] →
 // [action] → … [+]. A saved rule is edited the same way.
-export function RuleSentence({ r, cat, onChange }: { r: Rule; cat: Catalog; onChange: (r: Rule) => void }) {
+function RuleSentence({ r, cat, onChange }: { r: Rule; cat: Catalog; onChange: (r: Rule) => void }) {
   const trig = (cat.triggers || []).find((x: any) => x.id === r.trigger?.kind);
   const scopeKind = r.scope?.kind || 'any';
   const setScope = (kind: string, value = '') => onChange({ ...r, scope: { kind, value } });
@@ -236,7 +222,7 @@ function PlanOutcome({ r, onChange }: { r: Rule; onChange: (r: Rule) => void }) 
 
 // Readable summary of a rule: "When Checks failed in api → Tell the agent: "…"".
 function labelOf(list: any[], id: string) { return (list || []).find((x: any) => x.id === id)?.label || id; }
-export function summary(r: Rule, cat: Catalog) {
+function summary(r: Rule, cat: Catalog) {
   let t = r.trigger?.kind ? labelOf(cat.triggers, r.trigger.kind) : 'Choose a trigger';
   if (r.trigger?.status) t += ' to ' + r.trigger.status;
   const sc = r.scope || {};
@@ -344,18 +330,17 @@ function useOption(r: Rule, cat: Catalog, label: string): Rule {
 function DraftCard({ draft, cat, onSaved, onCancel }: any) {
   const start = draft.rule;
   const [r, setR] = useState<Rule>(start);
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction();
   const chk = useCheck(r, draft.manual ? null : draft, start, true);
-  const save = async () => {
-    setBusy(true);
+  const save = () => run(async () => {
     try {
       const saved = await api('/workflows', { method: 'POST', body: strip(r) });
       showToast(`Saved “${saved.name}”. It's on.`);
       onSaved(saved);
     } catch (e: any) {
-      if (e instanceof HttpError && e.json?.problems) chk.setProblems(e.json); else fail(e);
-    } finally { setBusy(false); }
-  };
+      if (e instanceof HttpError && e.json?.problems) chk.setProblems(e.json); else throw e;
+    }
+  });
   return (
     <div class="surface wf-card draft">
       <label class="wf-field"><span class="small muted">Name</span>
@@ -382,21 +367,20 @@ function RuleCard({ rule, cat, focus }: any) {
   const [editing, setEditing] = useState(!!focus);
   const [r, setR] = useState<Rule>(rule);
   const [menu, setMenu] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction();
   const dirty = JSON.stringify(strip(r)) !== JSON.stringify(strip(rule));
   // A refreshed list keeps what's being edited.
   useEffect(() => { if (!editing || !dirty) setR(rule); }, [rule]);
   useEffect(() => { if (focus) { setEditing(true); document.getElementById('wf-' + rule.id)?.scrollIntoView({ block: 'center' }); } }, [focus]);
   const chk = useCheck(r, null, rule, editing && dirty);
-  const save = async () => {
-    setBusy(true);
+  const save = () => run(async () => {
     try {
       await api('/workflows/' + enc(rule.id), { method: 'PUT', body: strip(r) });
       showToast('Saved'); setEditing(false);
     } catch (e: any) {
-      if (e instanceof HttpError && e.json?.problems) chk.setProblems(e.json); else fail(e);
-    } finally { setBusy(false); }
-  };
+      if (e instanceof HttpError && e.json?.problems) chk.setProblems(e.json); else throw e;
+    }
+  });
   const toggle = (on: boolean) => api('/workflows/' + enc(rule.id), { method: 'PATCH', body: { on } }).catch(fail);
   const remove = () => {
     setMenu(false);
@@ -435,10 +419,10 @@ function RuleCard({ rule, cat, focus }: any) {
       ) : <div class="wf-summary">{summary(rule, cat)}</div>}
       {last ? (
         <details class="wf-last">
-          <summary class="small muted">Last run: {runOutcome(last)}, {agoText(last.created)} on {last.ref || last.work_summary || last.work}</summary>
+          <summary class="small muted">Last run: {runOutcome(last)}, {ago(last.created, { style: 'long' })} on {last.ref || last.work_summary || last.work}</summary>
           <div class="small">
             {last.why && <div class="muted">Ran because {last.why}</div>}
-            {last.work_summary && <div class="muted">Work: {last.work_summary}{last.pr && <Fragment> · <a href={last.pr} target="_blank" rel="noopener">{last.ref || 'PR'}</a></Fragment>}</div>}
+            {last.work_summary && <div class="muted">Work: {last.work_summary}{last.pr && <Fragment> · <a href={safeHref(last.pr)} target="_blank" rel="noopener">{last.ref || 'PR'}</a></Fragment>}</div>}
             {last.before && <BeforeRound b={last.before} error={last.error} />}
             {(last.did || []).map((d: string, i: number) => <div key={i}>• {d}</div>)}
             {last.state === 'pending' && (last.plan || []).map((d: string, i: number) => <div key={'p' + i} class="muted">Will {d.charAt(0).toLowerCase() + d.slice(1)}</div>)}
@@ -468,7 +452,7 @@ function strip(r: Rule) {
 }
 
 // Where a plan round stands, in a few words.
-export function planPhaseText(phase: string) {
+function planPhaseText(phase: string) {
   return ({ taking: 'getting takes', ready: 'takes shown with the plan', sent: 'sent to the agent to revise', revised: 'revised plan shown',
     timed_out: "the takes didn't finish", approved: 'approved', ended: 'ended' } as any)[phase] || phase;
 }
@@ -545,7 +529,7 @@ export function WorkflowsSheet({ list, focus, onClose }: { list: any; focus?: st
 }
 
 // Asks the app to open the Workflows page on a rule, in edit mode.
-export function editWorkflow(id: string) {
+function editWorkflow(id: string) {
   window.dispatchEvent(new CustomEvent('lasagna:edit-workflow', { detail: id }));
 }
 
@@ -597,18 +581,14 @@ function BeforeRound({ b, error, d }: { b: any; error?: string; d?: any }) {
 // Run now and Skip.
 export function WorkflowCard({ it, workId, ro }: { it: any; workId: string; ro?: boolean }) {
   const r = it.workflow || {};
-  const [busy, setBusy] = useState(false);
-  const decide = async (run: boolean) => {
-    setBusy(true);
-    try { await api(wpath(workId) + '/workflow-runs/' + enc(r.id) + '/' + (run ? 'run' : 'skip'), { method: 'POST' }); }
-    catch (e) { fail(e); } finally { setBusy(false); }
-  };
+  const [busy, run] = useAction();
+  const decide = (now: boolean) => run(() => api(wpath(workId) + '/workflow-runs/' + enc(r.id) + '/' + (now ? 'run' : 'skip'), { method: 'POST' }));
   const edit = <button class="btn" onClick={() => editWorkflow(r.rule)}>Edit workflow</button>;
   if (r.state === 'pending') {
     return (
       <div class="surface wf-ask">
         <div class="wf-ran-head"><b>{r.rule_name}</b>
-          <span class="grow" /><span class="faint small">{r.created ? agoText(r.created) : ''}</span></div>
+          <span class="grow" /><span class="faint small">{ago(r.created, { style: 'long' })}</span></div>
         <div class="wf-why c-warning">Wants to run: {r.why}</div>
         {(r.plan || []).map((p: string, i: number) => <div key={i} class="small">Will {p.charAt(0).toLowerCase() + p.slice(1)}</div>)}
         <div class="wf-foot">
@@ -640,7 +620,7 @@ export function WorkflowCard({ it, workId, ro }: { it: any; workId: string; ro?:
     return (
       <div class="surface wf-ran">
         <div class="wf-ran-head"><b>{r.rule_name}</b>
-          <span class="grow" /><span class="faint small">{r.created ? agoText(r.created) : ''}</span></div>
+          <span class="grow" /><span class="faint small">{ago(r.created, { style: 'long' })}</span></div>
         <BeforeRound b={r.before} error={r.error} d={r.delivery} />
         {r.before.phase !== 'holding' && (r.delivery || r.before.phase === 'sent') &&
           <SentLine workId={workId} card={r.id} d={r.delivery} ro={ro} fallback={r.delivery ? undefined : ''} />}
@@ -654,7 +634,7 @@ export function WorkflowCard({ it, workId, ro }: { it: any; workId: string; ro?:
     <div class={'surface wf-ran' + (r.state === 'failed' ? ' failed' : '') + (r.state === 'skipped' ? ' skipped' : '')}>
       <div class="wf-ran-head"><b>{r.rule_name}</b>
         {state && <span class={'wf-state ' + r.state}>{state}</span>}
-        <span class="grow" /><span class="faint small">{r.created ? agoText(r.created) : ''}</span></div>
+        <span class="grow" /><span class="faint small">{ago(r.created, { style: 'long' })}</span></div>
       <div class="wf-why muted small">{r.state === 'skipped' ? 'You skipped it. It would have run because ' + r.why : 'Ran because ' + r.why}</div>
       {r.state !== 'skipped' && (r.did || []).map((d: string, i: number) => <div key={i} class="small">✓ {d}</div>)}
       {r.state === 'skipped' && (r.plan || []).map((p: string, i: number) => <div key={i} class="small faint">Would have: {p.charAt(0).toLowerCase() + p.slice(1)}</div>)}

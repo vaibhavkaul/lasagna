@@ -9,12 +9,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/claudebin"
+	"github.com/vaibhavkaul/lasagna/internal/release"
 	"github.com/vaibhavkaul/lasagna/internal/worktree"
 )
 
@@ -120,22 +120,16 @@ var LookPath = exec.LookPath
 // another version, or macOS's quarantine flag on it. Swapped in tests.
 var ClaudeInstall = func() api.ClaudeInstall { return claudebin.New().Check() }
 
-var tmuxVersion = regexp.MustCompile(`(\d+)\.(\d+)`)
+var tmuxVersion = regexp.MustCompile(`\d+\.\d+`)
 
 // MinTmux is the oldest tmux whose options Lasagna relies on.
 const MinTmux = "3.4"
 
-func atLeast(version, min string) bool {
-	v := tmuxVersion.FindStringSubmatch(version)
-	m := tmuxVersion.FindStringSubmatch(min)
-	if v == nil || m == nil {
-		return false
-	}
-	vMaj, _ := strconv.Atoi(v[1])
-	vMin, _ := strconv.Atoi(v[2])
-	mMaj, _ := strconv.Atoi(m[1])
-	mMin, _ := strconv.Atoi(m[2])
-	return vMaj > mMaj || (vMaj == mMaj && vMin >= mMin)
+// tmuxAtLeast reports whether tmux -V's output ("tmux 3.3a") is min or
+// newer. Output without a version, such as a build from master, isn't.
+func tmuxAtLeast(out, min string) bool {
+	c, ok := release.Compare(tmuxVersion.FindString(out), min)
+	return ok && c >= 0
 }
 
 // Checks runs every check for the machine and the repos.
@@ -158,7 +152,7 @@ func ChecksWith(run Runner, repos []Repo, o CheckOptions) []Check {
 
 	if tool("tmux", install(goos, "tmux", "tmux")) {
 		out, _ := run("", "tmux", "-V")
-		ok := atLeast(out, MinTmux)
+		ok := tmuxAtLeast(out, MinTmux)
 		fix := "brew upgrade tmux"
 		if goos != "darwin" {
 			fix = "sudo apt-get install -y -t \"$(. /etc/os-release && echo $VERSION_CODENAME)-backports\" tmux"

@@ -30,7 +30,7 @@ struct WorkflowChatCard: View {
                 Text(run.ruleName.isEmpty ? "Review profiles' takes" : run.ruleName).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
                 Text(Self.planLine(p)).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
                 Spacer(minLength: 8)
-                Text(RuleText.ago(run.date)).font(.ui(size: 11)).foregroundStyle(Palette.faint)
+                Text(Formatting.ago(run.date)).font(.ui(size: 11)).foregroundStyle(Palette.faint)
             }
             if run.delivery != nil || Self.planSent(p) {
                 DeliveryLine(delivery: run.delivery, ref: run.id, work: work).padding(.leading, 20)
@@ -102,7 +102,7 @@ struct WorkflowChatCard: View {
                         Text("Skipped").font(.ui(size: 12, weight: .semibold)).foregroundStyle(Palette.muted)
                     }
                     Spacer(minLength: 8)
-                    Text(RuleText.ago(run.date)).font(.ui(size: 11)).foregroundStyle(Palette.faint)
+                    Text(Formatting.ago(run.date)).font(.ui(size: 11)).foregroundStyle(Palette.faint)
                 }
                 Text(headline).font(.ui(size: 12)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -112,8 +112,7 @@ struct WorkflowChatCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let e = run.error, !e.isEmpty {
-                    Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                    ErrorText(e)
                 }
                 if run.delivery != nil || (!skipped && (run.did ?? []).contains(where: Self.toldAgent)) {
                     DeliveryLine(delivery: run.delivery, ref: run.id, work: work)
@@ -161,7 +160,7 @@ struct WorkflowChatCard: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(run.ruleName).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
                     Spacer(minLength: 8)
-                    Text(RuleText.ago(run.date)).font(.ui(size: 11)).foregroundStyle(Palette.faint)
+                    Text(Formatting.ago(run.date)).font(.ui(size: 11)).foregroundStyle(Palette.faint)
                 }
                 Text(BeforeText.headline(b))
                     .font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
@@ -231,7 +230,7 @@ struct WorkflowChatCard: View {
                 Image(systemName: WorkflowSymbol.name).font(.ui(size: 12)).foregroundStyle(Palette.warning)
                 Text(run.ruleName).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
                 Spacer(minLength: 8)
-                Text(RuleText.ago(run.date)).font(.ui(size: 11)).foregroundStyle(Palette.faint)
+                Text(Formatting.ago(run.date)).font(.ui(size: 11)).foregroundStyle(Palette.faint)
             }
             Text("Wants to run: " + run.why).font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.warning)
                 .fixedSize(horizontal: false, vertical: true)

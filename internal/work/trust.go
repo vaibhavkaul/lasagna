@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -82,10 +83,17 @@ func UnTrustUnder(path string, dirs ...string) ([]string, error) {
 
 var errKeptChanging = errors.New("file kept changing")
 
+// rewriteMu keeps this process's rewrites one at a time: the daemon
+// pre-trusts several works' folders at once, and two rewrites that read
+// the same file would each drop the other's entry.
+var rewriteMu sync.Mutex
+
 // rewrite applies edit to the file at path and writes the result through a
 // temporary file, unless the file changed while edit ran, in which case it
 // starts over (Claude Code writes the file too).
 func rewrite(path string, edit func([]byte) ([]byte, bool, error)) error {
+	rewriteMu.Lock()
+	defer rewriteMu.Unlock()
 	for attempt := 0; attempt < 5; attempt++ {
 		before, err := os.Stat(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -103,8 +111,8 @@ func rewrite(path string, edit func([]byte) ([]byte, bool, error)) error {
 		if before != nil {
 			mode = before.Mode().Perm()
 		}
-		tmp := path + ".lasagna-tmp"
-		if err := os.WriteFile(tmp, out, mode); err != nil {
+		tmp, err := writeTemp(path, out, mode)
+		if err != nil {
 			return err
 		}
 		now, err := os.Stat(path)
@@ -115,9 +123,34 @@ func rewrite(path string, edit func([]byte) ([]byte, bool, error)) error {
 			time.Sleep(20 * time.Millisecond)
 			continue
 		}
-		return os.Rename(tmp, path)
+		if err := os.Rename(tmp, path); err != nil {
+			os.Remove(tmp)
+			return err
+		}
+		return nil
 	}
 	return errKeptChanging
+}
+
+// writeTemp writes data to a new temporary file next to path and returns
+// its name.
+func writeTemp(path string, data []byte, mode os.FileMode) (string, error) {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-lasagna-*.tmp")
+	if err != nil {
+		return "", err
+	}
+	err = f.Chmod(mode)
+	if err == nil {
+		_, err = f.Write(data)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
 }
 
 // WithoutProjectsUnder returns data without the projects entries whose

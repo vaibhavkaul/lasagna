@@ -241,3 +241,63 @@ func TestWebStaticAndAuth(t *testing.T) {
 		t.Fatalf("a login code without a token: %d, want 401", resp.StatusCode)
 	}
 }
+
+// A browser's session cookie is sent by any page on this host, whatever
+// its port, so a change made with it must be JSON from the web UI's own
+// origin. The token is enough on its own.
+func TestWebCookieChangesNeedTheirOwnOrigin(t *testing.T) {
+	c, _, _ := startServer(t)
+	cookie := sessionCookie(t, req(t, c, "POST", "/session", `{"token":"`+c.Token+`"}`, false, nil))
+	post := func(ctype, origin string, withCookie bool) int {
+		r, _ := http.NewRequest("POST", c.Base+"/web/code", strings.NewReader("{}"))
+		if withCookie {
+			r.AddCookie(cookie)
+		} else {
+			r.Header.Set("Authorization", "Bearer "+c.Token)
+		}
+		r.Header.Set("Content-Type", ctype)
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	for _, tc := range []struct {
+		ctype, origin string
+		cookie        bool
+		want          int
+	}{
+		{"application/json", c.Base, true, http.StatusOK},
+		{"application/json", "http://localhost:1", true, http.StatusForbidden},
+		{"application/json", "", true, http.StatusForbidden},
+		{"text/plain", c.Base, true, http.StatusForbidden},
+		{"text/plain", "", false, http.StatusOK},
+	} {
+		if got := post(tc.ctype, tc.origin, tc.cookie); got != tc.want {
+			t.Errorf("%s from %q (cookie %v): %d, want %d", tc.ctype, tc.origin, tc.cookie, got, tc.want)
+		}
+	}
+}
+
+// A page whose own name was rebound to this machine's address still names
+// itself in Host, and gets nothing; loopback names are answered.
+func TestOnlyKnownHostsAreAnswered(t *testing.T) {
+	c, _, _ := startServer(t)
+	_, port, _ := strings.Cut(strings.TrimPrefix(c.Base, "http://"), ":")
+	for host, want := range map[string]int{"rebound.example:" + port: http.StatusMisdirectedRequest, "localhost:" + port: http.StatusOK} {
+		r, _ := http.NewRequest("GET", c.Base+"/health", nil)
+		r.Host = host
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("Host %s: %d, want %d", host, resp.StatusCode, want)
+		}
+	}
+}

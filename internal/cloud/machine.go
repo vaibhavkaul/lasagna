@@ -3,6 +3,8 @@ package cloud
 import (
 	"regexp"
 	"strings"
+
+	"github.com/vaibhavkaul/lasagna/internal/shell"
 )
 
 // A Lasagna machine is a box agents run on: on top of a build box's tools
@@ -37,8 +39,9 @@ var claudeVersion = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
 // MachineSteps are the first-boot install's extra steps for a Lasagna
 // machine: the packages agents need, Claude Code (at claude's version when
-// it's one, so the box matches the Mac) and Lasagna at lasagna's version
-// (skipped when that isn't a release: the daemon uploads its own build).
+// it's one, so the box matches the Mac) and Lasagna at lasagna's version,
+// with install.sh as tagged for that release (skipped when that isn't a
+// release: the daemon uploads its own build).
 func MachineSteps(lasagna, claude string) []Step {
 	steps := []Step{{What: "installing tmux, gh, git-crypt and socat", Script: `$SUDO apt-get install -y -qq tmux git curl git-crypt socat >/dev/null
 if ! command -v gh >/dev/null 2>&1; then
@@ -59,7 +62,7 @@ fi
 "$HOME/.local/bin/claude" --version 2>/dev/null || claude --version`})
 	if IsRelease(lasagna) {
 		steps = append(steps, Step{What: "installing Lasagna " + lasagna, Script: `if [ "$(` + LasagnaBin + ` version 2>/dev/null)" != "lasagna ` + lasagna + `" ]; then
-  curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | LASAGNA_VERSION=` + lasagna + ` LASAGNA_NO_APP=1 sh
+  curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/` + lasagna + `/install.sh | LASAGNA_VERSION=` + lasagna + ` LASAGNA_NO_APP=1 sh
 fi
 ` + LasagnaBin + ` version`})
 	}
@@ -141,7 +144,7 @@ else
   if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
     # exec, and nothing left on the ssh session's output: a shell waiting
     # on the daemon would hold the session open.
-    ( cd "$HOME"; export ` + CloudMachineEnv + `=1; set -a; [ -f "$HOME/.lasagna/env" ] && . "$HOME/.lasagna/env"; set +a
+    ( cd "$HOME"; export ` + CloudMachineEnv + `=1; set -a; [ -f "` + MachineEnvFile + `" ] && . "` + MachineEnvFile + `"; set +a
       exec setsid nohup "$HOME/.local/bin/lasagna" daemon >> "$HOME/.lasagna/daemon.log" 2>&1 < /dev/null ) > /dev/null 2>&1 < /dev/null &
   fi
   echo NOHUP
@@ -167,7 +170,7 @@ func ParseDaemon(out string) (systemd, running bool) {
 // JoinCommand joins the box's daemon to its main through the tunnel or
 // relay on MainPort.
 func JoinCommand(code, name string) string {
-	return LasagnaBin + " join 127.0.0.1:7434 " + shellQuote(code) + " --name " + shellQuote(name)
+	return LasagnaBin + " join 127.0.0.1:7434 " + shell.Quote(code) + " --name " + shell.Quote(name)
 }
 
 // RelayCommand runs the box's end of the relay over the ssh session.
@@ -178,5 +181,5 @@ const RelayCommand = LasagnaBin + " relay --listen 127.0.0.1:7434"
 const SignOutScript = `export PATH="$HOME/.local/bin:$PATH"
 gh auth logout -h github.com >/dev/null 2>&1 </dev/null
 claude auth logout >/dev/null 2>&1 </dev/null
-rm -f "$HOME/.lasagna/env" "$HOME/.claude/.credentials.json"
+rm -f "` + MachineEnvFile + `" "$HOME/.claude/.credentials.json"
 echo signed out`

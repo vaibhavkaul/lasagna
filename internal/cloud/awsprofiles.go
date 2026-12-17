@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/vaibhavkaul/lasagna/internal/fsutil"
 )
 
 // AWS profile kinds: how a profile signs in.
@@ -265,7 +267,12 @@ type AWSKeys struct {
 	Region          string
 }
 
-var awsKeyIDRe = regexp.MustCompile(`^(AKIA|ASIA)[A-Z0-9]{12,124}$`)
+var (
+	awsKeyIDRe = regexp.MustCompile(`^(AKIA|ASIA)[A-Z0-9]{12,124}$`)
+	// A session token is long (Go's regexp caps a repeat count at 1000, so
+	// its length is checked apart): one line with no spaces or brackets.
+	awsTokenRe = regexp.MustCompile(`^[^\s\[\]]+$`)
+)
 
 // PasteKeys writes the keys as the lasagna profile in the credentials file
 // (replacing an older lasagna profile there) and its region in the config
@@ -279,7 +286,7 @@ func (f AWSFiles) PasteKeys(k AWSKeys) error {
 		return errors.New("the access key ID starts with AKIA or ASIA")
 	case !awsSafeValue.MatchString(k.SecretAccessKey):
 		return errors.New("the secret access key looks wrong")
-	case k.SessionToken != "" && !regexp.MustCompile(`^[^\s\[\]]{1,4096}$`).MatchString(k.SessionToken):
+	case k.SessionToken != "" && (len(k.SessionToken) > 4096 || !awsTokenRe.MatchString(k.SessionToken)):
 		return errors.New("the session token looks wrong")
 	case k.Region != "" && !awsRegionRe.MatchString(k.Region):
 		return errors.New("the region should look like us-east-1")
@@ -352,23 +359,7 @@ func writeKeep(path, content string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.WriteString(content); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return fsutil.WriteFile(path, []byte(content), mode)
 }
 
 // AWSSignInCommand is `aws sso login --profile <profile>`, which opens the

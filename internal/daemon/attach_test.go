@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"image/png"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/client"
+	"github.com/vaibhavkaul/lasagna/internal/setup"
 )
 
 func pngBytes(t *testing.T) []byte {
@@ -97,5 +99,68 @@ func TestAttachToRunningWork(t *testing.T) {
 	defer mu.Unlock()
 	if len(typed) != 1 || typed[0] != "New screenshot attached: "+a.Path {
 		t.Fatalf("typed %q, want the attachment message once", typed)
+	}
+}
+
+// A spin-off naming an image its parent doesn't have is refused, and
+// leaves no work behind.
+func TestSpinOffWithAMissingImageMakesNoWork(t *testing.T) {
+	c, _, _ := startServer(t)
+	parent, err := c.Create(api.CreateWork{Summary: "parent", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Create(api.CreateWork{Summary: "child", Command: "sh", ParentID: parent.ID, CopyAttachments: []string{"nope.png"}}); err == nil {
+		t.Fatal("a spin-off naming a missing image was made")
+	}
+	works, err := c.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(works) != 1 {
+		t.Fatalf("%d works after the refused spin-off, want just the parent", len(works))
+	}
+}
+
+// An attachment's name is kept without folders or control characters, a
+// ticket keeps only a web address, and an attachment whose path leaves the
+// work's folder isn't served.
+func TestAttachmentNamesPathsAndTicketURLs(t *testing.T) {
+	c, _, srv := startServer(t)
+	jiraVia(t, c, setup.JiraConnector)
+	w, err := c.Create(api.CreateWork{Summary: "names", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := c.AttachImage(w.ID, "../../.hidden\x07shot.png", pngBytes(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Name != "hiddenshot.png" {
+		t.Fatalf("name %q", a.Name)
+	}
+	wk, err := c.LinkTicket(w.ID, api.LinkTicket{Key: "ABC-1", Title: "t", URL: "javascript:alert(1)"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wk.Tickets) != 1 || wk.Tickets[0].URL != "" {
+		t.Fatalf("tickets %+v", wk.Tickets)
+	}
+	outside := filepath.Join(filepath.Dir(w.Folder), "outside.png")
+	if err := os.WriteFile(outside, pngBytes(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Store.AddAttachment(w.ID, api.Attachment{N: 9, Name: "x", Path: "../outside.png"}); err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest("GET", c.Base+"/works/"+w.ID+"/attachments/9", nil)
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("an attachment outside the folder answered %d", res.StatusCode)
 	}
 }

@@ -5,11 +5,11 @@
 // As the Mac app's PairViews.
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, ls, Sheet, Switch, SentLine } from './common';
-import { Avatar, firstName, display, possessive, profileOf } from './teammates';
+import { api, enc, wpath, fail, ls, Sheet, Switch, SentLine, usePopover, ago, useAction, safeHref } from './common';
+import { Avatar, possessive, profileOf } from './teammates';
 import {
   pairSendable, pairLabel, pairPlace, pairReading, CHATTINESS, shortLink, mergePairItem, pairNewest, pairUnread,
-  hasProfile, mentionCandidates,
+  hasProfile, mentionCandidates, firstName, display,
 } from './logic';
 
 export type Pairing = { work: string; login?: string; name?: string; avatar?: boolean; chattiness?: string; watching?: string; auto_send?: boolean; items?: any[]; why?: string };
@@ -51,8 +51,8 @@ export async function askPair(id: string, question: string, via: string, login?:
 
 // How far the user has seen a work's pair thread, kept in this browser.
 const seenKey = (id: string) => 'pairSeen.' + id;
-export const pairSeen = (id: string) => Number(ls.get(seenKey(id))) || 0;
-export function markPairSeen(id: string, items: any[]) {
+const pairSeen = (id: string) => Number(ls.get(seenKey(id))) || 0;
+function markPairSeen(id: string, items: any[]) {
   const n = pairNewest(items);
   if (n > pairSeen(id)) ls.set(seenKey(id), String(n));
 }
@@ -66,12 +66,7 @@ export const PairFace = ({ p, size = 16 }: { p: any; size?: number }) => <Avatar
 export function PairTabs({ w, tab, setTab, unread, onPair, tms }: any) {
   const [menu, setMenu] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    if (!menu) return;
-    const off = (e: any) => { if (ref.current && !ref.current.contains(e.target)) setMenu(false); };
-    window.addEventListener('pointerdown', off);
-    return () => window.removeEventListener('pointerdown', off);
-  }, [menu]);
+  usePopover(ref, menu, setMenu);
   const pair = w.pair;
   const others = pairPeople(tms, (w.repos || []).map((r: any) => r.name)).filter((x) => x.t.login.toLowerCase() !== pair.login.toLowerCase());
   return (
@@ -108,7 +103,7 @@ export function PairTab({ w, p, onPair }: { w: any; p: Pairing | null | undefine
   const items = p?.items || [];
   const [q, setQ] = useState('');
   const [offer, setOffer] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction();
   const list = useRef<HTMLDivElement>(null);
   const ro = !!w.offline;
   const who = firstName(pair);
@@ -117,10 +112,7 @@ export function PairTab({ w, p, onPair }: { w: any; p: Pairing | null | undefine
   const newest = [...items].reverse().find((x) => x.kind !== 'answer')?.id;
   useEffect(() => { markPairSeen(w.id, items); }, [w.id, pairNewest(items)]);
   useEffect(() => { const el = list.current; if (el) el.scrollTop = el.scrollHeight; }, [w.id, items.length, p?.watching]);
-  const sendAll = async () => {
-    setBusy(true);
-    try { onPair(await api(ppath(w.id) + '/send-all', { method: 'POST' })); } catch (e) { fail(e); } finally { setBusy(false); }
-  };
+  const sendAll = () => run(async () => onPair(await api(ppath(w.id) + '/send-all', { method: 'POST' })));
   const setAuto = async (on: boolean) => {
     if (p) onPair({ ...p, auto_send: on });
     try {
@@ -180,17 +172,9 @@ export function PairTab({ w, p, onPair }: { w: any; p: Pairing | null | undefine
   );
 }
 
-function itemAgo(at: number) {
-  const s = Math.floor(Date.now() / 1000 - (at || 0));
-  if (s < 60) return 'just now';
-  if (s < 3600) return Math.floor(s / 60) + ' min ago';
-  if (s < 86400) return Math.floor(s / 3600) + 'h ago';
-  return new Date(at * 1000).toLocaleDateString();
-}
-
 const Evidence = ({ list }: { list?: string[] }) => (list || []).length ? (
   <div class="small row" style="gap:6px"><span class="faint">e.g.</span>
-    {(list || []).map((u) => <a key={u} href={u} target="_blank" rel="noopener" title={u}>{shortLink(u)}</a>)}</div>
+    {(list || []).map((u) => <a key={u} href={safeHref(u)} target="_blank" rel="noopener" title={u}>{shortLink(u)}</a>)}</div>
 ) : null;
 
 async function itemAction(it: any, action: string, p: Pairing | null | undefined, onPair: SetPair) {
@@ -201,13 +185,13 @@ async function itemAction(it: any, action: string, p: Pairing | null | undefined
 }
 
 // Send to agent, or once sent, how that went.
-export function SendToAgent({ it, w, p, onPair }: { it: any; w: any; p?: Pairing | null; onPair?: SetPair }) {
-  const [busy, setBusy] = useState(false);
+function SendToAgent({ it, w, p, onPair }: { it: any; w: any; p?: Pairing | null; onPair?: SetPair }) {
+  const [busy, run] = useAction();
   if (it.sent) return <SentLine workId={w.id} card={it.id} d={it.delivery} ro={!!w.offline} fallback="✓ Sent to the agent" />;
   if (it.queued) return <span class="small muted" title="Auto-send is on: this goes with the others as one checklist once the agent is at its prompt">◷ Queued for the agent's next prompt</span>;
   return (
     <button class="btn primary" disabled={busy || !!w.offline || !it.say}
-      onClick={async () => { setBusy(true); await itemAction(it, 'send', p, onPair || (() => {})); setBusy(false); }}>Send to agent</button>
+      onClick={() => run(() => itemAction(it, 'send', p, onPair || (() => {})))}>Send to agent</button>
   );
 }
 
@@ -220,7 +204,7 @@ function PairNoteCard({ it, w, newest, p, onPair }: any) {
   return (
     <div class={'surface pair-note' + (newest && !it.sent ? ' newest' : '')}>
       <div class="small ell"><b class={color}>{pairLabel(it)}</b>
-        {place && <span class="muted" title={it.file}> · {place}</span>}<span class="muted"> · {itemAgo(it.at)}</span></div>
+        {place && <span class="muted" title={it.file}> · {place}</span>}<span class="muted"> · {ago(it.at, { style: 'long' })}</span></div>
       <div class="pair-say">{it.say}</div>
       {it.from_text && <div class="small faint">From {profileOf(who)}: “{it.from_text}”</div>}
       {it.why_state === 'thinking' ? <div class="small muted"><span class="spin" /> {profileOf(who)} is thinking…</div>
@@ -264,7 +248,7 @@ function PairAgentCard({ it }: any) {
   const who = firstName(it);
   return (
     <div class="surface pair-note">
-      <div class="small"><b class="c-primary">{pairLabel(it)}</b><span class="muted"> · {itemAgo(it.at)}</span></div>
+      <div class="small"><b class="c-primary">{pairLabel(it)}</b><span class="muted"> · {ago(it.at, { style: 'long' })}</span></div>
       <div class="small muted">Asked: “{it.question}”</div>
       {it.state === 'thinking' ? <div class="small muted">{profileOf(who)} is thinking…</div>
         : it.state === 'failed' ? <div class="small c-danger">{it.error || 'No answer came.'}</div>

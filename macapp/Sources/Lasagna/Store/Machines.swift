@@ -48,11 +48,6 @@ enum MachineFormat {
     static func seen(_ at: Int64?, now: Date = Date()) -> String {
         guard let at, at > 0 else { return "Never connected" }
         let s = Int(now.timeIntervalSince1970) - Int(at)
-        switch s {
-        case ..<60: return "Seen just now"
-        case ..<3600: return "Seen \(s / 60)m ago"
-        case ..<86400: return "Seen \(s / 3600)h ago"
-        default: return "Seen \(s / 86400)d ago"
-        }
+        return s < 60 ? "Seen just now" : "Seen \(Formatting.age(seconds: s)) ago"
     }
 }

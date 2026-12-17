@@ -10,7 +10,6 @@ import (
 	"flag"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +27,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/macapp"
 	"github.com/vaibhavkaul/lasagna/internal/mcpserver"
 	"github.com/vaibhavkaul/lasagna/internal/migrate"
+	"github.com/vaibhavkaul/lasagna/internal/pidfile"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/stop"
 	"github.com/vaibhavkaul/lasagna/internal/store"
@@ -48,7 +48,7 @@ const usage = `lasagna
   lasagna setup [workdir] [--depth 2]      find the repos in a work dir, check this machine, write the config
   lasagna daemon [--addr 127.0.0.1:7433]   run this machine's daemon
   lasagna stop [--yes]                     end every agent, the daemon and the tmux server; works
-                                           are kept, and Enter on one resumes its agent
+                                           are kept, and opening one resumes its agent
   lasagna uninstall [--yes] [--keep-works] [--force]
                                            remove Lasagna from this machine; refuses while a work
                                            holds changes found nowhere else
@@ -220,7 +220,7 @@ func runDaemon(args []string) error {
 	}
 	_ = os.Chmod(sock, 0o600)
 	// For `lasagna uninstall`, which stops exactly this process.
-	_ = os.WriteFile(config.PIDPath(home), []byte(fmt.Sprintln(os.Getpid())), 0o600)
+	_ = pidfile.Write(config.PIDPath(home), os.Getpid())
 	srv := &daemon.Server{
 		Tmux:       tmux.Tmux{Socket: config.Socket()},
 		Token:      token,
@@ -270,9 +270,9 @@ func runDaemon(args []string) error {
 	go srv.RestoreWeb(context.Background())
 	// The main this machine joined, if any.
 	srv.RestoreRemote()
-	go func() { _ = http.Serve(local, srv.LocalHandler()) }()
+	go func() { _ = daemon.NewHTTPServer(srv.LocalHandler()).Serve(local) }()
 	fmt.Printf("lasagna daemon on http://%s (socket %s, token in %s)\n", ln.Addr(), config.Socket(), filepath.Join(home, "token"))
-	return http.Serve(ln, srv.Handler())
+	return daemon.NewHTTPServer(srv.Handler()).Serve(ln)
 }
 
 // ensureDaemon starts a daemon in the background when none answers.

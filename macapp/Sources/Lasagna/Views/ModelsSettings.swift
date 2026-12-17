@@ -136,7 +136,7 @@ struct ModelsSettings: View {
             } else if error == nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if let error { Text(error).foregroundStyle(Palette.danger).padding(12) }
+            if let error { ErrorText(error).padding(12) }
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .task { if preview == nil { await load() } }
@@ -214,46 +214,6 @@ struct ModelsSettings: View {
     }
 }
 
-/// One CLI: whether it is ready, and the commands to install and log in.
-struct ToolRow: View {
-    let tool: HelperTool
-
-    var body: some View {
-        let guide = HelperSetup.guide(tool.name)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Image(systemName: HelperSetup.ok(tool) ? "checkmark.circle.fill" : HelperSetup.warn(tool) ? "exclamationmark.circle" : "questionmark.circle")
-                    .foregroundStyle(HelperSetup.ok(tool) ? Palette.success : HelperSetup.warn(tool) ? Palette.warning : Palette.faint)
-                Text(tool.title).fontWeight(.semibold)
-                Spacer()
-                Text(HelperSetup.state(tool)).font(Theme.meta)
-                    .foregroundStyle(HelperSetup.warn(tool) ? Palette.warning : Color.secondary)
-            }
-            if let guide {
-                Text(guide.what).font(Theme.meta).foregroundStyle(.secondary)
-                if !HelperSetup.ok(tool) {
-                    ForEach(HelperSetup.todo(tool), id: \.self) { step in
-                        HStack(spacing: 8) {
-                            Text(step.label).font(Theme.meta).foregroundStyle(.secondary).frame(width: 44, alignment: .leading)
-                            Text(step.command).font(Theme.mono).textSelection(.enabled).lineLimit(1)
-                            Spacer()
-                            Button("Copy") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(step.command, forType: .string)
-                            }
-                            .controlSize(.small)
-                        }
-                    }
-                    if let url = URL(string: guide.docs) {
-                        SwiftUI.Link("Its docs", destination: url).font(Theme.meta)
-                    }
-                }
-            }
-        }
-        .padding(.vertical, 2)
-    }
-}
-
 /// The models Claude can hand tasks to, one row each: whether Claude may
 /// use it, which model and where it runs, what it's good for, whether it
 /// could take a task now, and its rough cost.
@@ -270,7 +230,7 @@ struct RosterTable: View {
         Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
             GridRow {
                 ForEach(["Use", "Model", "Good for", "Status", "Cost"], id: \.self) {
-                    Text($0).font(.ui(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    Text($0).font(Theme.sectionTitle).foregroundStyle(.secondary)
                 }
             }
             ForEach(roster) { a in
@@ -287,7 +247,7 @@ struct RosterTable: View {
                     }
                     Text(a.bestFor ?? a.description ?? "").foregroundStyle(.secondary).lineLimit(2)
                     HStack(spacing: 5) {
-                        Circle().fill(HelperStatus.color(a)).frame(width: 6, height: 6)
+                        StatusDot(color: HelperStatus.color(a), size: 6)
                         Text(HelperStatus.label(a))
                     }
                     .foregroundStyle(.secondary)
@@ -329,37 +289,6 @@ enum HelperStatus {
     }
 }
 
-/// One model Claude can call on: its name, where it runs and on which
-/// model, what it's good at, whether it could take a task now and its
-/// cost, and whether Claude may use it.
-struct HelperRow: View {
-    let agent: HelperAgent
-    @Binding var allowed: Bool
-
-    var body: some View {
-        Toggle(isOn: $allowed) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(agent.name).fontWeight(.semibold)
-                    Text([agent.product ?? HelperRunGroup.harness(agent.harness), agent.model].compactMap { $0 }.joined(separator: " · "))
-                        .font(Theme.meta).foregroundStyle(.secondary)
-                }
-                if let best = agent.bestFor ?? agent.description {
-                    Text("Good for " + best).font(Theme.meta).foregroundStyle(.secondary)
-                }
-                HStack(spacing: 5) {
-                    Circle().fill(HelperStatus.color(agent)).frame(width: 6, height: 6)
-                    Text(HelperStatus.label(agent))
-                    if HelperStatus.cost(agent) != "–" {
-                        Text("· about " + HelperStatus.cost(agent)).foregroundStyle(.secondary)
-                    }
-                }
-                .font(Theme.meta)
-            }
-        }
-    }
-}
-
 /// The providers of Settings > Models: brigade's roster grouped by the
 /// harness each model runs in. Claude, Codex and Antigravity always show
 /// (a missing CLI's setup must be reachable); any other harness brigade
@@ -387,7 +316,7 @@ enum Providers {
     static func groups(_ h: Helpers) -> [ProviderGroup] {
         var out = known.map { ProviderGroup(id: $0.id, title: $0.title, tool: $0.tool, models: []) }
         for a in h.roster {
-            let key = (a.harness?.isEmpty == false ? a.harness! : (a.product ?? "other")).lowercased()
+            let key = (a.harness.nonEmpty ?? a.product ?? "other").lowercased()
             if let i = out.firstIndex(where: { $0.id == key || ($0.id == "agy" && key == "antigravity") }) {
                 out[i].models.append(a)
             } else {
@@ -453,7 +382,7 @@ struct ProviderSidebarRow: View {
     var body: some View {
         Button(action: choose) {
             HStack(spacing: 8) {
-                Circle().fill(dot.color).frame(width: 7, height: 7)
+                StatusDot(color: dot.color)
                 Text(title).lineLimit(1).foregroundStyle(Palette.label)
                 Spacer(minLength: 4)
                 if let count { Text(count).font(Theme.meta).foregroundStyle(.secondary) }
@@ -474,7 +403,7 @@ struct SidebarHeading: View {
     let text: String
 
     var body: some View {
-        Text(text).font(.ui(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+        Text(text).font(Theme.sectionTitle).foregroundStyle(.secondary)
             .padding(.horizontal, 10).padding(.bottom, 2)
     }
 }
@@ -492,16 +421,7 @@ struct SetupBox: View {
         if !HelperSetup.ok(tool) {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(steps, id: \.self) { step in
-                    HStack(spacing: 8) {
-                        Text(step.label).font(Theme.meta).foregroundStyle(.secondary).frame(width: 48, alignment: .leading)
-                        Text(step.command).font(Theme.mono).textSelection(.enabled).lineLimit(1)
-                        Spacer()
-                        Button("Copy") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(step.command, forType: .string)
-                        }
-                        .controlSize(.small)
-                    }
+                    CopyableCommand(command: step.command, label: step.label, lines: 1)
                 }
                 HStack {
                     if let g = guide, let url = URL(string: g.docs) {
@@ -535,7 +455,7 @@ struct ProviderDetail: View {
                 HStack(spacing: 8) {
                     Text(group.title).font(.ui(size: 17, weight: .semibold))
                     Spacer()
-                    Circle().fill(Providers.dot(group, helpers).color).frame(width: 7, height: 7)
+                    StatusDot(color: Providers.dot(group, helpers).color)
                     Text(status(tool)).font(Theme.meta).foregroundStyle(.secondary)
                 }
                 Text(subtitle(tool)).font(Theme.meta).foregroundStyle(.secondary)
@@ -582,7 +502,7 @@ struct BrigadeDetail: View {
                     Text("brigade").font(.ui(size: 17, weight: .semibold))
                     Spacer()
                     if let tool {
-                        Circle().fill(HelperSetup.ok(tool) ? Palette.success : Palette.warning).frame(width: 7, height: 7)
+                        StatusDot(color: HelperSetup.ok(tool) ? Palette.success : Palette.warning)
                         Text(HelperSetup.state(tool)).font(Theme.meta).foregroundStyle(.secondary)
                     }
                 }
@@ -702,7 +622,7 @@ struct BrigadeUpdateBox: View {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(notes, id: \.self) { n in
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(n.version).font(.ui(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                                    Text(n.version).font(Theme.sectionTitle).foregroundStyle(.secondary)
                                     ForEach(n.lines, id: \.self) { Text("• " + $0).font(Theme.meta) }
                                 }
                             }
@@ -758,17 +678,21 @@ struct BrigadeUpdateBox: View {
     }
 }
 
-/// A command in mono with a Copy button.
-private struct CopyableCommand: View {
+/// A command in mono with a Copy button, after a short label if given.
+struct CopyableCommand: View {
     let command: String
+    var label: String?
+    var lines = 2
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(command).font(Theme.mono).textSelection(.enabled).lineLimit(2)
+            if let label {
+                Text(label).font(Theme.meta).foregroundStyle(.secondary).frame(width: 48, alignment: .leading)
+            }
+            Text(command).font(Theme.mono).textSelection(.enabled).lineLimit(lines)
             Spacer()
             Button("Copy") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(command, forType: .string)
+                Pasteboard.copy(command)
             }
             .controlSize(.small)
         }

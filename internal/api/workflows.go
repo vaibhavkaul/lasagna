@@ -329,10 +329,8 @@ type WorkflowCatalog struct {
 	Repos    []string      `json:"repos"`
 	Machines []string      `json:"machines"`
 	Boxes    []string      `json:"boxes"`
-	// Outcomes are what a review by another agent can end with, and
-	// PlanOutcomes what a plan rule does with its takes.
-	Outcomes     []CatalogItem `json:"outcomes"`
-	PlanOutcomes []CatalogItem `json:"plan_outcomes,omitempty"`
+	// Outcomes are what a review by another agent can end with.
+	Outcomes []CatalogItem `json:"outcomes"`
 	// Teammates are the logins prereview can review as, and
 	// TeammateNames their names by login ("dortiz": "Dana Ortiz").
 	Teammates     []string          `json:"teammates"`

@@ -131,8 +131,7 @@ struct MoveSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let error {
-                Text(error).foregroundStyle(Palette.danger).font(.ui(size: 12)).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                ErrorText(error)
             }
             HStack(spacing: 8) {
                 if busy || checking {
@@ -220,7 +219,7 @@ struct MoveSheet: View {
             do {
                 let (moved, backups) = try await store.client.move(workID, to: machine, replace: replace)
                 store.mutate { s in
-                    s.apply(Event(type: "removed", id: workID))
+                    s.apply(Event(type: .removed, id: workID))
                     s.applyAnswer(moved)
                 }
                 store.select(moved.id)

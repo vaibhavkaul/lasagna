@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -144,7 +146,7 @@ func TestLifecycleLeavesBuildBoxesAlone(t *testing.T) {
 	}
 	m := newMachineRecord("zesty-orzo", 30)
 	m.LastBusy = long.Unix()
-	s.updateBox("mach-1", func(r *boxRecord) { *r = boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: m} })
+	s.upsertBox("mach-1", func(r *boxRecord) { *r = boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: m} })
 	s.lifeTick("mach-1", time.Now())
 	if !slices.Contains(box.calls, "stop") {
 		t.Fatalf("idle machine: %v", box.calls)
@@ -166,7 +168,7 @@ func TestAsleepMachineWakesForAWorkflow(t *testing.T) {
 		Repos: []api.WorkRepo{{Name: "api", Branch: "fix", PRs: []api.PR{{Number: 7, State: "OPEN", URL: url}}}}}}}
 	nodeWorksMu.Unlock()
 	t.Cleanup(func() { nodeWorksMu.Lock(); delete(nodeWorksBy, s); nodeWorksMu.Unlock() })
-	s.updateBox("mach-1", func(r *boxRecord) {
+	s.upsertBox("mach-1", func(r *boxRecord) {
 		*r = boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: newMachineRecord("zesty-orzo", 30)}
 	})
 	s.markAsleep("mach-1", "zesty-orzo")
@@ -213,7 +215,7 @@ func TestStartingWorksBlockedOnSignInDontKeepAMachineAwake(t *testing.T) {
 		m := newMachineRecord("zesty-orzo", 30)
 		m.LastBusy = time.Now().Add(-2 * time.Hour).Unix()
 		m.SignIn.Claude.State = c.claude
-		s.updateBox("mach-1", func(r *boxRecord) { *r = boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: m} })
+		s.upsertBox("mach-1", func(r *boxRecord) { *r = boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: m} })
 		s.lifeTick("mach-1", time.Now())
 		if got := slices.Contains(box.calls, "stop"); got != c.sleeps {
 			t.Errorf("claude %s: stopped = %v (%v)", c.claude, got, box.calls)
@@ -241,5 +243,71 @@ func TestReadSignInProbe(t *testing.T) {
 	_, cl = readSignInProbe("GH:no\nCLAUDE:{\"loggedIn\":false}\n")
 	if cl.State != api.SignInNone {
 		t.Fatalf("signed out: %+v", cl)
+	}
+}
+
+// A machine destroyed while its stages or sign-ins run stays gone: a late
+// change neither brings its record back nor trips on its missing machine.
+func TestDeletedMachineStaysGone(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "lasagna.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := &Server{Store: db, StateDir: dir}
+
+	if s.updateMachine("sb-gone", func(m *machineRecord) { m.Asleep = true }) {
+		t.Error("changed a machine with no record")
+	}
+	s.setStage("sb-gone", api.StageConnect, func(st *api.MachineStage) { st.State = api.StageRunning })
+	if _, ok := s.boxRecord("sb-gone"); ok {
+		t.Fatal("a late change brought the record back")
+	}
+
+	s.upsertBox("sb-box", func(r *boxRecord) { r.Provider = "daytona" })
+	if s.updateMachine("sb-box", func(m *machineRecord) { m.Asleep = true }) {
+		t.Error("changed the machine of a build box")
+	}
+	if rec, _ := s.boxRecord("sb-box"); rec.Machine != nil || rec.machine().Name != "" {
+		t.Errorf("build box record = %+v", rec)
+	}
+}
+
+// Claude's sign-in link is taken only from Claude's or Anthropic's hosts,
+// whatever the box printed before it.
+func TestClaudeSignInURL(t *testing.T) {
+	out := "Visit https://claude.ai.example.net/oauth then\nhttps://evil.example/https://claude.ai/x\n" +
+		"Browser didn't open? Use the url below to sign in:\nhttps://claude.ai/oauth/authorize?code=true&client_id=abc\n"
+	if got := claudeSignInURL(out); got != "https://claude.ai/oauth/authorize?code=true&client_id=abc" {
+		t.Fatalf("picked %q", got)
+	}
+	if got := claudeSignInURL("https://console.anthropic.com/oauth/authorize?x=1"); got == "" {
+		t.Fatal("refused console.anthropic.com")
+	}
+	if got := claudeSignInURL("https://attacker.example/login"); got != "" {
+		t.Fatalf("took %q", got)
+	}
+}
+
+// A Claude token reaches the box's tmux server through a file only its
+// user can read, never on a command line.
+func TestTmuxEnvKeepsTheTokenOffTheCommandLine(t *testing.T) {
+	dir := t.TempDir()
+	args, sourced := filepath.Join(dir, "args"), filepath.Join(dir, "sourced")
+	fake := "#!/bin/sh\necho \"$@\" >> " + args + "\ncase \"$3\" in source-file) cat \"$4\" >> " + sourced + " ;; esac\n"
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", tmuxEnv)
+	cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin", "TMPDIR=" + dir}
+	cmd.Stdin = strings.NewReader("CLAUDE_CODE_OAUTH_TOKEN=made-up-token-123\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	a, _ := os.ReadFile(args)
+	s, _ := os.ReadFile(sourced)
+	if strings.Contains(string(a), "made-up-token-123") || string(s) != "set-environment -g CLAUDE_CODE_OAUTH_TOKEN 'made-up-token-123'\n" {
+		t.Fatalf("tmux was run with %q and read %q", a, s)
 	}
 }

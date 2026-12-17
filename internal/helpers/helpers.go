@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/release"
 )
 
 // The CLIs helpers use: brigade itself, and the harnesses of its built-in
@@ -74,7 +75,8 @@ func (f Finder) Tools() []api.HelperTool {
 		cancel()
 		if err == nil {
 			brigade.Version = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(out)), "brigade"))
-			brigade.Outdated = OlderThan(brigade.Version, MinBrigade)
+			c, ok := release.Compare(brigade.Version, MinBrigade)
+			brigade.Outdated = ok && c < 0
 		}
 	}
 	codex := tool(Codex, "Codex CLI")
@@ -165,15 +167,10 @@ func MCPServer(path string) map[string]any {
 	return map[string]any{"type": "stdio", "command": path, "args": []string{"mcp"}}
 }
 
-// Instructions is what a work's agent is told about its helpers: who they
-// are, and when to hand them a task. names may be empty when the roster
-// couldn't be read; the agent then asks brigade.
-func Instructions(names []string) string {
-	return InstructionsFor(names, nil)
-}
-
-// InstructionsFor is Instructions with each helper's description and what
-// it is good for, from brigade's roster, so the agent can pick one itself.
+// InstructionsFor is what a work's agent is told about its helpers: who
+// they are, what each is good for (from brigade's roster, so the agent can
+// pick one itself), and when to hand them a task. names may be empty when
+// the roster couldn't be read; the agent then asks brigade.
 func InstructionsFor(names []string, roster []api.HelperAgent) string {
 	var b strings.Builder
 	b.WriteString("## Other models\n\n")
@@ -259,22 +256,3 @@ func WithStatus(roster []api.HelperAgent, tools []api.HelperTool) []api.HelperAg
 // MinBrigade is the oldest brigade Lasagna works with: older ones don't
 // offer Antigravity's models.
 const MinBrigade = "0.18.0"
-
-// OlderThan reports whether version a (like "0.15.0") is older than b. An
-// unreadable version isn't called older.
-func OlderThan(a, b string) bool {
-	pa, pb := strings.Split(strings.TrimPrefix(a, "v"), "."), strings.Split(strings.TrimPrefix(b, "v"), ".")
-	for i := 0; i < len(pb); i++ {
-		var x, y int
-		if i < len(pa) {
-			if _, err := fmt.Sscanf(pa[i], "%d", &x); err != nil {
-				return false
-			}
-		}
-		fmt.Sscanf(pb[i], "%d", &y)
-		if x != y {
-			return x < y
-		}
-	}
-	return false
-}

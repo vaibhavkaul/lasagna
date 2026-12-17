@@ -163,7 +163,7 @@ struct MenuField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.ui(size: 11, weight: .semibold)).foregroundStyle(Palette.muted)
+            Text(label).font(Theme.sectionTitle).foregroundStyle(Palette.muted)
             Group {
                 if multiline {
                     TextField("", text: $text, prompt: Text(prompt).foregroundStyle(Palette.faint), axis: .vertical)

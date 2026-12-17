@@ -52,7 +52,7 @@ struct PromptCard: View {
     @ViewBuilder private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(prompt.kind == PromptKind.permission ? "APPROVAL NEEDED" : "QUESTION")
-                .font(.ui(size: 11, weight: .semibold))
+                .font(Theme.sectionTitle)
                 .kerning(0.6)
                 .foregroundStyle(Palette.warning)
             if let s = prompt.subagent, !s.isEmpty {
@@ -166,14 +166,6 @@ struct PromptCard: View {
         guard !t.isEmpty else { return }
         store.answer(work.id, text: t)
         other = ""
-    }
-}
-
-struct OptionLabel: View {
-    let option: PromptOption
-
-    var body: some View {
-        OptionRow(option: option, mark: nil)
     }
 }
 

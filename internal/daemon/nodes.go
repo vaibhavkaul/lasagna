@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/shell"
 	"github.com/vaibhavkaul/lasagna/internal/store"
 )
 
@@ -30,7 +31,7 @@ import (
 // on that connection as api.NodeMsg.
 
 // ErrNodeOffline means the node isn't connected.
-var ErrNodeOffline = errors.New("node is offline")
+var ErrNodeOffline = badRequest("node is offline")
 
 // nodeReadLimit is the largest message on a node's connection: an image
 // attached from the main travels in one.
@@ -43,8 +44,18 @@ const inviteTTL = 10 * time.Minute
 // connected now, under mu.
 type nodeHub struct {
 	mu      sync.Mutex
-	invites map[string]time.Time
+	invites map[string]invite
 	conns   map[string]*nodeConn
+}
+
+// invite is one invite code not used yet.
+type invite struct {
+	expires time.Time
+	// name is the machine it was made for, or "" for any new name.
+	name string
+	// lan is set for an invite to join over the network, which keeps the
+	// network listener up until it is used or expires.
+	lan bool
 }
 
 // nodeConn is one connected node.
@@ -67,7 +78,7 @@ type nodeConn struct {
 var nodeHubs sync.Map // *Server -> *nodeHub
 
 func (s *Server) hub() *nodeHub {
-	v, _ := nodeHubs.LoadOrStore(s, &nodeHub{invites: map[string]time.Time{}, conns: map[string]*nodeConn{}})
+	v, _ := nodeHubs.LoadOrStore(s, &nodeHub{invites: map[string]invite{}, conns: map[string]*nodeConn{}})
 	return v.(*nodeHub)
 }
 
@@ -84,17 +95,21 @@ func hashToken(t string) string {
 }
 
 // nodesWant reports whether the network listener must stay up for nodes:
-// some have joined, or an invite is waiting to be used.
+// some joined over the network, or an invite to join that way is waiting
+// to be used. Cloud machines join through their tunnel or relay to the
+// loopback listener, and don't need it.
 func (s *Server) nodesWant() bool {
 	h := s.hub()
 	h.mu.Lock()
 	now := time.Now()
-	for code, exp := range h.invites {
-		if now.After(exp) {
+	waiting := false
+	for code, inv := range h.invites {
+		if now.After(inv.expires) {
 			delete(h.invites, code)
+			continue
 		}
+		waiting = waiting || inv.lan
 	}
-	waiting := len(h.invites) > 0
 	h.mu.Unlock()
 	if waiting {
 		return true
@@ -102,16 +117,22 @@ func (s *Server) nodesWant() bool {
 	if s.Store == nil {
 		return false
 	}
-	nodes, err := s.Store.Nodes()
-	return err == nil && len(nodes) > 0
+	lan, err := s.Store.AnyLANNode()
+	return err == nil && lan
 }
 
 // Invite makes a one-time code another machine joins with. It serves this
 // daemon on the network so the node can reach it, at the same host as the
 // web UI's link; without a network address the address is this daemon's
-// own, which only works from this machine.
-func (s *Server) Invite() (api.NodeInvite, error) {
-	code := s.newInvite()
+// own, which only works from this machine. A name ties the invite to that
+// machine, which may then join again under it; without one, the machine
+// must join under a name not taken yet.
+func (s *Server) Invite(name string) (api.NodeInvite, error) {
+	name = strings.TrimSpace(name)
+	if name != "" && !validNodeName(name) {
+		return api.NodeInvite{}, badRequest(nodeNameRule)
+	}
+	code := s.newInvite(name, true)
 	exp := time.Now().Add(s.inviteTTL())
 
 	inv := api.NodeInvite{Code: code, Expires: exp.Unix()}
@@ -129,33 +150,62 @@ func (s *Server) Invite() (api.NodeInvite, error) {
 		inv.Warning = fmt.Sprintf("%v; this address only works from this machine", err)
 	}
 	inv.Command = "lasagna join " + inv.Main + " " + code
+	if name != "" {
+		inv.Command += " --name " + shell.Quote(name)
+	}
 	return inv, nil
 }
 
-// newInvite makes a one-time invite code without serving this daemon on
-// the network: a cloud Lasagna machine joins through its tunnel or relay to
-// this daemon's own loopback listener.
-func (s *Server) newInvite() string {
+// newInvite makes a one-time invite code for the machine called name (""
+// for any new name). It doesn't serve this daemon on the network: Invite
+// does that for an invite with lan set, while a cloud Lasagna machine
+// joins through its tunnel or relay to this daemon's loopback listener.
+func (s *Server) newInvite(name string, lan bool) string {
 	code := randomHex(6)
 	h := s.hub()
 	h.mu.Lock()
-	h.invites[code] = time.Now().Add(s.inviteTTL())
+	h.invites[code] = invite{expires: time.Now().Add(s.inviteTTL()), name: name, lan: lan}
 	h.mu.Unlock()
 	return code
 }
 
-// takeInvite uses up an invite code.
-func (s *Server) takeInvite(code string) bool {
+// errBadInvite is a join with an invite code that is wrong, used or
+// expired.
+var errBadInvite = errors.New("that invite code is wrong, used or expired: run `lasagna node invite` on the main machine for a new one")
+
+// takeInvite uses up an invite code for a machine joining as name. An
+// invite made for another name is refused and kept; so is a name already
+// taken, unless the invite was made for that name (the same machine
+// joining again).
+func (s *Server) takeInvite(code, name string) (invite, error) {
 	h := s.hub()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for c, exp := range h.invites {
-		if subtle.ConstantTimeCompare([]byte(c), []byte(code)) == 1 {
-			delete(h.invites, c)
-			return time.Now().Before(exp)
+	for c, inv := range h.invites {
+		if subtle.ConstantTimeCompare([]byte(c), []byte(code)) != 1 {
+			continue
 		}
+		if !time.Now().Before(inv.expires) {
+			delete(h.invites, c)
+			return invite{}, errBadInvite
+		}
+		if inv.name != "" && inv.name != name {
+			return invite{}, fmt.Errorf("that invite is for a machine called %s, not %s", inv.name, name)
+		}
+		if _, err := s.Store.FindNode(name); err == nil && inv.name != name {
+			return invite{}, fmt.Errorf("a machine called %s has already joined: to let it join again, run `lasagna node invite --name %s` on the main machine, or join under another name", name, name)
+		}
+		delete(h.invites, c)
+		return inv, nil
 	}
-	return false
+	return invite{}, errBadInvite
+}
+
+// nodeNameRule is what a node's name must be.
+const nodeNameRule = "a node needs a name of up to 64 characters, without spaces, : or /"
+
+func validNodeName(name string) bool {
+	return name != "" && len(name) <= 64 && !strings.ContainsAny(name, api.RemoteSep+"/ \t")
 }
 
 // joinHandler is POST /nodes/join: a node trades an invite code for its id
@@ -167,12 +217,13 @@ func (s *Server) joinHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(req.Name)
-	if name == "" || len(name) > 64 || strings.ContainsAny(name, api.RemoteSep+"/ \t") {
-		http.Error(w, "a node needs a name of up to 64 characters, without spaces, : or /", http.StatusBadRequest)
+	if !validNodeName(name) {
+		http.Error(w, nodeNameRule, http.StatusBadRequest)
 		return
 	}
-	if !s.takeInvite(req.Code) {
-		http.Error(w, "that invite code is wrong, used or expired: run `lasagna node invite` on the main machine for a new one", http.StatusForbidden)
+	inv, err := s.takeInvite(req.Code, name)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
 	if old, err := s.Store.FindNode(name); err == nil {
@@ -182,7 +233,7 @@ func (s *Server) joinHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	n := api.Node{ID: "n-" + randomHex(4), Name: name, Version: req.Version, Created: time.Now().Unix()}
 	token := randomHex(24)
-	if err := s.Store.AddNode(n, hashToken(token)); err != nil {
+	if err := s.Store.AddNode(n, hashToken(token), inv.lan); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -342,9 +393,7 @@ func (s *Server) nodeEvent(n api.Node, nc *nodeConn, m api.NodeMsg) {
 			ev.Run.Work = ev.ID
 			s.recordRemoteRun(*ev.Run)
 		}
-		s.mu.Lock()
-		s.broadcast(ev)
-		s.mu.Unlock()
+		s.emit(ev)
 	case "term.frame", "term.end":
 		var t api.TermMsg
 		if json.Unmarshal(m.Body, &t) == nil {
@@ -477,9 +526,7 @@ func (s *Server) nodesChanged() {
 	if err != nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.broadcast(api.Event{Type: "nodes", Status: api.NodeCount(nodes)})
+	s.emit(api.Event{Type: "nodes", Status: api.NodeCount(nodes)})
 }
 
 func (s *Server) nodesHandler(w http.ResponseWriter, _ *http.Request) {
@@ -494,13 +541,13 @@ func (s *Server) nodesHandler(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, nodes)
 }
 
-func (s *Server) inviteHandler(w http.ResponseWriter, _ *http.Request) {
-	inv, err := s.Invite()
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+func (s *Server) inviteHandler(w http.ResponseWriter, r *http.Request) {
+	var req api.MakeInvite
+	if !decodeOptional(w, r, &req) {
 		return
 	}
-	writeJSON(w, http.StatusOK, inv)
+	inv, err := s.Invite(req.Name)
+	reply(w, http.StatusOK, inv, err)
 }
 
 func (s *Server) removeNodeHandler(w http.ResponseWriter, r *http.Request) {

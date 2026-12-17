@@ -13,11 +13,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/boxsync"
 	"github.com/vaibhavkaul/lasagna/internal/cloud"
+	"github.com/vaibhavkaul/lasagna/internal/pidfile"
 	"github.com/vaibhavkaul/lasagna/internal/relay"
 )
 
@@ -305,7 +307,7 @@ func (s *Server) forwardOnce(ctx context.Context, id string, t *transport) error
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
+	_ = pidfile.Write(pidFile, cmd.Process.Pid)
 	defer os.Remove(pidFile)
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -428,19 +430,7 @@ done; true`
 // killStale ends the ssh a pid file names, when it still runs and is the
 // one for alias (a pid can be reused), and waits a moment for it to go.
 func killStale(pidFile, alias string) {
-	b, err := os.ReadFile(pidFile)
-	if err != nil {
-		return
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil || pid <= 1 {
-		return
-	}
-	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "command=").Output()
-	if err != nil || !strings.Contains(string(out), alias) {
-		return
-	}
-	if proc, err := os.FindProcess(pid); err == nil && proc.Kill() == nil {
+	if pidfile.Signal(pidFile, syscall.SIGKILL, alias) != nil {
 		time.Sleep(time.Second)
 	}
 }
