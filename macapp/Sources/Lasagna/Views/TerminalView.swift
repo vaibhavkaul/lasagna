@@ -58,7 +58,8 @@ struct TerminalPane: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                TerminalRepresentable(client: store.client, workID: work.id, ended: $ended, scrolledBack: $scrolledBack,
+                TerminalRepresentable(client: store.client, workID: work.id, remote: work.isRemote,
+                                      ended: $ended, scrolledBack: $scrolledBack,
                                       look: Palette.terminal, dark: scheme == .dark)
                     .id(work.id)
                     .padding(10)
@@ -113,6 +114,9 @@ struct ScrolledBackChip: View {
 struct TerminalRepresentable: NSViewRepresentable {
     let client: DaemonClient
     let workID: String
+    /// The work runs on another machine: its output can't use this Mac's
+    /// clipboard.
+    var remote = false
     @Binding var ended: String?
     @Binding var scrolledBack: Bool
     /// The theme's terminal colours, and whether they're drawn dark: the
@@ -121,7 +125,7 @@ struct TerminalRepresentable: NSViewRepresentable {
     var dark = false
 
     func makeCoordinator() -> ScreenStream {
-        let stream = ScreenStream(client: client, workID: workID) { why in
+        let stream = ScreenStream(client: client, workID: workID, remote: remote) { why in
             DispatchQueue.main.async { ended = why }
         }
         stream.onScrolled = { back in
@@ -187,6 +191,8 @@ struct TerminalRepresentable: NSViewRepresentable {
 final class ScreenStream: NSObject, TerminalViewDelegate {
     private let client: DaemonClient
     private let workID: String
+    /// Runs on another machine: OSC 52 can't write or read the clipboard.
+    private let remote: Bool
     private let onEnd: (String?) -> Void
     private var task: URLSessionWebSocketTask?
     private var receiving: Task<Void, Never>?
@@ -205,9 +211,10 @@ final class ScreenStream: NSObject, TerminalViewDelegate {
         self?.write(["t": "scroll", "lines": lines])
     }
 
-    init(client: DaemonClient, workID: String, onEnd: @escaping (String?) -> Void) {
+    init(client: DaemonClient, workID: String, remote: Bool = false, onEnd: @escaping (String?) -> Void) {
         self.client = client
         self.workID = workID
+        self.remote = remote
         self.onEnd = onEnd
     }
 
@@ -320,12 +327,13 @@ final class ScreenStream: NSObject, TerminalViewDelegate {
     }
 
     func clipboardCopy(source: SwiftTerm.TerminalView, content: Data) {
-        guard let s = String(data: content, encoding: .utf8) else { return }
+        guard !remote, let s = String(data: content, encoding: .utf8) else { return }
         Pasteboard.copy(s)
     }
 
     func clipboardRead(source: SwiftTerm.TerminalView) -> Data? {
-        NSPasteboard.general.string(forType: .string).map { Data($0.utf8) }
+        guard !remote else { return nil }
+        return NSPasteboard.general.string(forType: .string).map { Data($0.utf8) }
     }
 
     func requestOpenLink(source: SwiftTerm.TerminalView, link: String, params: [String: String]) {
