@@ -10,7 +10,6 @@ import (
 	"flag"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -271,9 +270,9 @@ func runDaemon(args []string) error {
 	go srv.RestoreWeb(context.Background())
 	// The main this machine joined, if any.
 	srv.RestoreRemote()
-	go func() { _ = http.Serve(local, srv.LocalHandler()) }()
+	go func() { _ = daemon.NewHTTPServer(srv.LocalHandler()).Serve(local) }()
 	fmt.Printf("lasagna daemon on http://%s (socket %s, token in %s)\n", ln.Addr(), config.Socket(), filepath.Join(home, "token"))
-	return http.Serve(ln, srv.Handler())
+	return daemon.NewHTTPServer(srv.Handler()).Serve(ln)
 }
 
 // ensureDaemon starts a daemon in the background when none answers.

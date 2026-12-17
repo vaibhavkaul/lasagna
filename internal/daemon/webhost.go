@@ -86,6 +86,21 @@ func usable(ip net.IP) bool {
 	return ip.To4() != nil && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified()
 }
 
+// NewHTTPServer is an http.Server for the daemon's listeners, with limits
+// on how long a client may take to send a request or keep an idle
+// connection. There is no write timeout: the event and terminal streams
+// stay open for as long as a UI watches (a websocket drops these
+// deadlines once it takes the connection over).
+func NewHTTPServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		// An attachment is up to 20 MB, over a phone's connection too.
+		ReadTimeout: 5 * time.Minute,
+		IdleTimeout: 2 * time.Minute,
+	}
+}
+
 // webHost is the web UI's listener on every interface.
 type webHost struct {
 	enabled bool
@@ -291,7 +306,7 @@ func (s *Server) startWebLocked() error {
 	if err != nil {
 		return fmt.Errorf("serving the web UI: %w", err)
 	}
-	srv := &http.Server{Handler: s.networkHandler(), ReadHeaderTimeout: 10 * time.Second}
+	srv := NewHTTPServer(s.networkHandler())
 	go func() { _ = srv.Serve(ln) }()
 	s.web.srv, s.web.addr = srv, ln.Addr().String()
 	return nil

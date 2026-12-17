@@ -151,6 +151,8 @@ func (s *Server) webRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http
 		var req struct {
 			Token string `json:"token"`
 		}
+		// Anyone who can reach the daemon may ask: a sign-in is small.
+		r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 		if !decode(w, r, &req) {
 			return
 		}
