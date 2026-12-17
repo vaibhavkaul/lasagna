@@ -78,8 +78,8 @@ func (s *Server) MoveOut(id, from string) (api.MoveBundle, error) {
 		if _, err := os.Stat(dir); dir == "" || err != nil {
 			dir = r.Path
 		}
-		if out, err := exec.Command("git", "-C", dir, "push", "--quiet", "-u", "origin", "refs/heads/"+r.Branch+":refs/heads/"+r.Branch).CombinedOutput(); err != nil {
-			return api.MoveBundle{}, fmt.Errorf("pushing %s of %s: %s", r.Branch, r.Name, strings.TrimSpace(string(out)))
+		if out, err := run(dir, "git", "push", "--quiet", "-u", "origin", "refs/heads/"+r.Branch+":refs/heads/"+r.Branch); err != nil {
+			return api.MoveBundle{}, fmt.Errorf("pushing %s of %s: %s", r.Branch, r.Name, cmp.Or(strings.TrimSpace(out), err.Error()))
 		}
 	}
 	if left := unsavedIn(w); len(left) > 0 {

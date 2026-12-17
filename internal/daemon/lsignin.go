@@ -26,6 +26,10 @@ import (
 // writes to the waiting process over ssh. A token can be given instead. No
 // secret is logged, kept on this Mac or sent back.
 
+// signInTimeout is how long a device-code or link sign-in may wait for
+// the person to finish it: GitHub's device codes last 15 minutes.
+const signInTimeout = 15 * time.Minute
+
 type signInFlow struct {
 	mu    sync.Mutex
 	view  api.SignIn
@@ -185,16 +189,22 @@ func (s *Server) StartSignIn(ctx context.Context, provider, id, tool string, req
 		return api.SignIn{}, err
 	}
 	f := &signInFlow{view: api.SignIn{State: api.SignInStarted, Via: map[string]string{"github": "device", "claude": "web"}[tool]}}
-	cmd := exec.Command(sshProgram, "-F", boxsync.ConfigPath(s.StateDir), "-o", "BatchMode=yes", "-T",
+	// The flow outlives this request (the person finishes it in a
+	// browser), but not signInTimeout: one nobody finishes is stopped.
+	flowCtx, stop := context.WithTimeout(context.Background(), signInTimeout)
+	cmd := exec.CommandContext(flowCtx, sshProgram, "-F", boxsync.ConfigPath(s.StateDir), "-o", "BatchMode=yes", "-T",
 		boxsync.Alias(id), machineEnv+command)
+	cmd.WaitDelay = 5 * time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		stop()
 		return api.SignIn{}, err
 	}
 	pr, pw := io.Pipe()
 	cmd.Stdout, cmd.Stderr = pw, pw
 	f.cmd, f.stdin = cmd, stdin
 	if err := cmd.Start(); err != nil {
+		stop()
 		return api.SignIn{}, err
 	}
 	s.setFlow(id, tool, f)
@@ -240,6 +250,7 @@ func (s *Server) StartSignIn(ctx context.Context, provider, id, tool string, req
 	}()
 	go func() {
 		err := cmd.Wait()
+		stop()
 		_ = pw.Close()
 		s.endSignIn(p, id, tool, f, err)
 		once.Do(func() { close(found) })

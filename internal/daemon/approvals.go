@@ -1,10 +1,12 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -642,10 +644,25 @@ func (s *Server) pushAndOpen(w api.Work, repo api.WorkRepo, req api.NewPR, files
 	return api.OpenedPR{Repo: repo.Name, URL: strings.TrimSpace(lines[len(lines)-1])}, nil
 }
 
+// runTimeout bounds one git or gh command run for an approved PR or a
+// move, so a push that hangs on the network fails instead of holding the
+// request forever.
+const runTimeout = 5 * time.Minute
+
+// run runs a command in dir and returns what it printed. Git never asks
+// for credentials on a terminal (there is none), and the command is
+// stopped after runTimeout.
 func run(dir, name string, args ...string) (string, error) {
-	cmd := exec.Command(name, args...)
+	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		err = fmt.Errorf("%s %s didn't finish within %s", name, args[0], runTimeout)
+	}
 	return string(out), err
 }
 
