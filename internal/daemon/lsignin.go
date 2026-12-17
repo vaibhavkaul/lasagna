@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,10 @@ import (
 // Claude's sign-in link, whose code the person pastes back and Lasagna
 // writes to the waiting process over ssh. A token can be given instead. No
 // secret is logged, kept on this Mac or sent back.
+
+// signInTimeout is how long a device-code or link sign-in may wait for
+// the person to finish it: GitHub's device codes last 15 minutes.
+const signInTimeout = 15 * time.Minute
 
 type signInFlow struct {
 	mu    sync.Mutex
@@ -184,16 +189,21 @@ func (s *Server) StartSignIn(ctx context.Context, provider, id, tool string, req
 		return api.SignIn{}, err
 	}
 	f := &signInFlow{view: api.SignIn{State: api.SignInStarted, Via: map[string]string{"github": "device", "claude": "web"}[tool]}}
-	cmd := exec.Command(sshProgram, "-F", boxsync.ConfigPath(s.StateDir), "-o", "BatchMode=yes", "-T",
-		boxsync.Alias(id), machineEnv+command)
+	// The flow outlives this request (the person finishes it in a
+	// browser), but not signInTimeout: one nobody finishes is stopped.
+	flowCtx, stop := context.WithTimeout(context.Background(), signInTimeout)
+	cmd := exec.CommandContext(flowCtx, sshProgram, sshArgs(boxsync.ConfigPath(s.StateDir), boxsync.Alias(id), machineEnv+command)...)
+	cmd.WaitDelay = 5 * time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		stop()
 		return api.SignIn{}, err
 	}
 	pr, pw := io.Pipe()
 	cmd.Stdout, cmd.Stderr = pw, pw
 	f.cmd, f.stdin = cmd, stdin
 	if err := cmd.Start(); err != nil {
+		stop()
 		return api.SignIn{}, err
 	}
 	s.setFlow(id, tool, f)
@@ -216,7 +226,7 @@ func (s *Server) StartSignIn(ctx context.Context, provider, id, tool string, req
 				case "github":
 					if m := ghCode.FindStringSubmatch(text); m != nil && f.view.Code == "" {
 						f.view.Code = m[1]
-						f.view.URL = firstNonEmpty(ghURL.FindString(text), "https://github.com/login/device")
+						f.view.URL = cmp.Or(ghURL.FindString(text), "https://github.com/login/device")
 						// gh waits for Enter before "opening" the browser.
 						_, _ = io.WriteString(f.stdin, "\n")
 					}
@@ -239,6 +249,7 @@ func (s *Server) StartSignIn(ctx context.Context, provider, id, tool string, req
 	}()
 	go func() {
 		err := cmd.Wait()
+		stop()
 		_ = pw.Close()
 		s.endSignIn(p, id, tool, f, err)
 		once.Do(func() { close(found) })
@@ -430,11 +441,8 @@ func (s *Server) signInStatusHandler(w http.ResponseWriter, r *http.Request) {
 func (s *Server) signInHandler(tool string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req api.StartSignIn
-		if r.ContentLength != 0 {
-			if err := decode(r, &req); err != nil {
-				http.Error(w, "bad request", http.StatusBadRequest)
-				return
-			}
+		if !decodeOptional(w, r, &req) {
+			return
 		}
 		out, err := s.StartSignIn(r.Context(), r.PathValue("provider"), r.PathValue("id"), tool, req)
 		req.Token = ""
@@ -444,8 +452,7 @@ func (s *Server) signInHandler(tool string) http.HandlerFunc {
 
 func (s *Server) claudeCodeHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.SignInCode
-	if err := decode(r, &req); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	out, err := s.SendClaudeCode(r.Context(), r.PathValue("provider"), r.PathValue("id"), req.Code)

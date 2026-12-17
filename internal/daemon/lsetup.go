@@ -89,17 +89,17 @@ func (s *Server) CloneRepos(ctx context.Context, provider, id string, req api.Ma
 	}
 	for _, r := range req.Repos {
 		if !safeRepo.MatchString(r.Name) || paths[r.Name] == "" {
-			return api.MachineSetup{}, fmt.Errorf("no repo %q in this Mac's work dir", r.Name)
+			return api.MachineSetup{}, badRequestf("no repo %q in this Mac's work dir", r.Name)
 		}
 		for _, f := range r.EnvFiles {
 			if !envFile.MatchString(f) {
-				return api.MachineSetup{}, fmt.Errorf("%q isn't a .env file", f)
+				return api.MachineSetup{}, badRequestf("%q isn't a .env file", f)
 			}
 		}
 	}
 	if len(req.Repos) > 0 {
 		if gh, _ := s.probeSignIn(ctx, p, id); !gh {
-			return api.MachineSetup{}, errors.New("sign it in to GitHub first: the repos are cloned with its own sign-in")
+			return api.MachineSetup{}, badRequest("sign it in to GitHub first: the repos are cloned with its own sign-in")
 		}
 	}
 	s.setStage(id, api.StageRepos, func(st *api.MachineStage) { st.State, st.Error = api.StageRunning, "" })
@@ -145,7 +145,7 @@ func (s *Server) cloneRepo(ctx context.Context, p cloud.Provider, id, path strin
 	b, err := exec.Command("git", "-C", path, "remote", "get-url", "origin").Output()
 	origin := strings.TrimSpace(string(b))
 	if err != nil || origin == "" {
-		return errors.New("its checkout on this Mac has no origin to clone from")
+		return badRequest("its checkout on this Mac has no origin to clone from")
 	}
 	dir := `"$HOME/` + cloud.MachineWorkdir + `/` + r.Name + `"`
 	clone := `mkdir -p "$HOME/` + cloud.MachineWorkdir + `" && if [ -d ` + dir + `/.git ]; then echo present; else git clone -q ` +
@@ -196,8 +196,7 @@ func exportGitCryptKey(path string) ([]byte, error) {
 
 func (s *Server) machineReposHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.MachineRepos
-	if err := decode(r, &req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	out, err := s.CloneRepos(r.Context(), r.PathValue("provider"), r.PathValue("id"), req)
@@ -295,8 +294,7 @@ func (s *Server) mergeRemoteJSON(ctx context.Context, p cloud.Provider, id, path
 
 func (s *Server) machineClaudeHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.CopyClaude
-	if err := decode(r, &req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	out, err := s.CopyClaude(r.Context(), r.PathValue("provider"), r.PathValue("id"), req)
@@ -312,7 +310,7 @@ func (s *Server) machineCheck(id string) error {
 	rec, _ := s.boxRecord(id)
 	p := s.machineProvider(rec.Provider)
 	if p == nil {
-		return errors.New(rec.Provider + " isn't set up")
+		return badRequest(rec.Provider + " isn't set up")
 	}
 	s.setStage(id, api.StageCheck, func(st *api.MachineStage) {
 		st.State, st.Step, st.Error = api.StageRunning, "running the setup checks", ""
@@ -383,7 +381,7 @@ func (s *Server) FixCheck(ctx context.Context, provider, id, name string) (api.M
 		}
 	}
 	if fix == "" {
-		return api.MachineSetup{}, fmt.Errorf("no failing check %q with a fix to run", name)
+		return api.MachineSetup{}, badRequestf("no failing check %q with a fix to run", name)
 	}
 	if strings.HasPrefix(fix, "sudo ") {
 		fix = `if [ "$(id -u)" = 0 ]; then ` + strings.TrimPrefix(fix, "sudo ") + `; else ` + strings.Replace(fix, "sudo ", "sudo -n ", 1) + `; fi`
@@ -398,8 +396,7 @@ func (s *Server) FixCheck(ctx context.Context, provider, id, name string) (api.M
 
 func (s *Server) machineFixHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.FixCheck
-	if err := decode(r, &req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	out, err := s.FixCheck(r.Context(), r.PathValue("provider"), r.PathValue("id"), req.Name)

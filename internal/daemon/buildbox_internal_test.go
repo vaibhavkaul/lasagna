@@ -178,3 +178,42 @@ func TestWaitSynced(t *testing.T) {
 		t.Fatalf("after a reset: %v", err)
 	}
 }
+
+// A run whose CLI stops renewing it (killed before it could say it was
+// done) stops holding the box once its lease runs out; a renewed one
+// keeps it.
+func TestBoxRunLease(t *testing.T) {
+	s := (&fakeSync{}).use(t)
+	p := &stubBox{state: cloud.Running}
+	if _, err := s.Store.Insert(api.Work{ID: "w-1", Summary: "lease", Session: "w-1", Status: api.StatusRunning}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Store.SetBuildBox("w-1", &api.BuildBox{Provider: "stub", ID: "sb-1"}); err != nil {
+		t.Fatal(err)
+	}
+	killed := s.markBusy(p, "sb-1", "w-1")
+	alive := s.markBusy(p, "sb-1", "w-1")
+	b := s.box("sb-1")
+	b.mu.Lock()
+	b.leases[killed] = time.Now().Add(-time.Second)
+	b.mu.Unlock()
+
+	s.expireRuns("sb-1", time.Now())
+	if n := s.boxBusy("sb-1"); n != 1 {
+		t.Fatalf("%d runs hold the box after the killed one's lease ran out, want 1", n)
+	}
+	if err := s.RenewBox("w-1", alive); err != nil {
+		t.Fatal(err)
+	}
+	s.expireRuns("sb-1", time.Now().Add(runLease/2))
+	if n := s.boxBusy("sb-1"); n != 1 {
+		t.Fatalf("a renewed run ended: %d busy", n)
+	}
+	s.expireRuns("sb-1", time.Now().Add(2*runLease))
+	b.mu.Lock()
+	n, keep := b.busy, b.stopKeep != nil
+	b.mu.Unlock()
+	if n != 0 || keep {
+		t.Fatalf("after every lease ran out: %d busy, keep-alive running %v", n, keep)
+	}
+}

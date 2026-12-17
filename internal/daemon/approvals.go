@@ -1,10 +1,12 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -324,9 +326,7 @@ func (s *Server) autoApproved(a api.Approval, outcome, url string) {
 
 // approvalCard sends an answered approval's chat card to the clients.
 func (s *Server) approvalCard(a api.Approval) {
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "chat", ID: a.Work, Items: []api.ChatItem{approvalItem(a)}})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "chat", ID: a.Work, Items: []api.ChatItem{approvalItem(a)}})
 }
 
 func approvalItem(a api.Approval) api.ChatItem {
@@ -393,12 +393,36 @@ func approvalSeq(id string) int {
 	return n
 }
 
+// pendingByWorkLocked is every waiting approval, by work, each list in
+// the order they were asked; the caller holds amu.
+func (s *Server) pendingByWorkLocked() map[string][]api.Approval {
+	out := map[string][]api.Approval{}
+	for _, p := range s.approvals {
+		out[p.a.Work] = append(out[p.a.Work], p.a)
+	}
+	for _, list := range out {
+		sort.Slice(list, func(i, j int) bool { return approvalSeq(list[i].ID) < approvalSeq(list[j].ID) })
+	}
+	return out
+}
+
 // decorate adds what lives only in the daemon's memory to a stored work.
 func (s *Server) decorate(w api.Work) api.Work {
-	w.Approvals = s.pendingFor(w.ID)
-	s.wfDecorate(&w)
-	s.pairDecorate(&w)
-	return w
+	ws := []api.Work{w}
+	s.decorateAll(ws, map[string][]api.Approval{w.ID: s.pendingFor(w.ID)})
+	return ws[0]
+}
+
+// decorateAll adds what lives only in the daemon's memory to stored works:
+// their waiting approvals (from pending, by work id), workflow badges and
+// pair. Every work, every client reply and every event goes through here.
+func (s *Server) decorateAll(works []api.Work, pending map[string][]api.Approval) {
+	rules, here := s.activeRules(), s.hereName()
+	for i := range works {
+		works[i].Approvals = pending[works[i].ID]
+		s.wfDecorate(&works[i], rules, here)
+		s.pairDecorate(&works[i])
+	}
 }
 
 // approvalsChanged sends the work out so panes redraw its approvals. The
@@ -480,7 +504,7 @@ func (s *Server) makeTicket(id string, req api.NewTicket, ttl time.Duration) (re
 }
 
 // errNoJira is a ticket asked for on a machine that can't reach Jira.
-var errNoJira = errors.New("this machine can't reach Jira: connect the Atlassian connector in Claude (claude.ai → Settings → Connectors) or log acli in, then run lasagna setup")
+var errNoJira = badRequest("this machine can't reach Jira: connect the Atlassian connector in Claude (claude.ai → Settings → Connectors) or log acli in, then run lasagna setup")
 
 // grantTTL is how long an approval to create a ticket lasts for the agent
 // to make it with its own tools.
@@ -525,7 +549,7 @@ func (s *Server) OpenPR(id string, req api.NewPR) (api.OpenedPR, error) {
 	}
 	req.Title = strings.TrimSpace(req.Title)
 	if req.Title == "" {
-		return api.OpenedPR{}, errors.New("a PR needs a title")
+		return api.OpenedPR{}, badRequest("a PR needs a title")
 	}
 	repo, err := workRepo(w, req.Repo)
 	if err != nil {
@@ -583,7 +607,7 @@ func workRepo(w api.Work, name string) (api.WorkRepo, error) {
 			return r, nil
 		}
 	}
-	return api.WorkRepo{}, fmt.Errorf("this work has no worktree of %q: its first edit there makes one", name)
+	return api.WorkRepo{}, badRequestf("this work has no worktree of %q: its first edit there makes one", name)
 }
 
 // pushAndOpen does an approved PR: commits the files the user saw (when
@@ -620,32 +644,35 @@ func (s *Server) pushAndOpen(w api.Work, repo api.WorkRepo, req api.NewPR, files
 	return api.OpenedPR{Repo: repo.Name, URL: strings.TrimSpace(lines[len(lines)-1])}, nil
 }
 
-func run(dir, name string, args ...string) (string, error) {
-	cmd := exec.Command(name, args...)
-	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	return string(out), err
-}
+// runTimeout bounds one git or gh command run for an approved PR or a
+// move, so a push that hangs on the network fails instead of holding the
+// request forever.
+const runTimeout = 5 * time.Minute
 
-// askReply sends a declined or held request back as 403, so the
-// agent sees the reason rather than a server error.
-func askReply(w http.ResponseWriter, v any, err error) {
-	var held *heldError
-	if errors.Is(err, ErrDeclined) || errors.As(err, &held) {
-		http.Error(w, err.Error(), http.StatusForbidden)
-		return
+// run runs a command in dir and returns what it printed. Git never asks
+// for credentials on a terminal (there is none), and the command is
+// stopped after runTimeout.
+func run(dir, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		err = fmt.Errorf("%s %s didn't finish within %s", name, args[0], runTimeout)
 	}
-	reply(w, http.StatusOK, v, err)
+	return string(out), err
 }
 
 func (s *Server) openPRHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.NewPR
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	pr, err := s.OpenPR(r.PathValue("id"), req)
-	askReply(w, pr, err)
+	reply(w, http.StatusOK, pr, err)
 }
 
 func (s *Server) approvalsHandler(w http.ResponseWriter, r *http.Request) {
@@ -654,8 +681,7 @@ func (s *Server) approvalsHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) decideHandler(w http.ResponseWriter, r *http.Request) {
 	var d api.Decision
-	if err := json.NewDecoder(r.Body).Decode(&d); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &d) {
 		return
 	}
 	if err := s.Decide(r.PathValue("id"), d.Approve); err != nil {

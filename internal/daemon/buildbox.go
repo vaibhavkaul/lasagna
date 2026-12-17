@@ -1,12 +1,10 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/vaibhavkaul/lasagna/internal/work"
 	"net"
 	"net/http"
 	"os/exec"
@@ -21,6 +19,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/boxsync"
 	"github.com/vaibhavkaul/lasagna/internal/cloud"
+	"github.com/vaibhavkaul/lasagna/internal/work"
 )
 
 // A work can send its heavy commands to a build box: Lasagna's guard
@@ -45,6 +44,11 @@ var (
 	portEvery = 5 * time.Second
 	// keepAliveEvery resets a busy box's idle timer.
 	keepAliveEvery = 2 * time.Minute
+	// runLease is how long a command's run counts as running after its
+	// start or last renewal. The CLI renews it every minute while the
+	// command runs; one killed before it could say it was done stops
+	// keeping the box busy once this passes.
+	runLease = 10 * time.Minute
 )
 
 // UseMutagen swaps the Mutagen runner (tests); it returns the undo.
@@ -76,11 +80,13 @@ type boxState struct {
 	syncMu sync.Mutex
 	// wake is the wake under way, which other callers wait on.
 	wake *wakeOp
-	// hosts is the box's ssh login and when it ends.
+	// login is the box's ssh login and when it ends.
 	login cloud.SSHLogin
-	// busy counts commands running; runs maps a run id to the work.
-	busy int
-	runs map[string]string
+	// busy counts commands running; runs maps a run id to the work, and
+	// leases to when the run ends unless its CLI renews it.
+	busy   int
+	runs   map[string]string
+	leases map[string]time.Time
 	// stopKeep ends the keep-alive loop while busy.
 	stopKeep context.CancelFunc
 	// ports maps a remote port to the local one it's forwarded to;
@@ -138,29 +144,48 @@ func RemoteDir(workID, repo string) string {
 // boxes. Moving away ends the work's sync sessions; a new box gets them on
 // its first command.
 func (s *Server) SetBuildBox(id string, b *api.BuildBox) (api.Work, error) {
+	if _, err := s.Store.Get(id); err != nil {
+		return api.Work{}, err
+	}
+	if err := s.checkBuildBox(b); err != nil {
+		return api.Work{}, err
+	}
+	return s.setBuildBox(id, b)
+}
+
+// checkBuildBox makes sure a box a work is to build on exists, and fills
+// in its name and whether it runs Docker. A nil box or one with an empty
+// id (this Mac) needs no check.
+func (s *Server) checkBuildBox(b *api.BuildBox) error {
+	if b == nil || b.ID == "" {
+		return nil
+	}
+	p := s.provider(b.Provider)
+	if p == nil {
+		return badRequest(b.Provider + " isn't set up")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
+	m, err := p.Get(ctx, b.ID)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("build box %s: %w", b.ID, err)
+	}
+	if b.Name == "" {
+		b.Name = m.Name
+	}
+	rec, _ := s.boxRecord(b.ID)
+	b.Docker = rec.Docker()
+	if b.Fallback != "" && b.Fallback != api.FallbackLocal {
+		return badRequest(`fallback is "" (fail) or "local"`)
+	}
+	return nil
+}
+
+// setBuildBox is SetBuildBox for a box checkBuildBox has checked.
+func (s *Server) setBuildBox(id string, b *api.BuildBox) (api.Work, error) {
 	w, err := s.Store.Get(id)
 	if err != nil {
 		return api.Work{}, err
-	}
-	if b != nil && b.ID != "" {
-		p := s.provider(b.Provider)
-		if p == nil {
-			return api.Work{}, errors.New(b.Provider + " isn't set up")
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
-		m, err := p.Get(ctx, b.ID)
-		cancel()
-		if err != nil {
-			return api.Work{}, fmt.Errorf("build box %s: %w", b.ID, err)
-		}
-		if b.Name == "" {
-			b.Name = m.Name
-		}
-		rec, _ := s.boxRecord(b.ID)
-		b.Docker = rec.Docker()
-		if b.Fallback != "" && b.Fallback != api.FallbackLocal {
-			return api.Work{}, errors.New(`fallback is "" (fail) or "local"`)
-		}
 	}
 	if w.BuildBox != nil && (b == nil || b.ID != w.BuildBox.ID) {
 		ctx, cancel := boxsync.Context()
@@ -174,27 +199,19 @@ func (s *Server) SetBuildBox(id string, b *api.BuildBox) (api.Work, error) {
 		return api.Work{}, err
 	}
 	s.forgetMachines()
-	got, err := s.refreshed(id)
-	if err == nil && got.Folder != "" {
-		// The agent reads where its builds run in its CLAUDE.md.
-		_ = work.WriteClaudeMD(got)
-	}
-	return got, err
-}
-
-func workLabel(id string) string { return strings.Trim(strings.ToLower(id), "-") }
-
-// refreshed reads a work back and tells the clients it changed.
-func (s *Server) refreshed(id string) (api.Work, error) {
-	w, err := s.Store.Get(id)
+	got, err := s.Get(id)
 	if err != nil {
 		return api.Work{}, err
 	}
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "updated", Work: &w})
-	s.mu.Unlock()
-	return w, nil
+	s.publish("updated", got)
+	if got.Folder != "" {
+		// The agent reads where its builds run in its CLAUDE.md.
+		_ = work.WriteClaudeMD(got)
+	}
+	return got, nil
 }
+
+func workLabel(id string) string { return strings.Trim(strings.ToLower(id), "-") }
 
 // errBoxWaking says a box is being woken; the caller asks again with wait.
 var errBoxWaking = errors.New("waking")
@@ -232,7 +249,7 @@ func (s *Server) PrepareBox(ctx context.Context, workID string, wait bool) (api.
 		if errors.Is(err, cloud.ErrNotFound) {
 			// The box is gone: the work builds on this Mac from now on.
 			s.boxGone(b.ID)
-			return api.BoxPrepare{Local: true, Reason: firstNonEmpty(b.Name, b.ID) + " no longer exists, so this work builds on this Mac now"}, nil
+			return api.BoxPrepare{Local: true, Reason: cmp.Or(b.Name, b.ID) + " no longer exists, so this work builds on this Mac now"}, nil
 		}
 		return s.fallback(out, err)
 	}
@@ -298,16 +315,7 @@ func (s *Server) fallback(out api.BoxPrepare, err error) (api.BoxPrepare, error)
 		out.Local, out.Reason = true, err.Error()
 		return out, nil
 	}
-	return api.BoxPrepare{}, fmt.Errorf("build box %s isn't available: %w", firstNonEmpty(out.Box.Name, out.Box.ID), err)
-}
-
-func firstNonEmpty(a ...string) string {
-	for _, s := range a {
-		if s != "" {
-			return s
-		}
-	}
-	return ""
+	return api.BoxPrepare{}, fmt.Errorf("build box %s isn't available: %w", cmp.Or(out.Box.Name, out.Box.ID), err)
 }
 
 // wakeBox makes sure a box runs. A stopped one is started; callers that
@@ -424,14 +432,19 @@ func (s *Server) refreshSSH(ctx context.Context, p cloud.Provider, id string) er
 }
 
 // markBusy counts a command running on a box, and while any does, keeps
-// the provider's idle timer from stopping it.
+// the provider's idle timer from stopping it. The run holds the box for
+// runLease; RenewBox extends that while the command runs.
 func (s *Server) markBusy(p cloud.Provider, id, work string) string {
-	run := randomRun()
+	run := randomHex(8)
 	b := s.box(id)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.busy++
 	b.runs[run] = work
+	if b.leases == nil {
+		b.leases = map[string]time.Time{}
+	}
+	b.leases[run] = time.Now().Add(runLease)
 	if b.stopKeep == nil {
 		ctx, cancel := context.WithCancel(context.Background())
 		b.stopKeep = cancel
@@ -439,6 +452,10 @@ func (s *Server) markBusy(p cloud.Provider, id, work string) string {
 			t := time.NewTicker(keepAliveEvery)
 			defer t.Stop()
 			for {
+				s.expireRuns(id, time.Now())
+				if ctx.Err() != nil {
+					return
+				}
 				kctx, kcancel := context.WithTimeout(ctx, listTimeout)
 				_ = p.KeepAlive(kctx, id)
 				kcancel()
@@ -451,6 +468,41 @@ func (s *Server) markBusy(p cloud.Provider, id, work string) string {
 		}()
 	}
 	return run
+}
+
+// expireRuns ends the box's runs whose lease ran out before now: their
+// command was killed before its CLI could say it was done.
+func (s *Server) expireRuns(id string, now time.Time) {
+	b := s.box(id)
+	b.mu.Lock()
+	var works []string
+	for run, until := range b.leases {
+		if now.After(until) {
+			works = append(works, b.runs[run])
+			b.endRunLocked(run)
+		}
+	}
+	b.mu.Unlock()
+	for _, w := range works {
+		s.announceBox(w)
+	}
+}
+
+// RenewBox extends a command's run on its work's box by runLease; the CLI
+// calls it while the command runs. A run that has already ended stays
+// ended.
+func (s *Server) RenewBox(workID, run string) error {
+	w, err := s.Store.Get(workID)
+	if err != nil || w.BuildBox == nil {
+		return err
+	}
+	b := s.box(w.BuildBox.ID)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.leases[run]; ok {
+		b.leases[run] = time.Now().Add(runLease)
+	}
+	return nil
 }
 
 // DoneBox ends a command's run: files the box wrote come back to this Mac
@@ -478,16 +530,24 @@ func (s *Server) releaseBox(w api.Work, run string) {
 	}
 	b := s.box(w.BuildBox.ID)
 	b.mu.Lock()
-	if _, ok := b.runs[run]; ok {
-		delete(b.runs, run)
-		b.busy--
-		if b.busy <= 0 && b.stopKeep != nil {
-			b.stopKeep()
-			b.stopKeep = nil
-		}
-	}
+	b.endRunLocked(run)
 	b.mu.Unlock()
 	s.announceBox(w.ID)
+}
+
+// endRunLocked forgets a run, and stops the keep-alive once none is left;
+// the caller holds b.mu.
+func (b *boxState) endRunLocked(run string) {
+	if _, ok := b.runs[run]; !ok {
+		return
+	}
+	delete(b.runs, run)
+	delete(b.leases, run)
+	b.busy--
+	if b.busy <= 0 && b.stopKeep != nil {
+		b.stopKeep()
+		b.stopKeep = nil
+	}
 }
 
 // boxBusy reports how many commands run on a box.
@@ -496,12 +556,6 @@ func (s *Server) boxBusy(id string) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.busy
-}
-
-func randomRun() string {
-	var b [8]byte
-	_, _ = rand.Read(b[:])
-	return hex.EncodeToString(b[:])
 }
 
 // pollPorts starts, once per box, a loop that forwards each port a server
@@ -541,12 +595,19 @@ func (s *Server) pollPorts(p cloud.Provider, id string) {
 	}()
 }
 
+// sshArgs is ssh's arguments for running command on the host alias names
+// in the ssh config at config. BatchMode and -T make a host key, password
+// or passphrase question fail at once rather than wait for an answer no
+// one can give.
+func sshArgs(config, alias, command string) []string {
+	return []string{"-F", config, "-o", "BatchMode=yes", "-T", alias, command}
+}
+
 // listening asks the box which TCP ports it listens on.
 func (s *Server) listening(ssh, id string) ([]int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, ssh, "-F", boxsync.ConfigPath(s.StateDir), "-o", "BatchMode=yes",
-		boxsync.Alias(id), "ss -ltnH 2>/dev/null").Output()
+	out, err := exec.CommandContext(ctx, ssh, sshArgs(boxsync.ConfigPath(s.StateDir), boxsync.Alias(id), "ss -ltnH 2>/dev/null")...).Output()
 	if err != nil {
 		return nil, err
 	}
@@ -681,8 +742,8 @@ func (s *Server) boxSync(id string) *api.BoxSync {
 	return out
 }
 
-// HTTP: POST /works/{id}/box/prepare[?wait=1], POST /works/{id}/box/done,
-// GET /works/{id}/box/progress.
+// HTTP: POST /works/{id}/box/prepare[?wait=1], POST /works/{id}/box/alive,
+// POST /works/{id}/box/done, GET /works/{id}/box/progress.
 
 func (s *Server) boxPrepareHandler(w http.ResponseWriter, r *http.Request) {
 	wait := r.URL.Query().Get("wait") == "1"
@@ -694,10 +755,18 @@ func (s *Server) boxPrepareHandler(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, out, err)
 }
 
+func (s *Server) boxAliveHandler(w http.ResponseWriter, r *http.Request) {
+	var req api.BoxDone
+	if !decode(w, r, &req) {
+		return
+	}
+	err := s.RenewBox(r.PathValue("id"), req.Run)
+	reply(w, http.StatusOK, map[string]bool{"ok": err == nil}, err)
+}
+
 func (s *Server) boxDoneHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.BoxDone
-	if err := decode(r, &req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	err := s.DoneBox(r.PathValue("id"), req.Run)
@@ -726,7 +795,7 @@ func (s *Server) waitSynced(ctx context.Context, p cloud.Provider, b api.BuildBo
 	for _, r := range w.Repos {
 		repoOf[boxsync.SessionName(workLabel(work), r.Name)] = r.Name
 	}
-	name := firstNonEmpty(b.Name, b.ID)
+	name := cmp.Or(b.Name, b.ID)
 	reset := map[string]bool{}
 	started := time.Now()
 	lastCheck := time.Now()
@@ -750,11 +819,11 @@ func (s *Server) waitSynced(ctx context.Context, p cloud.Provider, b api.BuildBo
 					done = false
 					continue
 				}
-				return fmt.Errorf("syncing %s to %s failed: %s", firstNonEmpty(repoOf[h.Name], h.Name), name, h.Error)
+				return fmt.Errorf("syncing %s to %s failed: %s", cmp.Or(repoOf[h.Name], h.Name), name, h.Error)
 			}
 			if !h.Synced() {
 				done = false
-				waiting = append(waiting, firstNonEmpty(repoOf[h.Name], h.Name))
+				waiting = append(waiting, cmp.Or(repoOf[h.Name], h.Name))
 				if h.Percent >= 0 && (pct < 0 || h.Percent < pct) {
 					pct = h.Percent
 				}
@@ -942,8 +1011,7 @@ func syncMoving(status string) bool {
 // makeRemoteParent makes the folder a work's repo syncs into on the box
 // (Mutagen makes the repo folder itself, not the ones above it). Tests swap it.
 var makeRemoteParent = func(ctx context.Context, stateDir, alias, remote string) error {
-	out, err := exec.CommandContext(ctx, sshProgram, "-F", boxsync.ConfigPath(stateDir), alias,
-		"mkdir -p -- "+shellQuote(path.Dir(remote))).CombinedOutput()
+	out, err := exec.CommandContext(ctx, sshProgram, sshArgs(boxsync.ConfigPath(stateDir), alias, "mkdir -p -- "+shellQuote(path.Dir(remote)))...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}

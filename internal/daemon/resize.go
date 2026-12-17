@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -51,10 +50,10 @@ func (s *Server) resizing(id string) bool {
 func (s *Server) ResizeBox(ctx context.Context, provider, id string, req api.ResizeBox) error {
 	p := s.provider(provider)
 	if p == nil {
-		return errors.New(provider + " isn't set up")
+		return badRequest(provider + " isn't set up")
 	}
 	if req.VCPU < 1 || req.MemoryGiB < 1 {
-		return errors.New("choose at least 1 vCPU and 1 GiB of memory")
+		return badRequest("choose at least 1 vCPU and 1 GiB of memory")
 	}
 	gctx, cancel := context.WithTimeout(ctx, listTimeout)
 	m, err := p.Get(gctx, id)
@@ -63,20 +62,20 @@ func (s *Server) ResizeBox(ctx context.Context, provider, id string, req api.Res
 		return err
 	}
 	if m.VCPU == req.VCPU && m.MemoryGiB == req.MemoryGiB {
-		return fmt.Errorf("it already has %d vCPU and %d GiB", req.VCPU, req.MemoryGiB)
+		return badRequestf("it already has %d vCPU and %d GiB", req.VCPU, req.MemoryGiB)
 	}
 	rec, _ := s.boxRecord(id)
 	if rec.Pending != "" {
-		return errors.New("it's " + rec.Pending + "; resize it once that's done")
+		return badRequest("it's " + rec.Pending + "; resize it once that's done")
 	}
 	if s.boxBusy(id) > 0 {
-		return errors.New("a command is running on it; resize it once that finishes")
+		return badRequest("a command is running on it; resize it once that finishes")
 	}
 	rs := s.resizeSet()
 	rs.mu.Lock()
 	if rs.ids[id] {
 		rs.mu.Unlock()
-		return errors.New("it's already being resized")
+		return badRequest("it's already being resized")
 	}
 	rs.ids[id] = true
 	rs.mu.Unlock()
@@ -222,8 +221,7 @@ func (s *Server) forgetBox(id string) {
 
 func (s *Server) resizeHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.ResizeBox
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	err := s.ResizeBox(r.Context(), r.PathValue("provider"), r.PathValue("id"), req)

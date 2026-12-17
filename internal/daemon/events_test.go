@@ -20,10 +20,10 @@ func TestChatBurstKeepsStatusEvents(t *testing.T) {
 	}
 	s.mu.Lock()
 	for i := 0; i < 1000; i++ {
-		s.broadcast(api.Event{Type: "chat", ID: "w-1", Items: []api.ChatItem{{ID: "x", Kind: api.ChatNote}}})
-		s.broadcast(api.Event{Type: "prompt", ID: "w-1"})
+		s.broadcastLocked(api.Event{Type: "chat", ID: "w-1", Items: []api.ChatItem{{ID: "x", Kind: api.ChatNote}}})
+		s.broadcastLocked(api.Event{Type: "prompt", ID: "w-1"})
 	}
-	s.broadcast(api.Event{Type: "status", ID: "w-1", Status: api.StatusIdle})
+	s.broadcastLocked(api.Event{Type: "status", ID: "w-1", Status: api.StatusIdle})
 	s.mu.Unlock()
 	for name, ch := range map[string]chan api.Event{"plain": plain, "chat": events} {
 		if len(ch) != 1 {
@@ -38,8 +38,8 @@ func TestChatBurstKeepsStatusEvents(t *testing.T) {
 	}
 	stopChat()
 	s.mu.Lock()
-	s.broadcast(api.Event{Type: "chat", ID: "w-1"})
-	n := len(s.chatSubsLocked())
+	s.broadcastLocked(api.Event{Type: "chat", ID: "w-1"})
+	n := len(s.chatSubs)
 	s.mu.Unlock()
 	if n != 0 {
 		t.Fatalf("%d chat subscribers left after cancel", n)

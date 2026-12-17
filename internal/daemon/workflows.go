@@ -76,7 +76,8 @@ func (s *Server) wfPrevPath() string { return filepath.Join(s.StateDir, "workflo
 
 func (s *Server) rulesPath() string { return workflows.File(s.StateDir) }
 
-// readRules reads a rules file, cached until it changes.
+// readRules reads a rules file. This machine's own rules file is cached
+// until its modification time changes; the main's rules are read each time.
 func (s *Server) readRules(path string) []api.Workflow {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -268,9 +269,7 @@ func (s *Server) writeRules(rules []api.Workflow) error {
 // again (their workflow counts).
 func (s *Server) workflowsChanged() {
 	list := s.Workflows()
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "workflows", Workflows: &list})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "workflows", Workflows: &list})
 	if works, err := s.Store.List(); err == nil {
 		for _, w := range works {
 			s.publish("updated", w)
@@ -314,14 +313,14 @@ func (s *Server) setMainRules(body json.RawMessage) error {
 
 // ---- firing ----
 
-// wfDecorate sets a work's workflow count and its waiting firings.
-func (s *Server) wfDecorate(w *api.Work) {
+// wfDecorate sets a work's workflow count and its waiting firings, given
+// the active rules and this machine's name.
+func (s *Server) wfDecorate(w *api.Work, rules []api.Workflow, here string) {
 	if isRemote(w.ID) || w.Status == api.StatusCompleted {
 		return
 	}
 	w.Workflows = 0
-	here := s.hereName()
-	for _, r := range s.activeRules() {
+	for _, r := range rules {
 		if r.On && workflows.InScope(r.Scope, *w, here) {
 			w.Workflows++
 		}
@@ -486,11 +485,9 @@ func (s *Server) runChanged(run api.WorkflowRun) {
 	run.Delivery = s.deliveryOf(run.ID)
 	item := runItem(run)
 	list := s.Workflows()
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "chat", ID: run.Work, Items: []api.ChatItem{item}})
-	s.broadcast(api.Event{Type: "workflow", ID: run.Work, Run: &run})
-	s.broadcast(api.Event{Type: "workflows", Workflows: &list})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "chat", ID: run.Work, Items: []api.ChatItem{item}},
+		api.Event{Type: "workflow", ID: run.Work, Run: &run},
+		api.Event{Type: "workflows", Workflows: &list})
 	if w, err := s.Store.Get(run.Work); err == nil && w.Status != api.StatusCompleted {
 		s.publish("updated", w)
 	}
@@ -498,9 +495,7 @@ func (s *Server) runChanged(run api.WorkflowRun) {
 
 // notice tells every client to show the user something.
 func (s *Server) notice(n api.Notice) {
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "notify", ID: n.Work, Notice: &n})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "notify", ID: n.Work, Notice: &n})
 }
 
 // runItem is a firing as a chat item.
@@ -758,9 +753,7 @@ func (s *Server) recordRemoteRun(run api.WorkflowRun) {
 	st.remoteLast[run.Rule] = run
 	st.mu.Unlock()
 	list := s.Workflows()
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "workflows", Workflows: &list})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "workflows", Workflows: &list})
 }
 
 // ---- HTTP ----
@@ -775,8 +768,7 @@ func (s *Server) workflowRoutes(mux *http.ServeMux, guard func(http.HandlerFunc)
 	mux.HandleFunc("POST /workflows/parse", guard(s.parseWorkflowHandler))
 	mux.HandleFunc("POST /workflows/check", guard(func(w http.ResponseWriter, r *http.Request) {
 		var wf api.Workflow
-		if err := decode(r, &wf); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &wf) {
 			return
 		}
 		wf = workflows.Clean(wf)
@@ -790,42 +782,22 @@ func (s *Server) workflowRoutes(mux *http.ServeMux, guard func(http.HandlerFunc)
 	mux.HandleFunc("PUT /workflows/{id}", guard(s.saveWorkflowHandler))
 	mux.HandleFunc("PATCH /workflows/{id}", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.SetWorkflowOn
-		if err := decode(r, &req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		wf, err := s.SetWorkflowOn(r.PathValue("id"), req.On)
-		wfReply(w, http.StatusOK, wf, err)
+		reply(w, http.StatusOK, wf, err)
 	}))
 	mux.HandleFunc("DELETE /workflows/{id}", guard(func(w http.ResponseWriter, r *http.Request) {
-		wfReply(w, http.StatusNoContent, nil, s.DeleteWorkflow(r.PathValue("id")))
+		reply(w, http.StatusNoContent, nil, s.DeleteWorkflow(r.PathValue("id")))
 	}))
 	mux.HandleFunc("GET /works/{id}/workflow-runs", guard(s.remoteOr(answerRaw, s.runsHandler)))
 	mux.HandleFunc("POST /works/{id}/workflow-runs/{run}/{do}", guard(s.remoteOr(answerRaw, s.runActionHandler)))
 }
 
-func wfReply(w http.ResponseWriter, status int, v any, err error) {
-	var pe *ProblemsError
-	switch {
-	case errors.As(err, &pe):
-		writeJSON(w, http.StatusBadRequest, api.WorkflowProblems{Problems: pe.Problems})
-	case errors.Is(err, errNoRule), errors.Is(err, store.ErrNoRun):
-		http.Error(w, err.Error(), http.StatusNotFound)
-	case errors.Is(err, errNotPending):
-		http.Error(w, err.Error(), http.StatusConflict)
-	case err != nil:
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	case v == nil:
-		w.WriteHeader(status)
-	default:
-		writeJSON(w, status, v)
-	}
-}
-
 func (s *Server) saveWorkflowHandler(w http.ResponseWriter, r *http.Request) {
 	var wf api.Workflow
-	if err := decode(r, &wf); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &wf) {
 		return
 	}
 	status := http.StatusCreated
@@ -835,13 +807,12 @@ func (s *Server) saveWorkflowHandler(w http.ResponseWriter, r *http.Request) {
 		wf.ID = ""
 	}
 	saved, err := s.SaveWorkflow(r.Context(), wf)
-	wfReply(w, status, saved, err)
+	reply(w, status, saved, err)
 }
 
 func (s *Server) parseWorkflowHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.ParseWorkflow
-	if err := decode(r, &req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	d, err := workflows.Parse(r.Context(), req.Sentence, s.have(r.Context()))
@@ -857,7 +828,7 @@ func (s *Server) runsHandler(w http.ResponseWriter, r *http.Request) {
 	if runs == nil {
 		runs = []api.WorkflowRun{}
 	}
-	wfReply(w, http.StatusOK, runs, err)
+	reply(w, http.StatusOK, runs, err)
 }
 
 func (s *Server) runActionHandler(w http.ResponseWriter, r *http.Request) {
@@ -874,5 +845,5 @@ func (s *Server) runActionHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "run or skip", http.StatusNotFound)
 		return
 	}
-	wfReply(w, http.StatusOK, run, err)
+	reply(w, http.StatusOK, run, err)
 }

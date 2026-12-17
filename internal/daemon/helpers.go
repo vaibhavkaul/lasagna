@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -89,14 +88,12 @@ func brigadePath(tools []api.HelperTool) string {
 
 // SetHelpers changes the machine's helpers setting.
 func (s *Server) SetHelpers(req api.SetHelpers) (api.Helpers, error) {
-	cfg, err := setup.Load(s.StateDir)
-	if err != nil {
-		return api.Helpers{}, err
-	}
-	on := req.Enabled
-	cfg.Helpers.Enabled = &on
-	cfg.Helpers.Allowed = req.Allowed
-	if err := setup.Save(s.StateDir, cfg); err != nil {
+	if err := s.updateConfig(false, func(cfg *setup.Config) error {
+		on := req.Enabled
+		cfg.Helpers.Enabled = &on
+		cfg.Helpers.Allowed = req.Allowed
+		return nil
+	}); err != nil {
 		return api.Helpers{}, err
 	}
 	return s.HelpersStatus(), nil
@@ -126,8 +123,7 @@ func (s *Server) helpersHandler(w http.ResponseWriter, r *http.Request) {
 // setHelpersHandler is POST /helpers.
 func (s *Server) setHelpersHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.SetHelpers
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	h, err := s.SetHelpers(req)

@@ -30,7 +30,7 @@ import (
 // on that connection as api.NodeMsg.
 
 // ErrNodeOffline means the node isn't connected.
-var ErrNodeOffline = errors.New("node is offline")
+var ErrNodeOffline = badRequest("node is offline")
 
 // nodeReadLimit is the largest message on a node's connection: an image
 // attached from the main travels in one.
@@ -342,9 +342,7 @@ func (s *Server) nodeEvent(n api.Node, nc *nodeConn, m api.NodeMsg) {
 			ev.Run.Work = ev.ID
 			s.recordRemoteRun(*ev.Run)
 		}
-		s.mu.Lock()
-		s.broadcast(ev)
-		s.mu.Unlock()
+		s.emit(ev)
 	case "term.frame", "term.end":
 		var t api.TermMsg
 		if json.Unmarshal(m.Body, &t) == nil {
@@ -477,9 +475,7 @@ func (s *Server) nodesChanged() {
 	if err != nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.broadcast(api.Event{Type: "nodes", Status: api.NodeCount(nodes)})
+	s.emit(api.Event{Type: "nodes", Status: api.NodeCount(nodes)})
 }
 
 func (s *Server) nodesHandler(w http.ResponseWriter, _ *http.Request) {

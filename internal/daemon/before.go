@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -198,20 +199,11 @@ func (s *Server) beforeHold(w api.Work, kind, repo string, consume bool) string 
 
 func appendNew(list []string, vals ...string) []string {
 	for _, v := range vals {
-		if !has(list, v) {
+		if !slices.Contains(list, v) {
 			list = append(list, v)
 		}
 	}
 	return list
-}
-
-func has(list []string, v string) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Server) teammateOr(login string) api.Teammate {

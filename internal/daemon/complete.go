@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -84,11 +83,7 @@ func (s *Server) Complete(id string, discard bool) (api.Work, []api.Unsaved, err
 	if err := s.Store.MarkCompleted(id, time.Now().Unix()); err != nil {
 		return w, nil, err
 	}
-	s.mu.Lock()
-	delete(s.held, id)
-	s.broadcast(api.Event{Type: "removed", ID: id})
-	s.mu.Unlock()
-	s.forgetChat(id)
+	s.forgetWork(id)
 	w, err = s.Store.Get(id)
 	return w, nil, err
 }
@@ -118,11 +113,8 @@ func removeWorktree(main, path string) error {
 
 func (s *Server) completeHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.Complete
-	if r.ContentLength != 0 {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
+	if !decodeOptional(w, r, &req) {
+		return
 	}
 	wk, unsaved, err := s.Complete(r.PathValue("id"), req.Discard)
 	if errors.Is(err, ErrUnsaved) {

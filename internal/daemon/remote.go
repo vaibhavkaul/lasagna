@@ -50,7 +50,7 @@ func mainURL(main string) (string, error) {
 	m = strings.TrimPrefix(strings.TrimPrefix(m, "http://"), "https://")
 	m = strings.TrimSuffix(m, "/")
 	if m == "" {
-		return "", errors.New("which machine? give its address, as `lasagna node invite` prints it")
+		return "", badRequest("which machine? give its address, as `lasagna node invite` prints it")
 	}
 	if _, _, err := net.SplitHostPort(m); err != nil {
 		m = net.JoinHostPort(m, "7433")
@@ -75,9 +75,8 @@ func (s *Server) JoinMain(ctx context.Context, req api.JoinMain) (api.RemoteStat
 	if err != nil {
 		return s.RemoteStatus(), err
 	}
-	cfg, err := setup.Load(s.StateDir)
-	if err != nil {
-		return s.RemoteStatus(), errors.New("this machine isn't set up yet: run `lasagna setup` first")
+	if _, err := setup.Load(s.StateDir); err != nil {
+		return s.RemoteStatus(), badRequest("this machine isn't set up yet: run `lasagna setup` first")
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
@@ -103,11 +102,14 @@ func (s *Server) JoinMain(ctx context.Context, req api.JoinMain) (api.RemoteStat
 		return s.RemoteStatus(), err
 	}
 	s.stopRemote()
-	cfg.Remote = setup.Remote{Main: strings.TrimPrefix(base, "http://"), NodeID: joined.NodeID, Name: name, Token: joined.Token}
-	if err := setup.Save(s.StateDir, cfg); err != nil {
+	rem := setup.Remote{Main: strings.TrimPrefix(base, "http://"), NodeID: joined.NodeID, Name: name, Token: joined.Token}
+	if err := s.updateConfig(false, func(cfg *setup.Config) error {
+		cfg.Remote = rem
+		return nil
+	}); err != nil {
 		return s.RemoteStatus(), err
 	}
-	s.startRemote(cfg.Remote)
+	s.startRemote(rem)
 	return s.RemoteStatus(), nil
 }
 
@@ -118,12 +120,16 @@ func (s *Server) LeaveMain() error {
 	l.mu.Lock()
 	l.err = ""
 	l.mu.Unlock()
-	cfg, err := setup.Load(s.StateDir)
-	if err != nil || cfg.Remote.Main == "" {
+	if err := s.updateConfig(false, func(cfg *setup.Config) error {
+		if cfg.Remote.Main == "" {
+			return errNoChange
+		}
+		cfg.Remote = setup.Remote{}
 		return nil
+	}); err != nil && !errors.Is(err, errNoChange) && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	cfg.Remote = setup.Remote{}
-	return setup.Save(s.StateDir, cfg)
+	return nil
 }
 
 // RestoreRemote connects to the main this machine joined, if any, when the
@@ -391,8 +397,7 @@ func (s *Server) remoteHandler(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) joinMainHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.JoinMain
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	st, err := s.JoinMain(r.Context(), req)

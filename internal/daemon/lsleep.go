@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -170,11 +169,11 @@ func (s *Server) lifeTick(id string, now time.Time) {
 func (s *Server) SleepMachine(id string) error {
 	rec, ok := s.boxRecord(id)
 	if !ok || !rec.isMachine() {
-		return errors.New("not a Lasagna machine")
+		return badRequest("not a Lasagna machine")
 	}
 	p := s.provider(rec.Provider)
 	if p == nil {
-		return errors.New(rec.Provider + " isn't set up")
+		return badRequest(rec.Provider + " isn't set up")
 	}
 	s.stopTransport(id)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -193,11 +192,11 @@ func (s *Server) SleepMachine(id string) error {
 func (s *Server) WakeMachine(ctx context.Context, id string) error {
 	rec, ok := s.boxRecord(id)
 	if !ok || !rec.isMachine() {
-		return errors.New("not a Lasagna machine")
+		return badRequest("not a Lasagna machine")
 	}
 	p := s.machineProvider(rec.Provider)
 	if p == nil {
-		return errors.New(rec.Provider + " isn't set up")
+		return badRequest(rec.Provider + " isn't set up")
 	}
 	if rec.Provider != cloud.SSHProviderName {
 		wctx, cancel := context.WithTimeout(ctx, wakeTimeout+time.Minute)

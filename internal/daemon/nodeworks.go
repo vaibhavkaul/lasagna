@@ -195,11 +195,7 @@ func (s *Server) publishDiff(old, next []api.Work) {
 	if len(evs) == 0 {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, ev := range evs {
-		s.broadcast(ev)
-	}
+	s.emit(evs...)
 }
 
 // RemoteWorks lists the joined machines' works, by node name then as each

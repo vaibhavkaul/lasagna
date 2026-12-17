@@ -1,8 +1,8 @@
 package daemon
 
 import (
+	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -142,7 +142,7 @@ func (s *Server) CreateTicket(id string, req api.NewTicket) (api.Work, error) {
 	space := strings.ToUpper(strings.TrimSpace(req.Space))
 	summary := strings.TrimSpace(req.Summary)
 	if space == "" || summary == "" {
-		return api.Work{}, errors.New("a new ticket needs a space and a summary")
+		return api.Work{}, badRequest("a new ticket needs a space and a summary")
 	}
 	if _, err := s.Store.Get(id); err != nil {
 		return api.Work{}, err
@@ -321,13 +321,12 @@ func unquote(s string) string {
 
 func (s *Server) newTicketHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.NewTicket
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	// This is the agent's way to create a ticket, so the user says yes first.
 	wk, err := s.AskedCreateTicket(r.PathValue("id"), req)
-	askReply(w, wk, err)
+	reply(w, http.StatusOK, wk, err)
 }
 
 func (s *Server) reposHandler(w http.ResponseWriter, _ *http.Request) {
@@ -336,8 +335,7 @@ func (s *Server) reposHandler(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) guardHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.Guard
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	d, err := s.Guard(req)
@@ -383,7 +381,7 @@ func (s *Server) routeToBox(w api.Work, cfg setup.Config, g api.Guard, cmd strin
 	}
 	extra = append(extra, cfg.BuildBox.Heavy...)
 	d := boxsync.RouteWith(cmd, g.Cwd, worktrees, boxsync.Rules{Extra: extra, Off: cfg.BuildBox.Off, Docker: w.BuildBox.Docker})
-	name := firstNonEmpty(w.BuildBox.Name, w.BuildBox.ID)
+	name := cmp.Or(w.BuildBox.Name, w.BuildBox.ID)
 	if !d.Remote {
 		if d.Reason != "" {
 			s.noteRoute(w.ID, g.ToolUseID, routeNote{Local: d.Reason})

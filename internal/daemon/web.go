@@ -151,8 +151,7 @@ func (s *Server) webRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http
 		var req struct {
 			Token string `json:"token"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(req.Token)), []byte(s.Token)) != 1 {
@@ -226,7 +225,7 @@ func keepWork(to string, r *http.Request) string {
 // agentPane is the tmux target of a work's agent pane.
 func (s *Server) agentPane(w api.Work) (string, error) {
 	if _, err := s.Tmux.Run("has-session", "-t", "="+w.Session); err != nil {
-		return "", errors.New("this work has no running agent")
+		return "", badRequest("this work has no running agent")
 	}
 	target, err := s.Tmux.Run("show-options", "-v", "-t", "="+w.Session+":", "@lasagna_agent")
 	target = strings.TrimSpace(target)
@@ -256,8 +255,7 @@ func (s *Server) sendHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req Send
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	if req.Deliver && req.Enter && strings.TrimSpace(req.Text) != "" {
@@ -279,8 +277,8 @@ func (s *Server) sendHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// QuickKeys are the keys the web UI's buttons may press, by tmux name.
-var QuickKeys = map[string]bool{
+// quickKeys are the keys the web UI's buttons may press, by tmux name.
+var quickKeys = map[string]bool{
 	"Escape": true, "C-c": true, "Enter": true, "Tab": true, "BTab": true, "BSpace": true, "Space": true,
 	"Up": true, "Down": true, "Left": true, "Right": true,
 	"1": true, "2": true, "3": true, "4": true, "5": true, "y": true, "n": true,
@@ -296,8 +294,7 @@ func (s *Server) keysHandler(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Keys []string `json:"keys"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	if len(req.Keys) == 0 {
@@ -305,7 +302,7 @@ func (s *Server) keysHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, k := range req.Keys {
-		if !QuickKeys[k] {
+		if !quickKeys[k] {
 			http.Error(w, fmt.Sprintf("key %q isn't one the web UI may press", k), http.StatusBadRequest)
 			return
 		}
@@ -665,7 +662,7 @@ func (v *paneView) frames(ctx context.Context, send func([]byte) error) error {
 }
 
 // errPaneGone means a work's agent pane closed: its agent ended.
-var errPaneGone = errors.New("the agent's pane is gone")
+var errPaneGone = badRequest("the agent's pane is gone")
 
 // screenHandler streams the agent pane by reading the pane's contents and
 // sending what the browser types as keys. Another machine's work streams

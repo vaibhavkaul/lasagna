@@ -99,3 +99,23 @@ func TestAttachToRunningWork(t *testing.T) {
 		t.Fatalf("typed %q, want the attachment message once", typed)
 	}
 }
+
+// A spin-off naming an image its parent doesn't have is refused, and
+// leaves no work behind.
+func TestSpinOffWithAMissingImageMakesNoWork(t *testing.T) {
+	c, _, _ := startServer(t)
+	parent, err := c.Create(api.CreateWork{Summary: "parent", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Create(api.CreateWork{Summary: "child", Command: "sh", ParentID: parent.ID, CopyAttachments: []string{"nope.png"}}); err == nil {
+		t.Fatal("a spin-off naming a missing image was made")
+	}
+	works, err := c.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(works) != 1 {
+		t.Fatalf("%d works after the refused spin-off, want just the parent", len(works))
+	}
+}

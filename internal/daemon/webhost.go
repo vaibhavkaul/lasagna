@@ -2,13 +2,10 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -45,7 +42,7 @@ func PrimaryIP() (string, error) {
 			}
 		}
 	}
-	return "", errors.New("this machine has no network address: set web.host in ~/.lasagna/config.yaml")
+	return "", badRequest("this machine has no network address: set web.host in ~/.lasagna/config.yaml")
 }
 
 // NetworkAddresses are this machine's IPv4 addresses on interfaces that
@@ -331,15 +328,14 @@ func (s *Server) stopWebLocked() {
 // (not set up, or a test) keeps it in memory only: writing one would make
 // the installer think setup had run.
 func (s *Server) saveWebLocked() {
-	cfg, err := setup.Load(s.StateDir)
-	if errors.Is(err, os.ErrNotExist) || err != nil {
-		return
-	}
-	if cfg.Web.Enabled == s.web.enabled {
-		return
-	}
-	cfg.Web.Enabled = s.web.enabled
-	_ = setup.Save(s.StateDir, cfg)
+	on := s.web.enabled
+	_ = s.updateConfig(false, func(cfg *setup.Config) error {
+		if cfg.Web.Enabled == on {
+			return errNoChange
+		}
+		cfg.Web.Enabled = on
+		return nil
+	})
 }
 
 func (s *Server) webStatusHandler(w http.ResponseWriter, _ *http.Request) {
@@ -348,8 +344,7 @@ func (s *Server) webStatusHandler(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) setWebHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.SetWeb
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	// A web UI that couldn't be turned on is still a status: its Error

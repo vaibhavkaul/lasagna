@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -105,9 +104,7 @@ func (s *Server) teammate(login string) (api.Teammate, error) {
 
 func (s *Server) teammatesChanged() {
 	list := s.Teammates()
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "teammates", Teammates: &list})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "teammates", Teammates: &list})
 }
 
 // knownRepos are the repos Lasagna knows, by name: the config's and the
@@ -181,7 +178,7 @@ func (s *Server) resolveRepos(in []string) ([]string, error) {
 				}
 			}
 			if full == "" {
-				return nil, fmt.Errorf("Lasagna doesn't know a repo %q on GitHub; give it as owner/name", r)
+				return nil, badRequestf("Lasagna doesn't know a repo %q on GitHub; give it as owner/name", r)
 			}
 		}
 		if !seen[strings.ToLower(full)] {
@@ -190,7 +187,7 @@ func (s *Server) resolveRepos(in []string) ([]string, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, errors.New("choose at least one repo to learn from")
+		return nil, badRequest("choose at least one repo to learn from")
 	}
 	return out, nil
 }
@@ -242,10 +239,10 @@ func (s *Server) LookUpTeammate(ctx context.Context, login, since string) (api.T
 func (s *Server) AddTeammate(ctx context.Context, req api.AddTeammate) (api.Teammate, error) {
 	login := teammates.CleanLogin(req.Login)
 	if !teammates.ValidLogin(login) {
-		return api.Teammate{}, fmt.Errorf("%q isn't a GitHub username", req.Login)
+		return api.Teammate{}, badRequestf("%q isn't a GitHub username", req.Login)
 	}
 	if _, err := teammates.Load(s.tmDir(), login); err == nil {
-		return api.Teammate{}, fmt.Errorf("%s is a teammate already; refresh their profile instead", login)
+		return api.Teammate{}, badRequestf("%s is a teammate already; refresh their profile instead", login)
 	}
 	repos, err := s.resolveRepos(req.Repos)
 	if err != nil {
@@ -259,7 +256,7 @@ func (s *Server) AddTeammate(ctx context.Context, req api.AddTeammate) (api.Team
 		Since: teammates.CleanSince(req.Since), Comments: req.Comments == nil || *req.Comments,
 		PRs: req.PRs == nil || *req.PRs, Created: time.Now().Unix()}
 	if !t.Comments && !t.PRs {
-		return api.Teammate{}, errors.New("learn from their review comments, their own PRs, or both")
+		return api.Teammate{}, badRequest("learn from their review comments, their own PRs, or both")
 	}
 	if err := teammates.Save(s.tmDir(), teammates.File{Profile: t}); err != nil {
 		return api.Teammate{}, err
@@ -291,7 +288,7 @@ func (s *Server) RefreshTeammate(login string, req api.RefreshTeammate) (api.Tea
 	if req.Since != "" {
 		since, ok := teammates.ParseSince(req.Since)
 		if !ok {
-			return api.Teammate{}, fmt.Errorf("%q isn't a range Lasagna reads: 3m, 6m, 12m or 24m", req.Since)
+			return api.Teammate{}, badRequestf("%q isn't a range Lasagna reads: 3m, 6m, 12m or 24m", req.Since)
 		}
 		p.Since = since
 	}
@@ -307,7 +304,7 @@ func (s *Server) RefreshTeammate(login string, req api.RefreshTeammate) (api.Tea
 		p.PRs = *req.PRs
 	}
 	if !p.Comments && !p.PRs {
-		return api.Teammate{}, errors.New("learn from their review comments, their own PRs, or both")
+		return api.Teammate{}, badRequest("learn from their review comments, their own PRs, or both")
 	}
 	if p.Since != f.Profile.Since || p.Comments != f.Profile.Comments || p.PRs != f.Profile.PRs ||
 		!slices.Equal(p.Repos, f.Profile.Repos) {
@@ -331,7 +328,7 @@ func (s *Server) StopTeammate(login string) error {
 	defer st.mu.Unlock()
 	j, ok := st.builds[strings.ToLower(login)]
 	if !ok {
-		return errors.New("that profile isn't being built")
+		return badRequest("that profile isn't being built")
 	}
 	j.stopped = true
 	j.cancel()
@@ -707,9 +704,7 @@ func preItem(p api.PreReview) api.ChatItem {
 
 func (s *Server) preChanged(p api.PreReview) {
 	p = s.decoratePre(p)
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "chat", ID: p.Work, Items: []api.ChatItem{preItem(p)}})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "chat", ID: p.Work, Items: []api.ChatItem{preItem(p)}})
 }
 
 // withPreReviews merges a work's takes into its chat, by time.
@@ -773,7 +768,7 @@ func (s *Server) newTake(id string, req api.StartPreReview) (api.PreReview, api.
 		if errors.Is(err, teammates.ErrNoTeammate) && s.config().Remote.Main != "" {
 			// A workflow fired on a joined machine: the teammates live on
 			// its main.
-			return api.PreReview{}, t, w, fmt.Errorf("%s isn't a teammate on this machine; teammates and their takes live on the main machine, %s", req.Login, s.config().Remote.Main)
+			return api.PreReview{}, t, w, badRequestf("%s isn't a teammate on this machine; teammates and their takes live on the main machine, %s", req.Login, s.config().Remote.Main)
 		}
 		return api.PreReview{}, t, w, err
 	}
@@ -783,7 +778,7 @@ func (s *Server) newTake(id string, req api.StartPreReview) (api.PreReview, api.
 	if pres, _ := s.Store.PreReviews(w.ID); len(pres) > 0 {
 		for _, p := range pres {
 			if p.State == api.PreReviewRunning && strings.EqualFold(p.Login, t.Login) {
-				return api.PreReview{}, t, w, fmt.Errorf("%s's take on this work is still running", teammates.FirstName(t))
+				return api.PreReview{}, t, w, badRequestf("%s's take on this work is still running", teammates.FirstName(t))
 			}
 		}
 	}
@@ -796,7 +791,7 @@ func (s *Server) newTake(id string, req api.StartPreReview) (api.PreReview, api.
 			}
 		}
 		if !hs.Enabled || !ok {
-			return api.PreReview{}, t, w, fmt.Errorf("there is no helper %q", req.Helper)
+			return api.PreReview{}, t, w, badRequestf("there is no helper %q", req.Helper)
 		}
 	}
 	p := api.PreReview{Work: w.ID, Login: t.Login, Name: t.Name, Helper: req.Helper, State: api.PreReviewRunning,
@@ -917,7 +912,7 @@ func (s *Server) FixPreReview(id, pid string, ids []string) (api.PreReview, erro
 	}
 	picked := teammates.Picked(p.Findings, ids)
 	if len(picked) == 0 {
-		return p, errors.New("check at least one finding")
+		return p, badRequest("check at least one finding")
 	}
 	t, err := s.teammate(p.Login)
 	if err != nil {
@@ -953,69 +948,51 @@ func (s *Server) DismissPreReview(id, pid string) (api.PreReview, error) {
 
 // ---- HTTP ----
 
-func tmReply(w http.ResponseWriter, status int, v any, err error) {
-	switch {
-	case errors.Is(err, teammates.ErrNoTeammate), errors.Is(err, store.ErrNoPreReview), errors.Is(err, store.ErrNotFound), errors.Is(err, teammates.ErrNoLine):
-		http.Error(w, err.Error(), http.StatusNotFound)
-	case errors.Is(err, errBuilding), errors.Is(err, errTakeState):
-		http.Error(w, err.Error(), http.StatusConflict)
-	case err != nil:
-		http.Error(w, err.Error(), http.StatusBadRequest)
-	case v == nil:
-		w.WriteHeader(status)
-	default:
-		writeJSON(w, status, v)
-	}
-}
-
 func (s *Server) teammateRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("GET /teammates", guard(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, s.Teammates())
 	}))
 	mux.HandleFunc("GET /teammates/lookup", guard(func(w http.ResponseWriter, r *http.Request) {
 		l, err := s.LookUpTeammate(r.Context(), r.URL.Query().Get("login"), r.URL.Query().Get("since"))
-		tmReply(w, http.StatusOK, l, err)
+		reply(w, http.StatusOK, l, err)
 	}))
 	mux.HandleFunc("GET /teammates/repos", guard(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, s.knownRepos())
 	}))
 	mux.HandleFunc("POST /teammates", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.AddTeammate
-		if err := decode(r, &req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		t, err := s.AddTeammate(r.Context(), req)
-		tmReply(w, http.StatusCreated, t, err)
+		reply(w, http.StatusCreated, t, err)
 	}))
 	mux.HandleFunc("GET /teammates/{login}", guard(func(w http.ResponseWriter, r *http.Request) {
 		t, err := s.teammate(r.PathValue("login"))
-		tmReply(w, http.StatusOK, t, err)
+		reply(w, http.StatusOK, t, err)
 	}))
 	mux.HandleFunc("DELETE /teammates/{login}", guard(func(w http.ResponseWriter, r *http.Request) {
-		tmReply(w, http.StatusNoContent, nil, s.RemoveTeammate(r.PathValue("login")))
+		reply(w, http.StatusNoContent, nil, s.RemoveTeammate(r.PathValue("login")))
 	}))
 	mux.HandleFunc("POST /teammates/{login}/refresh", guard(func(w http.ResponseWriter, r *http.Request) {
 		// No body, or {}, builds it again as it was.
 		var req api.RefreshTeammate
-		if err := decode(r, &req); err != nil && !errors.Is(err, io.EOF) {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decodeOptional(w, r, &req) {
 			return
 		}
 		t, err := s.RefreshTeammate(r.PathValue("login"), req)
-		tmReply(w, http.StatusOK, t, err)
+		reply(w, http.StatusOK, t, err)
 	}))
 	mux.HandleFunc("POST /teammates/{login}/stop", guard(func(w http.ResponseWriter, r *http.Request) {
-		tmReply(w, http.StatusNoContent, nil, s.StopTeammate(r.PathValue("login")))
+		reply(w, http.StatusNoContent, nil, s.StopTeammate(r.PathValue("login")))
 	}))
 	mux.HandleFunc("POST /teammates/{login}/edits", guard(func(w http.ResponseWriter, r *http.Request) {
 		var e api.ProfileEdit
-		if err := decode(r, &e); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &e) {
 			return
 		}
 		t, err := s.EditTeammate(r.PathValue("login"), e)
-		tmReply(w, http.StatusOK, t, err)
+		reply(w, http.StatusOK, t, err)
 	}))
 	mux.HandleFunc("GET /teammates/{login}/avatar", guard(func(w http.ResponseWriter, r *http.Request) {
 		login := r.PathValue("login")
@@ -1042,45 +1019,42 @@ func (s *Server) teammateRoutes(mux *http.ServeMux, guard func(http.HandlerFunc)
 			return
 		}
 		if err != nil {
-			tmReply(w, 0, nil, err)
+			reply(w, 0, nil, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, s.WorkReviewers(wk, true))
 	}))
 	mux.HandleFunc("POST /works/{id}/reviewers", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.SetReviewer
-		if err := decode(r, &req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		rv, err := s.SetWorkReviewer(r.PathValue("id"), req)
-		tmReply(w, http.StatusOK, rv, err)
+		reply(w, http.StatusOK, rv, err)
 	}))
 	mux.HandleFunc("POST /works/{id}/prereview", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.StartPreReview
-		if err := decode(r, &req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		p, err := s.StartPreReview(r.PathValue("id"), req)
-		tmReply(w, http.StatusAccepted, p, err)
+		reply(w, http.StatusAccepted, p, err)
 	}))
 	mux.HandleFunc("GET /works/{id}/prereviews", guard(func(w http.ResponseWriter, r *http.Request) {
 		list, err := s.PreReviews(r.PathValue("id"))
-		tmReply(w, http.StatusOK, list, err)
+		reply(w, http.StatusOK, list, err)
 	}))
 	mux.HandleFunc("POST /works/{id}/prereviews/{pid}/fix", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.FixFindings
-		if err := decode(r, &req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		p, err := s.FixPreReview(r.PathValue("id"), r.PathValue("pid"), req.IDs)
-		tmReply(w, http.StatusOK, p, err)
+		reply(w, http.StatusOK, p, err)
 	}))
 	mux.HandleFunc("POST /works/{id}/prereviews/{pid}/dismiss", guard(func(w http.ResponseWriter, r *http.Request) {
 		p, err := s.DismissPreReview(r.PathValue("id"), r.PathValue("pid"))
-		tmReply(w, http.StatusOK, p, err)
+		reply(w, http.StatusOK, p, err)
 	}))
 }
 

@@ -110,6 +110,33 @@ func TestTicketCreateWaitsForTheUser(t *testing.T) {
 	}
 }
 
+// Deleting a work answers what its agent still waits on with no, as
+// completing it does.
+func TestDeleteDeclinesWaitingApprovals(t *testing.T) {
+	c, _, _ := startServer(t)
+	w, err := c.Create(api.CreateWork{Summary: "Tidy the logs", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.CreateTicket(w.ID, api.NewTicket{Space: "B2B", Summary: "Tidy the logs"})
+		done <- err
+	}()
+	waitApproval(t, c, w.ID)
+	if err := c.Delete(w.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "the user declined") {
+			t.Fatalf("after delete: err = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the agent still waits on an approval of a deleted work")
+	}
+}
+
 // waitTold waits for a delivery to the work's agent holding text, and
 // returns it.
 func waitTold(t *testing.T, srv *daemon.Server, id, text string) string {

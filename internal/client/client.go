@@ -722,6 +722,12 @@ func (c *Client) BoxProgress(id string) (string, error) {
 	return out.Note, err
 }
 
+// RenewBox tells the daemon a command's run on a work's box still runs,
+// so it keeps holding the box.
+func (c *Client) RenewBox(id, run string) error {
+	return c.do("POST", "/works/"+url.PathEscape(id)+"/box/alive", api.BoxDone{Run: run}, nil)
+}
+
 // DoneBox ends a command's run on a work's box.
 func (c *Client) DoneBox(id, run string) error {
 	return c.do("POST", "/works/"+url.PathEscape(id)+"/box/done", api.BoxDone{Run: run}, nil)

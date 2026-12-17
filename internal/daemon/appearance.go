@@ -1,11 +1,7 @@
 package daemon
 
 import (
-	"encoding/json"
-	"errors"
-	"fmt"
 	"net/http"
-	"os"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
@@ -35,33 +31,29 @@ func (s *Server) appearance() api.Appearance {
 // client.
 func (s *Server) SetAppearance(req api.SetAppearance) (api.Appearance, error) {
 	if req.Mode != "" && !theme.ValidMode(req.Mode) {
-		return api.Appearance{}, fmt.Errorf("unknown appearance %q: system, light or dark", req.Mode)
+		return api.Appearance{}, badRequestf("unknown appearance %q: system, light or dark", req.Mode)
 	}
 	var id string
 	if req.Theme != "" {
 		t, ok := theme.Get(req.Theme)
 		if !ok {
-			return api.Appearance{}, fmt.Errorf("unknown theme %q (lasagna theme list)", req.Theme)
+			return api.Appearance{}, badRequestf("unknown theme %q (lasagna theme list)", req.Theme)
 		}
 		id = t.ID
 	}
-	cfg, err := setup.Load(s.StateDir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return api.Appearance{}, err
-	}
-	if req.Mode != "" {
-		cfg.Appearance.Mode = theme.NormalizeMode(req.Mode)
-	}
-	if id != "" {
-		cfg.Appearance.Theme = id
-	}
-	if err := setup.Save(s.StateDir, cfg); err != nil {
+	if err := s.updateConfig(true, func(cfg *setup.Config) error {
+		if req.Mode != "" {
+			cfg.Appearance.Mode = theme.NormalizeMode(req.Mode)
+		}
+		if id != "" {
+			cfg.Appearance.Theme = id
+		}
+		return nil
+	}); err != nil {
 		return api.Appearance{}, err
 	}
 	a := s.appearance()
-	s.mu.Lock()
-	s.broadcast(api.Event{Type: "appearance", Appearance: &a})
-	s.mu.Unlock()
+	s.emit(api.Event{Type: "appearance", Appearance: &a})
 	return s.Appearance(), nil
 }
 
@@ -71,8 +63,7 @@ func (s *Server) appearanceHandler(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) setAppearanceHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.SetAppearance
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	a, err := s.SetAppearance(req)
