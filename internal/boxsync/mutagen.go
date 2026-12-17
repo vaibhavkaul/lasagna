@@ -9,11 +9,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/vaibhavkaul/lasagna/internal/pidfile"
 )
 
 // Ignores are never synced: what builds make (they stay on the box, which
@@ -340,7 +341,7 @@ func (m Mutagen) ensureDaemon(ctx context.Context, bin string) error {
 	if err := d.Start(); err != nil {
 		return fmt.Errorf("starting Lasagna's Mutagen daemon: %w", err)
 	}
-	_ = os.WriteFile(filepath.Join(m.DataDir, "daemon.pid"), []byte(strconv.Itoa(d.Process.Pid)), 0o600)
+	_ = pidfile.Write(filepath.Join(m.DataDir, "daemon.pid"), d.Process.Pid)
 	go func() { _ = d.Wait() }()
 	var last error
 	for i := 0; i < 20; i++ {
@@ -356,17 +357,10 @@ func (m Mutagen) ensureDaemon(ctx context.Context, bin string) error {
 // directory, by the pid it saved. Never `mutagen daemon stop`: that stops
 // the person's default Mutagen daemon whatever MUTAGEN_DATA_DIRECTORY says.
 func (m Mutagen) StopDaemon() error {
-	b, err := os.ReadFile(filepath.Join(m.DataDir, "daemon.pid"))
-	if err != nil {
+	path := filepath.Join(m.DataDir, "daemon.pid")
+	if _, ok := pidfile.Read(path); !ok {
 		return nil
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil || pid <= 1 {
-		return nil
-	}
-	p, err := os.FindProcess(pid)
-	if err == nil {
-		_ = p.Signal(syscall.SIGTERM)
-	}
-	return os.Remove(filepath.Join(m.DataDir, "daemon.pid"))
+	pidfile.Signal(path, syscall.SIGTERM, "mutagen", "daemon")
+	return os.Remove(path)
 }

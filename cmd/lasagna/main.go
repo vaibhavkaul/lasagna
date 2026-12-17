@@ -28,6 +28,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/macapp"
 	"github.com/vaibhavkaul/lasagna/internal/mcpserver"
 	"github.com/vaibhavkaul/lasagna/internal/migrate"
+	"github.com/vaibhavkaul/lasagna/internal/pidfile"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/stop"
 	"github.com/vaibhavkaul/lasagna/internal/store"
@@ -220,7 +221,7 @@ func runDaemon(args []string) error {
 	}
 	_ = os.Chmod(sock, 0o600)
 	// For `lasagna uninstall`, which stops exactly this process.
-	_ = os.WriteFile(config.PIDPath(home), []byte(fmt.Sprintln(os.Getpid())), 0o600)
+	_ = pidfile.Write(config.PIDPath(home), os.Getpid())
 	srv := &daemon.Server{
 		Tmux:       tmux.Tmux{Socket: config.Socket()},
 		Token:      token,

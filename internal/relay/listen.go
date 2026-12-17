@@ -7,10 +7,9 @@ import (
 	"net"
 	"os"
 	"os/signal"
-	"strconv"
-	"strings"
 	"syscall"
 
+	"github.com/vaibhavkaul/lasagna/internal/pidfile"
 	"golang.org/x/sys/unix"
 )
 
@@ -35,12 +34,8 @@ func Listen(addr, pidFile string) (net.Listener, error) {
 		return nil, err
 	}
 	if pidFile != "" {
-		if b, err := os.ReadFile(pidFile); err == nil {
-			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid != os.Getpid() && pid > 1 {
-				_ = syscall.Kill(pid, syscall.SIGUSR1)
-			}
-		}
-		_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
+		pidfile.Signal(pidFile, syscall.SIGUSR1, "lasagna", "relay")
+		_ = pidfile.Write(pidFile, os.Getpid())
 		ch := make(chan os.Signal, 1)
 		signal.Notify(ch, syscall.SIGUSR1)
 		go func() {
