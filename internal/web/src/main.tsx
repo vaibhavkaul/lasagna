@@ -909,18 +909,37 @@ function WorkingLine({ at, now, act }: { at: number; now: number; act?: any }) {
 
 // ---- cards over the composer ---------------------------------------------
 
+// Answers the dialog on screen as it was read (p.seen), then loads it
+// again. The daemon refuses an answer to a dialog that changed since (409):
+// changed says so, and it loads again too. Other errors are thrown.
+async function answerPrompt(id: string, p: any, body: any, onReload: () => void, changed: () => void) {
+  try { await api(wpath(id) + '/prompt', { method: 'POST', body: { seen: p.seen, ...body } }); }
+  catch (e: any) { if (e?.status !== 409) throw e; changed(); }
+  onReload();
+}
+
 function PromptCard({ w, p, onTerminal, onReload }: any) {
   const [reply, setReply] = useState('');
   const [ticked, setTicked] = useState<string[]>([]);
+  // One answer at a time: a second press while the first is on its way
+  // would answer a dialog that's gone (409).
+  const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
   useEffect(() => { setTicked((p.options || []).filter((o: any) => o.checked).map((o: any) => o.key)); }, [p.seen]);
   const answer = async (body: any) => {
-    try { await api(wpath(w.id) + '/prompt', { method: 'POST', body: { seen: p.seen, ...body } }); onReload(); }
-    catch (e: any) { if (e.status === 409) { showToast('The dialog changed; showing it again.'); onReload(); } else fail(e); }
+    if (sending.current) return;
+    sending.current = true; setBusy(true);
+    try { await answerPrompt(w.id, p, body, onReload, () => showToast('The dialog changed; showing it again.')); } catch (e) { fail(e); }
+    sending.current = false; setBusy(false);
   };
+  // A number key picks that option, unless it's typed somewhere, held with
+  // a modifier, mid-composition, already taken, or a sheet is open.
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.defaultPrevented) return;
       const t = e.target as HTMLElement;
-      if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT')) return;
+      if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      if (document.querySelector('.backdrop')) return;
       if ((p.kind === 'permission' || !p.multi) && (p.options || []).some((o: any) => o.key === e.key)) { e.preventDefault(); answer({ choose: e.key }); }
     };
     window.addEventListener('keydown', k);
@@ -950,13 +969,13 @@ function PromptCard({ w, p, onTerminal, onReload }: any) {
           <div class="row">
             {opts.map((o: any, i: number) => (
               <button key={o.key} title={o.label + ' (press ' + o.key + ')'}
-                class={'btn ' + (i === 0 ? 'primary' : o.label.toLowerCase().startsWith('no') ? 'danger' : '')}
+                class={'btn ' + (i === 0 ? 'primary' : o.label.toLowerCase().startsWith('no') ? 'danger' : '')} disabled={busy}
                 onClick={() => answer({ choose: o.key })}>{short(o.label)} <span class="k">{o.key}</span></button>
             ))}
           </div>
           <form class="row" style="flex-wrap:nowrap" onSubmit={(e: any) => { e.preventDefault(); if (reply.trim()) { answer({ text: reply.trim() }); setReply(''); } }}>
             <input class="field card-in" placeholder="Or tell Claude what to do instead…" value={reply} onInput={(e: any) => setReply(e.target.value)} />
-            <button class="btn" type="submit" disabled={!reply.trim()}>Send</button>
+            <button class="btn" type="submit" disabled={busy || !reply.trim()}>Send</button>
           </form>
         </Fragment>
       ) : (
@@ -964,16 +983,16 @@ function PromptCard({ w, p, onTerminal, onReload }: any) {
           <div class="ttl">{p.prompt}</div>
           <div style="display:flex;flex-direction:column;gap:4px">
             {opts.map((o: any) => (
-              <button key={o.key} class="opt" onClick={() => p.multi ? setTicked(ticked.includes(o.key) ? ticked.filter((k) => k !== o.key) : [...ticked, o.key]) : answer({ choose: o.key })}>
+              <button key={o.key} class="opt" disabled={busy && !p.multi} onClick={() => p.multi ? setTicked(ticked.includes(o.key) ? ticked.filter((k) => k !== o.key) : [...ticked, o.key]) : answer({ choose: o.key })}>
                 <span class="key">{p.multi ? (ticked.includes(o.key) ? '✓' : '') : o.key}</span>
                 <span><div style="font-weight:500;font-size:13px">{o.label}</div>{o.description && <div class="d">{o.description}</div>}</span>
               </button>
             ))}
           </div>
-          {p.multi && <button class="btn primary" style="align-self:flex-start" disabled={!ticked.length} onClick={() => answer({ choose: opts.map((o: any) => o.key).filter((k: string) => ticked.includes(k)).join(',') })}>Submit</button>}
+          {p.multi && <button class="btn primary" style="align-self:flex-start" disabled={busy || !ticked.length} onClick={() => answer({ choose: opts.map((o: any) => o.key).filter((k: string) => ticked.includes(k)).join(',') })}>Submit</button>}
           {p.other && <form class="row" style="flex-wrap:nowrap" onSubmit={(e: any) => { e.preventDefault(); if (reply.trim()) { answer({ text: reply.replace(/\n/g, ' ').trim() }); setReply(''); } }}>
             <input class="field card-in" placeholder="Something else…" value={reply} onInput={(e: any) => setReply(e.target.value)} />
-            <button class="btn" type="submit" disabled={!reply.trim()}>Send</button>
+            <button class="btn" type="submit" disabled={busy || !reply.trim()}>Send</button>
           </form>}
         </Fragment>
       )}
@@ -1026,9 +1045,9 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload, onBig, expanded }: a
   const done = (e: any) => {
     if (e?.status === 409 && p) { setErr('The plan changed; showing it again.'); onReload(); } else setErr(e?.message || String(e));
   };
-  const generic = async (body: any) => {
+  const generic = (body: any) => {
     setErr('');
-    try { await api(wpath(w.id) + '/prompt', { method: 'POST', body: { seen: p.seen, ...body } }); onReload(); } catch (e) { done(e); }
+    answerPrompt(w.id, p, body, onReload, () => setErr('The plan changed; showing it again.')).catch(done);
   };
   const act = async (action: string, extra?: any) => {
     if (remote && p) {
