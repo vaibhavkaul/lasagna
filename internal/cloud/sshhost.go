@@ -183,7 +183,8 @@ func (h *SSHHost) ProbeHostKey(ctx context.Context, a string) (string, error) {
 	}
 	defer os.RemoveAll(dir)
 	file := filepath.Join(dir, "known_hosts")
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	// Inside the app's 30-second request timeout.
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	out, _ := exec.CommandContext(ctx, h.ssh(), "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
 		"-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile="+file, "-o", "GlobalKnownHostsFile=none",
