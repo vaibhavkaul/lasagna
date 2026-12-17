@@ -25,6 +25,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go"
+
+	"github.com/vaibhavkaul/lasagna/internal/hostkeys"
 )
 
 // AWS is the EC2 provider. It signs in through an AWS profile on this Mac
@@ -77,6 +79,10 @@ const (
 	awsTagKey  = "lasagna.key"
 	awsTagDisk = "lasagna.disk"
 	awsTagSSM  = "lasagna.ssm"
+	// awsTagHostKey marks a machine launched with a host key made on this
+	// Mac and pinned before its first connection. One without it (made
+	// by an older Lasagna) is pinned on first use instead.
+	awsTagHostKey = "lasagna.hostkey"
 	// awsRuleNote marks the ssh rule Lasagna adds, so a new IP replaces it.
 	awsRuleNote = "lasagna: ssh from this Mac"
 )
@@ -502,6 +508,9 @@ func randomSuffix() string {
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
 }
+
+// knownHosts is where AWS machines' host keys are pinned, by instance ID.
+func (a *AWS) knownHosts() string { return filepath.Join(a.KeyDir, "known_hosts") }
 
 // keyPath is a machine's private key on this Mac.
 func (a *AWS) keyPath(keyName string) string { return filepath.Join(a.KeyDir, filepath.Base(keyName)) }
@@ -1068,7 +1077,7 @@ func (a *AWS) SSH(ctx context.Context, id string) (SSHLogin, error) {
 		return SSHLogin{}, fmt.Errorf("this machine's ssh key isn't on this Mac (%s)", key)
 	}
 	login := SSHLogin{Port: 22, User: a.sshUser(), IdentityFile: key, ReverseForward: true,
-		HostKeyAlias: id, KnownHostsFile: filepath.Join(a.KeyDir, "known_hosts"),
+		HostKeyAlias: id, KnownHostsFile: a.knownHosts(), PinOnFirstUse: tagValue(in.Tags, awsTagHostKey) != "1",
 		// Nothing expires; an hour makes the daemon look again, for a new IP.
 		Expires: time.Now().Add(time.Hour)}
 	if tagValue(in.Tags, awsTagSSM) == "1" {
@@ -1101,7 +1110,8 @@ func (a *AWS) ssmProxyCommand(region string) string {
 // IPs), and keep-alives.
 func (a *AWS) SSHArgs(id string, l SSHLogin) []string {
 	args := []string{"-p", strconv.Itoa(l.Port), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
-		"-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + l.KnownHostsFile,
+		"-o", "StrictHostKeyChecking=" + hostkeys.Strict(l.KnownHostsFile, l.HostKeyAlias, l.PinOnFirstUse),
+		"-o", "UserKnownHostsFile=" + l.KnownHostsFile, "-o", "GlobalKnownHostsFile=none",
 		"-o", "HostKeyAlias=" + l.HostKeyAlias, "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30", "-o", "LogLevel=ERROR"}
 	if l.IdentityFile != "" {
 		args = append(args, "-i", l.IdentityFile)
@@ -1151,6 +1161,9 @@ func (a *AWS) Run(ctx context.Context, id, command string, timeout time.Duration
 			continue
 		}
 		if code == 255 {
+			if hk := hostkeys.Check(out.String()); hk != nil {
+				return Result{}, fmt.Errorf("ssh to %s: %w", id, hk)
+			}
 			return Result{}, fmt.Errorf("ssh to %s: %s", id, strings.TrimSpace(out.String()))
 		}
 		return Result{ExitCode: code, Output: out.String()}, nil

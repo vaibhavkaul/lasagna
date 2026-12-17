@@ -23,6 +23,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/boxsync"
 	"github.com/vaibhavkaul/lasagna/internal/claudesetup"
 	"github.com/vaibhavkaul/lasagna/internal/cloud"
+	"github.com/vaibhavkaul/lasagna/internal/hostkeys"
 	"github.com/vaibhavkaul/lasagna/internal/work"
 	"github.com/vaibhavkaul/lasagna/internal/workflows"
 )
@@ -586,6 +587,9 @@ func (s *Server) boxSSH(ctx context.Context, p cloud.Provider, id, command strin
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
 	if err != nil {
+		if hk := hostkeys.Check(out.String()); hk != nil {
+			return out.String(), hk
+		}
 		return out.String(), fmt.Errorf("%w: %s", err, tail(strings.TrimSpace(out.String()), 8))
 	}
 	return out.String(), nil

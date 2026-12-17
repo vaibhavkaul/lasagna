@@ -512,7 +512,13 @@ func (d *Daytona) SSH(ctx context.Context, id string) (SSHLogin, error) {
 		exp = time.Now().Add(sshTokenTTL * time.Second)
 	}
 	// The gateway refuses every remote forward (ssh -R).
-	return SSHLogin{Host: s.Host, Port: s.Port, User: id + "#" + tok.Token, Expires: exp, ReverseForward: false}, nil
+	// Its host key is the gateway's, shared by every sandbox behind it, and
+	// Daytona publishes it nowhere Lasagna can read beforehand. So it's
+	// trusted on first use: ssh stores it under [host]:port in Lasagna's
+	// known_hosts the first time, and from then on Lasagna's config
+	// requires that key (StrictHostKeyChecking yes). A gateway that
+	// presents a different key later is refused, never re-trusted.
+	return SSHLogin{Host: s.Host, Port: s.Port, User: id + "#" + tok.Token, Expires: exp, ReverseForward: false, PinOnFirstUse: true}, nil
 }
 
 // DockerImageName is Lasagna's image for boxes with Docker, registered once

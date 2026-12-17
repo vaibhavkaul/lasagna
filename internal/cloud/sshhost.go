@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/vaibhavkaul/lasagna/internal/hostkeys"
 )
 
 // SSHHost is the provider-neutral "a box you can SSH to": any host alias in
@@ -102,6 +104,9 @@ func (h *SSHHost) Run(ctx context.Context, id, command string, timeout time.Dura
 		return Result{ExitCode: 0, Output: string(out)}, nil
 	case errors.As(err, &ee) && ee.ExitCode() != 255:
 		return Result{ExitCode: ee.ExitCode(), Output: string(out)}, nil
+	}
+	if hk := hostkeys.Check(string(out)); hk != nil {
+		return Result{}, fmt.Errorf("ssh %s: %w", a, hk)
 	}
 	return Result{}, fmt.Errorf("ssh %s: %w: %s", a, err, strings.TrimSpace(string(out)))
 }
