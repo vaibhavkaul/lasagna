@@ -128,12 +128,12 @@ func Pick(rs []Release, channel string) (Release, bool) {
 }
 
 // Parse reads a version like v1.2.3 (the v is optional), with or without a
-// pre-release suffix (v1.2.3-beta.1). ok is false for anything else, such
-// as "dev".
+// pre-release suffix (v1.2.3-beta.1). A two-part version such as tmux's
+// 3.4 reads as 3.4.0. ok is false for anything else, such as "dev".
 func Parse(v string) (parts [3]int, ok bool) {
 	v, _ = split(v)
 	fields := strings.Split(v, ".")
-	if len(fields) != 3 {
+	if len(fields) != 2 && len(fields) != 3 {
 		return parts, false
 	}
 	for i, f := range fields {
@@ -157,27 +157,38 @@ func split(v string) (core, pre string) {
 // isn't a version. A pre-release comes before its release: v1.2.0-beta.2
 // is newer than v1.2.0-beta.1 and older than v1.2.0.
 func Newer(a, b string) (newer, ok bool) {
+	c, ok := Compare(a, b)
+	return c > 0, ok
+}
+
+// Compare orders versions a and b as Newer does: -1 when a is older, 0
+// when they're the same, 1 when a is newer. ok is false when either isn't
+// a version.
+func Compare(a, b string) (c int, ok bool) {
 	pa, oka := Parse(a)
 	pb, okb := Parse(b)
 	if !oka || !okb {
-		return false, false
+		return 0, false
 	}
 	for i := range pa {
 		if pa[i] != pb[i] {
-			return pa[i] > pb[i], true
+			if pa[i] > pb[i] {
+				return 1, true
+			}
+			return -1, true
 		}
 	}
 	_, xa := split(a)
 	_, xb := split(b)
 	switch {
 	case xa == xb:
-		return false, true
+		return 0, true
 	case xa == "":
-		return true, true
+		return 1, true
 	case xb == "":
-		return false, true
+		return -1, true
 	}
-	return comparePre(xa, xb) > 0, true
+	return comparePre(xa, xb), true
 }
 
 // comparePre orders pre-release suffixes field by field, numbers as

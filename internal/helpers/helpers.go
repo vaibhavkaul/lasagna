@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/release"
 )
 
 // The CLIs helpers use: brigade itself, and the harnesses of its built-in
@@ -74,7 +75,8 @@ func (f Finder) Tools() []api.HelperTool {
 		cancel()
 		if err == nil {
 			brigade.Version = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(out)), "brigade"))
-			brigade.Outdated = OlderThan(brigade.Version, MinBrigade)
+			c, ok := release.Compare(brigade.Version, MinBrigade)
+			brigade.Outdated = ok && c < 0
 		}
 	}
 	codex := tool(Codex, "Codex CLI")
@@ -254,22 +256,3 @@ func WithStatus(roster []api.HelperAgent, tools []api.HelperTool) []api.HelperAg
 // MinBrigade is the oldest brigade Lasagna works with: older ones don't
 // offer Antigravity's models.
 const MinBrigade = "0.18.0"
-
-// OlderThan reports whether version a (like "0.15.0") is older than b. An
-// unreadable version isn't called older.
-func OlderThan(a, b string) bool {
-	pa, pb := strings.Split(strings.TrimPrefix(a, "v"), "."), strings.Split(strings.TrimPrefix(b, "v"), ".")
-	for i := 0; i < len(pb); i++ {
-		var x, y int
-		if i < len(pa) {
-			if _, err := fmt.Sscanf(pa[i], "%d", &x); err != nil {
-				return false
-			}
-		}
-		fmt.Sscanf(pb[i], "%d", &y)
-		if x != y {
-			return x < y
-		}
-	}
-	return false
-}

@@ -41,14 +41,3 @@ func TestWithStatus(t *testing.T) {
 		t.Errorf("signed-in codex: %s", s)
 	}
 }
-
-func TestOlderThan(t *testing.T) {
-	for _, c := range []struct {
-		a    string
-		want bool
-	}{{"0.15.0", true}, {"0.18.0", false}, {"0.18.1", false}, {"1.0.0", false}, {"v0.17.9", true}, {"garbled", false}} {
-		if got := OlderThan(c.a, MinBrigade); got != c.want {
-			t.Errorf("OlderThan(%q) = %v", c.a, got)
-		}
-	}
-}
