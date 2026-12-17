@@ -1326,9 +1326,8 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
     if (!imgs.length || disabled) return;
     setUploading(true);
     for (const [i, f] of imgs.entries()) {
-      const name = f.name && f.name !== 'image.png' ? f.name : `pasted-${i + 1}.${f.type.split('/')[1] || 'png'}`;
       try {
-        const a = await api(wpath(w.id) + '/attachments?name=' + enc(name), { method: 'POST', raw: f });
+        const a = await uploadAttachment(w.id, f, i);
         const path = !w.node && w.folder ? w.folder.replace(/\/$/, '') + '/' + a.path : a.path;
         setText((t) => t + (t && !/\s$/.test(t) ? ' ' : '') + path + ' ');
       } catch (e) { fail(e); }
@@ -1645,10 +1644,19 @@ function InputBar({ w }: { w: Work }) {
 const buildBoxes = (machines: any[]) => machines.filter((m) => m.cloud);
 const boxOf = (w: Work, machines: any[]) => (w.build_box ? buildBoxes(machines).find((m) => m.cloud.id === w.build_box.id) : undefined);
 
+// A build box as a work names it.
+const boxRef = (m: any) => ({ provider: m.cloud.provider, id: m.cloud.id, name: m.name });
+
 // Moves a work's heavy commands to a build box, or back to this Mac.
 function setBuildBox(w: Work, m: any) {
-  const box = m ? { provider: m.cloud.provider, id: m.cloud.id, name: m.name } : { provider: '', id: '' };
-  return api(wpath(w.id), { method: 'PATCH', body: { build_box: box } }).catch(fail);
+  return api(wpath(w.id), { method: 'PATCH', body: { build_box: m ? boxRef(m) : { provider: '', id: '' } } }).catch(fail);
+}
+
+// Uploads the ith file attached to a work. A pasted screenshot (the
+// browser calls them all image.png) is named pasted-<i+1>.<type>.
+function uploadAttachment(workId: string, f: File, i: number) {
+  const name = f.name && f.name !== 'image.png' ? f.name : `pasted-${i + 1}.${f.type.split('/')[1] || 'png'}`;
+  return api(wpath(workId) + '/attachments?name=' + enc(name), { method: 'POST', raw: f });
 }
 
 // Beside the Builds chip while the work's box runs its commands: a pulsing
@@ -2098,29 +2106,38 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
   const urls = useMemo(() => files.map((f) => URL.createObjectURL(f)), [files]);
   useEffect(() => () => urls.forEach((u) => URL.revokeObjectURL(u)), [urls]);
   const keys = [...new Set((summary.match(/\b[A-Z][A-Z0-9]+-\d+\b/g) || []))];
+  // Once the work is made, a failed upload or start is tried again on its
+  // own: Create doesn't make a second work.
+  const going = useRef(false);
+  const made = useRef('');
+  const uploaded = useRef(new Set<File>());
   const make = async (e: Event) => {
     e.preventDefault();
-    if (!summary.trim()) return;
-    setBusy(true);
+    if (!summary.trim() || going.current) return;
+    going.current = true; setBusy(true);
     try {
-      ls.set('space', space.trim());
-      rememberPlan(planKey, planMode);
-      const m = !node && box ? boxes.find((x: any) => x.cloud.id === box) : null;
-      // Made held so the images are there before the agent starts.
-      const w = await api('/works', { method: 'POST', body: {
-        summary: summary.trim(), jira_space: keys.length ? undefined : space.trim() || undefined, hold: true, node: node || undefined,
-        helpers: brigade?.installed ? useHelpers : undefined,
-        plan_mode: planMode || undefined,
-        pair: !node && pair ? pair : undefined,
-        build_box: m ? { provider: m.cloud.provider, id: m.cloud.id, name: m.name } : undefined,
-      } });
-      for (const [i, f] of files.entries()) {
-        const name = f.name && f.name !== 'image.png' ? f.name : `pasted-${i + 1}.${(f.type.split('/')[1] || 'png')}`;
-        await api(wpath(w.id) + '/attachments?name=' + enc(name), { method: 'POST', raw: f });
+      if (!made.current) {
+        ls.set('space', space.trim());
+        rememberPlan(planKey, planMode);
+        const m = !node && box ? boxes.find((x: any) => x.cloud.id === box) : null;
+        // Made held so the images are there before the agent starts.
+        const w = await api('/works', { method: 'POST', body: {
+          summary: summary.trim(), jira_space: keys.length ? undefined : space.trim() || undefined, hold: true, node: node || undefined,
+          helpers: brigade?.installed ? useHelpers : undefined,
+          plan_mode: planMode || undefined,
+          pair: !node && pair ? pair : undefined,
+          build_box: m ? boxRef(m) : undefined,
+        } });
+        made.current = w.id;
       }
-      await api(wpath(w.id) + '/start', { method: 'POST' });
-      onMade(w.id);
-    } catch (err) { fail(err); setBusy(false); }
+      for (const [i, f] of files.entries()) {
+        if (uploaded.current.has(f)) continue;
+        await uploadAttachment(made.current, f, i);
+        uploaded.current.add(f);
+      }
+      await api(wpath(made.current) + '/start', { method: 'POST' });
+      onMade(made.current);
+    } catch (err) { fail(err); going.current = false; setBusy(false); }
   };
   const names = (helpers?.roster || []).map((a: any) => a.name).filter((n: string) => helperAllowed(n, helpers?.allowed));
   return (
@@ -2183,7 +2200,7 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
         )}
         <div class="acts">
           <button type="button" class="btn" onClick={onClose}>Cancel</button>
-          <button class="btn primary" type="submit" disabled={busy || !summary.trim()}>{busy ? 'Creating…' : 'Create'}</button>
+          <button class="btn primary" type="submit" disabled={busy || !summary.trim()}>{busy ? 'Creating…' : made.current ? 'Try again' : 'Create'}</button>
         </div>
       </form>
     </Sheet>
