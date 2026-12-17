@@ -44,12 +44,12 @@ struct TeammateAvatar: View {
             if simulated { BotBadge(avatar: size).offset(x: BotBadge.diameter(size) * 0.28, y: -BotBadge.diameter(size) * 0.28) }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(simulated ? Teammate.profileLabel(name?.isEmpty == false ? name! : login) : (name ?? login))
+        .accessibilityLabel(simulated ? Teammate.profileLabel(name.nonEmpty ?? login) : (name ?? login))
     }
 
     private var initials: some View {
         let tint = Palette.repo(login)
-        return Text(Teammate.initials(name?.isEmpty == false ? name! : login))
+        return Text(Teammate.initials(name.nonEmpty ?? login))
             .font(.ui(size: size * 0.36, weight: .bold))
             .foregroundStyle(tint)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -160,7 +160,7 @@ struct TeammateCard: View {
                 }
                 Spacer(minLength: 6)
                 if !t.isBuilding, let d = t.updatedDate {
-                    Text(RuleText.ago(d)).font(.ui(size: 12)).foregroundStyle(Palette.faint)
+                    Text(Formatting.ago(d)).font(.ui(size: 12)).foregroundStyle(Palette.faint)
                 }
             }
             if let b = t.build {
@@ -174,8 +174,7 @@ struct TeammateCard: View {
                     Text("From " + t.counts).font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 }
                 if let e = t.error, !e.isEmpty {
-                    Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
+                    ErrorText(e).lineLimit(3)
                     Button("Refresh…") { refresh(t) }
                         .buttonStyle(LasagnaButton(kind: .secondary))
                         .controlSize(.small)
@@ -364,7 +363,7 @@ struct TeammateProfile: View {
         if t.isBuilt {
             s += " · from " + t.counts
             if !t.repoNames.isEmpty { s += " in " + t.repoNames }
-            if let d = t.updatedDate { s += " · updated " + RuleText.ago(d) }
+            if let d = t.updatedDate { s += " · updated " + Formatting.ago(d) }
         }
         if let c = t.capped, !c.isEmpty { s += " · read " + c }
         return s
@@ -640,7 +639,7 @@ struct AddTeammateSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .surface(Palette.raised, radius: 8, stroke: .clear)
             if let e = saveError {
-                Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true)
+                ErrorText(e)
             }
             HStack {
                 Spacer()
@@ -667,13 +666,13 @@ struct AddTeammateSheet: View {
                 Text("Looking them up…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
             }
         } else if let e = lookError {
-            Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger)
+            ErrorText(e)
         } else if let l = lookup {
             let shared = l.repos.filter(\.active).count
             HStack(spacing: 10) {
                 TeammateAvatar(login: l.login, name: l.name, has: false, size: 32, url: l.avatarUrl, simulated: false)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(l.name?.isEmpty == false ? l.name! : l.login).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+                    Text(l.name.nonEmpty ?? l.login).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
                     Text("In \(shared) \(shared == 1 ? "repo" : "repos") you work in · reviewed \(l.reviewed) PRs, opened \(l.authored) in \(Self.range(l.since))")
                         .font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
                 }
@@ -885,7 +884,7 @@ struct RefreshTeammateSheet: View {
             Text("However far back it goes, it reads at most the 400 most recent review comments and 60 PRs.")
                 .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             if let e = saveError {
-                Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true)
+                ErrorText(e)
             }
             HStack {
                 Spacer()

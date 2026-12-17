@@ -18,7 +18,7 @@ enum PhoneLink {
         guard st.enabled else { return .off }
         let list = addresses(st)
         if list.isEmpty {
-            let why = (st.error ?? "").isEmpty ? "Lasagna isn't serving the web UI to other devices yet." : st.error!
+            let why = st.error.nonEmpty ?? "Lasagna isn't serving the web UI to other devices yet."
             return .broken(why)
         }
         return .ready(list)

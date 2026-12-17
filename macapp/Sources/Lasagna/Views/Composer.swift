@@ -162,8 +162,8 @@ struct Composer: View {
                         keepDraftSoon()
                     }
                     .onKeyPress(characters: ["v"], phases: .down) { press in
-                        guard press.modifiers.contains(.command), let image = Self.pastedImage() else { return .ignored }
-                        upload([(image.name, image.data)])
+                        guard press.modifiers.contains(.command), let pasted = Attachments.pasted() else { return .ignored }
+                        Task { upload(await Attachments.load(pasted)) }
                         return .handled
                     }
             }
@@ -178,7 +178,7 @@ struct Composer: View {
                 }
                 Spacer()
                 HStack(spacing: 5) {
-                    Circle().fill(agentColor).frame(width: 6, height: 6)
+                    StatusDot(color: agentColor, size: 6)
                     Text(agentLine)
                 }
                 .font(.ui(size: 12))
@@ -204,12 +204,10 @@ struct Composer: View {
         .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
         .opacity(disabled ? 0.7 : 1)
         .dropDestination(for: URL.self) { urls, _ in
-            let files = urls.compactMap { u -> (String, Data)? in
-                guard let d = try? Data(contentsOf: u) else { return nil }
-                return (u.lastPathComponent, d)
-            }
-            upload(files)
-            return !files.isEmpty
+            let files = urls.filter(Attachments.accepts)
+            guard !files.isEmpty, !disabled else { return false }
+            Task { upload(await Attachments.load(files)) }
+            return true
         }
         .onAppear {
             focused = true
@@ -298,9 +296,10 @@ struct Composer: View {
     private func pickFiles() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = [.image, .pdf]
+        panel.allowedContentTypes = Attachments.types
         guard panel.runModal() == .OK else { return }
-        upload(panel.urls.compactMap { u in (try? Data(contentsOf: u)).map { (u.lastPathComponent, $0) } })
+        let urls = panel.urls
+        Task { upload(await Attachments.load(urls)) }
     }
 
     private func submit() {
@@ -343,7 +342,7 @@ struct Composer: View {
         }
     }
 
-    private func upload(_ files: [(String, Data)]) {
+    private func upload(_ files: [(name: String, data: Data)]) {
         guard !files.isEmpty, !disabled else { return }
         uploading = true
         Task {
@@ -354,21 +353,5 @@ struct Composer: View {
             }
             uploading = false
         }
-    }
-
-    /// An image on the clipboard, as PNG.
-    static func pastedImage() -> (name: String, data: Data)? {
-        let pb = NSPasteboard.general
-        if let url = (pb.readObjects(forClasses: [NSURL.self]) as? [URL])?.first,
-           let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image),
-           let data = try? Data(contentsOf: url) {
-            return (url.lastPathComponent, data)
-        }
-        if let data = pb.data(forType: .png) { return ("screenshot.png", data) }
-        if let tiff = pb.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff),
-           let png = rep.representation(using: .png, properties: [:]) {
-            return ("screenshot.png", png)
-        }
-        return nil
     }
 }

@@ -524,9 +524,7 @@ struct UpdateSettingsSection: View {
 
     static func lastChecked(_ s: UpdateStatus?, now: Date = Date()) -> String {
         guard let d = s?.checkedAt, (s?.checked ?? 0) > 0 else { return "Never" }
-        let f = RelativeDateTimeFormatter()
-        f.unitsStyle = .full
-        var text = f.localizedString(for: d, relativeTo: now)
+        var text = Formatting.relative(d, now: now)
         if let e = s?.checkError, !e.isEmpty { text += " (failed: \(e))" }
         return text
     }
@@ -566,16 +564,10 @@ struct AppMenuItems: View {
 
     var body: some View {
         Button("About Lasagna") { openWindow(id: "about") }
-        Button("Check for Updates…") {
-            store.updates.openWindow = { openWindow(id: "update") }
-            store.updates.check()
-        }
+        Button("Check for Updates…") { store.updates.check() }
         .disabled(store.updates.working)
         if store.updates.staged != nil {
-            Button("Restart to Update") {
-                store.updates.openWindow = { openWindow(id: "update") }
-                store.updates.install()
-            }
+            Button("Restart to Update") { store.updates.install() }
             .disabled(store.updates.working)
         }
     }

@@ -177,7 +177,7 @@ enum StressFixture {
     // MARK: events
 
     static func chatEvent(_ n: Int, work: String = longID) -> Event {
-        var ev = Event(type: "chat")
+        var ev = Event(type: .chat)
         ev.id = work
         ev.items = [ChatItem(id: "live-\(n)", kind: ChatKind.assistant, at: ago(0), markdown: markdowns[n % markdowns.count])]
         return ev
@@ -185,7 +185,7 @@ enum StressFixture {
 
     /// A tool group that grows: the same id with one more call.
     static func growEvent(_ n: Int, work: String = longID) -> Event {
-        var ev = Event(type: "chat")
+        var ev = Event(type: .chat)
         ev.id = work
         let calls = (0...n % 6).map { k in ChatCall(tool: "Bash", summary: "go test ./pkg\(k)/...", ok: true, box: "crispy-rigatoni") }
         ev.items = [ChatItem(id: "grow-\(n / 6)", kind: ChatKind.tools, at: ago(0), tookMs: 1000, calls: calls)]
@@ -193,7 +193,7 @@ enum StressFixture {
     }
 
     static func statusEvent(_ n: Int) -> Event {
-        var ev = Event(type: "status")
+        var ev = Event(type: .status)
         ev.id = works[(n * 7 + 3) % works.count].id
         ev.status = n % 2 == 0 ? Status.working : Status.idle
         ev.detail = n % 2 == 0 ? "running tests" : nil

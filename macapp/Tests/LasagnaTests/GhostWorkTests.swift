@@ -11,24 +11,24 @@ final class GhostWorkTests: XCTestCase {
 
     func testCompletedUpdateDoesNotAdd() {
         var s = StoreState()
-        s.apply(Event(type: "snapshot", works: [work("a")]))
+        s.apply(Event(type: .snapshot, works: [work("a")]))
         var done = work("mini:w-1234", Status.completed)
         done.error = "tb PRs: sample failure"
-        s.apply(Event(type: "updated", work: done))
-        s.apply(Event(type: "created", work: done))
+        s.apply(Event(type: .updated, work: done))
+        s.apply(Event(type: .created, work: done))
         XCTAssertEqual(s.works.map(\.id), ["a"])
         // One the app lists goes when its completed record comes.
-        s.apply(Event(type: "updated", work: work("a", Status.completed)))
+        s.apply(Event(type: .updated, work: work("a", Status.completed)))
         XCTAssertTrue(s.works.isEmpty)
         // A snapshot keeps only open works.
-        s.apply(Event(type: "snapshot", works: [work("b"), done]))
+        s.apply(Event(type: .snapshot, works: [work("b"), done]))
         XCTAssertEqual(s.works.map(\.id), ["b"])
     }
 
     func testAnswerDoesNotReAddRemoved() {
         var s = StoreState()
-        s.apply(Event(type: "snapshot", works: [work("a"), work("b")]))
-        s.apply(Event(type: "removed", id: "a"))
+        s.apply(Event(type: .snapshot, works: [work("a"), work("b")]))
+        s.apply(Event(type: .removed, id: "a"))
         var pinned = work("a")
         pinned.pinned = true
         XCTAssertFalse(s.applyAnswer(pinned))
@@ -44,21 +44,21 @@ final class GhostWorkTests: XCTestCase {
         s.applyAnswer(work("c", Status.completed))
         XCTAssertEqual(s.works.map(\.id), ["b"])
         // The daemon's own event is believed: a work it adds again shows.
-        s.apply(Event(type: "updated", work: work("a")))
+        s.apply(Event(type: .updated, work: work("a")))
         XCTAssertEqual(s.works.map(\.id), ["b", "a"])
     }
 
     func testReconcileDropsWhatTheDaemonDoesNotList() {
         var s = StoreState()
-        s.apply(Event(type: "snapshot", works: [work("a"), work("ghost")]))
+        s.apply(Event(type: .snapshot, works: [work("a"), work("ghost")]))
         let since = s.book.seq
         // Made while the list was being fetched: kept.
-        s.apply(Event(type: "created", work: work("new")))
+        s.apply(Event(type: .created, work: work("new")))
         XCTAssertEqual(s.stale(listed: [work("a")], since: since), ["ghost"])
         // A snapshot that came meanwhile is newer than the list: nothing
         // is dropped on its say.
         let before = s.book.seq
-        s.apply(Event(type: "snapshot", works: [work("a"), work("late")]))
+        s.apply(Event(type: .snapshot, works: [work("a"), work("late")]))
         XCTAssertEqual(s.stale(listed: [work("a")], since: before), [])
         // The daemon listing a work as completed counts as not listing it.
         XCTAssertEqual(s.stale(listed: [work("a"), work("late", Status.completed)], since: s.book.seq), ["late"])
@@ -68,10 +68,10 @@ final class GhostWorkTests: XCTestCase {
     func testReconcileThroughTheStore() {
         _ = NSApplication.shared
         let store = SampleData.store()
-        store.receive(Event(type: "snapshot", works: [work("a"), work("ghost")]))
+        store.receive(Event(type: .snapshot, works: [work("a"), work("ghost")]))
         store.selectedID = "ghost"
         for id in store.state.stale(listed: [work("a")], since: store.state.book.seq) {
-            store.receive(Event(type: "removed", id: id))
+            store.receive(Event(type: .removed, id: id))
         }
         XCTAssertEqual(store.sidebarIDs, ["a"])
         XCTAssertNil(store.slot("ghost").work)

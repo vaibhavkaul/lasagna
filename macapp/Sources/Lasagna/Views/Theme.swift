@@ -9,11 +9,9 @@ import SwiftUI
 /// for primary actions, and Lasagna's tomato only for the brand mark.
 enum Theme {
     // Spacing.
-    static let tiny: CGFloat = 4
     static let small: CGFloat = 8
     static let medium: CGFloat = 12
     static let large: CGFloat = 16
-    static let corner: CGFloat = 8
 
     // Layout. The sidebar's and details panel's widths are the user's to
     // drag: see PaneWidth.
@@ -415,4 +413,29 @@ enum LasagnaMarkdown {
     }
 
     static var cached: (Key, MarkdownUI.Theme)?
+}
+
+/// An action's error, in red, selectable so it can be copied.
+struct ErrorText: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.ui(size: 12))
+            .foregroundStyle(Palette.danger)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A small filled circle telling a state by its colour.
+struct StatusDot: View {
+    let color: Color
+    var size: CGFloat = 7
+
+    var body: some View {
+        Circle().fill(color).frame(width: size, height: size)
+    }
 }

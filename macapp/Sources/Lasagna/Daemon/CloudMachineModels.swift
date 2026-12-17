@@ -332,7 +332,6 @@ extension DaemonClient {
     func sshHosts() async throws -> [SSHHostOption] { (try await get("/machines/ssh-hosts") as [SSHHostOption]?) ?? [] }
     func repoOptions() async throws -> [RepoOption] { (try await get("/machines/repo-options") as [RepoOption]?) ?? [] }
     func claudeInventory() async throws -> ClaudeInventory { try await get("/machines/claude-setup") }
-    func machineSetup(_ provider: String, _ id: String) async throws -> MachineSetup { try await get(machinePath(provider, id)) }
     func resumeMachine(_ provider: String, _ id: String) async throws -> MachineSetup {
         try await call("POST", machinePath(provider, id) + "/resume", [String: String]())
     }
@@ -371,9 +370,6 @@ extension DaemonClient {
     func copyClaude(_ provider: String, _ id: String, items: [String]) async throws -> MachineSetup {
         try await call("POST", machinePath(provider, id) + "/claude-setup", ["items": items])
     }
-    func checkMachine(_ provider: String, _ id: String) async throws -> MachineSetup {
-        try await call("POST", machinePath(provider, id) + "/check", [String: String]())
-    }
     func fixMachineCheck(_ provider: String, _ id: String, name: String) async throws -> MachineSetup {
         try await call("POST", machinePath(provider, id) + "/check/fix", ["name": name])
     }
@@ -382,6 +378,20 @@ extension DaemonClient {
 
     func awsProfiles() async throws -> [AWSProfile] { (try await get("/providers/aws/profiles") as [AWSProfile]?) ?? [] }
     func awsSignIn(profile: String) async throws -> AWSSignInStarted { try await call("POST", "/providers/aws/signin", ["profile": profile]) }
+
+    /// Starts a profile's sign-in in the browser, then lists the profiles
+    /// every 3 s, handing each list over, until the profile is signed in or
+    /// 3 minutes pass. Cancelling the task stops it.
+    func awsSignIn(profile: String, onProfiles: @MainActor ([AWSProfile]) -> Void) async throws {
+        _ = try await awsSignIn(profile: profile)
+        for _ in 0..<60 {
+            try await Task.sleep(for: .seconds(3))
+            if let p = try? await awsProfiles() {
+                await onProfiles(p)
+                if p.first(where: { $0.name == profile })?.signedIn == true { return }
+            }
+        }
+    }
     func awsSetupSSO(_ req: AWSSSOSetup) async throws -> AWSProfile { try await call("POST", "/providers/aws/sso", req) }
     func awsPasteKeys(_ req: AWSKeys) async throws -> AWSProfile { try await call("POST", "/providers/aws/keys", req) }
     func awsCheck(_ s: AWSSettings) async throws -> AWSIdentity { try await call("POST", "/providers/aws/check", s) }
@@ -473,12 +483,6 @@ enum CloudMachineFormat {
         guard let m = box.machine else { return BoxStatus.dot(box) }
         if m.failed != nil || m.current?.state == StageState.waiting { return .warn }
         return m.ready && m.connected ? .ok : .warn
-    }
-
-    /// "30 minutes", "1 hour", "2 hours".
-    static func minutes(_ m: Int) -> String {
-        if m % 60 == 0 { return m == 60 ? "1 hour" : "\(m / 60) hours" }
-        return m == 1 ? "1 minute" : "\(m) minutes"
     }
 
     /// "13 min left", from a GitHub device code shown at started, which

@@ -93,7 +93,7 @@ struct AWSSSOSheet: View {
                 field("Account ID", $req.accountId, "123456789012")
                 field("Role", $req.roleName, "Admin")
             }
-            if let error { Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true) }
+            if let error { ErrorText(error) }
             HStack {
                 Button("Cancel") { done(nil) }.buttonStyle(LasagnaButton(kind: .quiet))
                 Spacer()
@@ -149,7 +149,7 @@ struct AWSKeysSheet: View {
                 SecureField("", text: $session, prompt: Text("Optional").foregroundStyle(Palette.faint)).lasagnaField()
             }
             field("Region", $region, "us-east-1")
-            if let error { Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true) }
+            if let error { ErrorText(error) }
             HStack {
                 Button("Cancel") { done(nil) }.buttonStyle(LasagnaButton(kind: .quiet))
                 Spacer()
@@ -246,8 +246,7 @@ struct AWSAccountCheck: View {
                 .surface(Palette.canvas, radius: 10)
                 HStack(spacing: 8) {
                     Button("Copy IAM policy") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(r.policy, forType: .string)
+                        Pasteboard.copy(r.policy)
                     }
                     .buttonStyle(LasagnaButton())
                     Text("Exactly the actions Lasagna uses, for an admin to grant.")
@@ -527,10 +526,9 @@ struct AWSProviderPanel: View {
     @State private var identity: AWSIdentity?
     @State private var report: AWSPermReport?
     @State private var settings = AWSSettings(profile: "")
-    @State private var checking = false
     @State private var signingIn: String?
     @State private var sheet: NewMachineWizard.AWSSheet?
-    @State private var error: String?
+    @State private var action = ActionState()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -554,23 +552,23 @@ struct AWSProviderPanel: View {
             HStack(spacing: 8) {
                 Button(provider.profile == chosen && provider.configured ? "Check again" : "Use \(chosen ?? "this profile")") { use() }
                     .buttonStyle(LasagnaButton(kind: .primary))
-                    .disabled(chosen == nil || checking)
-                if checking { ProgressView().controlSize(.small) }
+                    .disabled(chosen == nil || action.busy)
+                if action.busy { ProgressView().controlSize(.small) }
             }
             if identity != nil || report != nil {
                 AWSAccountCheck(profile: chosen ?? "", identity: identity, report: report, tags: settings.tags ?? [:],
-                                checking: checking) { keys in
+                                checking: action.busy) { keys in
                     var t = settings.tags ?? [:]
                     for k in keys where t[k] == nil { t[k] = "" }
                     settings.tags = t
                     save()
                 }
             }
-            if let error {
-                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+            if let error = action.error {
+                ErrorText(error)
             }
         }
+        .task(id: signingIn) { await waitForSignIn() }
         .task {
             if let p = preview {
                 profiles = p.profiles
@@ -608,47 +606,38 @@ struct AWSProviderPanel: View {
     private func signIn(_ profile: String) {
         guard live else { return }
         signingIn = profile
-        Task {
-            do {
-                _ = try await store.client.awsSignIn(profile: profile)
-                for _ in 0..<60 {
-                    try? await Task.sleep(for: .seconds(3))
-                    if let p = try? await store.client.awsProfiles() {
-                        profiles = p
-                        if p.first(where: { $0.name == profile })?.signedIn == true { break }
-                    }
-                }
-                await store.refreshProviders()
-            } catch {
-                self.error = error.localizedDescription
-            }
-            signingIn = nil
+    }
+
+    /// Waits for the browser sign-in that signIn started. It's the task of
+    /// signingIn, so it stops when the panel goes away.
+    private func waitForSignIn() async {
+        guard let profile = signingIn else { return }
+        do {
+            try await store.client.awsSignIn(profile: profile) { profiles = $0 }
+            await store.refreshProviders()
+        } catch {
+            if Task.isCancelled { return }
+            action.error = error.localizedDescription
         }
+        signingIn = nil
     }
 
     /// Checks the chosen profile, then keeps it as AWS's.
     private func use() {
         guard live, let chosen else { return }
         if settings.profile != chosen { settings = AWSSettings(profile: chosen) }
-        checking = true
-        error = nil
-        Task {
-            do {
-                identity = try await store.client.awsCheck(settings)
-                report = try await store.client.awsPermissions(settings)
-                _ = try await store.client.setAWS(settings)
-                await store.refreshProviders()
-            } catch {
-                self.error = error.localizedDescription
-            }
-            checking = false
+        action.run {
+            identity = try await store.client.awsCheck(settings)
+            report = try await store.client.awsPermissions(settings)
+            _ = try await store.client.setAWS(settings)
+            await store.refreshProviders()
         }
     }
 
     private func save() {
         guard live else { return }
         Task {
-            do { _ = try await store.client.setAWS(settings) } catch { self.error = error.localizedDescription }
+            do { _ = try await store.client.setAWS(settings) } catch { action.error = error.localizedDescription }
         }
     }
 }

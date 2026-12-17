@@ -51,7 +51,7 @@ struct CompleteSheet: View {
             } else if unsaved == nil {
                 ProgressView().controlSize(.small)
             }
-            if let error { Text(error).foregroundStyle(Palette.danger).font(.ui(size: 12)) }
+            if let error { ErrorText(error) }
             HStack(spacing: 8) {
                 Spacer()
                 Button("Cancel") { dismiss() }
@@ -90,7 +90,7 @@ struct CompleteSheet: View {
                 _ = try await store.client.complete(workID, discard: discard)
                 // As the daemon's event would: the main window moves on,
                 // and the work's own window closes.
-                store.receive(Event(type: "removed", id: workID))
+                store.receive(Event(type: .removed, id: workID))
                 await store.refreshSide()
                 dismiss()
             } catch let e as DaemonError where e.status == 409 {

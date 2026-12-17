@@ -88,7 +88,7 @@ struct DetailsPanel: View, Equatable {
                         Button { store.open(l.url) } label: {
                             HStack(spacing: 7) {
                                 Image(systemName: Self.linkIcon(l.kind)).font(.ui(size: 11)).foregroundStyle(Palette.muted).frame(width: 12)
-                                Text(l.title?.isEmpty == false ? l.title! : l.url).lineLimit(1)
+                                Text(l.title.nonEmpty ?? l.url).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
                             .contentShape(Rectangle())
@@ -158,7 +158,7 @@ struct DetailsPanel: View, Equatable {
                     }
                 }
                 if let e = work.error, !e.isEmpty {
-                    Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                    ErrorText(e)
                 }
             }
             .padding(.horizontal, 14)
@@ -198,8 +198,13 @@ struct DetailsPanel: View, Equatable {
         Task {
             let req = store.client.request("GET", store.client.work(work.id) + "/attachments/\(a.n)")
             guard let data = try? await store.client.send(req) else { return }
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(a.name)
-            try? data.write(to: url)
+            // Only the name's last part, in a folder of its own: the name
+            // comes from the daemon and could climb out with "../".
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let name = (a.name as NSString).lastPathComponent
+            let url = dir.appendingPathComponent(["", ".", "..", "/"].contains(name) ? "attachment" : name)
+            guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil,
+                  (try? data.write(to: url)) != nil else { return }
             NSWorkspace.shared.open(url)
         }
     }
@@ -290,8 +295,7 @@ struct PRRow: View {
         .contextMenu {
             Button("Open in Browser") { store.open(pr.url) }
             Button("Copy Link") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(pr.url, forType: .string)
+                Pasteboard.copy(pr.url)
             }
             Divider()
             Button("Remove from Work", action: remove).disabled(!canRemove)

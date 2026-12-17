@@ -15,7 +15,6 @@ struct ChatItemView: View {
                 .contextMenu { MessageTakeItems(item: item, work: work) }
         case ChatKind.tools: ToolGroup(item: item)
         case ChatKind.question: QuestionItem(item: item)
-        case ChatKind.approval: ApprovalItem(item: item)
         case ChatKind.note: NoteItem(item: item)
         case ChatKind.workflow:
             if let r = item.workflow { WorkflowChatCard(run: r, work: work) }
@@ -33,7 +32,7 @@ struct ChatItemView: View {
     /// missing what they show, don't.
     static func draws(_ item: ChatItem) -> Bool {
         switch item.kind {
-        case ChatKind.user, ChatKind.assistant, ChatKind.tools, ChatKind.question, ChatKind.approval, ChatKind.note: true
+        case ChatKind.user, ChatKind.assistant, ChatKind.tools, ChatKind.question, ChatKind.note: true
         case ChatKind.workflow: item.workflow != nil
         case ChatKind.prereview: item.prereview != nil
         case ChatKind.pair: item.pair != nil
@@ -208,13 +207,6 @@ struct ToolGroup: View {
         _open = State(initialValue: open)
     }
 
-    static func took(_ ms: Int64?) -> String {
-        let s = Int((ms ?? 0) / 1000)
-        if s < 60 { return "\(s)s" }
-        if s < 3600 { return "\(s / 60)m \(s % 60)s" }
-        return "\(s / 3600)h \(s % 3600 / 60)m"
-    }
-
     /// What a group's calls did, in a few words: "Ran 3 shell commands,
     /// edited 2 files". Kinds come in the order they were first used.
     static func summary(_ calls: [ChatCall]) -> String {
@@ -274,7 +266,7 @@ struct ToolGroup: View {
                             Text("· \(calls.count) steps").foregroundStyle(Palette.faint)
                         }
                     } else {
-                        Text("Worked for \(Self.took(item.tookMs))").layoutPriority(1)
+                        Text("Worked for \(Formatting.duration(ms: item.tookMs))").layoutPriority(1)
                         let what = Self.summary(calls)
                         if !what.isEmpty {
                             Text("·").foregroundStyle(Palette.faint)
@@ -351,20 +343,6 @@ struct QuestionItem: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .surface(Palette.card, radius: 12)
-    }
-}
-
-struct ApprovalItem: View {
-    let item: ChatItem
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "checkmark.shield")
-            Text(item.tool ?? "").fontWeight(.medium)
-            Text(item.input ?? "").font(Theme.mono).lineLimit(1).truncationMode(.middle)
-        }
-        .font(.ui(size: 13))
-        .foregroundStyle(item.pending == true ? Palette.warning : Palette.muted)
     }
 }
 

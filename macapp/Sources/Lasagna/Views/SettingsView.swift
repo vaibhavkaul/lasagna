@@ -54,7 +54,7 @@ struct GeneralSettings: View {
                 if LoginItem.needsApproval {
                     Text("Allow it in System Settings → General → Login Items.").font(Theme.meta).foregroundStyle(.secondary)
                 }
-                if let loginError { Text(loginError).font(Theme.meta).foregroundStyle(Palette.danger) }
+                if let loginError { ErrorText(loginError) }
                 Toggle("Start Lasagna's daemon when the app opens", isOn: $settings.startDaemon)
                 Toggle(isOn: $settings.reopenWorkWindows) {
                     Text("Reopen work windows at launch")
@@ -126,7 +126,7 @@ struct HotKeyRecorder: View {
 }
 
 /// The machine's look: light, dark or the system's, and a theme. It is
-/// kept by the daemon, so the web UI and the TUI on this machine change too.
+/// kept by the daemon, so the web UI on this machine changes too.
 struct AppearanceSettings: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
@@ -159,9 +159,9 @@ struct AppearanceSettings: View {
                     .padding(.vertical, 4)
                 }
             }
-            Text("Every Lasagna window on this machine uses it: this app, the web UI and the terminal UI.")
+            Text("Every Lasagna window on this machine uses it: this app and the web UI.")
                 .font(Theme.meta).foregroundStyle(.secondary)
-            if let error { Text(error).font(Theme.meta).foregroundStyle(Palette.danger) }
+            if let error { ErrorText(error) }
         }
         .formStyle(.grouped)
         .task { if preview == nil { await store.loadAppearance() } }
@@ -235,8 +235,7 @@ struct WebSettings: View {
                     HStack {
                         Text(web.url).font(Theme.mono).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                         Button("Copy") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(web.url, forType: .string)
+                            Pasteboard.copy(web.url)
                         }
                         Button("Open") { store.open(web.url) }
                     }
@@ -247,11 +246,11 @@ struct WebSettings: View {
                 }
                 Text("The link holds the daemon's token: keep it to your own devices.")
                     .font(Theme.meta).foregroundStyle(.secondary)
-                if let e = web.error, !e.isEmpty { Text(e).font(Theme.meta).foregroundStyle(Palette.danger) }
+                if let e = web.error, !e.isEmpty { ErrorText(e) }
             } else if error == nil {
                 ProgressView()
             }
-            if let error { Text(error).foregroundStyle(Palette.danger) }
+            if let error { ErrorText(error) }
         }
         .formStyle(.grouped)
         .task { await load() }
@@ -277,15 +276,22 @@ struct WebSettings: View {
 
 struct JiraSettings: View {
     @Environment(AppStore.self) private var store
+    /// config.yaml's jira.via, read off the main thread on appear.
+    @State private var via: String?
+    @State private var loaded = false
 
     var body: some View {
-        let via = JiraConfig.via(home: store.client.config.home)
         Form {
-            LabeledContent("Jira through", value: JiraConfig.describe(via))
+            LabeledContent("Jira through", value: loaded ? JiraConfig.describe(via) : "")
             Text("`lasagna setup` finds this and keeps it in config.yaml. Run it again after connecting Claude's Atlassian connector or logging in to acli.")
                 .font(Theme.meta).foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
+        .task {
+            let home = store.client.config.home
+            via = await Task.detached { JiraConfig.via(home: home) }.value
+            loaded = true
+        }
     }
 }
 

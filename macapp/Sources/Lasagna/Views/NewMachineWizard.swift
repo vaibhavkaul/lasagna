@@ -212,8 +212,7 @@ struct NewMachineWizard: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             if let error {
-                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                ErrorText(error)
             }
             HStack(spacing: 8) {
                 Button("Cancel") { done(nil) }.buttonStyle(LasagnaButton(kind: .quiet))
@@ -234,6 +233,7 @@ struct NewMachineWizard: View {
             }
         }
         .task(id: draft.step) { await enter(draft.step) }
+        .task(id: signingIn) { await waitForSignIn() }
         .task {
             guard live else { return }
             await store.refreshProviders()
@@ -478,7 +478,7 @@ struct NewMachineWizard: View {
                             Text("Sleeps after").font(.ui(size: 13)).foregroundStyle(Palette.muted).frame(width: 110, alignment: .leading)
                             Picker("", selection: $draft.sleepMinutes) {
                                 ForEach(LasagnaMachineCard.sleepChoices(30), id: \.self) { m in
-                                    Text("\(CloudMachineFormat.minutes(m)) idle").tag(m)
+                                    Text("\(Formatting.minutes(m)) idle").tag(m)
                                 }
                             }
                             .labelsHidden()
@@ -654,22 +654,19 @@ struct NewMachineWizard: View {
     private func awsSignIn(_ profile: String) {
         guard live else { return }
         signingIn = profile
-        Task {
-            do {
-                _ = try await store.client.awsSignIn(profile: profile)
-                // It signs in in the browser; look again until it has.
-                for _ in 0..<60 {
-                    try? await Task.sleep(for: .seconds(3))
-                    if let p = try? await store.client.awsProfiles() {
-                        profiles = p
-                        if p.first(where: { $0.name == profile })?.signedIn == true { break }
-                    }
-                }
-            } catch {
-                self.error = error.localizedDescription
-            }
-            signingIn = nil
+    }
+
+    /// Waits for the browser sign-in that awsSignIn started. It's the
+    /// task of signingIn, so it stops when the sheet goes away.
+    private func waitForSignIn() async {
+        guard let profile = signingIn else { return }
+        do {
+            try await store.client.awsSignIn(profile: profile) { profiles = $0 }
+        } catch {
+            if Task.isCancelled { return }
+            self.error = error.localizedDescription
         }
+        signingIn = nil
     }
 
     /// A profile just set up: list it and choose it.

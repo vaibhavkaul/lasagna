@@ -35,8 +35,7 @@ struct MachineSignInSection: View {
                              expired: expired, busy: busy == "claude",
                              start: { start("claude") }, send: sendCode, useToken: { tokenFor = "claude" })
             if let error {
-                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                ErrorText(error)
             }
         }
         .sheet(item: Binding(get: { tokenFor.map(TokenTarget.init) }, set: { tokenFor = $0?.id })) { t in
@@ -173,8 +172,7 @@ struct GitHubSignInCard: View {
                     .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(10), style: .continuous))
                 HStack(spacing: 8) {
                     Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(code, forType: .string)
+                        Pasteboard.copy(code)
                         copied = true
                         if let u = URL(string: signIn.url ?? "https://github.com/login/device") { NSWorkspace.shared.open(u) }
                         Task {
@@ -197,7 +195,7 @@ struct GitHubSignInCard: View {
                     .font(.ui(size: 12)).foregroundStyle(Palette.faint)
             } else {
                 if signIn.state == SignInState.failed, let e = signIn.error {
-                    Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true)
+                    ErrorText(e)
                 } else if expired {
                     Text("\(machine)'s GitHub sign-in ran out. Its agents can't push or open PRs until it signs in again.")
                         .font(.ui(size: 12)).foregroundStyle(Palette.warning).fixedSize(horizontal: false, vertical: true)
@@ -250,7 +248,7 @@ struct ClaudeSignInCard: View {
                 Button("Use a token instead…", action: useToken).buttonStyle(LasagnaButton(kind: .quiet))
             } else {
                 if signIn.state == SignInState.failed, let e = signIn.error {
-                    Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true)
+                    ErrorText(e)
                 } else if expired {
                     Text("\(machine)'s Claude sign-in ran out. Its works wait at Claude's login until it signs in again.")
                         .font(.ui(size: 12)).foregroundStyle(Palette.warning).fixedSize(horizontal: false, vertical: true)
@@ -415,8 +413,7 @@ struct MachineReposStep: View {
     var plan: MachineRepos?
     @State private var list: [RepoOption] = []
     @State private var choices: [String: RepoChoice] = [:]
-    @State private var asking = false
-    @State private var error: String?
+    @State private var action = ActionState()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -424,13 +421,13 @@ struct MachineReposStep: View {
             Text("Each is cloned from its origin into ~/work. Secrets stay here unless you tick them.")
                 .font(.ui(size: 12)).foregroundStyle(Palette.muted)
             MachineRepoPicker(options: list, choices: $choices)
-            if let error { Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger) }
+            if let error = action.error { ErrorText(error) }
             HStack(spacing: 8) {
                 let n = choices.values.filter(\.on).count
                 Button(n == 0 ? "Clone none" : "Clone \(n) repo\(n == 1 ? "" : "s")") { clone(MachineRepoPicker.request(choices)) }
                     .buttonStyle(LasagnaButton(kind: .primary))
-                    .disabled(asking)
-                if asking { ProgressView().controlSize(.small) }
+                    .disabled(action.busy)
+                if action.busy { ProgressView().controlSize(.small) }
             }
         }
         .padding(14)
@@ -452,17 +449,10 @@ struct MachineReposStep: View {
 
     private func clone(_ req: MachineRepos) {
         guard live else { return }
-        asking = true
-        error = nil
-        Task {
-            do {
-                _ = try await store.client.cloneRepos(box.provider, box.id, req)
-                store.machinePlans[box.id]?.repos = nil
-                await store.refreshMachines()
-            } catch {
-                self.error = error.localizedDescription
-            }
-            asking = false
+        action.run {
+            _ = try await store.client.cloneRepos(box.provider, box.id, req)
+            store.machinePlans[box.id]?.repos = nil
+            await store.refreshMachines()
         }
     }
 }
@@ -544,8 +534,7 @@ struct ClaudeSetupStep: View {
     var plan: [String]?
     @State private var list: [ClaudeItem] = []
     @State private var chosen: Set<String> = []
-    @State private var asking = false
-    @State private var error: String?
+    @State private var action = ActionState()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -553,12 +542,12 @@ struct ClaudeSetupStep: View {
             ClaudeSetupChecklist(items: list, chosen: $chosen)
             Text("Plugins are installed from their marketplaces, not copied.")
                 .font(.ui(size: 12)).foregroundStyle(Palette.faint)
-            if let error { Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger) }
+            if let error = action.error { ErrorText(error) }
             HStack(spacing: 8) {
                 Button(chosen.isEmpty ? "Copy nothing" : "Copy \(chosen.count) item\(chosen.count == 1 ? "" : "s")") { copy(Array(chosen).sorted()) }
                     .buttonStyle(LasagnaButton(kind: .primary))
-                    .disabled(asking)
-                if asking { ProgressView().controlSize(.small) }
+                    .disabled(action.busy)
+                if action.busy { ProgressView().controlSize(.small) }
             }
         }
         .padding(14)
@@ -576,17 +565,10 @@ struct ClaudeSetupStep: View {
 
     private func copy(_ ids: [String]) {
         guard live else { return }
-        asking = true
-        error = nil
-        Task {
-            do {
-                _ = try await store.client.copyClaude(box.provider, box.id, items: ids)
-                store.machinePlans[box.id]?.claude = nil
-                await store.refreshMachines()
-            } catch {
-                self.error = error.localizedDescription
-            }
-            asking = false
+        action.run {
+            _ = try await store.client.copyClaude(box.provider, box.id, items: ids)
+            store.machinePlans[box.id]?.claude = nil
+            await store.refreshMachines()
         }
     }
 }
