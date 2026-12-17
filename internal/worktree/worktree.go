@@ -4,6 +4,7 @@ package worktree
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -21,8 +22,25 @@ var ValidKey = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 // checkout has not been unlocked, so a worktree would get ciphertext.
 var ErrLocked = errors.New("uses git-crypt and its main checkout is locked; run `git-crypt unlock` there first")
 
+// Bounds on one git command: a local one, and a fetch, which waits on the
+// network.
+const (
+	gitTimeout   = 5 * time.Minute
+	fetchTimeout = 2 * time.Minute
+)
+
 func git(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	return gitWithin(gitTimeout, dir, args...)
+}
+
+// gitWithin runs git with a time limit and never asks for credentials: no
+// one is at a terminal to answer.
+func gitWithin(timeout time.Duration, dir string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
@@ -107,7 +125,7 @@ func (r Repo) base() string {
 		return "HEAD"
 	}
 	// Offline is fine: the worktree then starts from what was last fetched.
-	_, _ = git(r.Root, "fetch", "--quiet", "--no-recurse-submodules", "origin", branch)
+	_, _ = gitWithin(fetchTimeout, r.Root, "fetch", "--quiet", "--no-recurse-submodules", "origin", branch)
 	return "refs/remotes/origin/" + branch
 }
 
@@ -176,7 +194,7 @@ func (r Repo) FetchBranch(branch string) error {
 	if _, err := git(r.Root, "remote", "get-url", "origin"); err != nil {
 		return fmt.Errorf("%s has no origin remote to fetch %s from", r.Name, branch)
 	}
-	if _, err := git(r.Root, "fetch", "--quiet", "--no-recurse-submodules", "origin", "refs/heads/"+branch+":refs/remotes/origin/"+branch); err != nil {
+	if _, err := gitWithin(fetchTimeout, r.Root, "fetch", "--quiet", "--no-recurse-submodules", "origin", "refs/heads/"+branch+":refs/remotes/origin/"+branch); err != nil {
 		return fmt.Errorf("fetching %s in %s: %w", branch, r.Name, err)
 	}
 	remote := "refs/remotes/origin/" + branch
@@ -206,7 +224,7 @@ func (r Repo) Unpushed(branch string, max int) (int, []string, error) {
 		return 0, nil, fmt.Errorf("%s has no origin remote to fetch %s from", r.Name, branch)
 	}
 	not := []string{"refs/remotes/origin/" + branch}
-	if _, err := git(r.Root, "fetch", "--quiet", "--no-recurse-submodules", "origin", "+refs/heads/"+branch+":refs/remotes/origin/"+branch); err != nil {
+	if _, err := gitWithin(fetchTimeout, r.Root, "fetch", "--quiet", "--no-recurse-submodules", "origin", "+refs/heads/"+branch+":refs/remotes/origin/"+branch); err != nil {
 		if !strings.Contains(err.Error(), "couldn't find remote ref") {
 			return 0, nil, fmt.Errorf("fetching %s in %s: %w", branch, r.Name, err)
 		}
