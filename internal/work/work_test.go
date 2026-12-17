@@ -2,9 +2,11 @@ package work
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
@@ -87,6 +89,29 @@ func TestPreTrustNewFile(t *testing.T) {
 	}
 	if _, _, err := WithTrust([]byte("not json"), "/w/a"); err == nil {
 		t.Fatal("invalid JSON was rewritten")
+	}
+}
+
+// The daemon pre-trusts several works' folders at once: every folder ends
+// up trusted.
+func TestPreTrustConcurrent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".claude.json")
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := PreTrust(path, fmt.Sprintf("/w/%d", i)); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	b, _ := os.ReadFile(path)
+	for i := range 8 {
+		if !strings.Contains(string(b), fmt.Sprintf(`"/w/%d"`, i)) {
+			t.Errorf("/w/%d isn't trusted: %s", i, b)
+		}
 	}
 }
 
