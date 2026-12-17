@@ -1,7 +1,7 @@
 // The web UI's rules that need no page: how tall the app is while a
 // phone's keyboard is up, where an @mention goes, how an approval and a
 // delivery read, and which pair items Send all takes. Kept free of the DOM
-// and of Preact so route_test.go can run them in node.
+// and of Preact so logic_test.go can run them in node.
 
 // ---- the visible viewport ----------------------------------------------------
 

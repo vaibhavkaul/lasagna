@@ -1,8 +1,8 @@
 // Settings, as the Mac app's: Machines (this machine, joined ones, build
 // boxes and the cloud providers, with the New build box wizard), Models
-// (the helpers Claude can hand tasks to) and Web. Each is a sidebar with
-// the chosen row's details beside it; on a phone, the list and then the
-// row.
+// (the helpers Claude can hand tasks to), Approvals, Web and Appearance.
+// Machines and Models are a sidebar with the chosen row's details beside
+// it; on a phone, the list and then the row.
 import { h, Fragment } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
 import { ls, api, enc, fail, Badge, Sheet, Switch, Dot, DotKind, copyText, useNow } from './common';
@@ -176,7 +176,7 @@ function AppearanceSettings() {
             );
           })}
         </div>
-        <div class="small muted">Every Lasagna app on this machine uses it: the Mac app, this web UI on any device, and the terminal UI.</div>
+        <div class="small muted">Every Lasagna app on this machine uses it: the Mac app and this web UI on any device.</div>
       </div>
     </div>
   );
