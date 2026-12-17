@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/vaibhavkaul/lasagna/internal/fsutil"
+	"github.com/vaibhavkaul/lasagna/internal/hostkeys"
 )
 
 // Host is one box as ssh reaches it: an alias, the provider's gateway and
@@ -27,6 +28,11 @@ type Host struct {
 	// known_hosts, so a box that comes back on a new IP still matches.
 	HostKeyAlias   string
 	KnownHostsFile string
+	// PinOnFirstUse lets ssh store the host's key the first time it
+	// connects (a Daytona gateway, whose key Lasagna can't learn any other
+	// way). Every other host's key is pinned before the first connection.
+	// Either way, once a key is stored it's required.
+	PinOnFirstUse bool
 }
 
 // SSHDir is where Lasagna keeps its ssh setup, apart from the person's
@@ -39,6 +45,10 @@ func BinDir(stateDir string) string { return filepath.Join(SSHDir(stateDir), "bi
 
 // ConfigPath is Lasagna's ssh config.
 func ConfigPath(stateDir string) string { return filepath.Join(SSHDir(stateDir), "config") }
+
+// KnownHostsPath is Lasagna's known_hosts for hosts that don't name a
+// file of their own (SSH hosts and Daytona's gateways).
+func KnownHostsPath(stateDir string) string { return filepath.Join(SSHDir(stateDir), "known_hosts") }
 
 // Alias is a box's ssh host name in Lasagna's config.
 func Alias(boxID string) string { return "lasagna-box-" + clean(boxID) }
@@ -77,14 +87,19 @@ func hostBlock(h Host, known, stateDir string) string {
 	if h.KnownHostsFile != "" {
 		known = h.KnownHostsFile
 	}
-	fmt.Fprintf(&b, "\tStrictHostKeyChecking accept-new\n\tUserKnownHostsFile \"%s\"\n\tGlobalKnownHostsFile none\n\tServerAliveInterval 30\n\tServerAliveCountMax 4\n\tLogLevel ERROR\n", known)
+	name := h.HostKeyAlias
+	if name == "" {
+		name = hostkeys.Name(h.Name, h.Port)
+	}
+	fmt.Fprintf(&b, "\tStrictHostKeyChecking %s\n\tUserKnownHostsFile \"%s\"\n\tGlobalKnownHostsFile none\n\tServerAliveInterval 30\n\tServerAliveCountMax 4\n\tLogLevel ERROR\n",
+		hostkeys.Strict(known, name, h.PinOnFirstUse), known)
 	return b.String()
 }
 
 // WriteSSH writes Lasagna's ssh config for hosts (0600, in a 0700 dir: the
 // logins hold tokens, which this way never appear in a process list) and
-// the ssh and scp wrappers that use it. Host keys are pinned per gateway
-// in Lasagna's own known_hosts, never the person's.
+// the ssh and scp wrappers that use it. Host keys are checked strictly
+// against Lasagna's own known_hosts files, never the person's.
 func WriteSSH(stateDir string, hosts []Host) error {
 	dir := SSHDir(stateDir)
 	if err := os.MkdirAll(BinDir(stateDir), 0o700); err != nil {
@@ -94,7 +109,7 @@ func WriteSSH(stateDir string, hosts []Host) error {
 		return err
 	}
 	sort.Slice(hosts, func(i, j int) bool { return hosts[i].Alias < hosts[j].Alias })
-	known := filepath.Join(dir, "known_hosts")
+	known := KnownHostsPath(stateDir)
 	var b strings.Builder
 	b.WriteString("# Written by Lasagna for its build boxes. Rewritten as tokens are refreshed.\n")
 	for _, h := range hosts {

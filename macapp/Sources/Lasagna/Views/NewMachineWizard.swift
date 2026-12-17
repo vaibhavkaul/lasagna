@@ -46,8 +46,13 @@ struct NewMachineDraft: Equatable {
     /// check found nothing blocking.
     var aws = AWSSettings(profile: "")
     var awsChecked = false
-    /// SSH: the host from ~/.ssh/config.
-    var sshHost: String?
+    /// SSH: the host from ~/.ssh/config, the key it showed, and whether
+    /// the person confirmed that key is the host's.
+    var sshHost: String? {
+        didSet { if sshHost != oldValue { sshHostKey = nil; sshKeyConfirmed = false } }
+    }
+    var sshHostKey: SSHHostKey?
+    var sshKeyConfirmed = false
 
     var isSSH: Bool { provider == "ssh" }
     var isAWS: Bool { provider == "aws" }
@@ -85,7 +90,7 @@ struct NewMachineDraft: Equatable {
         case .purpose: return true
         case .access: return !aws.profile.isEmpty
         case .account: return awsChecked
-        case .host: return sshHost != nil
+        case .host: return sshHost != nil && sshHostKey?.alias == sshHost && sshKeyConfirmed
         case .repos: return isMachine || !repos.isEmpty
         case .needs, .claude: return true
         case .size: return vcpu >= 1 && memoryGib >= 1
@@ -121,7 +126,7 @@ struct NewMachineDraft: Equatable {
 
     /// POST /machines/lasagna for a new Lasagna machine.
     func machineRequest() -> MakeMachine {
-        if isSSH { return MakeMachine(provider: "ssh", alias: sshHost) }
+        if isSSH { return MakeMachine(provider: "ssh", alias: sshHost, hostKey: sshKeyConfirmed ? sshHostKey?.key : nil) }
         return MakeMachine(provider: provider ?? "", new: request(), sleepMinutes: sleepMinutes)
     }
 
@@ -160,6 +165,8 @@ struct NewMachineWizard: View {
     @State private var repoOptions: [RepoOption] = []
     @State private var claudeItems: [ClaudeItem] = []
     @State private var loading = false
+    @State private var keyLoading = false
+    @State private var keyError: String?
     @State private var signingIn: String?
     @State private var sheet: AWSSheet?
     @State private var scanning = false
@@ -337,6 +344,24 @@ struct NewMachineWizard: View {
         ScrollView {
             SSHHostPicker(hosts: hosts, chosen: $draft.sshHost, loading: loading)
         }
+        if draft.sshHost != nil {
+            SSHHostKeyCheck(key: draft.sshHostKey, loading: keyLoading, error: keyError, confirmed: $draft.sshKeyConfirmed)
+                .task(id: draft.sshHost) { await fetchHostKey() }
+        }
+    }
+
+    /// The key the chosen host shows, for the person to check.
+    private func fetchHostKey() async {
+        guard live, let alias = draft.sshHost, draft.sshHostKey?.alias != alias else { return }
+        keyLoading = true
+        keyError = nil
+        do {
+            let k = try await store.client.sshHostKey(alias)
+            if draft.sshHost == alias { draft.sshHostKey = k }
+        } catch {
+            if !Task.isCancelled { keyError = error.localizedDescription }
+        }
+        keyLoading = false
     }
 
     // Repos: which of the work dir's repos it's for; for a machine, with

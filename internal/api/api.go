@@ -1458,9 +1458,10 @@ type AWSSettings struct {
 	AMI string `json:"ami,omitempty"`
 	// Arch is amd64 (default) or arm64.
 	Arch string `json:"arch,omitempty"`
-	// SSM reaches machines through Session Manager instead of port 22;
-	// InstanceProfile is the role they run with for it (empty: the first
-	// instance profile with SSM in its name).
+	// SSM reaches machines through Session Manager instead of port 22
+	// (the permission check turns it on whenever it can work);
+	// InstanceProfile is the role they run with for it (empty: Lasagna's
+	// own lasagna-ssm, made when it's missing).
 	SSM             bool   `json:"ssm,omitempty"`
 	InstanceProfile string `json:"instance_profile,omitempty"`
 	// SSHUser is the image's login; empty is Debian's admin.

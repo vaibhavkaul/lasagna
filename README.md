@@ -384,7 +384,7 @@ From the command line:
 ```sh
 lasagna machine new daytona --vcpu 4 --memory 8   # a new box
 lasagna machine make daytona <box-id>             # a build box, or a sandbox you made elsewhere
-lasagna machine add-ssh devbox                    # a host from ~/.ssh/config
+lasagna machine add-ssh devbox                    # a host from ~/.ssh/config, once you confirm its key
 lasagna machine status <name> --wait
 ```
 
