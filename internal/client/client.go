@@ -369,11 +369,6 @@ func (c *Client) events(ctx context.Context, path string, fn func(api.Event)) er
 	}
 }
 
-// Attach opens a work's terminal stream.
-func (c *Client) Attach(ctx context.Context, id string) (*websocket.Conn, error) {
-	return c.dial(ctx, "/works/"+url.PathEscape(id)+"/attach")
-}
-
 // Screen opens a work's agent pane as a stream of frames (GET
 // /works/{id}/screen), another machine's work included.
 func (c *Client) Screen(ctx context.Context, id string) (*websocket.Conn, error) {

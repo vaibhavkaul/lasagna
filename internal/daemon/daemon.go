@@ -20,7 +20,6 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
-	"github.com/creack/pty"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/attach"
@@ -182,8 +181,6 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("DELETE /works/{id}/links/{n}", guard(s.remoteOr(answerWork, s.deleteLinkHandler)))
 	mux.HandleFunc("POST /hooks", guard(s.hookHandler))
 	mux.HandleFunc("GET /events", guard(s.eventsHandler))
-	mux.HandleFunc("GET /works/{id}/attach", guard(s.attachHandler))
-	mux.HandleFunc("GET /view/{id}", guard(s.viewHandler))
 	// Other machines join and connect with their own proof (an invite
 	// code, a node token), not the daemon's token.
 	mux.HandleFunc("POST /nodes/join", s.joinHandler)
@@ -1478,76 +1475,6 @@ func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 			}
 		case ev := <-chats:
 			if err := wsjson.Write(ctx, c, ev); err != nil {
-				return
-			}
-		}
-	}
-}
-
-// attachHandler streams a work's terminal: a tmux client runs in a PTY here,
-// its output goes to the WebSocket as binary messages, binary messages
-// coming back are typed into it, and a text message {"type":"resize"} sizes it.
-func (s *Server) attachHandler(w http.ResponseWriter, r *http.Request) {
-	wk, err := s.Store.Get(r.PathValue("id"))
-	if err != nil {
-		http.Error(w, "no such work", http.StatusNotFound)
-		return
-	}
-	if _, err := s.Tmux.Run("has-session", "-t", "="+wk.Session); err != nil {
-		http.Error(w, "work has no session", http.StatusNotFound)
-		return
-	}
-	c, err := websocket.Accept(w, r, nil)
-	if err != nil {
-		return
-	}
-	defer c.CloseNow()
-	c.SetReadLimit(1 << 20)
-
-	cmd := s.Tmux.Command("attach-session", "-t", "="+wk.Session)
-	cmd.Env = append(cmd.Env, "TERM=xterm-256color")
-	f, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 80, Rows: 24})
-	if err != nil {
-		_ = c.Close(websocket.StatusInternalError, err.Error())
-		return
-	}
-	defer func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		_ = f.Close()
-	}()
-
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	go func() {
-		defer cancel()
-		buf := make([]byte, 32*1024)
-		for {
-			n, err := f.Read(buf)
-			if n > 0 {
-				if werr := c.Write(ctx, websocket.MessageBinary, buf[:n]); werr != nil {
-					return
-				}
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
-	for {
-		typ, data, err := c.Read(ctx)
-		if err != nil {
-			return
-		}
-		if typ == websocket.MessageText {
-			var rs api.Resize
-			if json.Unmarshal(data, &rs) == nil && rs.Type == "resize" && rs.Cols > 0 && rs.Rows > 0 {
-				_ = pty.Setsize(f, &pty.Winsize{Cols: uint16(rs.Cols), Rows: uint16(rs.Rows)})
-			}
-			continue
-		}
-		if _, err := f.Write(data); err != nil {
-			if !errors.Is(err, io.EOF) {
 				return
 			}
 		}
