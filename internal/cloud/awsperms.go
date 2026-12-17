@@ -51,7 +51,11 @@ type AWSPermReport struct {
 // AWSPolicy is the IAM policy for exactly what Lasagna does: making,
 // starting, stopping and deleting its machines (only those tagged
 // lasagna=1 once made), their key pairs and security groups, reading the
-// Debian image, and Session Manager.
+// Debian image, and Session Manager. Tags can be added only while
+// creating; Session Manager reaches only Lasagna's machines, over ssh;
+// the only role that can be handed to an instance is lasagna-ssm, which
+// Lasagna may make with only AmazonSSMManagedInstanceCore attached. A
+// named instance profile's role needs its own iam:PassRole.
 func AWSPolicy() string {
 	type stmt struct {
 		Sid       string         `json:"Sid"`
@@ -60,6 +64,8 @@ func AWSPolicy() string {
 		Resource  any            `json:"Resource"`
 		Condition map[string]any `json:"Condition,omitempty"`
 	}
+	role := "arn:aws:iam::*:role/" + AWSSSMName
+	profile := "arn:aws:iam::*:instance-profile/" + AWSSSMName
 	doc := struct {
 		Version   string `json:"Version"`
 		Statement []stmt `json:"Statement"`
@@ -67,19 +73,32 @@ func AWSPolicy() string {
 		{Sid: "LasagnaRead", Effect: "Allow", Resource: "*", Action: []string{
 			"ec2:DescribeInstances", "ec2:DescribeImages", "ec2:DescribeVpcs", "ec2:DescribeSubnets",
 			"ec2:DescribeSecurityGroups", "ec2:DescribeInstanceTypeOfferings", "ec2:DescribeKeyPairs",
-			"ssm:DescribeInstanceInformation", "iam:ListAccountAliases", "iam:ListInstanceProfiles",
+			"ssm:DescribeInstanceInformation", "iam:ListAccountAliases",
 			"iam:GetRole", "iam:SimulatePrincipalPolicy", "sts:GetCallerIdentity", "sts:DecodeAuthorizationMessage"}},
 		{Sid: "LasagnaDebianImage", Effect: "Allow", Action: []string{"ssm:GetParameter"},
 			Resource: "arn:aws:ssm:*::parameter/aws/service/debian/*"},
 		{Sid: "LasagnaMake", Effect: "Allow", Resource: "*", Action: []string{
-			"ec2:RunInstances", "ec2:CreateTags", "ec2:ImportKeyPair", "ec2:CreateSecurityGroup"}},
+			"ec2:RunInstances", "ec2:ImportKeyPair", "ec2:CreateSecurityGroup"}},
+		{Sid: "LasagnaTagWhileMaking", Effect: "Allow", Resource: "*", Action: []string{"ec2:CreateTags"},
+			Condition: map[string]any{"StringEquals": map[string][]string{"ec2:CreateAction": {"RunInstances", "ImportKeyPair", "CreateSecurityGroup"}}}},
 		{Sid: "LasagnaOwnMachines", Effect: "Allow", Resource: "*", Action: []string{
 			"ec2:StartInstances", "ec2:StopInstances", "ec2:TerminateInstances", "ec2:DeleteKeyPair",
 			"ec2:DeleteSecurityGroup", "ec2:AuthorizeSecurityGroupIngress", "ec2:RevokeSecurityGroupIngress"},
 			Condition: map[string]any{"StringEquals": map[string]string{"aws:ResourceTag/" + Label: "1"}}},
-		{Sid: "LasagnaSessionManager", Effect: "Allow", Resource: "*", Action: []string{"ssm:StartSession", "ssm:TerminateSession"}},
-		{Sid: "LasagnaPassInstanceRole", Effect: "Allow", Action: []string{"iam:PassRole"}, Resource: "*",
+		{Sid: "LasagnaSessionsToOwnMachines", Effect: "Allow", Action: []string{"ssm:StartSession"},
+			Resource:  "arn:aws:ec2:*:*:instance/*",
+			Condition: map[string]any{"StringEquals": map[string]string{"ssm:resourceTag/" + Label: "1"}}},
+		{Sid: "LasagnaSessionsOverSSH", Effect: "Allow", Action: []string{"ssm:StartSession"},
+			Resource: "arn:aws:ssm:*::document/AWS-StartSSHSession"},
+		{Sid: "LasagnaEndOwnSessions", Effect: "Allow", Action: []string{"ssm:TerminateSession", "ssm:ResumeSession"},
+			Resource: "arn:aws:ssm:*:*:session/${aws:userid}-*"},
+		{Sid: "LasagnaPassSessionManagerRole", Effect: "Allow", Action: []string{"iam:PassRole"}, Resource: role,
 			Condition: map[string]any{"StringEquals": map[string]string{"iam:PassedToService": "ec2.amazonaws.com"}}},
+		{Sid: "LasagnaMakeSessionManagerRole", Effect: "Allow", Action: []string{"iam:CreateRole"}, Resource: role},
+		{Sid: "LasagnaSessionManagerRolePolicy", Effect: "Allow", Action: []string{"iam:AttachRolePolicy"}, Resource: role,
+			Condition: map[string]any{"ArnEquals": map[string]string{"iam:PolicyARN": "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"}}},
+		{Sid: "LasagnaSessionManagerProfile", Effect: "Allow", Resource: profile, Action: []string{
+			"iam:GetInstanceProfile", "iam:CreateInstanceProfile", "iam:AddRoleToInstanceProfile"}},
 	}}
 	b, _ := json.MarshalIndent(doc, "", "  ")
 	return string(b)

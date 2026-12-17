@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -359,5 +360,48 @@ func TestAWSPermissionsPreferSSM(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(simulated, " "), "arn:aws:iam::123456789012:role/lasagna-ssm") {
 		t.Fatalf("simulated on %v", simulated)
+	}
+}
+
+// The suggested policy hands out only Lasagna's role, tags only while
+// making, and opens sessions only to Lasagna's machines over ssh.
+func TestAWSPolicy(t *testing.T) {
+	var doc struct {
+		Statement []struct {
+			Action    []string
+			Resource  any
+			Condition map[string]map[string]any
+		}
+	}
+	if err := json.Unmarshal([]byte(AWSPolicy()), &doc); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, s := range doc.Statement {
+		for _, act := range s.Action {
+			seen[act] = true
+			res := fmt.Sprint(s.Resource)
+			switch act {
+			case "iam:PassRole", "iam:CreateRole", "iam:AttachRolePolicy":
+				if res != "arn:aws:iam::*:role/lasagna-ssm" {
+					t.Errorf("%s on %s", act, res)
+				}
+			case "ec2:CreateTags":
+				if fmt.Sprint(s.Condition["StringEquals"]["ec2:CreateAction"]) != "[RunInstances ImportKeyPair CreateSecurityGroup]" {
+					t.Errorf("CreateTags: %v", s.Condition)
+				}
+			case "ssm:StartSession":
+				if !(res == "arn:aws:ssm:*::document/AWS-StartSSHSession" ||
+					res == "arn:aws:ec2:*:*:instance/*" && s.Condition["StringEquals"]["ssm:resourceTag/lasagna"] == "1") {
+					t.Errorf("StartSession on %s %v", res, s.Condition)
+				}
+			}
+			if res == "*" && strings.HasPrefix(act, "iam:") && act != "iam:ListAccountAliases" && act != "iam:GetRole" && act != "iam:SimulatePrincipalPolicy" {
+				t.Errorf("%s on every resource", act)
+			}
+		}
+	}
+	if !seen["iam:CreateInstanceProfile"] || !seen["iam:AddRoleToInstanceProfile"] || !seen["ssm:StartSession"] || seen["iam:ListInstanceProfiles"] {
+		t.Fatalf("actions: %v", seen)
 	}
 }
