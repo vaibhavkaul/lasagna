@@ -353,13 +353,16 @@ lasagna setup
 lasagna node invite
 
 # back on the new Mac: paste the command it printed
-lasagna join 192.168.1.20:7433 3f9a1c2b7d04
+lasagna join 192.168.1.20:7433 3f9a1c2b7d04.Xq3v9Lk2bM0yH7tR1cWnPz8sDfGj4uAeKo6iVbYx5Nw
 ```
+
+The part after the dot pins your main Mac's own certificate: the new Mac checks it before sending anything, and the two talk over TLS with a certificate each. See [SECURITY.md](SECURITY.md).
 
 - The new Mac dials out to the main one, so the main never needs its address. Its works appear on the main tagged `on mini`, live, and you drive them as if they were local: chat, terminal, approvals, diffs, completing.
 - If it drops off, its works go grey and pick up again when it's back. Nothing on the main ever stops an agent there.
 - Its agents use its own Claude and GitHub logins. When one expires, type `/login` in that work from the main, or run `claude auth login` on that Mac. Settings > Machines and `lasagna node ls` warn you.
-- `lasagna node ls` lists machines, `lasagna node remove <name>` cuts one off, and `lasagna join --leave` disconnects a machine from its side.
+- `lasagna node ls` lists machines, `lasagna node remove <name>` cuts one off (its certificate and token stop working), and `lasagna join --leave` disconnects a machine from its side.
+- A machine that joined before connections were encrypted keeps working, unencrypted, with a warning in `lasagna node ls` and Settings > Machines until you join it again (`lasagna node invite --name <name>`, then the command there). Cloud machines move over on their own.
 - Settings > Machines shows each machine's version. When one is behind, **Update** runs `lasagna update` on it from here (the same as running it there: it restarts that machine's daemon, and its agents keep running), and **Update all** does every machine that's behind. One update runs at a time on a machine. A machine on a release from before this was added says to update it on that machine.
 - **Move a work to another machine** with **Move to mini…** in the work's menu, while its agent is idle or ended. Its branches are pushed, the work is made again there with the same summary, tickets, docs, pin and build box (when that machine has the provider), on the same branches, and a fresh agent starts with a note in its CLAUDE.md saying where the work came from. The copy it left is completed, its folder and worktrees kept. Uncommitted changes stop the move: commit them first. If the other machine already has a branch of the same name with commits that were never pushed, the move sheet shows them before anything happens, and **Replace its branch and move** keeps those commits on a local `lasagna/backup/<branch>-<date>-<time>` branch there, removes a stale worktree it's checked out in (unless that has uncommitted changes), and moves; nothing but the work's own branches is pushed. Both machines need the repos, and a Lasagna with this feature.
 

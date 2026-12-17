@@ -22,7 +22,9 @@ A machine goes through six stages, in order. Each is safe to run again, and `POS
 
 Stage states: `pending`, `running`, `waiting` (needs the person), `done`, `failed`. A running stage's `step` says what it's doing; a failed one has `error` and `log_tail`.
 
-The way back to this Mac (`transport`) is `ssh-forward` (`ssh -R 7434:<this daemon>`) on hosts whose sshd allows it, and `relay` on Daytona, whose gateway refuses `-R`: `lasagna relay` on the box listens on `127.0.0.1:7434` and carries each connection over the ssh session's stdin and stdout. The relay is reopened before Daytona's ssh token expires (hourly). AWS boxes use `ssh-forward`; when an old forward still holds the port on the box (say, after this Mac's daemon restarted), it is cleared and the forward opened again.
+The way back to this Mac (`transport`) is `ssh-forward` (`ssh -R`) on hosts whose sshd allows it, and `relay` on Daytona, whose gateway refuses `-R`: `lasagna relay` on the box listens and carries each connection over the ssh session's stdin and stdout. Both end at this daemon's node socket (`<state>/nodes.sock`), which serves only `/nodes/join`, `/nodes/connect` and `/nodes/renew` over TLS 1.3, never the rest of the daemon. On the box they listen on `~/.lasagna/main.sock` (in a 0700 folder); a forward falls back to `127.0.0.1:7434` when the box's sshd won't forward a unix socket, which is safe because the box checks this Mac's certificate. The relay is reopened before Daytona's ssh token expires (hourly). AWS boxes use `ssh-forward`; when an old forward still holds the socket or port on the box (say, after this Mac's daemon restarted), it is cleared and the forward opened again.
+
+Connect joins the box with an invite sent on the ssh session's stdin (never on a command line), so the box learns this Mac's certificate pin from the same ssh it trusts. A machine that joined before node connections were encrypted is moved over on its next Connect, which runs by itself when this daemon starts: the box gets this Mac's Lasagna, its daemon restarts, and it joins again. See [SECURITY.md](../SECURITY.md).
 
 ## Endpoints
 
