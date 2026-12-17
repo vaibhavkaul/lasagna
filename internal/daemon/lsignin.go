@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -95,6 +96,38 @@ var (
 	tokenChars = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{8,1000}$`)
 )
 
+// claudeSignInURL is the first link in Claude's sign-in output that goes
+// to Claude or Anthropic over https. The box writes that output, so a
+// link anywhere else is never shown as the place to sign in.
+func claudeSignInURL(text string) string {
+	for _, raw := range anyURL.FindAllString(text, -1) {
+		if signInHost(raw) {
+			return raw
+		}
+	}
+	return ""
+}
+
+// signInHost reports whether raw is an https link to a sign-in page Lasagna
+// shows: GitHub's, or Claude's (claude.ai, claude.com, anthropic.com and
+// their subdomains, such as console.anthropic.com).
+func signInHost(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	if h == "github.com" {
+		return true
+	}
+	for _, d := range []string{"claude.ai", "claude.com", "anthropic.com"} {
+		if h == d || strings.HasSuffix(h, "."+d) {
+			return true
+		}
+	}
+	return false
+}
+
 // signInCommands are what runs on the box for each flow.
 const (
 	ghDevice = `GH_BROWSER=true BROWSER=true gh auth login --web --git-protocol https -h github.com`
@@ -104,18 +137,24 @@ const (
 	claudeWeb = `BROWSER=true claude auth login`
 	// claudeEnv writes the token line from stdin into the daemon's
 	// environment file, replacing any earlier one.
-	claudeEnv = `umask 077 && mkdir -p "$HOME/.lasagna" && f="$HOME/.lasagna/env" && touch "$f" && ` +
+	claudeEnv = `umask 077 && f="` + cloud.MachineEnvFile + `" && mkdir -p "$(dirname "$f")" && touch "$f" && ` +
 		`grep -v -e '^CLAUDE_CODE_OAUTH_TOKEN=' -e '^ANTHROPIC_API_KEY=' "$f" > "$f.new"; cat >> "$f.new" && mv "$f.new" "$f"`
 	// tmuxEnv sets the NAME=value line from stdin in the agents' tmux
-	// server's global environment, when it runs.
-	tmuxEnv = `IFS= read -r line; tmux -L lasagna set-environment -g "${line%%=*}" "${line#*=}" 2>/dev/null; true`
+	// server's global environment, when it runs. The value never goes on a
+	// command line, where any user of the box could read it: the shell's
+	// own printf writes the command to a file only this user can read, and
+	// tmux reads it from there. (A token is only tokenChars, so it can't
+	// end the quotes.)
+	tmuxEnv = `umask 077; IFS= read -r line; f="$(mktemp)" || exit 0
+printf "set-environment -g %s '%s'\n" "${line%%=*}" "${line#*=}" > "$f"
+tmux -L lasagna list-sessions >/dev/null 2>&1 && tmux -L lasagna source-file "$f" 2>/dev/null; rm -f "$f"; true`
 	// signInProbe prints whether gh and claude are signed in, and as whom.
 	// claude auth status says signed in for any token in the environment,
 	// good or not, so a token is also tried on a call that needs it (the
 	// models list, which costs nothing): CLAUDE_CHECK is its HTTP status.
 	// The token goes to curl on stdin, never on a command line.
 	signInProbe = `if gh auth status -h github.com >/dev/null 2>&1; then echo "GH:yes:$(gh api user -q .login 2>/dev/null)"; else echo GH:no; fi
-( set -a; [ -f "$HOME/.lasagna/env" ] && . "$HOME/.lasagna/env"; set +a; printf 'CLAUDE:'; claude auth status --json 2>/dev/null | tr -d '\n'; echo
+( set -a; [ -f "` + cloud.MachineEnvFile + `" ] && . "` + cloud.MachineEnvFile + `"; set +a; printf 'CLAUDE:'; claude auth status --json 2>/dev/null | tr -d '\n'; echo
 check() { printf 'CLAUDE_CHECK:'; curl -s -o /dev/null -w '%{http_code}' -m 20 -H @- -H 'anthropic-version: 2023-06-01' https://api.anthropic.com/v1/models 2>/dev/null; echo; }
 if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then printf 'Authorization: Bearer %s\nanthropic-beta: oauth-2025-04-20\n' "$CLAUDE_CODE_OAUTH_TOKEN" | check
 elif [ -n "$ANTHROPIC_API_KEY" ]; then printf 'x-api-key: %s\n' "$ANTHROPIC_API_KEY" | check; fi )`
@@ -232,7 +271,7 @@ func (s *Server) StartSignIn(ctx context.Context, provider, id, tool string, req
 					}
 					ready = f.view.Code != ""
 				case "claude":
-					if u := anyURL.FindString(text); u != "" && f.view.URL == "" {
+					if u := claudeSignInURL(text); u != "" && f.view.URL == "" {
 						f.view.URL = u
 					}
 					ready = f.view.URL != ""

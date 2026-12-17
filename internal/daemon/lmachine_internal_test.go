@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -269,5 +271,43 @@ func TestDeletedMachineStaysGone(t *testing.T) {
 	}
 	if rec, _ := s.boxRecord("sb-box"); rec.Machine != nil || rec.machine().Name != "" {
 		t.Errorf("build box record = %+v", rec)
+	}
+}
+
+// Claude's sign-in link is taken only from Claude's or Anthropic's hosts,
+// whatever the box printed before it.
+func TestClaudeSignInURL(t *testing.T) {
+	out := "Visit https://claude.ai.example.net/oauth then\nhttps://evil.example/https://claude.ai/x\n" +
+		"Browser didn't open? Use the url below to sign in:\nhttps://claude.ai/oauth/authorize?code=true&client_id=abc\n"
+	if got := claudeSignInURL(out); got != "https://claude.ai/oauth/authorize?code=true&client_id=abc" {
+		t.Fatalf("picked %q", got)
+	}
+	if got := claudeSignInURL("https://console.anthropic.com/oauth/authorize?x=1"); got == "" {
+		t.Fatal("refused console.anthropic.com")
+	}
+	if got := claudeSignInURL("https://attacker.example/login"); got != "" {
+		t.Fatalf("took %q", got)
+	}
+}
+
+// A Claude token reaches the box's tmux server through a file only its
+// user can read, never on a command line.
+func TestTmuxEnvKeepsTheTokenOffTheCommandLine(t *testing.T) {
+	dir := t.TempDir()
+	args, sourced := filepath.Join(dir, "args"), filepath.Join(dir, "sourced")
+	fake := "#!/bin/sh\necho \"$@\" >> " + args + "\ncase \"$3\" in source-file) cat \"$4\" >> " + sourced + " ;; esac\n"
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", tmuxEnv)
+	cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin", "TMPDIR=" + dir}
+	cmd.Stdin = strings.NewReader("CLAUDE_CODE_OAUTH_TOKEN=made-up-token-123\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	a, _ := os.ReadFile(args)
+	s, _ := os.ReadFile(sourced)
+	if strings.Contains(string(a), "made-up-token-123") || string(s) != "set-environment -g CLAUDE_CODE_OAUTH_TOKEN 'made-up-token-123'\n" {
+		t.Fatalf("tmux was run with %q and read %q", a, s)
 	}
 }
