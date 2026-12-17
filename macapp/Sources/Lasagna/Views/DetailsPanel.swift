@@ -195,17 +195,17 @@ struct DetailsPanel: View, Equatable {
             NSWorkspace.shared.open(URL(fileURLWithPath: (f as NSString).appendingPathComponent(a.path)))
             return
         }
+        // The name and bytes come from the box: only a plain name of a type
+        // that can't run code, saved in a folder of its own and quarantined.
+        guard SafeFile.remoteName(a.name) != nil else {
+            store.error = "Lasagna won't open \u{201C}\(a.name)\u{201D} from \(work.node ?? "the box"): it could run code or has an unsafe name."
+            return
+        }
         Task {
             let req = store.client.request("GET", store.client.work(work.id) + "/attachments/\(a.n)")
-            guard let data = try? await store.client.send(req) else { return }
-            // Only the name's last part, in a folder of its own: the name
-            // comes from the daemon and could climb out with "../".
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            let name = (a.name as NSString).lastPathComponent
-            let url = dir.appendingPathComponent(["", ".", "..", "/"].contains(name) ? "attachment" : name)
-            guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil,
-                  (try? data.write(to: url)) != nil else { return }
-            NSWorkspace.shared.open(url)
+            guard let data = try? await store.client.send(req),
+                  let url = SafeFile.saveRemote(name: a.name, data: data) else { return }
+            if let why = SafeFile.open(url) { store.error = why }
         }
     }
 
