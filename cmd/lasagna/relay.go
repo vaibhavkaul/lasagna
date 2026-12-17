@@ -16,7 +16,7 @@ import (
 // carries the relay, so it prints nothing there.
 func runRelay(args []string) error {
 	fs := flag.NewFlagSet("relay", flag.ContinueOnError)
-	listen := fs.String("listen", "127.0.0.1:7434", "where the box's daemon reaches its main")
+	listen := fs.String("listen", "127.0.0.1:7434", "where the box's daemon reaches its main: host:port or unix:PATH")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
