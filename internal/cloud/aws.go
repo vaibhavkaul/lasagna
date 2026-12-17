@@ -905,13 +905,11 @@ func (a *AWS) Create(ctx context.Context, spec Spec) (Machine, error) {
 	// trusted, so the machine goes.
 	if err := hostkeys.Pin(a.knownHosts(), m.ID, hostPublic); err != nil {
 		_ = c.instanceAction(context.Background(), "TerminateInstances", false, m.ID)
-		if sgID != "" {
-			a.cleanup.Add(1)
-			go func() {
-				defer a.cleanup.Done()
-				_ = a.deleteGroupWhenFree(c, m.ID, sgID)
-			}()
-		}
+		a.cleanup.Add(1)
+		go func() {
+			defer a.cleanup.Done()
+			_ = a.deleteGroupWhenFree(c, m.ID, sgID)
+		}()
 		_ = os.Remove(a.keyPath(base))
 		later("DeleteKeyPair", ec2Params{"KeyName": {base}})()
 		return Machine{}, fmt.Errorf("pinning the machine's host key: %w", err)
@@ -1112,8 +1110,8 @@ func (a *AWS) Stop(ctx context.Context, id string) error {
 }
 
 // Delete terminates the instance and removes its key pair, private key
-// and pinned host key, then, once the instance is gone (it holds the group until then),
-// its security group, in the background.
+// and pinned host key, then, once the instance is gone (it holds the
+// group until then), its security group, in the background.
 func (a *AWS) Delete(ctx context.Context, id string) error {
 	c, err := a.api(ctx)
 	if err != nil {
