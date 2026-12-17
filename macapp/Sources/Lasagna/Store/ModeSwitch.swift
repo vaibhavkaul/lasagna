@@ -59,7 +59,7 @@ enum ModelName {
     /// What the model chip offers: Claude Code's aliases, then the models
     /// the user's Claude settings name, then the model the agent is on
     /// now, each once. A model id reads by its short name ("Opus 5.5").
-    static func choices(current: String?, settings: ClaudeModels = .read()) -> [ModelChoice] {
+    static func choices(current: String?, settings: ClaudeModels) -> [ModelChoice] {
         var out = aliases.map { ModelChoice(id: $0.alias, label: $0.label) }
         var seen = Set(out.map(\.id))
         func add(_ id: String?) {

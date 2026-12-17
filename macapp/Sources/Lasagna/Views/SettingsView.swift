@@ -277,15 +277,22 @@ struct WebSettings: View {
 
 struct JiraSettings: View {
     @Environment(AppStore.self) private var store
+    /// config.yaml's jira.via, read off the main thread on appear.
+    @State private var via: String?
+    @State private var loaded = false
 
     var body: some View {
-        let via = JiraConfig.via(home: store.client.config.home)
         Form {
-            LabeledContent("Jira through", value: JiraConfig.describe(via))
+            LabeledContent("Jira through", value: loaded ? JiraConfig.describe(via) : "")
             Text("`lasagna setup` finds this and keeps it in config.yaml. Run it again after connecting Claude's Atlassian connector or logging in to acli.")
                 .font(Theme.meta).foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
+        .task {
+            let home = store.client.config.home
+            via = await Task.detached { JiraConfig.via(home: home) }.value
+            loaded = true
+        }
     }
 }
 
