@@ -421,15 +421,7 @@ struct SetupBox: View {
         if !HelperSetup.ok(tool) {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(steps, id: \.self) { step in
-                    HStack(spacing: 8) {
-                        Text(step.label).font(Theme.meta).foregroundStyle(.secondary).frame(width: 48, alignment: .leading)
-                        Text(step.command).font(Theme.mono).textSelection(.enabled).lineLimit(1)
-                        Spacer()
-                        Button("Copy") {
-                            Pasteboard.copy(step.command)
-                        }
-                        .controlSize(.small)
-                    }
+                    CopyableCommand(command: step.command, label: step.label, lines: 1)
                 }
                 HStack {
                     if let g = guide, let url = URL(string: g.docs) {
@@ -686,13 +678,18 @@ struct BrigadeUpdateBox: View {
     }
 }
 
-/// A command in mono with a Copy button.
-private struct CopyableCommand: View {
+/// A command in mono with a Copy button, after a short label if given.
+struct CopyableCommand: View {
     let command: String
+    var label: String?
+    var lines = 2
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(command).font(Theme.mono).textSelection(.enabled).lineLimit(2)
+            if let label {
+                Text(label).font(Theme.meta).foregroundStyle(.secondary).frame(width: 48, alignment: .leading)
+            }
+            Text(command).font(Theme.mono).textSelection(.enabled).lineLimit(lines)
             Spacer()
             Button("Copy") {
                 Pasteboard.copy(command)
