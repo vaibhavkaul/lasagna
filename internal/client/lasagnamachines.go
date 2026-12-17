@@ -31,6 +31,13 @@ func (c *Client) SSHHosts() ([]api.SSHHostOption, error) {
 	return out, c.do(http.MethodGet, "/machines/ssh-hosts", nil, &out)
 }
 
+// SSHHostKey is POST /machines/ssh-hosts/hostkey: the key an SSH host
+// shows, to confirm before it's added.
+func (c *Client) SSHHostKey(alias string) (api.SSHHostKey, error) {
+	var out api.SSHHostKey
+	return out, c.doLong(http.MethodPost, "/machines/ssh-hosts/hostkey", api.SSHHostKeyRequest{Alias: alias}, &out)
+}
+
 // RepoOptions is GET /machines/repo-options.
 func (c *Client) RepoOptions() ([]api.RepoOption, error) {
 	var out []api.RepoOption
