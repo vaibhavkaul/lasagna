@@ -3,7 +3,9 @@ package cloud
 import (
 	"context"
 	"crypto/sha1"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -17,6 +19,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+
+	"github.com/vaibhavkaul/lasagna/internal/hostkeys"
 )
 
 // The profiles in a sample ~/.aws, with how each signs in.
@@ -225,5 +229,56 @@ func TestAWSDeleteKeyPairFails(t *testing.T) {
 	}
 	if !groupDeleted {
 		t.Error("the security group wasn't deleted")
+	}
+}
+
+// A new machine boots with a host key made on this Mac, pinned under its
+// instance ID before anything connects, and its logins require that key.
+func TestAWSCreate(t *testing.T) {
+	var mu sync.Mutex
+	calls := map[string]url.Values{}
+	a := stubAWS(t, func(action string, form url.Values) (int, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls[action] = form
+		switch action {
+		case "DescribeImages":
+			return 200, `<DescribeImagesResponse><imagesSet><item><rootDeviceName>/dev/xvda</rootDeviceName></item></imagesSet></DescribeImagesResponse>`
+		case "DescribeSubnets":
+			return 200, `<DescribeSubnetsResponse><subnetSet><item><subnetId>subnet-0a</subnetId><vpcId>vpc-0a</vpcId><availabilityZone>us-east-1a</availabilityZone><defaultForAz>true</defaultForAz></item></subnetSet></DescribeSubnetsResponse>`
+		case "DescribeInstanceTypeOfferings", "ImportKeyPair", "AuthorizeSecurityGroupIngress":
+			return 200, `<Response></Response>`
+		case "CreateSecurityGroup":
+			return 200, `<CreateSecurityGroupResponse><groupId>sg-0a</groupId></CreateSecurityGroupResponse>`
+		case "RunInstances":
+			return 200, `<RunInstancesResponse><instancesSet>` + xmlInstance("i-0new", "t3.small", "pending", nil) + `</instancesSet></RunInstancesResponse>`
+		}
+		return 400, `<Response><Errors><Error><Code>Unexpected</Code><Message>` + action + `</Message></Error></Errors></Response>`
+	})
+	a.AMI = "ami-0sample"
+	a.PublicIP = func(context.Context) (string, error) { return "198.51.100.4", nil }
+	m, err := a.Create(context.Background(), Spec{Name: "al-dente", VCPU: 2, MemoryGiB: 2})
+	if err != nil || m.ID != "i-0new" {
+		t.Fatalf("create: %+v %v", m, err)
+	}
+	run := calls["RunInstances"]
+	ud, _ := base64.StdEncoding.DecodeString(run.Get("UserData"))
+	var cfg struct {
+		Keys map[string]string `json:"ssh_keys"`
+	}
+	if !strings.HasPrefix(string(ud), "#cloud-config\n") || json.Unmarshal(ud[len("#cloud-config\n"):], &cfg) != nil ||
+		!strings.Contains(cfg.Keys["ed25519_private"], "OPENSSH PRIVATE KEY") {
+		t.Fatalf("user data:\n%s", ud)
+	}
+	pinned := hostkeys.Keys(filepath.Join(a.KeyDir, "known_hosts"), "i-0new")
+	if len(pinned) != 1 || pinned[0] != cfg.Keys["ed25519_public"] {
+		t.Fatalf("pinned %v, booted with %q", pinned, cfg.Keys["ed25519_public"])
+	}
+	if !strings.Contains(run.Encode(), "lasagna.hostkey") {
+		t.Fatalf("the instance isn't marked as pinned: %v", run)
+	}
+	args := strings.Join(a.SSHArgs("i-0new", SSHLogin{Port: 22, KnownHostsFile: filepath.Join(a.KeyDir, "known_hosts"), HostKeyAlias: "i-0new"}), " ")
+	if !strings.Contains(args, "StrictHostKeyChecking=yes") {
+		t.Fatalf("ssh args: %s", args)
 	}
 }

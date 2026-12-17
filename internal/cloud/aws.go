@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -537,9 +538,22 @@ func (a *AWS) newKey(ctx context.Context, keyName string) ([]byte, error) {
 	return pub, os.Chmod(path, 0o600)
 }
 
-// userData is the first-boot script EC2 runs as root: the Session Manager
-// agent (Debian's image doesn't carry it) and Docker Engine, when asked.
-func (a *AWS) userData(region string, docker bool) string {
+// userData is the first-boot setup EC2 hands cloud-init, as cloud-config
+// (JSON, which YAML reads as it is). It carries the machine's host key,
+// which cloud-init writes before sshd first starts, in place of any key
+// the image would make, so the only key the box ever shows is the one
+// Lasagna pinned on this Mac. Then a script runs as root: the Session
+// Manager agent (Debian's image doesn't carry it) and Docker Engine, when
+// asked.
+//
+// User data isn't secret. Anyone in the account allowed
+// ec2:DescribeInstanceAttribute can read it, and so can anything on the
+// box through the instance metadata service, for as long as the instance
+// lives. That host key belongs to this one box only, and having it lets
+// someone pose as the box to Lasagna only if they can also get between
+// the Mac and it. EC2 lets user data change only while the instance is
+// stopped, so Lasagna leaves it as it is.
+func (a *AWS) userData(region string, docker bool, hostPrivate, hostPublic string) string {
 	var b strings.Builder
 	if a.SSM {
 		arch := a.arch()
@@ -552,10 +566,19 @@ fi
 	if docker {
 		fmt.Fprintf(&b, "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io && usermod -aG docker %s && systemctl enable --now docker\n", a.sshUser())
 	}
-	if b.Len() == 0 {
-		return ""
+	cfg := map[string]any{
+		"ssh_deletekeys":  true,
+		"ssh_genkeytypes": []string{},
+		"ssh_keys":        map[string]string{"ed25519_private": hostPrivate, "ed25519_public": hostPublic},
 	}
-	return base64.StdEncoding.EncodeToString([]byte("#!/bin/sh\n" + b.String()))
+	if b.Len() > 0 {
+		cfg["runcmd"] = [][]string{{"sh", "-c", b.String()}}
+	}
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(cfg)
+	return base64.StdEncoding.EncodeToString([]byte("#cloud-config\n" + out.String()))
 }
 
 // instanceProfile is the instance profile a Session Manager machine runs
@@ -708,6 +731,13 @@ func (a *AWS) Create(ctx context.Context, spec Spec) (Machine, error) {
 	if err != nil {
 		return Machine{}, err
 	}
+	// The box's host key, made here so it's known before the first
+	// connection; the private half goes only into the user data.
+	hostPrivate, hostPublic, err := hostkeys.Generate(base)
+	if err != nil {
+		_ = os.Remove(a.keyPath(base))
+		return Machine{}, err
+	}
 	undo = append(undo, func() { _ = os.Remove(a.keyPath(base)) })
 	kp := ec2Params{}
 	kp.set("KeyName", base)
@@ -748,7 +778,7 @@ func (a *AWS) Create(ctx context.Context, spec Spec) (Machine, error) {
 		groups = []string{sgID}
 	}
 
-	instTags := map[string]string{awsTagKey: base, awsTagDisk: strconv.Itoa(disk)}
+	instTags := map[string]string{awsTagKey: base, awsTagDisk: strconv.Itoa(disk), awsTagHostKey: "1"}
 	for k, v := range own {
 		instTags[k] = v
 	}
@@ -762,7 +792,7 @@ func (a *AWS) Create(ctx context.Context, spec Spec) (Machine, error) {
 		instTags[awsTagSSM] = "1"
 	}
 	rp := runParams{AMI: ami, Type: itype, Subnet: subnetID, KeyName: base, RootDevice: rootDev, Profile: profile,
-		Groups: groups, PublicIP: !a.SSM, DiskGiB: disk, UserData: a.userData(c.cfg.Region, spec.Docker),
+		Groups: groups, PublicIP: !a.SSM, DiskGiB: disk, UserData: a.userData(c.cfg.Region, spec.Docker, hostPrivate, hostPublic),
 		Tags: []ec2TagSpec{{"instance", a.tags(instTags)}, {"volume", a.tags(own)}}}
 	var out struct {
 		Instances []ec2Instance `xml:"instancesSet>item"`
@@ -776,6 +806,22 @@ func (a *AWS) Create(ctx context.Context, spec Spec) (Machine, error) {
 		return Machine{}, errors.New("AWS accepted the machine but returned no instance")
 	}
 	m := a.machine(out.Instances[0])
+	// Pinned under the instance ID (the HostKeyAlias every login uses)
+	// before anything connects. Without the pin no connection would be
+	// trusted, so the machine goes.
+	if err := hostkeys.Pin(a.knownHosts(), m.ID, hostPublic); err != nil {
+		_ = c.instanceAction(context.Background(), "TerminateInstances", false, m.ID)
+		if sgID != "" {
+			a.cleanup.Add(1)
+			go func() {
+				defer a.cleanup.Done()
+				_ = a.deleteGroupWhenFree(c, m.ID, sgID)
+			}()
+		}
+		_ = os.Remove(a.keyPath(base))
+		later("DeleteKeyPair", ec2Params{"KeyName": {base}})()
+		return Machine{}, fmt.Errorf("pinning the machine's host key: %w", err)
+	}
 	if m.CreatedAt.IsZero() {
 		m.CreatedAt = time.Now()
 	}
@@ -971,8 +1017,8 @@ func (a *AWS) Stop(ctx context.Context, id string) error {
 	return a.awsErr(c.instanceAction(ctx, "StopInstances", false, id))
 }
 
-// Delete terminates the instance and removes its key pair and private
-// key, then, once the instance is gone (it holds the group until then),
+// Delete terminates the instance and removes its key pair, private key
+// and pinned host key, then, once the instance is gone (it holds the group until then),
 // its security group, in the background.
 func (a *AWS) Delete(ctx context.Context, id string) error {
 	c, err := a.api(ctx)
@@ -996,6 +1042,9 @@ func (a *AWS) Delete(ctx context.Context, id string) error {
 		}()
 	}
 	var errs []error
+	if err := hostkeys.Remove(a.knownHosts(), id); err != nil {
+		errs = append(errs, err)
+	}
 	if key := tagValue(in.Tags, awsTagKey); key != "" {
 		if err := c.ec2(ctx, "DeleteKeyPair", url.Values{"KeyName": {key}}, nil); err != nil {
 			errs = append(errs, a.awsErr(err))

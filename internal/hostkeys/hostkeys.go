@@ -161,11 +161,16 @@ func rewrite(file, name, add string) error {
 	mu.Lock()
 	defer mu.Unlock()
 	var keep []string
+	dropped := false
 	for _, l := range read(file) {
 		if e, ok := parseLine(l); ok && e.matches(name) {
+			dropped = true
 			continue
 		}
 		keep = append(keep, l)
+	}
+	if add == "" && !dropped {
+		return nil
 	}
 	if add != "" {
 		keep = append(keep, add)
