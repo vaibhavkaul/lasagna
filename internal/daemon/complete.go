@@ -83,11 +83,7 @@ func (s *Server) Complete(id string, discard bool) (api.Work, []api.Unsaved, err
 	if err := s.Store.MarkCompleted(id, time.Now().Unix()); err != nil {
 		return w, nil, err
 	}
-	s.mu.Lock()
-	delete(s.held, id)
-	s.broadcastLocked(api.Event{Type: "removed", ID: id})
-	s.mu.Unlock()
-	s.forgetChat(id)
+	s.forgetWork(id)
 	w, err = s.Store.Get(id)
 	return w, nil, err
 }

@@ -468,11 +468,7 @@ func (s *Server) MoveDone(id, to string) (api.Work, error) {
 	if err := s.Store.MarkMoved(id, time.Now().Unix(), "moved to "+to); err != nil {
 		return api.Work{}, err
 	}
-	s.mu.Lock()
-	delete(s.held, id)
-	s.broadcastLocked(api.Event{Type: "removed", ID: id})
-	s.mu.Unlock()
-	s.forgetChat(id)
+	s.forgetWork(id)
 	return s.Store.Get(id)
 }
 

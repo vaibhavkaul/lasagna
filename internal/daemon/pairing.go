@@ -115,6 +115,24 @@ func (s *Server) pairOf(id string) string {
 	return p.paired[id]
 }
 
+// forgetPair drops what the daemon keeps in memory about a work's pair,
+// stopping its chime-in and auto-send timers. The store is left as it is.
+func (s *Server) forgetPair(id string) {
+	p := s.pair()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.paired, id)
+	delete(p.auto, id)
+	if pw := p.works[id]; pw != nil && pw.timer != nil {
+		pw.timer.Stop()
+	}
+	delete(p.works, id)
+	if t := p.autoTimers[id]; t != nil {
+		t.Stop()
+		delete(p.autoTimers, id)
+	}
+}
+
 func (p *pairState) watchLocked(id string) *pairWatch {
 	w := p.works[id]
 	if w == nil {
@@ -290,19 +308,7 @@ func (s *Server) EndPair(id string) (api.Pairing, error) {
 	if err := s.Store.EndPairing(id); err != nil {
 		return api.Pairing{}, err
 	}
-	p := s.pair()
-	p.mu.Lock()
-	delete(p.paired, id)
-	delete(p.auto, id)
-	if pw := p.works[id]; pw != nil && pw.timer != nil {
-		pw.timer.Stop()
-	}
-	delete(p.works, id)
-	if t := p.autoTimers[id]; t != nil {
-		t.Stop()
-		delete(p.autoTimers, id)
-	}
-	p.mu.Unlock()
+	s.forgetPair(id)
 	putNote(w, work.PairNote, "")
 	s.publish("updated", w)
 	s.pairChanged(id)

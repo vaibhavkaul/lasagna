@@ -289,6 +289,21 @@ func (s *Server) config() setup.Config {
 	return cfg
 }
 
+// forgetWork is the end of a work that is deleted, completed or moved
+// away: what the daemon keeps about it in memory goes (waiting approvals
+// are answered no, its pair's timers and its plan rounds stop) and the
+// clients drop it.
+func (s *Server) forgetWork(id string) {
+	s.dropApprovals(id)
+	s.forgetPair(id)
+	s.forgetPlans(id)
+	s.forgetChat(id)
+	s.mu.Lock()
+	delete(s.held, id)
+	s.broadcastLocked(api.Event{Type: "removed", ID: id})
+	s.mu.Unlock()
+}
+
 // errNoChange is what an updateConfig change returns to save nothing.
 var errNoChange = errors.New("no change")
 
@@ -1212,11 +1227,7 @@ func (s *Server) Delete(id string, remove bool) error {
 	if err := s.Store.Delete(id); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	delete(s.held, id)
-	s.broadcastLocked(api.Event{Type: "removed", ID: id})
-	s.mu.Unlock()
-	s.forgetChat(id)
+	s.forgetWork(id)
 	return nil
 }
 

@@ -602,6 +602,29 @@ wait:
 	}
 }
 
+// forgetPlans ends a work's plan rounds: open ones are saved as done, and
+// takes still running find their round closed when they come back.
+func (s *Server) forgetPlans(workID string) {
+	p := s.ps()
+	p.mu.Lock()
+	var ended []api.WorkflowRun
+	for k, rd := range p.rounds {
+		if k.work != workID {
+			continue
+		}
+		if !rd.closed {
+			rd.closed, rd.run.State, rd.run.Updated = true, api.RunDone, time.Now().Unix()
+			ended = append(ended, rd.snap())
+		}
+		delete(p.rounds, k)
+	}
+	delete(p.last, workID)
+	p.mu.Unlock()
+	for _, run := range ended {
+		s.savePlanRun(run)
+	}
+}
+
 // planHolding says whether a revise round holds the work's plan now.
 func (s *Server) planHolding(workID string) bool {
 	p := s.ps()
