@@ -1451,7 +1451,8 @@ const termTheme = () => Look.xtermTheme() ||
 
 function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
   const box = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState<'connecting' | 'live' | 'gone'>('connecting');
+  // gone while it retries, failed once it has stopped retrying.
+  const [state, setState] = useState<'connecting' | 'live' | 'gone' | 'failed'>('connecting');
   // Fitting is on by default on a phone, where the pane's own width can't be read.
   const [fit, setFit] = useState(ls.get('fit') ? ls.get('fit') === '1' : isPhone());
   const ws = useRef<WebSocket | null>(null);
@@ -1462,6 +1463,7 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
   // last frame said.
   const [back, setBack] = useState(false);
   const backRef = useRef(false);
+  const reconnect = useRef(() => {});
 
   // Read through a ref: the socket's open and the resize observer, set up
   // once per work, call the one sendFit and must see Fit as it is now.
@@ -1515,7 +1517,8 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
       ws.current = s;
       s.onopen = () => { setState('live'); tries = 0; sendFit(); };
       s.onmessage = (m) => {
-        const f = JSON.parse(m.data);
+        let f: any;
+        try { f = JSON.parse(m.data); } catch { return; }
         if (!!f.scrolled !== backRef.current) { backRef.current = !!f.scrolled; setBack(!!f.scrolled); }
         if (f.cols !== size.current.cols || f.rows !== size.current.rows) {
           size.current = { cols: f.cols, rows: f.rows };
@@ -1529,10 +1532,10 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
       };
       s.onclose = () => {
         if (stop) return;
-        setState('gone');
-        if (tries++ < 20) timer = setTimeout(connect, Math.min(1000 * tries, 5000));
+        if (tries++ < 20) { setState('gone'); timer = setTimeout(connect, Math.min(1000 * tries, 5000)); } else setState('failed');
       };
     };
+    reconnect.current = () => { clearTimeout(timer); tries = 0; connect(); };
     connect();
     const ro = new ResizeObserver(() => { scale(); sendFit(); });
     ro.observe(box.current);
@@ -1552,12 +1555,13 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
       <div class="surface term-card">
         {live ? <div ref={box} class="box" aria-label="Agent terminal" /> : null}
         {live && back && <div class="term-back small">Scrolled back · type or press Esc to return</div>}
-        {(!live || state === 'gone') && (
+        {(!live || state === 'gone' || state === 'failed') && (
           <div class="term-empty">
             {w.status === 'queued' && <Fragment><p>Queued. Its agent starts when you start it.</p><button class="btn primary" onClick={() => api(wpath(w.id) + '/start', { method: 'POST' }).catch(fail)}>Start</button></Fragment>}
             {w.status === 'ended' && <Fragment><p>The agent has ended.</p><button class="btn primary" onClick={onResume}>Resume</button></Fragment>}
             {w.status === 'completed' && <p>Completed {when(w.completed)}.</p>}
             {live && state === 'gone' && <p>The agent's terminal isn't reachable right now. Retrying…</p>}
+            {live && state === 'failed' && <Fragment><p>The agent's terminal isn't reachable.</p><button class="btn primary" onClick={() => reconnect.current()}>Reconnect</button></Fragment>}
           </div>
         )}
       </div>
