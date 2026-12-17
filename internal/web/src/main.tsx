@@ -1463,14 +1463,18 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
   const [back, setBack] = useState(false);
   const backRef = useRef(false);
 
+  // Read through a ref: the socket's open and the resize observer, set up
+  // once per work, call the one sendFit and must see Fit as it is now.
+  const fitRef = useRef(fit);
+  fitRef.current = fit;
   const sendFit = useCallback(() => {
     const el = box.current; const s = ws.current;
     if (!el || !s || s.readyState !== 1) return;
-    if (!fit) { s.send(JSON.stringify({ t: 'unfit' })); return; }
+    if (!fitRef.current) { s.send(JSON.stringify({ t: 'unfit' })); return; }
     const cols = Math.floor((el.clientWidth - 8) / (FIT_FONT * CHAR_W));
     const rows = Math.floor((el.clientHeight - 8) / (FIT_FONT * LINE_H));
     s.send(JSON.stringify({ t: 'fit', cols, rows }));
-  }, [fit]);
+  }, []);
 
   const scale = () => {
     const el = box.current; const t = term.current;
