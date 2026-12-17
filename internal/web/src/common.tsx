@@ -194,6 +194,11 @@ export function SentLine({ workId, card, d, fallback, ro }: { workId: string; ca
   );
 }
 
+// Whether a key press is part of an IME composition (Japanese, Chinese,
+// Korean input, or accents on some keyboards): its Enter picks a candidate
+// and must not send. Safari reports such presses as keyCode 229.
+export const composing = (e: KeyboardEvent) => e.isComposing || e.keyCode === 229;
+
 // Focusing a field with a tap without scrolling the page: iOS scrolls the
 // whole document to bring a field above the keyboard, which pushes the app
 // off screen. The first tap on a field not focused yet focuses it with

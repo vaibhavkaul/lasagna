@@ -7,7 +7,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'preact/hooks'
 import { Terminal } from '@xterm/xterm';
 import {
   ls, setSignedOut, HttpError, api, enc, wpath, wsURL, isPhone, isWide, when, ago, took, since, useNow,
-  showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText, tapFocus, Boundary,
+  showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText, tapFocus, Boundary, composing,
 } from './common';
 import { Settings } from './settings';
 import { WorkflowsSheet, WorkflowCard } from './workflows';
@@ -1388,6 +1388,7 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
         onInput={(e: any) => { setText(e.target.value); grow(); }}
         onPaste={(e: any) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); upload(f as File[]); } }}
         onKeyDown={(e: any) => {
+          if (composing(e)) return;
           if (matches.length) {
             if (e.key === 'ArrowDown') { e.preventDefault(); setPick((pick + 1) % matches.length); return; }
             if (e.key === 'ArrowUp') { e.preventDefault(); setPick((pick - 1 + matches.length) % matches.length); return; }
@@ -1628,7 +1629,7 @@ function InputBar({ w }: { w: Work }) {
         <label for="say" class="sr">Message to the agent</label>
         <textarea id="say" class="field grow" rows={1} placeholder="Type into the terminal" value={text}
           onInput={(e: any) => { setText(e.target.value); e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 'px'; }}
-          onKeyDown={(e: any) => { if (e.key === 'Enter' && !e.shiftKey && !isPhone()) { e.preventDefault(); send(); } }} />
+          onKeyDown={(e: any) => { if (e.key === 'Enter' && !e.shiftKey && !isPhone() && !composing(e)) { e.preventDefault(); send(); } }} />
         <button class="btn primary" onClick={send} disabled={!text.trim()}>Send</button>
       </div>
       <div class="keys" role="toolbar" aria-label="Keys">
@@ -2396,6 +2397,7 @@ function Switcher({ works, onPick, onClose }: { works: Work[]; onPick: (id: stri
             aria-controls="sw-list" aria-activedescendant={found[at] ? 'sw-' + at : undefined}
             onInput={(e: any) => setQ(e.target.value)}
             onKeyDown={(e: any) => {
+              if (composing(e)) return;
               if (e.key === 'ArrowDown') { e.preventDefault(); if (found.length) setI((at + 1) % found.length); }
               else if (e.key === 'ArrowUp') { e.preventDefault(); if (found.length) setI((at - 1 + found.length) % found.length); }
               else if (e.key === 'Enter') { e.preventDefault(); if (found[at]) onPick(found[at].id); }
