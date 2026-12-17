@@ -341,7 +341,8 @@ func (m Mutagen) ensureDaemon(ctx context.Context, bin string) error {
 	if err := d.Start(); err != nil {
 		return fmt.Errorf("starting Lasagna's Mutagen daemon: %w", err)
 	}
-	_ = pidfile.Write(filepath.Join(m.DataDir, "daemon.pid"), d.Process.Pid)
+	pidPath := filepath.Join(m.DataDir, "daemon.pid")
+	_ = pidfile.Write(pidPath, d.Process.Pid)
 	go func() { _ = d.Wait() }()
 	var last error
 	for i := 0; i < 20; i++ {
@@ -350,6 +351,10 @@ func (m Mutagen) ensureDaemon(ctx context.Context, bin string) error {
 			return nil
 		}
 	}
+	// A daemon that never answered would hold the data directory's lock,
+	// so the next try couldn't start one either.
+	_ = d.Process.Kill()
+	_ = os.Remove(pidPath)
 	return fmt.Errorf("Lasagna's Mutagen daemon didn't start (see %s): %v", filepath.Join(m.DataDir, "daemon.log"), last)
 }
 
