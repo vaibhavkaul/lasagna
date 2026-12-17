@@ -6,13 +6,12 @@ import { h, render, Fragment } from 'preact';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'preact/hooks';
 import { Terminal } from '@xterm/xterm';
 import {
-  ls, setSignedOut, HttpError, api, enc, wpath, wsURL, isPhone, isWide, when, ago, took, since, useNow,
-  showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText, tapFocus,
+  ls, setSignedOut, HttpError, api, enc, safeHref, wpath, wsURL, isPhone, usePhone, isWide, when, ago, took, since, useNow, plural, useAction,
+  showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText, tapFocus, Boundary, composing, memo, usePopover,
 } from './common';
 import { Settings } from './settings';
 import { WorkflowsSheet, WorkflowCard } from './workflows';
-import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, firstName, takeBlocker, Avatar, possessive, profileOf, profilesOf } from './teammates';
-const builtTm = (t: any) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0;
+import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, takeBlocker, Avatar, possessive, profileOf, profilesOf } from './teammates';
 import * as Look from './theme';
 import { workFromHash, workFromLocation, workHash, keepWork } from './route';
 import { ApprovalBar, ApprovalCard, ApproveBadge, autoApproveItems } from './approvals';
@@ -20,7 +19,7 @@ import {
   PairTabs, PairTab, PairChatCard, MentionList, PairPicker, PairFace, mentionsFor, pairBlocker, pairPeople, startPair, endPair,
   askPair, unreadFor, type Pairing,
 } from './pairing';
-import { viewportFrame, mentionQuery, mentionRoute, autoApproveText, mergePairItem } from './logic';
+import { viewportFrame, mentionQuery, mentionRoute, autoApproveText, mergePairItem, markdown, firstName, hasProfile } from './logic';
 
 type Work = any;
 type Item = any;
@@ -162,79 +161,6 @@ function harnessName(n?: string) {
   return ({ codex: 'Codex', agy: 'Antigravity', claude: 'Claude Code' } as Record<string, string>)[n] || n;
 }
 const boxTitle = (b: any) => (b ? b.name || b.id : '');
-
-// ---- markdown ------------------------------------------------------------
-
-// A small markdown renderer for the agent's replies: everything is escaped,
-// and only these tags are made: headings, paragraphs, lists, quotes, code,
-// tables, bold, italic, inline code and http(s) links.
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-function inline(src: string): string {
-  const codes: string[] = [];
-  let s = src.replace(/`([^`]+)`/g, (_m, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
-  s = esc(s);
-  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, t, u) => `<a href="${u}" target="_blank" rel="noopener">${t}</a>`);
-  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  s = s.replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
-  s = s.replace(/(^|[\s(])_([^_\s][^_]*)_(?=[\s.,;:)!?]|$)/g, '$1<em>$2</em>');
-  return s.replace(/\u0000(\d+)\u0000/g, (_m, i) => `<code>${esc(codes[+i])}</code>`);
-}
-
-function markdown(src: string): string {
-  const lines = (src || '').replace(/\r/g, '').split('\n');
-  const out: string[] = [];
-  let i = 0;
-  const cells = (l: string) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
-  while (i < lines.length) {
-    const l = lines[i];
-    if (/^\s*```/.test(l)) {
-      const body: string[] = [];
-      i++;
-      while (i < lines.length && !/^\s*```/.test(lines[i])) body.push(lines[i++]);
-      i++;
-      out.push(`<pre><button type="button" class="copy" data-copy aria-label="Copy code">Copy</button><code>${esc(body.join('\n'))}</code></pre>`);
-      continue;
-    }
-    if (/^\s*$/.test(l)) { i++; continue; }
-    const hm = /^(#{1,6})\s+(.*)$/.exec(l);
-    if (hm) { const n = Math.min(3, hm[1].length); out.push(`<h${n}>${inline(hm[2])}</h${n}>`); i++; continue; }
-    if (l.includes('|') && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
-      const head = cells(l);
-      i += 2;
-      const rows: string[][] = [];
-      while (i < lines.length && lines[i].includes('|') && lines[i].trim()) rows.push(cells(lines[i++]));
-      out.push('<div class="tbl"><table><thead><tr>' + head.map((c) => `<th>${inline(c)}</th>`).join('') + '</tr></thead><tbody>' +
-        rows.map((r) => '<tr>' + r.map((c) => `<td>${inline(c)}</td>`).join('') + '</tr>').join('') + '</tbody></table></div>');
-      continue;
-    }
-    if (/^\s*>/.test(l)) {
-      const q: string[] = [];
-      while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, ''));
-      out.push(`<blockquote>${inline(q.join(' '))}</blockquote>`);
-      continue;
-    }
-    if (/^\s*([-*+]|\d+[.)])\s+/.test(l)) {
-      const ordered = /^\s*\d/.test(l);
-      const items: string[] = [];
-      while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) {
-        let it = lines[i++].replace(/^\s*([-*+]|\d+[.)])\s+/, '');
-        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) it += ' ' + lines[i++].trim();
-        items.push(`<li>${inline(it)}</li>`);
-      }
-      out.push(ordered ? `<ol>${items.join('')}</ol>` : `<ul>${items.join('')}</ul>`);
-      continue;
-    }
-    const p: string[] = [];
-    while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,6}\s|>|[-*+]\s|\d+[.)]\s)/.test(lines[i])) {
-      if (lines[i].includes('|') && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) break;
-      p.push(lines[i++]);
-    }
-    if (p.length) out.push(`<p>${inline(p.join(' '))}</p>`);
-    else i++;
-  }
-  return out.join('');
-}
 
 // ---- sign in -------------------------------------------------------------
 
@@ -433,16 +359,15 @@ function useLive(enabled: boolean) {
 // "Lasagna vX is out", while the daemon knows of a newer version that
 // wasn't skipped. The update itself runs from the Mac app or the CLI;
 // dismissing hides it in this browser until the next version.
-const DISMISSED = 'lasagna.updateDismissed';
 function UpdateNotice({ live, tick }: { live: boolean; tick: number }) {
   const [v, setV] = useState('');
-  const [gone, setGone] = useState(() => { try { return localStorage.getItem(DISMISSED) || ''; } catch { return ''; } });
+  const [gone, setGone] = useState(() => ls.get('updateDismissed'));
   useEffect(() => {
     if (!live) return;
     api('/updates').then((st: any) => setV(st && st.notice ? st.latest : '')).catch(() => setV(''));
   }, [live, tick]);
   if (!v || v === gone) return null;
-  const dismiss = () => { setGone(v); try { localStorage.setItem(DISMISSED, v); } catch { /* private window */ } };
+  const dismiss = () => { setGone(v); ls.set('updateDismissed', v); };
   return (
     <div class="update-note" role="status">
       <span class="grow">Lasagna {v} is out: update from the Mac app or run <code>lasagna update</code></span>
@@ -521,7 +446,8 @@ function MachinesButton({ machines, nodes, onOpen }: any) {
 
 function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn, tmCount, onTeammates, onPick, onMenu, onNew, onHistory, onWorkflows, onMachines, onSettings, onCollapse, top }: any) {
   const [q, setQ] = useState('');
-  const now = useNow(true);
+  // Ages read in minutes: every half minute is often enough.
+  const now = useNow(true, 30000);
   const shown = useMemo(() => matchWorks(sidebarOrder(works), q), [works, q]);
   return (
     <nav class="side" aria-label="Works">
@@ -538,7 +464,7 @@ function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn,
           : <div class="empty"><span class="spin" /></div>)}
         {works.length > 0 && shown.length === 0 && <div class="empty"><b>No matches</b>Nothing matches “{q}”.</div>}
         {shown.map((w: Work) => (
-          <WorkRow key={w.id} w={w} sel={w.id === sel} age={ago(activity[w.id] || w.created, now)}
+          <WorkRow key={w.id} w={w} sel={w.id === sel} age={ago(activity[w.id] || w.created, { now })}
             onPick={() => onPick(w.id)} onMenu={(x: number, y: number) => onMenu(w, x, y)} />
         ))}
       </div>
@@ -560,18 +486,14 @@ function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn,
 function Menu({ x, y, items, onClose }: { x: number; y: number; items: any[]; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y });
+  usePopover(ref, true, onClose);
   useEffect(() => {
-    const off = () => onClose();
-    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    const t = setTimeout(() => window.addEventListener('click', off), 0);
-    window.addEventListener('keydown', k);
     const el = ref.current;
     if (el) {
       const r = el.getBoundingClientRect();
       const vw = document.documentElement.clientWidth, vh = window.visualViewport?.height || window.innerHeight;
       setPos({ left: Math.max(8, Math.min(x, vw - r.width - 8)), top: Math.max(8, Math.min(y, vh - r.height - 8)) });
     }
-    return () => { clearTimeout(t); window.removeEventListener('click', off); window.removeEventListener('keydown', k); };
   }, []);
   return (
     <div class="menu" ref={ref} style={`left:${pos.left}px;top:${pos.top}px`} role="menu">
@@ -583,6 +505,9 @@ function Menu({ x, y, items, onClose }: { x: number; y: number; items: any[]; on
 }
 
 // ---- the chat ------------------------------------------------------------
+
+// Under a chat item the daemon cut short.
+const CUT_SHORT = 'Cut short here; the terminal has the rest.';
 
 // The files each turn edited, by the id of the turn's last item: where its
 // changes card goes. A turn runs from one thing the user said to the next.
@@ -670,19 +595,18 @@ function toolSummary(calls: Call[]): string {
     counts[k] = (counts[k] || 0) + 1;
     if (c.path) (files[k] = files[k] || new Set()).add(c.path);
   }
-  const n = (x: number, one: string, many: string) => `${x} ${x === 1 ? one : many}`;
   const parts = order.map((k) => {
     const x = counts[k]; const f = files[k]?.size || x;
     switch (k) {
-      case 'shell': return 'ran ' + n(x, 'shell command', 'shell commands');
-      case 'edit': return 'edited ' + n(f, 'file', 'files');
-      case 'read': return 'read ' + n(f, 'file', 'files');
-      case 'search': return n(x, 'search', 'searches');
-      case 'web': return n(x, 'web lookup', 'web lookups');
-      case 'agent': return 'ran ' + n(x, 'subagent', 'subagents');
-      case 'helper': return 'asked ' + n(x, 'helper', 'helpers');
+      case 'shell': return 'ran ' + plural(x, 'shell command', 'shell commands');
+      case 'edit': return 'edited ' + plural(f, 'file', 'files');
+      case 'read': return 'read ' + plural(f, 'file', 'files');
+      case 'search': return plural(x, 'search', 'searches');
+      case 'web': return plural(x, 'web lookup', 'web lookups');
+      case 'agent': return 'ran ' + plural(x, 'subagent', 'subagents');
+      case 'helper': return 'asked ' + plural(x, 'helper', 'helpers');
     }
-    return 'used ' + n(x, 'other tool', 'other tools');
+    return 'used ' + plural(x, 'other tool', 'other tools');
   });
   const line = parts.join(', ');
   return line.charAt(0).toUpperCase() + line.slice(1);
@@ -799,7 +723,7 @@ function ToolGroup({ it, now, bx }: { it: Item; now: number; bx: BoxCtx }) {
         <div class="calls">
           {calls.map((c, i) => c.agent ? <SubagentGroup key={i} c={c} now={now} bx={bx} />
             : c.helper ? <HelperRunGroup key={i} c={c} now={now} /> : <CallLine key={i} c={c} now={now} bx={bx} />)}
-          {it.truncated && <div class="faint small">Cut short here; the terminal has the rest.</div>}
+          {it.truncated && <div class="faint small">{CUT_SHORT}</div>}
         </div>
       ) : (liveAgents.length > 0 || helpers.length > 0) && (
         <div class="calls">
@@ -849,7 +773,24 @@ async function copyCode(e: any) {
   setTimeout(() => { b.textContent = 'Copy'; b.classList.remove('done'); }, 1400);
 }
 
-function ChatItem({ it, now, bx, w, tms, onReply }: { it: Item; now: number; bx: BoxCtx; w?: Work; tms?: any[] | null; onReply?: (t: string) => void }) {
+// Whether an item has a call still running, so its timers tick.
+const ticking = (it: Item) => (it.calls || []).some((c: Call) => c.running || c.agent?.running || c.helper?.running);
+
+// An agent's reply: its markdown made into HTML once per change, not on
+// every redraw of the chat.
+function AssistantItem({ it, w, tms }: { it: Item; w?: Work; tms?: any[] | null }) {
+  const html = useMemo(() => markdown(it.markdown || '') + (it.truncated ? '<p class="faint small">' + CUT_SHORT + '</p>' : ''), [it.markdown, it.truncated]);
+  return (
+    <div class="md-wrap">
+      <div class="md" onClick={copyCode} dangerouslySetInnerHTML={{ __html: html }} />
+      {w && <MessageTake w={w} it={it} tms={tms || null} />}
+    </div>
+  );
+}
+
+// One item of the chat. Drawn again only when its props change: the chat
+// passes now (the ticking clock) only to an item with a call running.
+const ChatItem = memo(function ChatItem({ it, now, bx, w, tms, onReply }: { it: Item; now: number; bx: BoxCtx; w?: Work; tms?: any[] | null; onReply?: (t: string) => void }) {
   switch (it.kind) {
     case 'pair': return w && it.pair ? <PairChatCard it={it} w={w} tms={tms || null} onReply={onReply || (() => {})} /> : null;
     case 'workflow': return <WorkflowCard it={it} workId={w?.id || ''} ro={!!w?.offline} />;
@@ -859,16 +800,10 @@ function ChatItem({ it, now, bx, w, tms, onReply }: { it: Item; now: number; bx:
         <div class="bubble-row"><div>
           {it.images > 0 && <div class="imgs">{Array.from({ length: it.images }).map((_, i) => <span key={i}>▧</span>)}</div>}
           {it.text && <div class="bubble">{it.text}</div>}
-          {it.truncated && <div class="faint small" style="text-align:right">Cut short here; the terminal has the rest.</div>}
+          {it.truncated && <div class="faint small" style="text-align:right">{CUT_SHORT}</div>}
         </div></div>
       );
-    case 'assistant':
-      return (
-        <div class="md-wrap">
-          <div class="md" onClick={copyCode} dangerouslySetInnerHTML={{ __html: markdown(it.markdown || '') + (it.truncated ? '<p class="faint small">Cut short here; the terminal has the rest.</p>' : '') }} />
-          {w && <MessageTake w={w} it={it} tms={tms || null} />}
-        </div>
-      );
+    case 'assistant': return <AssistantItem it={it} w={w} tms={tms} />;
     case 'tools': return <ToolGroup it={it} now={now} bx={bx} />;
     case 'question':
       return (
@@ -878,8 +813,6 @@ function ChatItem({ it, now, bx, w, tms, onReply }: { it: Item; now: number; bx:
           <div class={'small ' + (it.answered ? 'faint' : 'c-warning')}>{it.answered ? 'Answered' : 'Waiting for your answer'}</div>
         </div>
       );
-    case 'approval':
-      return <div class={'small ' + (it.pending ? 'c-warning' : 'muted')}>⛉ {it.tool} <span class="mono">{it.input}</span></div>;
     case 'note': return <div class="note">✱ {it.text}</div>;
     case 'approved': {
       const a = it.approved;
@@ -887,21 +820,27 @@ function ChatItem({ it, now, bx, w, tms, onReply }: { it: Item; now: number; bx:
       const head = a.state === 'auto' ? 'Auto-approved (your setting)' : a.state === 'declined' ? 'You declined' : a.state === 'failed' ? 'You approved, but it failed' : 'You approved';
       return (
         <div class={'small ' + (a.state === 'failed' ? 'c-danger' : 'muted')}>✓ {head}: {a.state === 'declined' ? a.summary : a.outcome || a.summary}
-          {a.url && <> · <a href={a.url} target="_blank" rel="noopener">Open</a></>}</div>
+          {a.url && <> · <a href={safeHref(a.url)} target="_blank" rel="noopener">Open</a></>}</div>
       );
     }
   }
   return null;
-}
+});
 
 function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTerminal, tms, onReply }: any) {
   const box = useRef<HTMLDivElement>(null);
   const bottom = useRef(true);
   const [unseen, setUnseen] = useState(false);
   const isWorking = working(w);
-  const runningCall = (thread?.items || []).some((it: Item) => (it.calls || []).some((c: Call) => c.running || c.agent?.running || c.helper?.running));
-  const bx: BoxCtx = { name: w.build_box ? boxTitle(w.build_box) : undefined, act: w.build_box ? boxAct : undefined };
+  const runningCall = (thread?.items || []).some(ticking);
+  const boxName = w.build_box ? boxTitle(w.build_box) : undefined;
+  const act = w.build_box ? boxAct : undefined;
+  const bx: BoxCtx = useMemo(() => ({ name: boxName, act }), [boxName, act]);
   const now = useNow(isWorking || runningCall);
+  // The same function every render, so the chat's items needn't redraw.
+  const replyTo = useRef(onReply);
+  replyTo.current = onReply;
+  const reply = useCallback((t: string) => replyTo.current?.(t), []);
   const changes = useMemo(() => turnChanges(thread?.items || []), [thread?.items]);
   const items: Item[] = thread?.items || [];
   const lastUser = [...items].reverse().find((x) => x.kind === 'user');
@@ -957,7 +896,9 @@ function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTer
           <div class="empty" style="padding-top:120px"><b>Nothing said yet</b>The agent's conversation shows here as it goes.</div>
         ) : items.map((it) => (
           <Fragment key={it.id}>
-            <ChatItem it={it} now={now} bx={bx} w={w} tms={tms} onReply={onReply} />
+            <Boundary fallback={<div class="small faint">This part of the conversation couldn't be shown. The terminal has it.</div>}>
+              <ChatItem it={it} now={ticking(it) ? now : 0} bx={bx} w={w} tms={tms} onReply={reply} />
+            </Boundary>
             {changes[it.id] && <ChangesCard files={changes[it.id]} folder={w.folder} onDiff={onDiff} ro={!!w.offline} />}
           </Fragment>
         ))}
@@ -982,18 +923,31 @@ function WorkingLine({ at, now, act }: { at: number; now: number; act?: any }) {
 
 // ---- cards over the composer ---------------------------------------------
 
+// Answers the dialog on screen as it was read (p.seen), then loads it
+// again. The daemon refuses an answer to a dialog that changed since (409):
+// changed says so, and it loads again too. Other errors are thrown.
+async function answerPrompt(id: string, p: any, body: any, onReload: () => void, changed: () => void) {
+  try { await api(wpath(id) + '/prompt', { method: 'POST', body: { seen: p.seen, ...body } }); }
+  catch (e: any) { if (e?.status !== 409) throw e; changed(); }
+  onReload();
+}
+
 function PromptCard({ w, p, onTerminal, onReload }: any) {
   const [reply, setReply] = useState('');
   const [ticked, setTicked] = useState<string[]>([]);
+  // One answer at a time: a second press while the first is on its way
+  // would answer a dialog that's gone (409).
+  const [busy, run] = useAction();
   useEffect(() => { setTicked((p.options || []).filter((o: any) => o.checked).map((o: any) => o.key)); }, [p.seen]);
-  const answer = async (body: any) => {
-    try { await api(wpath(w.id) + '/prompt', { method: 'POST', body: { seen: p.seen, ...body } }); onReload(); }
-    catch (e: any) { if (e.status === 409) { showToast('The dialog changed; showing it again.'); onReload(); } else fail(e); }
-  };
+  const answer = (body: any) => run(() => answerPrompt(w.id, p, body, onReload, () => showToast('The dialog changed; showing it again.')));
+  // A number key picks that option, unless it's typed somewhere, held with
+  // a modifier, mid-composition, already taken, or a sheet is open.
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.defaultPrevented) return;
       const t = e.target as HTMLElement;
-      if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT')) return;
+      if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      if (document.querySelector('.backdrop')) return;
       if ((p.kind === 'permission' || !p.multi) && (p.options || []).some((o: any) => o.key === e.key)) { e.preventDefault(); answer({ choose: e.key }); }
     };
     window.addEventListener('keydown', k);
@@ -1023,13 +977,13 @@ function PromptCard({ w, p, onTerminal, onReload }: any) {
           <div class="row">
             {opts.map((o: any, i: number) => (
               <button key={o.key} title={o.label + ' (press ' + o.key + ')'}
-                class={'btn ' + (i === 0 ? 'primary' : o.label.toLowerCase().startsWith('no') ? 'danger' : '')}
+                class={'btn ' + (i === 0 ? 'primary' : o.label.toLowerCase().startsWith('no') ? 'danger' : '')} disabled={busy}
                 onClick={() => answer({ choose: o.key })}>{short(o.label)} <span class="k">{o.key}</span></button>
             ))}
           </div>
           <form class="row" style="flex-wrap:nowrap" onSubmit={(e: any) => { e.preventDefault(); if (reply.trim()) { answer({ text: reply.trim() }); setReply(''); } }}>
             <input class="field card-in" placeholder="Or tell Claude what to do instead…" value={reply} onInput={(e: any) => setReply(e.target.value)} />
-            <button class="btn" type="submit" disabled={!reply.trim()}>Send</button>
+            <button class="btn" type="submit" disabled={busy || !reply.trim()}>Send</button>
           </form>
         </Fragment>
       ) : (
@@ -1037,16 +991,16 @@ function PromptCard({ w, p, onTerminal, onReload }: any) {
           <div class="ttl">{p.prompt}</div>
           <div style="display:flex;flex-direction:column;gap:4px">
             {opts.map((o: any) => (
-              <button key={o.key} class="opt" onClick={() => p.multi ? setTicked(ticked.includes(o.key) ? ticked.filter((k) => k !== o.key) : [...ticked, o.key]) : answer({ choose: o.key })}>
+              <button key={o.key} class="opt" disabled={busy && !p.multi} onClick={() => p.multi ? setTicked(ticked.includes(o.key) ? ticked.filter((k) => k !== o.key) : [...ticked, o.key]) : answer({ choose: o.key })}>
                 <span class="key">{p.multi ? (ticked.includes(o.key) ? '✓' : '') : o.key}</span>
                 <span><div style="font-weight:500;font-size:13px">{o.label}</div>{o.description && <div class="d">{o.description}</div>}</span>
               </button>
             ))}
           </div>
-          {p.multi && <button class="btn primary" style="align-self:flex-start" disabled={!ticked.length} onClick={() => answer({ choose: opts.map((o: any) => o.key).filter((k: string) => ticked.includes(k)).join(',') })}>Submit</button>}
+          {p.multi && <button class="btn primary" style="align-self:flex-start" disabled={busy || !ticked.length} onClick={() => answer({ choose: opts.map((o: any) => o.key).filter((k: string) => ticked.includes(k)).join(',') })}>Submit</button>}
           {p.other && <form class="row" style="flex-wrap:nowrap" onSubmit={(e: any) => { e.preventDefault(); if (reply.trim()) { answer({ text: reply.replace(/\n/g, ' ').trim() }); setReply(''); } }}>
             <input class="field card-in" placeholder="Something else…" value={reply} onInput={(e: any) => setReply(e.target.value)} />
-            <button class="btn" type="submit" disabled={!reply.trim()}>Send</button>
+            <button class="btn" type="submit" disabled={busy || !reply.trim()}>Send</button>
           </form>}
         </Fragment>
       )}
@@ -1073,8 +1027,6 @@ function cardRound(items?: Item[]): any {
   return pl && (pl.held || ['starting', 'sent', 'after'].includes(pl.phase)) ? r : null;
 }
 
-const firstOf = (t: any) => firstName({ login: t.login, name: t.name || '' });
-function andNames(n: string[]) { return n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1]; }
 
 // The plan card. A plan Lasagna holds ("Plan ready · nothing started"):
 // Start, Start in auto mode, feedback (words and checked concerns) and Get
@@ -1092,6 +1044,8 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload, onBig, expanded }: a
   const [off, setOff] = useState<string[]>([]);
   const [reply, setReply] = useState('');
   const [menu, setMenu] = useState(false);
+  const menuRef = useRef<HTMLSpanElement>(null);
+  usePopover(menuRef, menu, setMenu);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   useEffect(() => { setOff([]); setErr(''); }, [round?.id, pl?.version]);
@@ -1100,9 +1054,9 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload, onBig, expanded }: a
   const done = (e: any) => {
     if (e?.status === 409 && p) { setErr('The plan changed; showing it again.'); onReload(); } else setErr(e?.message || String(e));
   };
-  const generic = async (body: any) => {
+  const generic = (body: any) => {
     setErr('');
-    try { await api(wpath(w.id) + '/prompt', { method: 'POST', body: { seen: p.seen, ...body } }); onReload(); } catch (e) { done(e); }
+    answerPrompt(w.id, p, body, onReload, () => setErr('The plan changed; showing it again.')).catch(done);
   };
   const act = async (action: string, extra?: any) => {
     if (remote && p) {
@@ -1126,9 +1080,9 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload, onBig, expanded }: a
     else generic({ text });
   };
   const text = pl ? pl.revised || pl.plan : p?.input;
-  const sentNames = takes.filter((t) => (t.sent || []).length).map(firstOf);
+  const sentNames = takes.filter((t) => (t.sent || []).length).map(firstName);
   const canAddress = !held && !after && p && n > 0 && pl && ['ready', 'timed_out', 'taking'].includes(phase);
-  const people = (tms || []).filter((t: any) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0);
+  const people = (tms || []).filter(hasProfile);
   const status = held ? 'Plan ready · nothing started' : phase === 'starting' ? 'Starting…' : phase === 'sent' && !p ? 'Revising with your feedback…'
     : after ? 'Takes came back after the plan was approved' : 'Waiting for your approval';
   const showTakes = pl && phase !== 'revised' && takes.length > 0;
@@ -1145,17 +1099,17 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload, onBig, expanded }: a
       {!after && <div class={'md plan-md' + (expanded ? ' big' : '')} onClick={copyCode} dangerouslySetInnerHTML={{ __html: markdown(text || '') }} />}
       {pl && phase === 'revised' && (
         <div class="plan-shaped small">
-          {sentNames.length ? 'Shaped by takes from ' + profilesOf(sentNames) : takes.length ? profilesOf(takes.map(firstOf)) + ' had no concerns' : 'Revised with your feedback'}
+          {sentNames.length ? 'Shaped by takes from ' + profilesOf(sentNames) : takes.length ? profilesOf(takes.map(firstName)) + ' had no concerns' : 'Revised with your feedback'}
           {sentNames.length > 0 && <details><summary class="muted">What they raised</summary>
             <ul>{takes.flatMap((t) => (t.concerns || []).filter((c: any) => (t.sent || []).includes(c.id)).map((c: any) =>
-              <li key={t.login + c.id}><b>{firstOf(t)}:</b> {c.say} {c.from_text && <span class="faint">({c.from_text})</span>}</li>))}</ul>
+              <li key={t.login + c.id}><b>{firstName(t)}:</b> {c.say} {c.from_text && <span class="faint">({c.from_text})</span>}</li>))}</ul>
           </details>}
         </div>
       )}
       {showTakes && (
         <div class="plan-takes">
           <div class="row small"><b>Review profiles' takes</b>{round.rule_name && <span class="muted">from your rule "{round.rule_name}"</span>}</div>
-          {takes.some((t) => t.state === 'running') && <div class="small muted"><span class="spin" /> Getting takes from {profilesOf(takes.filter((t) => t.state === 'running').map(firstOf))}…</div>}
+          {takes.some((t) => t.state === 'running') && <div class="small muted"><span class="spin" /> Getting takes from {profilesOf(takes.filter((t) => t.state === 'running').map(firstName))}…</div>}
           {takes.filter((t) => t.state !== 'running').map((t) => {
             const cs = (t.concerns || []).filter((c: any) => !(after || held) || !(t.sent || []).includes(c.id));
             if (t.state === 'failed') return <div key={t.login} class="plan-take small muted"><Avatar t={t} size={24} /> {profileOf(t.name || t.login)}: the take didn't finish{t.error ? ' (' + t.error + ')' : ''}</div>;
@@ -1196,7 +1150,7 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload, onBig, expanded }: a
           {!held && canAddress && <button class="btn" disabled={busy} onClick={() => act('send_back', { concerns: checked })}>Send back with these</button>}
           {!held && <button class={'btn' + (canAddress ? '' : ' primary')} disabled={busy} onClick={() => act('approve')}>{pl ? 'Approve as is' : 'Approve'}</button>}
           <span class="grow" />
-          {!remote && people.length > 0 && <span class="wf-tm-wrap">
+          {!remote && people.length > 0 && <span class="wf-tm-wrap" ref={menuRef}>
             <button class="btn quiet" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>{takes.length ? 'Get another take' : 'Get takes'} ▾</button>
             {menu && <div class="menu plan-menu" role="menu">{people.map((t: any) => <button key={t.login} role="menuitem" onClick={() => another(t.login)}>{t.name || t.login}</button>)}</div>}
           </span>}
@@ -1275,9 +1229,11 @@ function slashMatches(q: string, cmds: any[]) {
 }
 
 // A chip under the composer that opens a menu (the model or the mode).
-function ChipMenu({ label, title, disabled, open, onToggle, children }: any) {
+function ChipMenu({ label, title, disabled, open, onToggle, onClose, children }: any) {
+  const ref = useRef<HTMLSpanElement>(null);
+  usePopover(ref, open, onClose);
   return (
-    <span style="position:relative">
+    <span ref={ref} style="position:relative">
       <button class="chip" disabled={disabled} onClick={onToggle} aria-haspopup="menu" aria-expanded={open} title={title}>{label} <span class="faint" style="font-size:9px">▾</span></button>
       {open && <div class="pop" role="menu" style="bottom:calc(100% + 6px);left:0;min-width:180px">{children}</div>}
     </span>
@@ -1295,7 +1251,7 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
   const [text, setText] = useState(() => ls.get('draft.' + w.id));
   useEffect(() => { if (text.trim()) ls.set('draft.' + w.id, text); else ls.del('draft.' + w.id); }, [text]);
   const [focus, setFocus] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction();
   const [uploading, setUploading] = useState(false);
   const [cmds, setCmds] = useState<any[]>(BUILTINS);
   const [pick, setPick] = useState(0);
@@ -1327,12 +1283,6 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
   const loadState = () => api(wpath(w.id) + '/mode').then((s: any) => setSt(s || {})).catch(() => {});
   useEffect(() => { setSt({}); api(wpath(w.id) + '/commands').then((c: any) => setCmds(Array.isArray(c) && c.length ? c : BUILTINS)).catch(() => setCmds(BUILTINS)); }, [w.id]);
   useEffect(() => { if (!w.offline && !switching) loadState(); }, [w.id, w.status]);
-  useEffect(() => {
-    if (!pop) return;
-    const off = () => setPop('');
-    const t = setTimeout(() => window.addEventListener('click', off), 0);
-    return () => { clearTimeout(t); window.removeEventListener('click', off); };
-  }, [pop]);
 
   const q = disabled || closedFor === text ? undefined : /^\/([^\s]*)$/.exec(text)?.[1];
   const found = q !== undefined ? slashMatches(q, cmds).slice(0, 40) : [];
@@ -1355,25 +1305,21 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
     const to = w.node ? null : mentionRoute(t, w.pair?.login, tms || []);
     if (to) {
       if (!to.question) { showToast('Type your question after @' + firstName({ login: to.login, name: (tms || []).find((x: any) => x.login === to.login)?.name })); return; }
-      setBusy(true);
-      try {
+      await run(async () => {
         const it = await askPair(w.id, to.question, 'composer', to.login);
         setText(''); ls.del('draft.' + w.id); setTimeout(grow);
         onAsked?.(it);
-      } catch (e) { fail(e); }
-      setBusy(false);
+      });
       return;
     }
-    setBusy(true);
-    try {
+    await run(async () => {
       await api(wpath(w.id) + '/send', { method: 'POST', body: { text: t, enter: true } });
       setText(''); ls.del('draft.' + w.id); setTimeout(grow);
       // A command that opens its own screen (/model, /mcp, ...) shows up in
       // the terminal, so go there.
       const name = /^\/([^\s]+)/.exec(t)?.[1];
       if (name && cmds.find((c) => c.name === name)?.interactive) onTerminal();
-    } catch (e) { fail(e); }
-    setBusy(false);
+    });
   };
   const interrupt = () => api(wpath(w.id) + '/keys', { method: 'POST', body: { keys: ['Escape'] } }).catch(fail);
   const upload = async (files: File[]) => {
@@ -1381,9 +1327,8 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
     if (!imgs.length || disabled) return;
     setUploading(true);
     for (const [i, f] of imgs.entries()) {
-      const name = f.name && f.name !== 'image.png' ? f.name : `pasted-${i + 1}.${f.type.split('/')[1] || 'png'}`;
       try {
-        const a = await api(wpath(w.id) + '/attachments?name=' + enc(name), { method: 'POST', raw: f });
+        const a = await uploadAttachment(w.id, f, i);
         const path = !w.node && w.folder ? w.folder.replace(/\/$/, '') + '/' + a.path : a.path;
         setText((t) => t + (t && !/\s$/.test(t) ? ' ' : '') + path + ' ');
       } catch (e) { fail(e); }
@@ -1444,6 +1389,7 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
         onInput={(e: any) => { setText(e.target.value); grow(); }}
         onPaste={(e: any) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); upload(f as File[]); } }}
         onKeyDown={(e: any) => {
+          if (composing(e)) return;
           if (matches.length) {
             if (e.key === 'ArrowDown') { e.preventDefault(); setPick((pick + 1) % matches.length); return; }
             if (e.key === 'ArrowUp') { e.preventDefault(); setPick((pick - 1 + matches.length) % matches.length); return; }
@@ -1469,7 +1415,7 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
           <input type="file" accept="image/*,application/pdf" multiple class="sr" disabled={disabled} onChange={(e: any) => { upload([...e.target.files]); e.target.value = ''; }} /></label>
         <ChipMenu label={<Fragment><span aria-hidden="true">◇</span> {modelName(st.model)}</Fragment>} disabled={disabled} open={pop === 'model'}
           title={st.model ? `Model: ${st.model}. Choosing one sends /model.` : 'The model shows once the agent has answered.'}
-          onToggle={() => setPop(pop === 'model' ? '' : 'model')}>
+          onToggle={() => setPop(pop === 'model' ? '' : 'model')} onClose={() => setPop('')}>
           {modelChoices(st.model, models).map(([id, label]) => (
             <button key={id} role="menuitemradio" aria-checked={isCurrentModel(id, st.model)} onClick={() => setModel(id)}>
               <span class="check">{isCurrentModel(id, st.model) ? '✓' : ''}</span>{label}</button>
@@ -1480,7 +1426,7 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
         <ChipMenu label={<Fragment><span aria-hidden="true">{switching ? '…' : modeSymbol(st.mode)}</span> {switching ? 'Switching…' : modeKnown ? modeLabel(st.mode) : 'Mode'}</Fragment>}
           disabled={disabled || !modeKnown || switching} open={pop === 'mode'}
           title={modeKnown ? 'Permission mode. Choosing one presses Shift+Tab until Claude shows it.' : "Claude's mode shows when its input box is on screen."}
-          onToggle={() => setPop(pop === 'mode' ? '' : 'mode')}>
+          onToggle={() => setPop(pop === 'mode' ? '' : 'mode')} onClose={() => setPop('')}>
           {MODES.map(([m, l]) => (
             <button key={m} role="menuitemradio" aria-checked={st.mode === m} onClick={() => setMode(m)}><span class="check">{st.mode === m ? '✓' : ''}</span>{l}</button>
           ))}
@@ -1525,7 +1471,8 @@ const termTheme = () => Look.xtermTheme() ||
 
 function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
   const box = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState<'connecting' | 'live' | 'gone'>('connecting');
+  // gone while it retries, failed once it has stopped retrying.
+  const [state, setState] = useState<'connecting' | 'live' | 'gone' | 'failed'>('connecting');
   // Fitting is on by default on a phone, where the pane's own width can't be read.
   const [fit, setFit] = useState(ls.get('fit') ? ls.get('fit') === '1' : isPhone());
   const ws = useRef<WebSocket | null>(null);
@@ -1536,15 +1483,20 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
   // last frame said.
   const [back, setBack] = useState(false);
   const backRef = useRef(false);
+  const reconnect = useRef(() => {});
 
+  // Read through a ref: the socket's open and the resize observer, set up
+  // once per work, call the one sendFit and must see Fit as it is now.
+  const fitRef = useRef(fit);
+  fitRef.current = fit;
   const sendFit = useCallback(() => {
     const el = box.current; const s = ws.current;
     if (!el || !s || s.readyState !== 1) return;
-    if (!fit) { s.send(JSON.stringify({ t: 'unfit' })); return; }
+    if (!fitRef.current) { s.send(JSON.stringify({ t: 'unfit' })); return; }
     const cols = Math.floor((el.clientWidth - 8) / (FIT_FONT * CHAR_W));
     const rows = Math.floor((el.clientHeight - 8) / (FIT_FONT * LINE_H));
     s.send(JSON.stringify({ t: 'fit', cols, rows }));
-  }, [fit]);
+  }, []);
 
   const scale = () => {
     const el = box.current; const t = term.current;
@@ -1585,7 +1537,8 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
       ws.current = s;
       s.onopen = () => { setState('live'); tries = 0; sendFit(); };
       s.onmessage = (m) => {
-        const f = JSON.parse(m.data);
+        let f: any;
+        try { f = JSON.parse(m.data); } catch { return; }
         if (!!f.scrolled !== backRef.current) { backRef.current = !!f.scrolled; setBack(!!f.scrolled); }
         if (f.cols !== size.current.cols || f.rows !== size.current.rows) {
           size.current = { cols: f.cols, rows: f.rows };
@@ -1599,10 +1552,10 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
       };
       s.onclose = () => {
         if (stop) return;
-        setState('gone');
-        if (tries++ < 20) timer = setTimeout(connect, Math.min(1000 * tries, 5000));
+        if (tries++ < 20) { setState('gone'); timer = setTimeout(connect, Math.min(1000 * tries, 5000)); } else setState('failed');
       };
     };
+    reconnect.current = () => { clearTimeout(timer); tries = 0; connect(); };
     connect();
     const ro = new ResizeObserver(() => { scale(); sendFit(); });
     ro.observe(box.current);
@@ -1622,12 +1575,13 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
       <div class="surface term-card">
         {live ? <div ref={box} class="box" aria-label="Agent terminal" /> : null}
         {live && back && <div class="term-back small">Scrolled back · type or press Esc to return</div>}
-        {(!live || state === 'gone') && (
+        {(!live || state === 'gone' || state === 'failed') && (
           <div class="term-empty">
             {w.status === 'queued' && <Fragment><p>Queued. Its agent starts when you start it.</p><button class="btn primary" onClick={() => api(wpath(w.id) + '/start', { method: 'POST' }).catch(fail)}>Start</button></Fragment>}
             {w.status === 'ended' && <Fragment><p>The agent has ended.</p><button class="btn primary" onClick={onResume}>Resume</button></Fragment>}
             {w.status === 'completed' && <p>Completed {when(w.completed)}.</p>}
             {live && state === 'gone' && <p>The agent's terminal isn't reachable right now. Retrying…</p>}
+            {live && state === 'failed' && <Fragment><p>The agent's terminal isn't reachable.</p><button class="btn primary" onClick={() => reconnect.current()}>Reconnect</button></Fragment>}
           </div>
         )}
       </div>
@@ -1676,7 +1630,7 @@ function InputBar({ w }: { w: Work }) {
         <label for="say" class="sr">Message to the agent</label>
         <textarea id="say" class="field grow" rows={1} placeholder="Type into the terminal" value={text}
           onInput={(e: any) => { setText(e.target.value); e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 'px'; }}
-          onKeyDown={(e: any) => { if (e.key === 'Enter' && !e.shiftKey && !isPhone()) { e.preventDefault(); send(); } }} />
+          onKeyDown={(e: any) => { if (e.key === 'Enter' && !e.shiftKey && !isPhone() && !composing(e)) { e.preventDefault(); send(); } }} />
         <button class="btn primary" onClick={send} disabled={!text.trim()}>Send</button>
       </div>
       <div class="keys" role="toolbar" aria-label="Keys">
@@ -1692,10 +1646,19 @@ function InputBar({ w }: { w: Work }) {
 const buildBoxes = (machines: any[]) => machines.filter((m) => m.cloud);
 const boxOf = (w: Work, machines: any[]) => (w.build_box ? buildBoxes(machines).find((m) => m.cloud.id === w.build_box.id) : undefined);
 
+// A build box as a work names it.
+const boxRef = (m: any) => ({ provider: m.cloud.provider, id: m.cloud.id, name: m.name });
+
 // Moves a work's heavy commands to a build box, or back to this Mac.
 function setBuildBox(w: Work, m: any) {
-  const box = m ? { provider: m.cloud.provider, id: m.cloud.id, name: m.name } : { provider: '', id: '' };
-  return api(wpath(w.id), { method: 'PATCH', body: { build_box: box } }).catch(fail);
+  return api(wpath(w.id), { method: 'PATCH', body: { build_box: m ? boxRef(m) : { provider: '', id: '' } } }).catch(fail);
+}
+
+// Uploads the ith file attached to a work. A pasted screenshot (the
+// browser calls them all image.png) is named pasted-<i+1>.<type>.
+function uploadAttachment(workId: string, f: File, i: number) {
+  const name = f.name && f.name !== 'image.png' ? f.name : `pasted-${i + 1}.${f.type.split('/')[1] || 'png'}`;
+  return api(wpath(workId) + '/attachments?name=' + enc(name), { method: 'POST', raw: f });
 }
 
 // Beside the Builds chip while the work's box runs its commands: a pulsing
@@ -1712,18 +1675,14 @@ function BoxActivityPill({ a }: { a: any }) {
 // switchable any time, with the ports forwarded from its box.
 function BuildsChip({ w, machines, act, host }: any) {
   const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    const off = () => setOpen(false);
-    const t = setTimeout(() => window.addEventListener('click', off), 0);
-    return () => { clearTimeout(t); window.removeEventListener('click', off); };
-  }, [open]);
+  const ref = useRef<HTMLSpanElement>(null);
+  usePopover(ref, open, setOpen);
   const boxes = buildBoxes(machines);
   const current = boxOf(w, machines);
   const ports: any[] = current?.cloud?.sync?.ports || [];
   const on = !!w.build_box;
   return (
-    <span class="builds" style="position:relative">
+    <span class="builds" ref={ref} style="position:relative">
       <button class={'pill-builds' + (on ? ' on' : '')} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="Where this work's builds and tests run">
         <span aria-hidden="true">{on ? '▤' : '▭'}</span><span class="builds-label">Builds: {on ? boxTitle(w.build_box) : host}</span>
         {ports.length > 0 && <span class="muted builds-label">· {ports.length} port{ports.length === 1 ? '' : 's'}</span>}
@@ -1741,7 +1700,7 @@ function BuildsChip({ w, machines, act, host }: any) {
           {ports.length > 0 && <Fragment>
             <hr /><div class="pop-h">Forwarded from {current?.name || 'the box'}</div>
             {ports.map((p) => (
-              <a key={p.remote} role="menuitem" class="pop-a" href={`http://localhost:${p.local}`} target="_blank" rel="noopener"
+              <a key={p.remote} role="menuitem" class="pop-a" href={`http://localhost:${p.local}`} target="_blank" rel="noopener" onClick={() => setOpen(false)}
                 title={`Port ${p.remote} on the box, forwarded to the daemon's Mac`}>localhost:{p.local}{p.local === p.remote ? '' : `  (box :${p.remote})`}</a>
             ))}
           </Fragment>}
@@ -1852,7 +1811,7 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }
       {(w.tickets || []).length > 0 && <Group title="Tickets">
         {w.tickets.map((t: any) => (
           <div key={t.key}>
-            <div class="line"><span class="faint">▭</span><a class="t" href={t.url} target="_blank" rel="noopener" style="font-weight:600;color:var(--text)">{t.key}</a>{t.status && <span class="tag">{t.status}</span>}</div>
+            <div class="line"><span class="faint">▭</span><a class="t" href={safeHref(t.url)} target="_blank" rel="noopener" style="font-weight:600;color:var(--text)">{t.key}</a>{t.status && <span class="tag">{t.status}</span>}</div>
             {t.title && <div class="small muted" style="padding-left:19px">{t.title}</div>}
           </div>
         ))}
@@ -1883,7 +1842,7 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }
             <div class="small faint">{repo}</div>
             {prs.map((p) => { const [g, c] = glyph(p); return (
               <div class="line" key={p.url}><span class={c} style="width:12px">{g}</span>
-                <a href={p.url} target="_blank" rel="noopener" style="font-weight:500;color:var(--text)">#{p.number}</a>
+                <a href={safeHref(p.url)} target="_blank" rel="noopener" style="font-weight:500;color:var(--text)">#{p.number}</a>
                 <span class="t grow" style="color:var(--text2)">{p.title}</span>
                 {!ro && <button class="icon rm" style="width:20px;height:20px" title={`Remove #${p.number} from this work (the PR itself stays)`} aria-label={'Remove #' + p.number + ' from this work'}
                   onClick={() => api(wpath(id) + '/linked-prs?url=' + enc(p.url), { method: 'DELETE' }).catch(fail)}>×</button>}</div>
@@ -1896,7 +1855,7 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }
         {(w.links || []).map((l: any) => (
           <div class="line" key={l.n}>
             <span class="faint" style="width:12px" aria-hidden="true">{({ artifact: '✦', wiki: '❡', doc: '▤' } as Record<string, string>)[l.kind] || '↗'}</span>
-            <a class="t grow" href={l.url} target="_blank" rel="noopener" style="color:var(--text)">{l.title || l.url}</a>
+            <a class="t grow" href={safeHref(l.url)} target="_blank" rel="noopener" style="color:var(--text)">{l.title || l.url}</a>
             {!done && <button class="icon" style="width:20px;height:20px" aria-label={'Remove ' + (l.title || l.url)} onClick={() => api(wpath(id) + '/links/' + l.n, { method: 'DELETE' }).catch(fail)}>×</button>}
           </div>
         ))}
@@ -2092,20 +2051,19 @@ function RoomChip({ hint, children }: any) {
 // Plan mode's last choice, per repo: the first of the machine's repos the
 // summary names, else "" (any). Works add repos as they go, so the summary
 // is the only hint of one.
-const PLAN_KEY = 'lasagna.planMode';
 function planRepoKey(summary: string, repos: string[]) {
   const low = summary.toLowerCase();
   return repos.find((r) => new RegExp('(^|[^a-z0-9_-])' + r.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^a-z0-9_-])').test(low)) || '';
 }
 function planChoices(): Record<string, boolean> {
-  try { return JSON.parse(localStorage.getItem(PLAN_KEY) || '{}') || {}; } catch { return {}; }
+  try { return JSON.parse(ls.get('planMode') || '{}') || {}; } catch { return {}; }
 }
 function planChoice(repo: string) {
   const c = planChoices();
   return repo in c ? !!c[repo] : !!c[''];
 }
 function rememberPlan(repo: string, on: boolean) {
-  try { localStorage.setItem(PLAN_KEY, JSON.stringify({ ...planChoices(), [repo]: on, '': on })); } catch { /* private window */ }
+  ls.set('planMode', JSON.stringify({ ...planChoices(), [repo]: on, '': on }));
 }
 
 // Whether a helper is allowed: an empty list allows all.
@@ -2145,29 +2103,38 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
   const urls = useMemo(() => files.map((f) => URL.createObjectURL(f)), [files]);
   useEffect(() => () => urls.forEach((u) => URL.revokeObjectURL(u)), [urls]);
   const keys = [...new Set((summary.match(/\b[A-Z][A-Z0-9]+-\d+\b/g) || []))];
+  // Once the work is made, a failed upload or start is tried again on its
+  // own: Create doesn't make a second work.
+  const going = useRef(false);
+  const made = useRef('');
+  const uploaded = useRef(new Set<File>());
   const make = async (e: Event) => {
     e.preventDefault();
-    if (!summary.trim()) return;
-    setBusy(true);
+    if (!summary.trim() || going.current) return;
+    going.current = true; setBusy(true);
     try {
-      ls.set('space', space.trim());
-      rememberPlan(planKey, planMode);
-      const m = !node && box ? boxes.find((x: any) => x.cloud.id === box) : null;
-      // Made held so the images are there before the agent starts.
-      const w = await api('/works', { method: 'POST', body: {
-        summary: summary.trim(), jira_space: keys.length ? undefined : space.trim() || undefined, hold: true, node: node || undefined,
-        helpers: brigade?.installed ? useHelpers : undefined,
-        plan_mode: planMode || undefined,
-        pair: !node && pair ? pair : undefined,
-        build_box: m ? { provider: m.cloud.provider, id: m.cloud.id, name: m.name } : undefined,
-      } });
-      for (const [i, f] of files.entries()) {
-        const name = f.name && f.name !== 'image.png' ? f.name : `pasted-${i + 1}.${(f.type.split('/')[1] || 'png')}`;
-        await api(wpath(w.id) + '/attachments?name=' + enc(name), { method: 'POST', raw: f });
+      if (!made.current) {
+        ls.set('space', space.trim());
+        rememberPlan(planKey, planMode);
+        const m = !node && box ? boxes.find((x: any) => x.cloud.id === box) : null;
+        // Made held so the images are there before the agent starts.
+        const w = await api('/works', { method: 'POST', body: {
+          summary: summary.trim(), jira_space: keys.length ? undefined : space.trim() || undefined, hold: true, node: node || undefined,
+          helpers: brigade?.installed ? useHelpers : undefined,
+          plan_mode: planMode || undefined,
+          pair: !node && pair ? pair : undefined,
+          build_box: m ? boxRef(m) : undefined,
+        } });
+        made.current = w.id;
       }
-      await api(wpath(w.id) + '/start', { method: 'POST' });
-      onMade(w.id);
-    } catch (err) { fail(err); setBusy(false); }
+      for (const [i, f] of files.entries()) {
+        if (uploaded.current.has(f)) continue;
+        await uploadAttachment(made.current, f, i);
+        uploaded.current.add(f);
+      }
+      await api(wpath(made.current) + '/start', { method: 'POST' });
+      onMade(made.current);
+    } catch (err) { fail(err); going.current = false; setBusy(false); }
   };
   const names = (helpers?.roster || []).map((a: any) => a.name).filter((n: string) => helperAllowed(n, helpers?.allowed));
   return (
@@ -2230,7 +2197,7 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
         )}
         <div class="acts">
           <button type="button" class="btn" onClick={onClose}>Cancel</button>
-          <button class="btn primary" type="submit" disabled={busy || !summary.trim()}>{busy ? 'Creating…' : 'Create'}</button>
+          <button class="btn primary" type="submit" disabled={busy || !summary.trim()}>{busy ? 'Creating…' : made.current ? 'Try again' : 'Create'}</button>
         </div>
       </form>
     </Sheet>
@@ -2280,14 +2247,12 @@ function EditSummary({ w, onClose }: any) {
 // holds work saved nowhere else, unless the user discards it.
 function Complete({ w, onClose }: any) {
   const [unsaved, setUnsaved] = useState<any[] | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction();
   useEffect(() => { api(wpath(w.id) + '/unsaved').then((u: any) => setUnsaved(u || [])).catch(() => setUnsaved([])); }, [w.id]);
-  const go = async (discard: boolean) => {
-    setBusy(true);
+  const go = (discard: boolean) => run(async () => {
     try { await api(wpath(w.id) + '/complete', { method: 'POST', body: discard ? { discard: true } : {} }); showToast('Completed'); onClose(); }
-    catch (e: any) { if (e.status === 409 && e.json?.unsaved) setUnsaved(e.json.unsaved); else fail(e); }
-    setBusy(false);
-  };
+    catch (e: any) { if (e.status === 409 && e.json?.unsaved) setUnsaved(e.json.unsaved); else throw e; }
+  });
   return (
     <Sheet title="Complete this work?" onClose={onClose}>
       <h2>Complete this work?</h2>
@@ -2324,9 +2289,15 @@ function MoveSheet({ w, to, label, onClose, onMoved }: any) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [conflicts, setConflicts] = useState<any[] | null>(null);
+  // Why the check failed: Move isn't offered until one succeeds.
+  const [checkErr, setCheckErr] = useState('');
   const [done, setDone] = useState<any>(null);
-  const check = () => api(wpath(w.id) + '/move/check', { method: 'POST', body: { machine: to } })
-    .then((c: any) => setConflicts(c?.conflicts || [])).catch(() => setConflicts([]));
+  const check = () => {
+    setCheckErr('');
+    return api(wpath(w.id) + '/move/check', { method: 'POST', body: { machine: to } })
+      .then((c: any) => setConflicts(c?.conflicts || []))
+      .catch((e: any) => { setConflicts(null); setCheckErr(e.message || String(e)); });
+  };
   useEffect(() => { check(); }, [w.id, to]);
   const blocked = (conflicts || []).some((c) => c.blocker);
   const go = async (replace: boolean) => {
@@ -2368,9 +2339,10 @@ function MoveSheet({ w, to, label, onClose, onMoved }: any) {
         ? <span class="small muted">{conflicts.length === 1 ? 'Those commits are kept on a backup branch, lasagna/backup/' + conflicts[0].branch + '-…' : 'Those commits are kept on backup branches: ' + conflicts.map((c) => 'lasagna/backup/' + c.branch + '-…').join(', ')}</span>
         : (!conflicts || conflicts.length === 0) && <span class="small muted">Uncommitted changes stop the move: commit them first.</span>}
       {error && <div class="small c-danger" style="overflow-wrap:anywhere">{error}</div>}
+      {checkErr && <div class="small c-danger" style="overflow-wrap:anywhere">Couldn't check what would stop the move: {checkErr}</div>}
       <div class="acts">
         <button class="btn" onClick={onClose}>Cancel</button>
-        {conflicts && conflicts.length > 0
+        {checkErr ? <button class="btn primary" onClick={check}>Check again</button> : conflicts && conflicts.length > 0
           ? <button class="btn primary" disabled={busy || blocked} onClick={() => go(true)}>{busy ? 'Moving…' : 'Replace ' + label + "'s " + (conflicts.length === 1 ? 'branch' : 'branches') + ' and move'}</button>
           : <button class="btn primary" disabled={busy || conflicts === null} onClick={() => go(false)}>{busy ? 'Moving…' : conflicts === null ? 'Checking…' : 'Move'}</button>}
       </div>
@@ -2381,7 +2353,7 @@ function MoveSheet({ w, to, label, onClose, onMoved }: any) {
 function History({ onClose }: any) {
   const [list, setList] = useState<Work[] | null>(null);
   useEffect(() => { api('/works?status=completed').then((l: any) => setList((l || []).sort((a: Work, b: Work) => (b.completed || 0) - (a.completed || 0)))).catch(fail); }, []);
-  const link = (w: Work) => allPRs(w)[0]?.url || (w.tickets || []).find((t: any) => t.url)?.url;
+  const link = (w: Work) => safeHref(allPRs(w)[0]?.url || (w.tickets || []).find((t: any) => t.url)?.url);
   return (
     <Sheet title="Completed" onClose={onClose}>
       <h2>Completed {list && <span class="faint" style="font-weight:400;font-size:14px">{list.length}</span>}<span class="grow" /><button class="btn" onClick={onClose}>Done</button></h2>
@@ -2426,6 +2398,7 @@ function Switcher({ works, onPick, onClose }: { works: Work[]; onPick: (id: stri
             aria-controls="sw-list" aria-activedescendant={found[at] ? 'sw-' + at : undefined}
             onInput={(e: any) => setQ(e.target.value)}
             onKeyDown={(e: any) => {
+              if (composing(e)) return;
               if (e.key === 'ArrowDown') { e.preventDefault(); if (found.length) setI((at + 1) % found.length); }
               else if (e.key === 'ArrowUp') { e.preventDefault(); if (found.length) setI((at - 1 + found.length) % found.length); }
               else if (e.key === 'Enter') { e.preventDefault(); if (found[at]) onPick(found[at].id); }
@@ -2683,7 +2656,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
       { label: 'Add link…', run: () => setSheet({ kind: 'link', w: x }), disabled: !!x.offline },
       { label: 'Show terminal', run: () => { pick(x.id); setTerm(true); }, disabled: !!x.offline },
       { label: 'Show diff', run: () => setSheet({ kind: 'diff', w: x }), disabled: !!x.offline },
-      ...(x.status !== 'completed' && (tms || []).some(builtTm) ? ['-', ...(tms || []).filter(builtTm).slice(0, 6).map((t: any) => ({
+      ...(x.status !== 'completed' && (tms || []).some(hasProfile) ? ['-', ...(tms || []).filter(hasProfile).slice(0, 6).map((t: any) => ({
         label: `Get a take from ${profileOf(firstName(t))}`, run: () => startTake(x, t), disabled: !!takeBlocker(x, nodes), title: takeBlocker(x, nodes) || undefined,
       }))] : []),
       ...(x.status === 'ended' ? [{ label: 'Resume agent', run: () => api(wpath(x.id) + '/resume', { method: 'POST' }).catch(fail), disabled: !!x.offline }] : []),
@@ -2734,7 +2707,11 @@ function Main({ onLogout }: { onLogout: () => void }) {
   const prompt = w ? prompts[w.id] : null;
   const boxAct = w && w.build_box ? boxes[w.id] : undefined;
   const round = w ? (prompt?.kind === 'plan' ? openPlanRound(chats[w.id]?.items) : cardRound(chats[w.id]?.items)) : null;
+  // The approvals bar, drawn once: at the top of the sidebar on a phone's
+  // works list (the only screen showing it), else over the work.
+  const phone = usePhone();
   const bar = <ApprovalBar works={works} onView={(id) => { setSheet(null); pick(id); }} />;
+  const barInSide = phone && screen === 'list';
   // Asked a teammate from the composer: the question shows in the chat at
   // once (and in the pair's tab when it's the pair), and fills in on events.
   const asked = (it: any) => {
@@ -2759,10 +2736,10 @@ function Main({ onLogout }: { onLogout: () => void }) {
         tmCount={tms ? tms.length : null} onTeammates={() => { setDrawer(false); setSheet({ kind: 'teammates' }); }}
         onCollapse={isWide() ? () => setSideHidden(true) : undefined}
         onPick={pick} onMenu={workMenu} onNew={() => setSheet({ kind: 'new' })} onHistory={() => setSheet({ kind: 'history' })}
-        onMachines={() => openSettings('machines')} onSettings={() => openSettings('')} top={bar} />
+        onMachines={() => openSettings('machines')} onSettings={() => openSettings('')} top={barInSide ? bar : null} />
       <div class="scrim" onClick={() => setDrawer(false)} />
       <main class="center">
-        {bar}
+        {!barInSide && bar}
         {w ? (
           <Fragment>
             <Header w={w} machines={machines} boxAct={boxAct} host={host} shipping={!!shipping[w.id]}
@@ -2834,4 +2811,13 @@ function Main({ onLogout }: { onLogout: () => void }) {
   );
 }
 
-render(<App />, document.getElementById('app')!);
+// Should drawing fail anyway, the page says so instead of going blank.
+const Broken = () => (
+  <div class="login"><div class="surface" style="padding:24px;display:flex;flex-direction:column;gap:12px;width:min(380px,100%)">
+    <h1 style="margin:0;font-size:20px;display:flex;align-items:center;gap:8px"><Mark /> Lasagna</h1>
+    <p class="muted" style="margin:0">Something went wrong showing this page.</p>
+    <button class="btn primary" onClick={() => location.reload()}>Reload</button>
+  </div></div>
+);
+
+render(<Boundary fallback={<Broken />}><App /></Boundary>, document.getElementById('app')!);

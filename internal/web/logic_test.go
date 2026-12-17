@@ -48,7 +48,7 @@ func runChecks(t *testing.T, name, checks string) {
 func TestWebLogic(t *testing.T) {
 	runChecks(t, "logic_check.ts", `
 import { viewportFrame, mentionQuery, mentionCandidates, mentionRoute, approvalVerb, approvalPlace, approvalTitle, pendingApprovals,
-  deliveryLine, pairSendable, pairLabel, pairPlace, pairUnread, mergePairItem, autoApproveText, shortLink } from './logic';
+  deliveryLine, pairSendable, pairLabel, pairPlace, pairUnread, mergePairItem, autoApproveText, shortLink, markdown } from './logic';
 import { keepWork } from './route';
 const eq = (got: any, want: any, what: string) => {
   const g = JSON.stringify(got), w = JSON.stringify(want);
@@ -106,6 +106,13 @@ eq(mergePairItem(p, { id: 'pi-2', login: 'dana-q' })!.items!.map((x: any) => x.i
 eq(mergePairItem(p, { id: 'pi-1', login: 'dana-q', ignored: true })!.items!.length, 0, 'merge drops ignored');
 eq(mergePairItem(p, { id: 'pi-3', login: 'dmoss' }), p, "another teammate's answer stays out");
 eq(shortLink('https://github.com/acme/billing-service/pull/640'), 'billing-service #640', 'short link');
+
+// Markdown: emphasis stays out of links and code, and text that looks like
+// the renderer's own placeholders is only text.
+eq(markdown('See [a_b_c](https://x.dev/a**b**c) and *\x60x*y\x60*'),
+  '<p>See <a href="https://x.dev/a**b**c" target="_blank" rel="noopener">a_b_c</a> and <em><code>x*y</code></em></p>', 'markdown nesting');
+eq(markdown('**[_why_](https://x.dev)** <b>'), '<p><strong><a href="https://x.dev" target="_blank" rel="noopener"><em>why</em></a></strong> &lt;b&gt;</p>', 'markdown link text');
+eq(markdown('a \u00007\u0000 b'), '<p>a 7 b</p>', 'markdown NUL');
 
 eq(keepWork('?work=mini%3Aw-92fa&login=bad', ''), '/?work=mini%3Aw-92fa', 'keeps the work');
 eq(keepWork('?login=bad', ''), '/', 'nothing to keep');

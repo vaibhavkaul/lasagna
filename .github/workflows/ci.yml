@@ -46,6 +46,12 @@ jobs:
             exit 1
           fi
 
+      # The web UI's TypeScript, type-checked against the small hand-written
+      # declarations in internal/web/types. No package.json: npx fetches
+      # the compiler.
+      - name: Web type check
+        run: npx --yes -p typescript@5 tsc -p internal/web --noEmit
+
       - name: Test
         run: go test ./...
 
