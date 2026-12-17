@@ -7,7 +7,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'preact/hooks'
 import { Terminal } from '@xterm/xterm';
 import {
   ls, setSignedOut, HttpError, api, enc, wpath, wsURL, isPhone, isWide, when, ago, took, since, useNow,
-  showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText, tapFocus,
+  showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText, tapFocus, Boundary,
 } from './common';
 import { Settings } from './settings';
 import { WorkflowsSheet, WorkflowCard } from './workflows';
@@ -882,7 +882,9 @@ function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTer
           <div class="empty" style="padding-top:120px"><b>Nothing said yet</b>The agent's conversation shows here as it goes.</div>
         ) : items.map((it) => (
           <Fragment key={it.id}>
-            <ChatItem it={it} now={now} bx={bx} w={w} tms={tms} onReply={onReply} />
+            <Boundary fallback={<div class="small faint">This part of the conversation couldn't be shown. The terminal has it.</div>}>
+              <ChatItem it={it} now={now} bx={bx} w={w} tms={tms} onReply={onReply} />
+            </Boundary>
             {changes[it.id] && <ChangesCard files={changes[it.id]} folder={w.folder} onDiff={onDiff} ro={!!w.offline} />}
           </Fragment>
         ))}
@@ -2758,4 +2760,13 @@ function Main({ onLogout }: { onLogout: () => void }) {
   );
 }
 
-render(<App />, document.getElementById('app')!);
+// Should drawing fail anyway, the page says so instead of going blank.
+const Broken = () => (
+  <div class="login"><div class="surface" style="padding:24px;display:flex;flex-direction:column;gap:12px;width:min(380px,100%)">
+    <h1 style="margin:0;font-size:20px;display:flex;align-items:center;gap:8px"><Mark /> Lasagna</h1>
+    <p class="muted" style="margin:0">Something went wrong showing this page.</p>
+    <button class="btn primary" onClick={() => location.reload()}>Reload</button>
+  </div></div>
+);
+
+render(<Boundary fallback={<Broken />}><App /></Boundary>, document.getElementById('app')!);

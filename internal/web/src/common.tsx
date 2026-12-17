@@ -1,6 +1,6 @@
 // What the web UI's screens share: the API, formatting, the toast, and a
 // few small pieces drawn the same way everywhere.
-import { h } from 'preact';
+import { h, Component } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
 import { deliveryLine } from './logic';
 
@@ -121,6 +121,14 @@ function hue(name: string) { let s = 0; for (const c of name) s += c.codePointAt
 export function Badge({ name }: { name: string }) {
   const c = hue(name);
   return <span class="badge" style={`color:${c};background:${c}29`}>{initials(name)}</span>;
+}
+
+// Catches an error drawing what's inside it and shows fallback instead, so
+// one bad piece (a chat item, say) can't take the whole page down.
+export class Boundary extends Component<{ fallback?: any; children?: any }, { failed: boolean }> {
+  state = { failed: false };
+  componentDidCatch(e: any) { console.error(e); this.setState({ failed: true }); }
+  render() { return this.state.failed ? (this.props.fallback ?? null) : this.props.children; }
 }
 
 // A status dot: ok green, warn amber, danger red, unknown grey.
