@@ -12,6 +12,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -241,21 +242,60 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		// A browser signed in to the web UI carries a session cookie.
-		if s.webSignedIn(r) {
+		if s.hasToken(r) {
 			next(w, r)
 			return
 		}
-		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if got == "" {
-			got = r.URL.Query().Get("token")
-		}
-		if subtle.ConstantTimeCompare([]byte(got), []byte(s.Token)) != 1 {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		// A browser signed in to the web UI carries a session cookie. Any
+		// page on this host sends it too (cookies don't care about the
+		// port), so a change must also come from the web UI's own origin.
+		if s.webSignedIn(r) {
+			if why := crossSite(r); why != "" {
+				http.Error(w, why, http.StatusForbidden)
+				return
+			}
+			next(w, r)
 			return
 		}
-		next(w, r)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 	}
+}
+
+// hasToken reports whether a request carries the daemon's token, as a
+// bearer token (the CLI and the Mac app) or in ?token=.
+func (s *Server) hasToken(r *http.Request) bool {
+	got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if got == "" {
+		got = r.URL.Query().Get("token")
+	}
+	return got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(s.Token)) == 1
+}
+
+// crossSite says why a request signed in by the session cookie can't
+// change anything, or "" when it may. Reads always may. A change must have
+// a JSON body (or an image, for an upload), which a plain HTML form or a
+// no-CORS fetch can't send, and come from this daemon's own origin.
+func crossSite(r *http.Request) string {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return ""
+	}
+	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	upload := r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/attachments")
+	if ct != "application/json" && !(upload && (ct == "application/octet-stream" || strings.HasPrefix(ct, "image/"))) {
+		return "a change from the web UI must be sent as application/json"
+	}
+	if o := r.Header.Get("Origin"); o != "" {
+		u, err := url.Parse(o)
+		if err != nil || !strings.EqualFold(u.Host, r.Host) {
+			return "a change from the web UI must come from its own page"
+		}
+		return ""
+	}
+	if r.Header.Get("Sec-Fetch-Site") == "same-origin" {
+		return ""
+	}
+	return "a change from the web UI must come from its own page"
 }
 
 // Reap marks works whose session is gone as ended, once.
