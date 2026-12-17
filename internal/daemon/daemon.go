@@ -248,11 +248,11 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// Watch marks works whose tmux session has gone as ended, and runs until
-// ctx ends.
 // Reap marks works whose session is gone as ended, once.
 func (s *Server) Reap() { s.reap() }
 
+// Watch marks works whose tmux session has gone as ended, and runs until
+// ctx ends.
 func (s *Server) Watch(ctx context.Context) {
 	t := time.NewTicker(2 * time.Second)
 	defer t.Stop()

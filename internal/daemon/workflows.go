@@ -76,7 +76,8 @@ func (s *Server) wfPrevPath() string { return filepath.Join(s.StateDir, "workflo
 
 func (s *Server) rulesPath() string { return workflows.File(s.StateDir) }
 
-// readRules reads a rules file, cached until it changes.
+// readRules reads a rules file. This machine's own rules file is cached
+// until its modification time changes; the main's rules are read each time.
 func (s *Server) readRules(path string) []api.Workflow {
 	info, err := os.Stat(path)
 	if err != nil {

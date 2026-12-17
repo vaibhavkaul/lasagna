@@ -75,7 +75,7 @@ type boxState struct {
 	syncMu sync.Mutex
 	// wake is the wake under way, which other callers wait on.
 	wake *wakeOp
-	// hosts is the box's ssh login and when it ends.
+	// login is the box's ssh login and when it ends.
 	login cloud.SSHLogin
 	// busy counts commands running; runs maps a run id to the work.
 	busy int
