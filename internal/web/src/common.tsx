@@ -37,7 +37,19 @@ export async function api(path: string, opts: { method?: string; body?: any; raw
 export const enc = encodeURIComponent;
 export const wpath = (id: string) => '/works/' + enc(id);
 export const wsURL = (path: string) => (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + path;
-export const isPhone = () => window.matchMedia('(max-width: 699px)').matches;
+const PHONE = '(max-width: 699px)';
+export const isPhone = () => window.matchMedia(PHONE).matches;
+// isPhone, kept current: the component draws again when it changes.
+export function usePhone() {
+  const [on, setOn] = useState(isPhone);
+  useEffect(() => {
+    const m = window.matchMedia(PHONE);
+    const f = () => setOn(m.matches);
+    m.addEventListener('change', f);
+    return () => m.removeEventListener('change', f);
+  }, []);
+  return on;
+}
 export const isWide = () => window.matchMedia('(min-width: 1100px)').matches;
 export const when = (unix: number) => (unix ? new Date(unix * 1000).toLocaleString() : '');
 

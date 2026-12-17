@@ -6,7 +6,7 @@ import { h, render, Fragment } from 'preact';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'preact/hooks';
 import { Terminal } from '@xterm/xterm';
 import {
-  ls, setSignedOut, HttpError, api, enc, wpath, wsURL, isPhone, isWide, when, ago, took, since, useNow, plural, useAction,
+  ls, setSignedOut, HttpError, api, enc, wpath, wsURL, isPhone, usePhone, isWide, when, ago, took, since, useNow, plural, useAction,
   showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText, tapFocus, Boundary, composing, memo, usePopover,
 } from './common';
 import { Settings } from './settings';
@@ -2700,7 +2700,11 @@ function Main({ onLogout }: { onLogout: () => void }) {
   const prompt = w ? prompts[w.id] : null;
   const boxAct = w && w.build_box ? boxes[w.id] : undefined;
   const round = w ? (prompt?.kind === 'plan' ? openPlanRound(chats[w.id]?.items) : cardRound(chats[w.id]?.items)) : null;
+  // The approvals bar, drawn once: at the top of the sidebar on a phone's
+  // works list (the only screen showing it), else over the work.
+  const phone = usePhone();
   const bar = <ApprovalBar works={works} onView={(id) => { setSheet(null); pick(id); }} />;
+  const barInSide = phone && screen === 'list';
   // Asked a teammate from the composer: the question shows in the chat at
   // once (and in the pair's tab when it's the pair), and fills in on events.
   const asked = (it: any) => {
@@ -2725,10 +2729,10 @@ function Main({ onLogout }: { onLogout: () => void }) {
         tmCount={tms ? tms.length : null} onTeammates={() => { setDrawer(false); setSheet({ kind: 'teammates' }); }}
         onCollapse={isWide() ? () => setSideHidden(true) : undefined}
         onPick={pick} onMenu={workMenu} onNew={() => setSheet({ kind: 'new' })} onHistory={() => setSheet({ kind: 'history' })}
-        onMachines={() => openSettings('machines')} onSettings={() => openSettings('')} top={bar} />
+        onMachines={() => openSettings('machines')} onSettings={() => openSettings('')} top={barInSide ? bar : null} />
       <div class="scrim" onClick={() => setDrawer(false)} />
       <main class="center">
-        {bar}
+        {!barInSide && bar}
         {w ? (
           <Fragment>
             <Header w={w} machines={machines} boxAct={boxAct} host={host} shipping={!!shipping[w.id]}
