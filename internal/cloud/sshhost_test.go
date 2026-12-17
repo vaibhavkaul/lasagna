@@ -25,6 +25,11 @@ func TestParseSSHG(t *testing.T) {
 	if want := "/usr/bin/ssh -J hop1.example.com -W [%h]:%p hop2.example.com"; l.ProxyCommand != want {
 		t.Errorf("proxy = %q, want %q", l.ProxyCommand, want)
 	}
+	// ssh takes a destination's port only in ssh:// form.
+	l = ParseSSHG("hostname devbox\nproxyjump ops@bastion.example.com:2222\n", "/home/sample", func(string) bool { return false })
+	if want := "/usr/bin/ssh -W [%h]:%p ssh://ops@bastion.example.com:2222"; l.ProxyCommand != want {
+		t.Errorf("proxy with a port = %q, want %q", l.ProxyCommand, want)
+	}
 }
 
 // An ssh the timeout ends is an error, not a command that failed.
