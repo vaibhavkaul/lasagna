@@ -39,7 +39,9 @@ import (
 type machineRecord struct {
 	Name string `json:"name"`
 	// Alias is an SSH host's alias in ~/.ssh/config.
-	Alias        string             `json:"alias,omitempty"`
+	Alias string `json:"alias,omitempty"`
+	// Home is the box user's home folder, where its end of the tunnel is.
+	Home         string             `json:"home,omitempty"`
 	Stages       []api.MachineStage `json:"stages"`
 	SleepMinutes int                `json:"sleep_minutes"`
 	Transport    string             `json:"transport,omitempty"`
@@ -607,12 +609,17 @@ func (s *Server) machineConnect(p cloud.Provider, id string) error {
 		s.setStage(id, api.StageConnect, func(st *api.MachineStage) { st.State, st.Step, st.Error = api.StageRunning, what, "" })
 	}
 	ctx := context.Background()
-	if n, on := s.machineNode(name); on && s.transportUp(id) {
+	if n, on := s.machineNode(name); on && s.transportUp(id) && !n.Legacy {
 		s.setStage(id, api.StageConnect, func(st *api.MachineStage) {
 			st.State, st.Step, st.Detail = api.StageDone, "", "joined as "+n.Name+" over "+rec.Machine.Transport
 		})
 		return nil
 	}
+	// A machine that joined before node connections were encrypted moves
+	// over: its daemon restarts on the binary checked below, and it joins
+	// again over TLS.
+	old, err := s.Store.FindNode(name)
+	legacy := err == nil && old.Legacy
 	step("checking Lasagna on it")
 	if err := s.ensureBinary(ctx, p, id); err != nil {
 		return s.failStage(id, api.StageConnect, err, "")
@@ -626,7 +633,7 @@ func (s *Server) machineConnect(p cloud.Provider, id string) error {
 		return s.failStage(id, api.StageConnect, fmt.Errorf("setting up Claude Code on it: %w", err), "")
 	}
 	step("starting its daemon")
-	out, err := s.boxSSH(ctx, p, id, cloud.DaemonScript(false), nil)
+	out, err := s.boxSSH(ctx, p, id, cloud.DaemonScript(legacy), nil)
 	systemd, running := cloud.ParseDaemon(out)
 	if err != nil || !running {
 		return s.failStage(id, api.StageConnect, errors.New("its daemon didn't start"), tail(out, 20))
@@ -641,18 +648,19 @@ func (s *Server) machineConnect(p cloud.Provider, id string) error {
 	if err := s.startTransport(p, id, 60*time.Second); err != nil {
 		return s.failStage(id, api.StageConnect, err, "")
 	}
-	if _, on := s.machineNode(name); !on {
+	if n, on := s.machineNode(name); !on || n.Legacy {
 		step("joining this Mac")
 		code, err := s.newInvite(name, false)
 		if err != nil {
 			return s.failStage(id, api.StageConnect, err, "")
 		}
-		if out, err := s.boxSSH(ctx, p, id, cloud.JoinCommand(code, name), nil); err != nil {
+		// The invite goes on stdin: never in the box's process list.
+		if out, err := s.boxSSH(ctx, p, id, cloud.JoinCommand(name), strings.NewReader(code+"\n")); err != nil {
 			return s.failStage(id, api.StageConnect, errors.New("lasagna join failed"), tail(out, 20))
 		}
 		deadline := time.Now().Add(connectWait)
 		for {
-			if _, on := s.machineNode(name); on {
+			if n, on := s.machineNode(name); on && !n.Legacy {
 				break
 			}
 			if time.Now().After(deadline) {
@@ -691,13 +699,14 @@ func (s *Server) boxLogin(id string) cloud.SSHLogin {
 	return b.login
 }
 
-// ensureBinary makes sure the box has this daemon's lasagna. A release was
-// installed by the bootstrap; a test build is uploaded when the box's copy
-// differs, from LASAGNA_MACHINE_BINARY or else
-// <state>/machine-bin/lasagna-linux-<arch> (Linux builds of the same source).
+// ensureBinary makes sure the box has this daemon's lasagna. A release is
+// installed (by the bootstrap, or here when this Mac moved to another
+// one); a test build is uploaded when the box's copy differs, from
+// LASAGNA_MACHINE_BINARY or else <state>/machine-bin/lasagna-linux-<arch>
+// (Linux builds of the same source).
 func (s *Server) ensureBinary(ctx context.Context, p cloud.Provider, id string) error {
 	if cloud.IsRelease(s.Version) {
-		out, err := s.boxSSH(ctx, p, id, cloud.LasagnaBin+" version", nil)
+		out, err := s.boxSSH(ctx, p, id, cloud.LasagnaInstallScript(s.Version), nil)
 		if err != nil || !strings.Contains(out, s.Version) {
 			return fmt.Errorf("lasagna %s isn't on it (re-run the install): %s", s.Version, strings.TrimSpace(out))
 		}

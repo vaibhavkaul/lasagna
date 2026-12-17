@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -27,8 +29,13 @@ import (
 // this Mac, but this Mac reaches the box over ssh, so the Mac opens it and
 // keeps it open: an `ssh -R` forward where the box's sshd allows one (plain
 // hosts, AWS), or `lasagna relay` over the ssh session's stdin and stdout
-// (Daytona's gateway refuses every -R). Either way the box's daemon reaches
-// this one at 127.0.0.1:7434 and this daemon is never exposed.
+// (Daytona's gateway refuses every -R). Either way it ends at this daemon's
+// node socket (nodelisten.go), which serves only joining and connecting,
+// over TLS. On the box it listens on a unix socket in the box user's 0700
+// state folder (cloud.MainSocket); a forward falls back to the loopback
+// port cloud.MainPort when the box's sshd won't forward a unix socket, and
+// there the box's check of this daemon's certificate keeps another user
+// who takes the port first from posing as this Mac.
 
 // transport is one machine's supervisor.
 type transport struct {
@@ -39,6 +46,11 @@ type transport struct {
 	upCh    chan struct{} // closed when it comes up; replaced when it drops
 	kick    chan struct{}
 	started time.Time
+	// tcp is set once the box's sshd refused to forward a unix socket:
+	// the forward uses cloud.MainPort from then on. sockFails counts the
+	// refusals in a row.
+	tcp       bool
+	sockFails int
 }
 
 type transports struct {
@@ -162,6 +174,13 @@ func (s *Server) RestoreMachines() {
 		}
 		if p := s.machineProvider(rec.Provider); p != nil {
 			_ = s.startTransport(p, id, 0)
+			// A machine that joined before node connections were encrypted
+			// can't connect through the new tunnel: Connect moves it over.
+			if s.Store != nil {
+				if n, err := s.Store.FindNode(rec.Machine.Name); err == nil && n.Legacy {
+					s.kickMachine(id)
+				}
+			}
 		}
 		// Sign-in flows don't outlive the daemon: a waiting stage says
 		// what's left, not the flow that was under way.
@@ -224,12 +243,22 @@ func (s *Server) superviseTransport(ctx context.Context, p cloud.Provider, id st
 		login := s.boxLogin(id)
 		began := time.Now()
 		if login.ReverseForward {
-			err = s.forwardOnce(ctx, id, t)
+			var sock bool
+			sock, err = s.forwardOnce(ctx, p, id, t)
 			if err != nil && strings.Contains(err.Error(), "remote port forwarding failed") && ctx.Err() == nil {
 				// A session that died without the box noticing (this Mac
-				// slept, its network changed) still holds the port there.
+				// slept, its network changed) still holds the port or the
+				// socket there; or its sshd won't forward a socket at all.
 				fctx, cancel := context.WithTimeout(ctx, time.Minute)
-				_, _ = s.boxSSH(fctx, p, id, freeMainPort, nil)
+				if !sock {
+					_, _ = s.boxSSH(fctx, p, id, freeMainPort, nil)
+				} else {
+					_, _ = s.boxSSH(fctx, p, id, `rm -f "$HOME/`+cloud.MainSocket+`"`, nil)
+					if t.sockFails++; t.sockFails >= 2 {
+						t.tcp = true
+						log.Printf("machine %s: its sshd won't forward a unix socket; using 127.0.0.1:%d there (the box checks this Mac's certificate)", id, cloud.MainPort)
+					}
+				}
 				cancel()
 			}
 		} else {
@@ -280,13 +309,14 @@ func (b *tailBuffer) String() string {
 	return tail(strings.TrimSpace(b.buf.String()), 4)
 }
 
-// ForwardArgs is ssh's arguments for a machine's reverse forward: the box's
-// 127.0.0.1:7434 reaches this daemon at main, and a forward that can't be
-// set up ends the session (to be tried again) rather than leaving it dead.
-func ForwardArgs(config, alias, main string) []string {
+// ForwardArgs is ssh's arguments for a machine's reverse forward: remote
+// on the box (a unix socket path, or a loopback host:port) reaches this
+// daemon's node socket at local, and a forward that can't be set up ends
+// the session (to be tried again) rather than leaving it dead.
+func ForwardArgs(config, alias, remote, local string) []string {
 	return []string{"-F", config, "-N", "-T", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
-		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
-		"-R", "127.0.0.1:" + strconv.Itoa(cloud.MainPort) + ":" + main, alias}
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "StreamLocalBindUnlink=yes",
+		"-R", remote + ":" + local, alias}
 }
 
 // RelayArgs is ssh's arguments for a machine's relay session.
@@ -295,17 +325,23 @@ func RelayArgs(config, alias string) []string {
 		"-o", "ServerAliveCountMax=3", alias, cloud.RelayCommand}
 }
 
-// forwardOnce runs one ssh -R session until it ends.
-func (s *Server) forwardOnce(ctx context.Context, id string, t *transport) error {
+// forwardOnce runs one ssh -R session until it ends: to the box's
+// cloud.MainSocket (sock), unless its sshd refused that, when it's
+// MainPort.
+func (s *Server) forwardOnce(ctx context.Context, p cloud.Provider, id string, t *transport) (sock bool, err error) {
+	remote := "127.0.0.1:" + strconv.Itoa(cloud.MainPort)
+	if home := s.boxHome(ctx, p, id); home != "" && !t.tcp {
+		remote, sock = path.Join(home, cloud.MainSocket), true
+	}
 	var stderr tailBuffer
 	alias := boxsync.Alias(id)
 	pidFile := filepath.Join(boxsync.SSHDir(s.StateDir), "forward-"+alias+".pid")
 	// An ssh -R left by a daemon that stopped still holds the box's port.
 	killStale(pidFile, alias)
-	cmd := exec.CommandContext(ctx, sshProgram, ForwardArgs(boxsync.ConfigPath(s.StateDir), alias, s.mainAddr())...)
+	cmd := exec.CommandContext(ctx, sshProgram, ForwardArgs(boxsync.ConfigPath(s.StateDir), alias, remote, s.NodeSocketPath())...)
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
-		return err
+		return sock, err
 	}
 	_ = pidfile.Write(pidFile, cmd.Process.Pid)
 	defer os.Remove(pidFile)
@@ -313,13 +349,14 @@ func (s *Server) forwardOnce(ctx context.Context, id string, t *transport) error
 	go func() { done <- cmd.Wait() }()
 	select {
 	case err := <-done:
-		return fmt.Errorf("ssh -R ended: %v %s", err, stderr.String())
+		return sock, fmt.Errorf("ssh -R ended: %v %s", err, stderr.String())
 	case <-time.After(3 * time.Second):
 		// Still up with ExitOnForwardFailure: the forward is in place.
+		t.sockFails = 0
 		t.setUp(true, "")
 	}
-	err := <-done
-	return fmt.Errorf("ssh -R ended: %v %s", err, stderr.String())
+	err = <-done
+	return sock, fmt.Errorf("ssh -R ended: %v %s", err, stderr.String())
 }
 
 // relaySession is one ssh session running `lasagna relay` on the box.
@@ -345,10 +382,10 @@ func (s *Server) startRelay(ctx context.Context, id string) (*relaySession, erro
 		return nil, err
 	}
 	rs := &relaySession{cmd: cmd, done: make(chan error, 1), ready: make(chan struct{})}
-	main := s.mainAddr()
+	sock := s.NodeSocketPath()
 	go func() {
 		err := relay.ServeMain(relay.Stream{Reader: out, Writer: in, Closers: []io.Closer{in}},
-			func() (net.Conn, error) { return net.DialTimeout("tcp", main, 10*time.Second) }, rs.ready)
+			func() (net.Conn, error) { return net.DialTimeout("unix", sock, 10*time.Second) }, rs.ready)
 		_ = cmd.Process.Kill()
 		werr := cmd.Wait()
 		if err == nil {
@@ -426,6 +463,32 @@ func (s *Server) relayOnce(ctx context.Context, p cloud.Provider, id string, t *
 var freeMainPort = `for p in $( { sudo -n ss -tlnpH 'sport = :` + strconv.Itoa(cloud.MainPort) + `' 2>/dev/null || ss -tlnpH 'sport = :` + strconv.Itoa(cloud.MainPort) + `'; } | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u); do
   case "$(ps -o comm= -p "$p")" in sshd*) sudo -n kill "$p" 2>/dev/null || kill "$p" ;; esac
 done; true`
+
+// boxHome is the box user's home folder, asked once and kept: ssh -R
+// takes the box's socket path as it is, with no $HOME.
+func (s *Server) boxHome(ctx context.Context, p cloud.Provider, id string) string {
+	if rec, ok := s.boxRecord(id); ok && rec.Machine != nil && rec.Machine.Home != "" {
+		return rec.Machine.Home
+	}
+	hctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	out, err := s.boxSSH(hctx, p, id, `printf 'LASAGNA_HOME_DIR=%s\n' "$HOME"`, nil)
+	if err != nil {
+		return ""
+	}
+	// The output has ssh's own warnings in it too.
+	home := ""
+	for _, line := range strings.Split(out, "\n") {
+		if h, ok := strings.CutPrefix(strings.TrimSpace(line), "LASAGNA_HOME_DIR="); ok {
+			home = h
+		}
+	}
+	if !strings.HasPrefix(home, "/") || strings.ContainsAny(home, ": \t") {
+		return ""
+	}
+	s.updateMachine(id, func(m *machineRecord) { m.Home = home })
+	return home
+}
 
 // killStale ends the ssh a pid file names, when it still runs and is the
 // one for alias (a pid can be reused), and waits a moment for it to go.
