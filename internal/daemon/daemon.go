@@ -165,6 +165,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("POST /works/{id}/tickets/new", guard(s.newTicketHandler))
 	mux.HandleFunc("POST /works/{id}/prs", guard(s.openPRHandler))
 	mux.HandleFunc("POST /works/{id}/box/prepare", guard(s.boxPrepareHandler))
+	mux.HandleFunc("POST /works/{id}/box/alive", guard(s.boxAliveHandler))
 	mux.HandleFunc("POST /works/{id}/box/done", guard(s.boxDoneHandler))
 	mux.HandleFunc("GET /works/{id}/box/progress", guard(s.boxProgressHandler))
 	mux.HandleFunc("POST /works/{id}/box/look", guard(s.boxLookHandler))

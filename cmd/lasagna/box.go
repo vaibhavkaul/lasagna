@@ -122,11 +122,37 @@ func boxExec(c *client.Client, work, command, cwd string) (int, error) {
 		_ = c.DoneBox(work, p.Run)
 		return 0, fmt.Errorf("%s isn't in one of this work's worktrees, so it isn't on the box", cwd)
 	}
+	stopRenew := renewRun(c, work, p.Run)
 	code := runRemote(p, remote, command)
+	stopRenew()
 	if err := c.DoneBox(work, p.Run); err != nil {
 		fmt.Fprintln(os.Stderr, "lasagna: syncing back from the box:", err)
 	}
 	return code, nil
+}
+
+// renewEvery is how often the CLI tells the daemon a box command still
+// runs. The daemon holds a run for ten minutes from each renewal, so a
+// command killed before it can say it's done stops holding the box soon
+// after.
+var renewEvery = time.Minute
+
+// renewRun renews a command's run until the returned stop is called.
+func renewRun(c *client.Client, work, run string) (stop func()) {
+	done := make(chan struct{})
+	go func() {
+		t := time.NewTicker(renewEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				_ = c.RenewBox(work, run)
+			}
+		}
+	}()
+	return func() { close(done) }
 }
 
 // progressEvery is how often the CLI asks the daemon what a box command

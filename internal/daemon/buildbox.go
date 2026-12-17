@@ -44,6 +44,11 @@ var (
 	portEvery = 5 * time.Second
 	// keepAliveEvery resets a busy box's idle timer.
 	keepAliveEvery = 2 * time.Minute
+	// runLease is how long a command's run counts as running after its
+	// start or last renewal. The CLI renews it every minute while the
+	// command runs; one killed before it could say it was done stops
+	// keeping the box busy once this passes.
+	runLease = 10 * time.Minute
 )
 
 // UseMutagen swaps the Mutagen runner (tests); it returns the undo.
@@ -77,9 +82,11 @@ type boxState struct {
 	wake *wakeOp
 	// login is the box's ssh login and when it ends.
 	login cloud.SSHLogin
-	// busy counts commands running; runs maps a run id to the work.
-	busy int
-	runs map[string]string
+	// busy counts commands running; runs maps a run id to the work, and
+	// leases to when the run ends unless its CLI renews it.
+	busy   int
+	runs   map[string]string
+	leases map[string]time.Time
 	// stopKeep ends the keep-alive loop while busy.
 	stopKeep context.CancelFunc
 	// ports maps a remote port to the local one it's forwarded to;
@@ -424,7 +431,8 @@ func (s *Server) refreshSSH(ctx context.Context, p cloud.Provider, id string) er
 }
 
 // markBusy counts a command running on a box, and while any does, keeps
-// the provider's idle timer from stopping it.
+// the provider's idle timer from stopping it. The run holds the box for
+// runLease; RenewBox extends that while the command runs.
 func (s *Server) markBusy(p cloud.Provider, id, work string) string {
 	run := randomHex(8)
 	b := s.box(id)
@@ -432,6 +440,10 @@ func (s *Server) markBusy(p cloud.Provider, id, work string) string {
 	defer b.mu.Unlock()
 	b.busy++
 	b.runs[run] = work
+	if b.leases == nil {
+		b.leases = map[string]time.Time{}
+	}
+	b.leases[run] = time.Now().Add(runLease)
 	if b.stopKeep == nil {
 		ctx, cancel := context.WithCancel(context.Background())
 		b.stopKeep = cancel
@@ -439,6 +451,10 @@ func (s *Server) markBusy(p cloud.Provider, id, work string) string {
 			t := time.NewTicker(keepAliveEvery)
 			defer t.Stop()
 			for {
+				s.expireRuns(id, time.Now())
+				if ctx.Err() != nil {
+					return
+				}
 				kctx, kcancel := context.WithTimeout(ctx, listTimeout)
 				_ = p.KeepAlive(kctx, id)
 				kcancel()
@@ -451,6 +467,41 @@ func (s *Server) markBusy(p cloud.Provider, id, work string) string {
 		}()
 	}
 	return run
+}
+
+// expireRuns ends the box's runs whose lease ran out before now: their
+// command was killed before its CLI could say it was done.
+func (s *Server) expireRuns(id string, now time.Time) {
+	b := s.box(id)
+	b.mu.Lock()
+	var works []string
+	for run, until := range b.leases {
+		if now.After(until) {
+			works = append(works, b.runs[run])
+			b.endRunLocked(run)
+		}
+	}
+	b.mu.Unlock()
+	for _, w := range works {
+		s.announceBox(w)
+	}
+}
+
+// RenewBox extends a command's run on its work's box by runLease; the CLI
+// calls it while the command runs. A run that has already ended stays
+// ended.
+func (s *Server) RenewBox(workID, run string) error {
+	w, err := s.Store.Get(workID)
+	if err != nil || w.BuildBox == nil {
+		return err
+	}
+	b := s.box(w.BuildBox.ID)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.leases[run]; ok {
+		b.leases[run] = time.Now().Add(runLease)
+	}
+	return nil
 }
 
 // DoneBox ends a command's run: files the box wrote come back to this Mac
@@ -478,16 +529,24 @@ func (s *Server) releaseBox(w api.Work, run string) {
 	}
 	b := s.box(w.BuildBox.ID)
 	b.mu.Lock()
-	if _, ok := b.runs[run]; ok {
-		delete(b.runs, run)
-		b.busy--
-		if b.busy <= 0 && b.stopKeep != nil {
-			b.stopKeep()
-			b.stopKeep = nil
-		}
-	}
+	b.endRunLocked(run)
 	b.mu.Unlock()
 	s.announceBox(w.ID)
+}
+
+// endRunLocked forgets a run, and stops the keep-alive once none is left;
+// the caller holds b.mu.
+func (b *boxState) endRunLocked(run string) {
+	if _, ok := b.runs[run]; !ok {
+		return
+	}
+	delete(b.runs, run)
+	delete(b.leases, run)
+	b.busy--
+	if b.busy <= 0 && b.stopKeep != nil {
+		b.stopKeep()
+		b.stopKeep = nil
+	}
 }
 
 // boxBusy reports how many commands run on a box.
@@ -682,8 +741,8 @@ func (s *Server) boxSync(id string) *api.BoxSync {
 	return out
 }
 
-// HTTP: POST /works/{id}/box/prepare[?wait=1], POST /works/{id}/box/done,
-// GET /works/{id}/box/progress.
+// HTTP: POST /works/{id}/box/prepare[?wait=1], POST /works/{id}/box/alive,
+// POST /works/{id}/box/done, GET /works/{id}/box/progress.
 
 func (s *Server) boxPrepareHandler(w http.ResponseWriter, r *http.Request) {
 	wait := r.URL.Query().Get("wait") == "1"
@@ -693,6 +752,15 @@ func (s *Server) boxPrepareHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, out, err)
+}
+
+func (s *Server) boxAliveHandler(w http.ResponseWriter, r *http.Request) {
+	var req api.BoxDone
+	if !decode(w, r, &req) {
+		return
+	}
+	err := s.RenewBox(r.PathValue("id"), req.Run)
+	reply(w, http.StatusOK, map[string]bool{"ok": err == nil}, err)
 }
 
 func (s *Server) boxDoneHandler(w http.ResponseWriter, r *http.Request) {
