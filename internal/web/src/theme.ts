@@ -4,13 +4,12 @@
 // page draws before sign-in and with a daemon that has no themes; the last
 // appearance is cached so a reload paints in it straight away.
 import { useState, useEffect } from 'preact/hooks';
-import { api } from './common';
+import { api, ls } from './common';
 
 export type Mode = { colors: Record<string, string>; ansi: string[] };
 export type Theme = { id: string; name: string; about: string; mono?: boolean; font?: string; square?: boolean; bevel?: boolean; light: Mode; dark: Mode };
 export type Appearance = { mode: string; theme: string; themes?: Theme[] };
 
-const CACHE = 'lasagna.appearance';
 const MONO = '"SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
@@ -70,7 +69,7 @@ function changed() {
 }
 
 function save() {
-  try { localStorage.setItem(CACHE, JSON.stringify({ mode: state?.mode, theme: state?.theme, themes })); } catch { /* private mode */ }
+  ls.set('appearance', JSON.stringify({ mode: state?.mode, theme: state?.theme, themes }));
 }
 
 function take(a: Appearance) {
@@ -122,6 +121,6 @@ darkQuery.addEventListener?.('change', () => { if (state?.mode === 'system') cha
 
 // Paint in the last look this browser saw, before anything else draws.
 try {
-  const c = JSON.parse(localStorage.getItem(CACHE) || 'null');
+  const c = JSON.parse(ls.get('appearance') || 'null');
   if (c && Array.isArray(c.themes) && c.themes.length) { themes = c.themes; state = { mode: c.mode || 'system', theme: c.theme || 'lasagna' }; apply(); }
 } catch { /* nothing cached */ }

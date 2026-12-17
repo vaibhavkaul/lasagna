@@ -149,13 +149,16 @@ export async function copyText(s: string, quiet = false): Promise<boolean> {
 
 export function Mark() { return <span class="mark" aria-hidden="true"><i /><i /><i /></span>; }
 
-// A repo's two-letter mark, in a colour of its own.
+// A two-letter mark for a repo or a person ("billing-service" is BS, "Dana
+// Quill" DQ), and a colour of its own from a palette, the same every time.
 export function initials(name: string) {
-  const words = name.split(/[-_. ]/).filter(Boolean);
+  const words = name.split(/[\s._-]+/).filter(Boolean);
   return (words.length >= 2 ? words[0][0] + words[1][0] : name.slice(0, 2)).toUpperCase();
 }
 const HUES = ['#2dd4bf', '#818cf8', '#f472b6', '#fbbf24', '#60a5fa', '#a3e635', '#fb923c'];
-function hue(name: string) { let s = 0; for (const c of name) s += c.codePointAt(0) || 0; return HUES[s % HUES.length]; }
+export function hue(name: string, palette = HUES) { let s = 0; for (const c of name) s += c.codePointAt(0) || 0; return palette[s % palette.length]; }
+
+// A repo's mark, in its colour.
 export function Badge({ name }: { name: string }) {
   const c = hue(name);
   return <span class="badge" style={`color:${c};background:${c}29`}>{initials(name)}</span>;

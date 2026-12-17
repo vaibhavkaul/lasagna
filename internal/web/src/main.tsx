@@ -359,16 +359,15 @@ function useLive(enabled: boolean) {
 // "Lasagna vX is out", while the daemon knows of a newer version that
 // wasn't skipped. The update itself runs from the Mac app or the CLI;
 // dismissing hides it in this browser until the next version.
-const DISMISSED = 'lasagna.updateDismissed';
 function UpdateNotice({ live, tick }: { live: boolean; tick: number }) {
   const [v, setV] = useState('');
-  const [gone, setGone] = useState(() => { try { return localStorage.getItem(DISMISSED) || ''; } catch { return ''; } });
+  const [gone, setGone] = useState(() => ls.get('updateDismissed'));
   useEffect(() => {
     if (!live) return;
     api('/updates').then((st: any) => setV(st && st.notice ? st.latest : '')).catch(() => setV(''));
   }, [live, tick]);
   if (!v || v === gone) return null;
-  const dismiss = () => { setGone(v); try { localStorage.setItem(DISMISSED, v); } catch { /* private window */ } };
+  const dismiss = () => { setGone(v); ls.set('updateDismissed', v); };
   return (
     <div class="update-note" role="status">
       <span class="grow">Lasagna {v} is out: update from the Mac app or run <code>lasagna update</code></span>
@@ -2052,20 +2051,19 @@ function RoomChip({ hint, children }: any) {
 // Plan mode's last choice, per repo: the first of the machine's repos the
 // summary names, else "" (any). Works add repos as they go, so the summary
 // is the only hint of one.
-const PLAN_KEY = 'lasagna.planMode';
 function planRepoKey(summary: string, repos: string[]) {
   const low = summary.toLowerCase();
   return repos.find((r) => new RegExp('(^|[^a-z0-9_-])' + r.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^a-z0-9_-])').test(low)) || '';
 }
 function planChoices(): Record<string, boolean> {
-  try { return JSON.parse(localStorage.getItem(PLAN_KEY) || '{}') || {}; } catch { return {}; }
+  try { return JSON.parse(ls.get('planMode') || '{}') || {}; } catch { return {}; }
 }
 function planChoice(repo: string) {
   const c = planChoices();
   return repo in c ? !!c[repo] : !!c[''];
 }
 function rememberPlan(repo: string, on: boolean) {
-  try { localStorage.setItem(PLAN_KEY, JSON.stringify({ ...planChoices(), [repo]: on, '': on })); } catch { /* private window */ }
+  ls.set('planMode', JSON.stringify({ ...planChoices(), [repo]: on, '': on }));
 }
 
 // Whether a helper is allowed: an empty list allows all.

@@ -5,19 +5,14 @@
 // take" menu, the take's chat card, and "Who will review this".
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, showToast, Sheet, SentLine, usePopover, ago, plural, useAction } from './common';
+import { api, enc, wpath, fail, showToast, Sheet, SentLine, usePopover, ago, plural, useAction, initials, hue } from './common';
 import { firstName, display, hasProfile } from './logic';
 
 type Teammate = any;
 
 const tpath = (login: string) => '/teammates/' + enc(login);
 
-function personInitials(t: any) {
-  const words = display(t).split(/[\s_-]+/).filter(Boolean);
-  return (words.length >= 2 ? words[0][0] + words[1][0] : display(t).slice(0, 2)).toUpperCase();
-}
 const AV_HUES = ['#a78bfa', '#34d399', '#fbbf24', '#60a5fa', '#f472b6', '#2dd4bf', '#fb923c'];
-function avHue(s: string) { let n = 0; for (const c of s) n += c.codePointAt(0) || 0; return AV_HUES[n % AV_HUES.length]; }
 
 // "Dana's", or "James'" for a name ending in s.
 export const possessive = (n: string) => (n.endsWith('s') ? n + "'" : n + "'s");
@@ -65,8 +60,8 @@ function AvatarFace({ t, size }: { t: any; size: number }) {
   if (url && !broken) {
     return <img class="tm-av" style={st} src={url} alt="" referrerpolicy="no-referrer" onError={() => setBroken(true)} />;
   }
-  const c = avHue(login);
-  return <span class="tm-av" style={`${st};color:${c};background:${c}29`} aria-hidden="true">{personInitials(t)}</span>;
+  const c = hue(login, AV_HUES);
+  return <span class="tm-av" style={`${st};color:${c};background:${c}29`} aria-hidden="true">{initials(display(t))}</span>;
 }
 
 const counts = (t: any) => plural(t.read_comments || 0, 'review comment', 'review comments') + ' and ' + plural(t.read_prs || 0, 'PR', 'PRs');
