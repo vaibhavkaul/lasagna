@@ -1263,9 +1263,12 @@ func (s *Server) reap() {
 }
 
 func (s *Server) listHandler(w http.ResponseWriter, r *http.Request) {
-	works, err := s.AllWorks()
+	var works []api.Work
+	var err error
 	if r.URL.Query().Get("status") == api.StatusCompleted {
 		works, err = s.Store.Completed()
+	} else {
+		works, err = s.AllWorks()
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
