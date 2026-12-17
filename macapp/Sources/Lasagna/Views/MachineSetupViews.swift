@@ -174,7 +174,9 @@ struct GitHubSignInCard: View {
                     Button {
                         Pasteboard.copy(code)
                         copied = true
-                        if let u = URL(string: signIn.url ?? "https://github.com/login/device") { NSWorkspace.shared.open(u) }
+                        if let u = SafeURL.web(signIn.url ?? "https://github.com/login/device", hosts: SafeURL.gitHubSignIn) {
+                            NSWorkspace.shared.open(u)
+                        }
                         Task {
                             try? await Task.sleep(for: .seconds(4))
                             copied = false
@@ -234,10 +236,10 @@ struct ClaudeSignInCard: View {
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 HStack(spacing: 8) {
                     Button("Open sign-in link") {
-                        if let u = signIn.url.flatMap(URL.init(string:)) { NSWorkspace.shared.open(u) }
+                        if let u = signIn.url.flatMap({ SafeURL.web($0, hosts: SafeURL.claudeSignIn) }) { NSWorkspace.shared.open(u) }
                     }
                     .buttonStyle(LasagnaButton())
-                    .disabled(signIn.url == nil)
+                    .disabled(signIn.url.flatMap { SafeURL.web($0, hosts: SafeURL.claudeSignIn) } == nil)
                     TextField("", text: $code, prompt: Text("Paste code").foregroundStyle(Palette.faint))
                         .lasagnaField()
                         .onSubmit { submit() }

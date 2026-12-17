@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import UniformTypeIdentifiers
 
 /// Opening files that came from a work: an attachment's name and bytes can
@@ -99,5 +100,41 @@ enum SafeFile {
             NSWorkspace.shared.activateFileViewerSelecting([url])
         }
         return nil
+    }
+}
+
+/// Opening links that came from a work (PRs, tickets, docs, terminal
+/// links): only web pages, never file:, app or other custom schemes.
+enum SafeURL {
+    /// The link as an http(s) URL with a host, or nil.
+    static func web(_ link: String) -> URL? {
+        guard let u = URL(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = u.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = u.host, !host.isEmpty else { return nil }
+        return u
+    }
+
+    /// The link as an https URL on one of these hosts (or, for a host
+    /// written "*.example.com", a subdomain of it), or nil.
+    static func web(_ link: String, hosts: [String]) -> URL? {
+        guard let u = web(link), u.scheme?.lowercased() == "https", let host = u.host?.lowercased() else { return nil }
+        let ok = hosts.contains { h in
+            h.hasPrefix("*.") ? host.hasSuffix(h.dropFirst(1)) : host == h
+        }
+        return ok ? u : nil
+    }
+
+    /// Where a box's GitHub and Claude sign-ins may send the browser.
+    static let gitHubSignIn = ["github.com"]
+    static let claudeSignIn = ["claude.ai", "anthropic.com", "*.anthropic.com"]
+
+    /// For links in the agent's markdown: web pages open, the rest don't.
+    static let action = OpenURLAction { url in
+        web(url.absoluteString) == nil ? .discarded : .systemAction
+    }
+
+    /// Opens the link in the browser if it's a web page; otherwise nothing.
+    @MainActor static func open(_ link: String) {
+        if let u = web(link) { NSWorkspace.shared.open(u) }
     }
 }

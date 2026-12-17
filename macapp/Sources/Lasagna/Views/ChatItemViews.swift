@@ -176,6 +176,7 @@ struct AssistantMessage: View {
             Markdown(MarkdownCache.content(item.markdown ?? ""))
                 .markdownTheme(.lasagna)
                 .textSelection(.enabled)
+                .environment(\.openURL, SafeURL.action)
             Truncated(item: item)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

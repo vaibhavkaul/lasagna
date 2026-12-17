@@ -1629,7 +1629,7 @@ final class AppStore {
     }
 
     func open(_ url: String) {
-        if let u = URL(string: url) { NSWorkspace.shared.open(u) }
+        SafeURL.open(url)
     }
 }
 

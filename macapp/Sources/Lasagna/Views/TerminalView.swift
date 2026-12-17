@@ -329,7 +329,7 @@ final class ScreenStream: NSObject, TerminalViewDelegate {
     }
 
     func requestOpenLink(source: SwiftTerm.TerminalView, link: String, params: [String: String]) {
-        if let u = URL(string: link) { NSWorkspace.shared.open(u) }
+        SafeURL.open(link)
     }
 
     func setTerminalTitle(source: SwiftTerm.TerminalView, title: String) {}
