@@ -15,7 +15,6 @@ struct ChatItemView: View {
                 .contextMenu { MessageTakeItems(item: item, work: work) }
         case ChatKind.tools: ToolGroup(item: item)
         case ChatKind.question: QuestionItem(item: item)
-        case ChatKind.approval: ApprovalItem(item: item)
         case ChatKind.note: NoteItem(item: item)
         case ChatKind.workflow:
             if let r = item.workflow { WorkflowChatCard(run: r, work: work) }
@@ -33,7 +32,7 @@ struct ChatItemView: View {
     /// missing what they show, don't.
     static func draws(_ item: ChatItem) -> Bool {
         switch item.kind {
-        case ChatKind.user, ChatKind.assistant, ChatKind.tools, ChatKind.question, ChatKind.approval, ChatKind.note: true
+        case ChatKind.user, ChatKind.assistant, ChatKind.tools, ChatKind.question, ChatKind.note: true
         case ChatKind.workflow: item.workflow != nil
         case ChatKind.prereview: item.prereview != nil
         case ChatKind.pair: item.pair != nil
@@ -351,20 +350,6 @@ struct QuestionItem: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .surface(Palette.card, radius: 12)
-    }
-}
-
-struct ApprovalItem: View {
-    let item: ChatItem
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "checkmark.shield")
-            Text(item.tool ?? "").fontWeight(.medium)
-            Text(item.input ?? "").font(Theme.mono).lineLimit(1).truncationMode(.middle)
-        }
-        .font(.ui(size: 13))
-        .foregroundStyle(item.pending == true ? Palette.warning : Palette.muted)
     }
 }
 

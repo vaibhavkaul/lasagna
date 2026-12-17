@@ -289,7 +289,6 @@ enum ChatKind {
     static let assistant = "assistant"
     static let tools = "tools"
     static let question = "question"
-    static let approval = "approval"
     static let note = "note"
     static let workflow = "workflow"
     static let prereview = "prereview"
@@ -310,10 +309,6 @@ struct ChatItem: Codable, Hashable, Identifiable {
     var options: [String]?
     var multi: Bool?
     var answered: Bool?
-    var source: String?
-    var tool: String?
-    var input: String?
-    var pending: Bool?
     var truncated: Bool?
     /// A workflow's firing, on a workflow item.
     var workflow: WorkflowRun?
