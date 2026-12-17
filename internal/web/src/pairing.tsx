@@ -6,10 +6,10 @@
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { api, enc, wpath, fail, ls, Sheet, Switch, SentLine, usePopover } from './common';
-import { Avatar, firstName, display, possessive, profileOf } from './teammates';
+import { Avatar, possessive, profileOf } from './teammates';
 import {
   pairSendable, pairLabel, pairPlace, pairReading, CHATTINESS, shortLink, mergePairItem, pairNewest, pairUnread,
-  hasProfile, mentionCandidates,
+  hasProfile, mentionCandidates, firstName, display,
 } from './logic';
 
 export type Pairing = { work: string; login?: string; name?: string; avatar?: boolean; chattiness?: string; watching?: string; auto_send?: boolean; items?: any[]; why?: string };

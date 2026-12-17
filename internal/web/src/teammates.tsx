@@ -6,12 +6,11 @@
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { api, enc, wpath, fail, showToast, Sheet, SentLine, usePopover } from './common';
+import { firstName, display, hasProfile } from './logic';
 
 type Teammate = any;
 
 const tpath = (login: string) => '/teammates/' + enc(login);
-export const firstName = (t: any) => ((t?.name || '').trim().split(/\s+/)[0] || t?.login || '');
-export const display = (t: any) => (t?.name || '').trim() || t?.login || '';
 
 function personInitials(t: any) {
   const words = display(t).split(/[\s_-]+/).filter(Boolean);
@@ -90,7 +89,6 @@ const SINCE_SHORT: Record<string, string> = { '3m': 'last 3 months', '6m': 'last
 // "last 12 months · appian-server, api": what a profile learns from.
 const settingsText = (t: any) => [SINCE_SHORT[t.since] || SINCE_SHORT['6m'], (t.repos || []).map(repoShort).join(', ')].filter(Boolean).join(' · ')
   + (t.comments === false ? ' · PRs only' : t.prs === false ? ' · review comments only' : '');
-const built = (t: any) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0;
 
 // The teammates' list, kept fresh from "teammates" events by the app.
 export function useTeammates(live: boolean, fromEvent: any) {
@@ -397,7 +395,7 @@ function Profile({ t, works, onBack, onClose, onRefresh }: { t: Teammate; works:
         </div>
         <button class="btn" onClick={refresh} disabled={!!t.build} title="Change how far back and which repos, then build again (alt-click: build again as it is)">{t.build ? 'Building…' : 'Refresh…'}</button>
         <span style="position:relative">
-          <button class="btn primary" disabled={!built(t)} onClick={() => setPicking(!picking)}>Get a take on a work…</button>
+          <button class="btn primary" disabled={!hasProfile(t)} onClick={() => setPicking(!picking)}>Get a take on a work…</button>
           {picking && (
             <div class="pop tm-pop" style="right:0;top:36px">
               {open.length === 0 && <div class="small muted" style="padding:8px">No open works.</div>}
@@ -528,7 +526,7 @@ export async function startTake(w: any, t: any, extra: any = {}) {
 // Teammates in the order a work's menus offer them: its reviewers, then
 // everyone else.
 async function likelyFor(w: any, tms: Teammate[]): Promise<{ likely: Teammate[]; rest: Teammate[] }> {
-  const usable = tms.filter(built);
+  const usable = tms.filter(hasProfile);
   let logins: string[] = [];
   try { logins = ((await api(wpath(w.id) + '/reviewers')).reviewers || []).map((r: any) => r.login.toLowerCase()); } catch { /* none */ }
   const likely = logins.map((l) => usable.find((t) => t.login.toLowerCase() === l)).filter(Boolean);
@@ -543,7 +541,7 @@ export function TakeMenu({ w, tms }: { w: any; tms: Teammate[] | null }) {
   const why = takeBlocker(w, useNodes(!!w.node));
   useEffect(() => { if (open) likelyFor(w, tms || []).then(async (l) => setGot({ ...l, helpers: await helperNames() })); }, [open, w.id]);
   usePopover(ref, open, setOpen);
-  if (!tms || tms.filter(built).length === 0 || w.status === 'completed') return null;
+  if (!tms || tms.filter(hasProfile).length === 0 || w.status === 'completed') return null;
   const go = (t: any, helper?: string) => { setOpen(false); startTake(w, t, helper ? { helper } : {}); };
   const first = got ? (got.likely[0] || got.rest[0]) : null;
   const row = (t: any) => <button key={t.login} class="tm-pop-i" role="menuitem" onClick={() => go(t)}><Avatar t={t} size={20} />{profileOf(display(t))}</button>;
@@ -579,7 +577,7 @@ export function MessageTake({ w, it, tms }: { w: any; it: any; tms: Teammate[] |
   const [got, setGot] = useState<Teammate[] | null>(null);
   const why = takeBlocker(w, useNodes(!!w.node));
   useEffect(() => { if (open) likelyFor(w, tms || []).then((l) => setGot([...l.likely, ...l.rest])); }, [open]);
-  if (!tms || tms.filter(built).length === 0 || w.status === 'completed') return null;
+  if (!tms || tms.filter(hasProfile).length === 0 || w.status === 'completed') return null;
   return (
     <span class="msg-take">
       <button class="copy" onClick={() => setOpen(!open)} disabled={!!why} title={why || "Get a review profile's take on this message"}>✦ Take</button>

@@ -5,7 +5,8 @@
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { api, enc, wpath, fail, showToast, Sheet, Switch, HttpError, SentLine, usePopover } from './common';
-import { firstName, profileOf, profilesOf } from './teammates';
+import { profileOf, profilesOf } from './teammates';
+import { firstName } from './logic';
 
 type Rule = any;
 type Catalog = any;

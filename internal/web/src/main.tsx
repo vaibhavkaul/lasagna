@@ -11,8 +11,7 @@ import {
 } from './common';
 import { Settings } from './settings';
 import { WorkflowsSheet, WorkflowCard } from './workflows';
-import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, firstName, takeBlocker, Avatar, possessive, profileOf, profilesOf } from './teammates';
-const builtTm = (t: any) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0;
+import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, takeBlocker, Avatar, possessive, profileOf, profilesOf } from './teammates';
 import * as Look from './theme';
 import { workFromHash, workFromLocation, workHash, keepWork } from './route';
 import { ApprovalBar, ApprovalCard, ApproveBadge, autoApproveItems } from './approvals';
@@ -20,7 +19,7 @@ import {
   PairTabs, PairTab, PairChatCard, MentionList, PairPicker, PairFace, mentionsFor, pairBlocker, pairPeople, startPair, endPair,
   askPair, unreadFor, type Pairing,
 } from './pairing';
-import { viewportFrame, mentionQuery, mentionRoute, autoApproveText, mergePairItem, markdown } from './logic';
+import { viewportFrame, mentionQuery, mentionRoute, autoApproveText, mergePairItem, markdown, firstName, hasProfile } from './logic';
 
 type Work = any;
 type Item = any;
@@ -1036,7 +1035,6 @@ function cardRound(items?: Item[]): any {
   return pl && (pl.held || ['starting', 'sent', 'after'].includes(pl.phase)) ? r : null;
 }
 
-const firstOf = (t: any) => firstName({ login: t.login, name: t.name || '' });
 
 // The plan card. A plan Lasagna holds ("Plan ready · nothing started"):
 // Start, Start in auto mode, feedback (words and checked concerns) and Get
@@ -1090,9 +1088,9 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload, onBig, expanded }: a
     else generic({ text });
   };
   const text = pl ? pl.revised || pl.plan : p?.input;
-  const sentNames = takes.filter((t) => (t.sent || []).length).map(firstOf);
+  const sentNames = takes.filter((t) => (t.sent || []).length).map(firstName);
   const canAddress = !held && !after && p && n > 0 && pl && ['ready', 'timed_out', 'taking'].includes(phase);
-  const people = (tms || []).filter((t: any) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0);
+  const people = (tms || []).filter(hasProfile);
   const status = held ? 'Plan ready · nothing started' : phase === 'starting' ? 'Starting…' : phase === 'sent' && !p ? 'Revising with your feedback…'
     : after ? 'Takes came back after the plan was approved' : 'Waiting for your approval';
   const showTakes = pl && phase !== 'revised' && takes.length > 0;
@@ -1109,17 +1107,17 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload, onBig, expanded }: a
       {!after && <div class={'md plan-md' + (expanded ? ' big' : '')} onClick={copyCode} dangerouslySetInnerHTML={{ __html: markdown(text || '') }} />}
       {pl && phase === 'revised' && (
         <div class="plan-shaped small">
-          {sentNames.length ? 'Shaped by takes from ' + profilesOf(sentNames) : takes.length ? profilesOf(takes.map(firstOf)) + ' had no concerns' : 'Revised with your feedback'}
+          {sentNames.length ? 'Shaped by takes from ' + profilesOf(sentNames) : takes.length ? profilesOf(takes.map(firstName)) + ' had no concerns' : 'Revised with your feedback'}
           {sentNames.length > 0 && <details><summary class="muted">What they raised</summary>
             <ul>{takes.flatMap((t) => (t.concerns || []).filter((c: any) => (t.sent || []).includes(c.id)).map((c: any) =>
-              <li key={t.login + c.id}><b>{firstOf(t)}:</b> {c.say} {c.from_text && <span class="faint">({c.from_text})</span>}</li>))}</ul>
+              <li key={t.login + c.id}><b>{firstName(t)}:</b> {c.say} {c.from_text && <span class="faint">({c.from_text})</span>}</li>))}</ul>
           </details>}
         </div>
       )}
       {showTakes && (
         <div class="plan-takes">
           <div class="row small"><b>Review profiles' takes</b>{round.rule_name && <span class="muted">from your rule "{round.rule_name}"</span>}</div>
-          {takes.some((t) => t.state === 'running') && <div class="small muted"><span class="spin" /> Getting takes from {profilesOf(takes.filter((t) => t.state === 'running').map(firstOf))}…</div>}
+          {takes.some((t) => t.state === 'running') && <div class="small muted"><span class="spin" /> Getting takes from {profilesOf(takes.filter((t) => t.state === 'running').map(firstName))}…</div>}
           {takes.filter((t) => t.state !== 'running').map((t) => {
             const cs = (t.concerns || []).filter((c: any) => !(after || held) || !(t.sent || []).includes(c.id));
             if (t.state === 'failed') return <div key={t.login} class="plan-take small muted"><Avatar t={t} size={24} /> {profileOf(t.name || t.login)}: the take didn't finish{t.error ? ' (' + t.error + ')' : ''}</div>;
@@ -2666,7 +2664,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
       { label: 'Add link…', run: () => setSheet({ kind: 'link', w: x }), disabled: !!x.offline },
       { label: 'Show terminal', run: () => { pick(x.id); setTerm(true); }, disabled: !!x.offline },
       { label: 'Show diff', run: () => setSheet({ kind: 'diff', w: x }), disabled: !!x.offline },
-      ...(x.status !== 'completed' && (tms || []).some(builtTm) ? ['-', ...(tms || []).filter(builtTm).slice(0, 6).map((t: any) => ({
+      ...(x.status !== 'completed' && (tms || []).some(hasProfile) ? ['-', ...(tms || []).filter(hasProfile).slice(0, 6).map((t: any) => ({
         label: `Get a take from ${profileOf(firstName(t))}`, run: () => startTake(x, t), disabled: !!takeBlocker(x, nodes), title: takeBlocker(x, nodes) || undefined,
       }))] : []),
       ...(x.status === 'ended' ? [{ label: 'Resume agent', run: () => api(wpath(x.id) + '/resume', { method: 'POST' }).catch(fail), disabled: !!x.offline }] : []),

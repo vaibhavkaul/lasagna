@@ -29,8 +29,9 @@ export function viewportFrame(v: Viewport): { height: number; shift: number; key
 
 export type Person = { login: string; name?: string; asks?: any[]; style?: any[]; blocks?: any[] };
 
-const displayOf = (t: Person) => (t.name || '').trim() || t.login;
-export const firstNameOf = (t: Person) => displayOf(t).split(/\s+/)[0] || t.login;
+// A person as shown: their name, else their login; and their first name.
+export const display = (t: Person) => (t.name || '').trim() || t.login || '';
+export const firstName = (t: Person) => display(t).split(/\s+/)[0] || t.login || '';
 // Whether a teammate's profile is built: only they can be asked.
 export const hasProfile = (t: Person) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0;
 const same = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
@@ -47,8 +48,8 @@ export function mentionQuery(text: string): string | null {
 // a profile whose first name, login or name starts with the query.
 export function mentionCandidates<T extends Person>(query: string, pair: string | undefined, people: T[]): T[] {
   const q = query.toLowerCase();
-  const found = people.filter(hasProfile).filter((t) => !q || firstNameOf(t).toLowerCase().startsWith(q)
-    || t.login.toLowerCase().startsWith(q) || displayOf(t).toLowerCase().startsWith(q));
+  const found = people.filter(hasProfile).filter((t) => !q || firstName(t).toLowerCase().startsWith(q)
+    || t.login.toLowerCase().startsWith(q) || display(t).toLowerCase().startsWith(q));
   return [...found.filter((t) => same(t.login, pair)), ...found.filter((t) => !same(t.login, pair))];
 }
 
@@ -60,7 +61,7 @@ export function mentionRoute(text: string, pair: string | undefined, people: Per
   if (!t.startsWith('@')) return null;
   const name = /^@(\S+)/.exec(t)?.[1] || '';
   if (!name) return null;
-  const matches = people.filter(hasProfile).filter((p) => same(firstNameOf(p), name) || same(p.login, name));
+  const matches = people.filter(hasProfile).filter((p) => same(firstName(p), name) || same(p.login, name));
   const who = matches.find((p) => same(p.login, pair)) || matches[0];
   if (!who) return null;
   return { login: who.login, question: t.slice(name.length + 1).trim() };
