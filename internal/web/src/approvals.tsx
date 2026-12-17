@@ -9,7 +9,7 @@ import { approvalVerb, approvalPlace, approvalTitle, pendingApprovals } from './
 
 // Says yes or no to one approval. Busy until the daemon answers; the work's
 // "updated" event then takes the approval away.
-export function useDecide() {
+function useDecide() {
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const decide = async (id: string, approve: boolean) => {
     setBusy((b) => ({ ...b, [id]: true }));

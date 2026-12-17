@@ -42,15 +42,15 @@ function Options({ list }: { list: any[] }) {
 }
 
 // Before triggers run as the agent goes to open a PR or commit.
-export const isBefore = (kind?: string) => kind === 'before_pr' || kind === 'before_commit';
+const isBefore = (kind?: string) => kind === 'before_pr' || kind === 'before_commit';
 // "A plan is ready" runs as the agent presents its plan.
-export const isPlan = (kind?: string) => kind === 'plan_ready';
+const isPlan = (kind?: string) => kind === 'plan_ready';
 // Rules the guard runs (Before and plan rules) can't ask first.
 const guarded = (kind?: string) => isBefore(kind) || isPlan(kind);
 
 // The logins a take action names: teammates, or the one teammate of a rule
 // from an older daemon.
-export function takeLogins(a: any): string[] {
+function takeLogins(a: any): string[] {
   if (a?.teammates?.length) return a.teammates;
   return a?.teammate ? [a.teammate] : [];
 }
@@ -59,7 +59,7 @@ function withLogins(a: any, logins: string[]) {
   return { ...a, teammates: logins, teammate: logins[0] || undefined };
 }
 // A teammate's first name from the catalog, else the login.
-export function tmName(login: string, names?: Record<string, string>) {
+function tmName(login: string, names?: Record<string, string>) {
   return firstName({ login, name: names?.[login] || '' });
 }
 const tmNames = (logins: string[], cat: Catalog) => profilesOf(logins.map((l) => tmName(l, cat?.teammate_names)));
@@ -165,7 +165,7 @@ function ActionPill({ a, cat, trigger, onChange, onRemove }: any) {
 
 // A rule as one wrapping sentence of pills: When [trigger] in [scope] →
 // [action] → … [+]. A saved rule is edited the same way.
-export function RuleSentence({ r, cat, onChange }: { r: Rule; cat: Catalog; onChange: (r: Rule) => void }) {
+function RuleSentence({ r, cat, onChange }: { r: Rule; cat: Catalog; onChange: (r: Rule) => void }) {
   const trig = (cat.triggers || []).find((x: any) => x.id === r.trigger?.kind);
   const scopeKind = r.scope?.kind || 'any';
   const setScope = (kind: string, value = '') => onChange({ ...r, scope: { kind, value } });
@@ -236,7 +236,7 @@ function PlanOutcome({ r, onChange }: { r: Rule; onChange: (r: Rule) => void }) 
 
 // Readable summary of a rule: "When Checks failed in api → Tell the agent: "…"".
 function labelOf(list: any[], id: string) { return (list || []).find((x: any) => x.id === id)?.label || id; }
-export function summary(r: Rule, cat: Catalog) {
+function summary(r: Rule, cat: Catalog) {
   let t = r.trigger?.kind ? labelOf(cat.triggers, r.trigger.kind) : 'Choose a trigger';
   if (r.trigger?.status) t += ' to ' + r.trigger.status;
   const sc = r.scope || {};
@@ -468,7 +468,7 @@ function strip(r: Rule) {
 }
 
 // Where a plan round stands, in a few words.
-export function planPhaseText(phase: string) {
+function planPhaseText(phase: string) {
   return ({ taking: 'getting takes', ready: 'takes shown with the plan', sent: 'sent to the agent to revise', revised: 'revised plan shown',
     timed_out: "the takes didn't finish", approved: 'approved', ended: 'ended' } as any)[phase] || phase;
 }
@@ -545,7 +545,7 @@ export function WorkflowsSheet({ list, focus, onClose }: { list: any; focus?: st
 }
 
 // Asks the app to open the Workflows page on a rule, in edit mode.
-export function editWorkflow(id: string) {
+function editWorkflow(id: string) {
   window.dispatchEvent(new CustomEvent('lasagna:edit-workflow', { detail: id }));
 }
 

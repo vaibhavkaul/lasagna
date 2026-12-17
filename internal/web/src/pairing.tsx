@@ -51,8 +51,8 @@ export async function askPair(id: string, question: string, via: string, login?:
 
 // How far the user has seen a work's pair thread, kept in this browser.
 const seenKey = (id: string) => 'pairSeen.' + id;
-export const pairSeen = (id: string) => Number(ls.get(seenKey(id))) || 0;
-export function markPairSeen(id: string, items: any[]) {
+const pairSeen = (id: string) => Number(ls.get(seenKey(id))) || 0;
+function markPairSeen(id: string, items: any[]) {
   const n = pairNewest(items);
   if (n > pairSeen(id)) ls.set(seenKey(id), String(n));
 }
@@ -201,7 +201,7 @@ async function itemAction(it: any, action: string, p: Pairing | null | undefined
 }
 
 // Send to agent, or once sent, how that went.
-export function SendToAgent({ it, w, p, onPair }: { it: any; w: any; p?: Pairing | null; onPair?: SetPair }) {
+function SendToAgent({ it, w, p, onPair }: { it: any; w: any; p?: Pairing | null; onPair?: SetPair }) {
   const [busy, setBusy] = useState(false);
   if (it.sent) return <SentLine workId={w.id} card={it.id} d={it.delivery} ro={!!w.offline} fallback="✓ Sent to the agent" />;
   if (it.queued) return <span class="small muted" title="Auto-send is on: this goes with the others as one checklist once the agent is at its prompt">◷ Queued for the agent's next prompt</span>;

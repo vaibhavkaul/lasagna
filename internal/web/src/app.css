@@ -357,7 +357,6 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
 .tag { font-size: 11px; font-weight: 500; color: var(--muted); background: var(--raised); padding: 1px 7px; border-radius: 9px; white-space: nowrap; margin-left: auto; }
 .thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
 .thumbs img { width: 64px; height: 48px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); }
-.approval-row { display: flex; flex-direction: column; gap: 8px; }
 
 /* ---- terminal ---- */
 .term-card { background: var(--term-bg, var(--card)); flex: 1; position: relative; margin: 0 12px 12px; border-radius: 14px; overflow: hidden; }
@@ -603,7 +602,6 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
 .wf-state.failed { color: var(--danger); }
 .wf-state.skipped, .wf-state.running { color: var(--muted); }
 .wf-err { background: var(--danger-surface); border-radius: 6px; padding: 4px 8px; }
-.wf-bolt { color: var(--pasta); }
 .wf-count { margin-left: 6px; white-space: nowrap; }
 @media (max-width: 699px) { .wf-in.wide { width: 100%; } .wf-count { display: none; } }
 

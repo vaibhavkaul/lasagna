@@ -11,7 +11,7 @@ import * as Look from './theme';
 // ---- formatting ------------------------------------------------------------
 
 const money = (n: number) => '$' + (n || 0).toFixed(2);
-export const Cloud = {
+const Cloud = {
   hourly: (p: number) => money(p) + '/h',
   soFar: (c: number) => (c < 0.005 ? '' : money(c) + ' so far'),
   size: (b: any) => `${b.vcpu} vCPU · ${b.memory_gib} GiB · ${b.disk_gib} GiB disk`,
@@ -38,7 +38,7 @@ export const Cloud = {
 // What a build box is doing, in one place, so the sidebar row and the
 // detail agree: an action under way first, then setting up, then the
 // provider's own state.
-export const BoxStatus = {
+const BoxStatus = {
   // A resize under way: a new box takes this one's place.
   resizing(b: any): string | null {
     const r = b.resize;

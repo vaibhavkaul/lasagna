@@ -878,8 +878,6 @@ function ChatItem({ it, now, bx, w, tms, onReply }: { it: Item; now: number; bx:
           <div class={'small ' + (it.answered ? 'faint' : 'c-warning')}>{it.answered ? 'Answered' : 'Waiting for your answer'}</div>
         </div>
       );
-    case 'approval':
-      return <div class={'small ' + (it.pending ? 'c-warning' : 'muted')}>⛉ {it.tool} <span class="mono">{it.input}</span></div>;
     case 'note': return <div class="note">✱ {it.text}</div>;
     case 'approved': {
       const a = it.approved;
@@ -1074,7 +1072,6 @@ function cardRound(items?: Item[]): any {
 }
 
 const firstOf = (t: any) => firstName({ login: t.login, name: t.name || '' });
-function andNames(n: string[]) { return n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1]; }
 
 // The plan card. A plan Lasagna holds ("Plan ready · nothing started"):
 // Start, Start in auto mode, feedback (words and checked concerns) and Get

@@ -31,11 +31,11 @@ export const profilesOf = (names: string[]) => {
   return joined + (names.length === 1 ? ' profile' : ' profiles');
 };
 // "Dana Ortiz's review profile (simulated)": what an avatar says aloud.
-export const profileLabel = (t: any) => possessive(display(t)) + ' review profile (simulated)';
+const profileLabel = (t: any) => possessive(display(t)) + ' review profile (simulated)';
 
 // The robot badge's size for an avatar's: about 60% of a small one, a
 // third of a large one, never under 10px.
-export const badgeSize = (size: number) => Math.round(Math.max(10, Math.min(size * 0.6, 8 + size * 0.24)));
+const badgeSize = (size: number) => Math.round(Math.max(10, Math.min(size * 0.6, 8 + size * 0.24)));
 
 // A review profile's avatar: the person's GitHub picture as kept on this
 // Mac, or their initials, with a robot badge on its top-right so it never
@@ -82,13 +82,13 @@ function agoText(unix: number) {
   return w < 5 ? (w === 1 ? '1 week ago' : w + ' weeks ago') : new Date(unix * 1000).toLocaleDateString();
 }
 const plural = (n: number, one: string, many: string) => (n === 1 ? '1 ' + one : n + ' ' + many);
-export const counts = (t: any) => plural(t.read_comments || 0, 'review comment', 'review comments') + ' and ' + plural(t.read_prs || 0, 'PR', 'PRs');
+const counts = (t: any) => plural(t.read_comments || 0, 'review comment', 'review comments') + ' and ' + plural(t.read_prs || 0, 'PR', 'PRs');
 const repoShort = (r: string) => r.split('/').pop() || r;
 const SINCE: Record<string, string> = { '3m': 'the last 3 months', '6m': 'the last 6 months', '1y': 'the last year', '2y': 'the last 2 years' };
 const SINCE_OPTS: [string, string][] = [['3m', '3 months'], ['6m', '6 months'], ['1y', '1 year'], ['2y', '2 years']];
 const SINCE_SHORT: Record<string, string> = { '3m': 'last 3 months', '6m': 'last 6 months', '1y': 'last 12 months', '2y': 'last 2 years' };
 // "last 12 months · appian-server, api": what a profile learns from.
-export const settingsText = (t: any) => [SINCE_SHORT[t.since] || SINCE_SHORT['6m'], (t.repos || []).map(repoShort).join(', ')].filter(Boolean).join(' · ')
+const settingsText = (t: any) => [SINCE_SHORT[t.since] || SINCE_SHORT['6m'], (t.repos || []).map(repoShort).join(', ')].filter(Boolean).join(' · ')
   + (t.comments === false ? ' · PRs only' : t.prs === false ? ' · review comments only' : '');
 const built = (t: any) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0;
 
@@ -527,7 +527,7 @@ export async function startTake(w: any, t: any, extra: any = {}) {
 
 // Teammates in the order a work's menus offer them: its reviewers, then
 // everyone else.
-export async function likelyFor(w: any, tms: Teammate[]): Promise<{ likely: Teammate[]; rest: Teammate[] }> {
+async function likelyFor(w: any, tms: Teammate[]): Promise<{ likely: Teammate[]; rest: Teammate[] }> {
   const usable = tms.filter(built);
   let logins: string[] = [];
   try { logins = ((await api(wpath(w.id) + '/reviewers')).reviewers || []).map((r: any) => r.login.toLowerCase()); } catch { /* none */ }

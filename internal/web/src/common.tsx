@@ -125,7 +125,7 @@ export function Badge({ name }: { name: string }) {
 
 // A status dot: ok green, warn amber, danger red, unknown grey.
 export type DotKind = 'ok' | 'warn' | 'danger' | 'unknown';
-export const dotVar = (k: DotKind) => (k === 'ok' ? 'var(--success)' : k === 'warn' ? 'var(--warning)' : k === 'danger' ? 'var(--danger)' : 'var(--faint)');
+const dotVar = (k: DotKind) => (k === 'ok' ? 'var(--success)' : k === 'warn' ? 'var(--warning)' : k === 'danger' ? 'var(--danger)' : 'var(--faint)');
 export function Dot({ kind, size = 6 }: { kind: DotKind; size?: number }) {
   return <span class="dot" style={`background:${dotVar(kind)};width:${size}px;height:${size}px`} />;
 }

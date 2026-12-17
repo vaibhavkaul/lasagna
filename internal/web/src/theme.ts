@@ -21,12 +21,11 @@ const listeners = new Set<() => void>();
 let set: string[] = [];
 
 export const isDark = () => (state?.mode === 'dark' ? true : state?.mode === 'light' ? false : darkQuery.matches);
-export const currentTheme = () => themes.find((t) => t.id === state?.theme);
+const currentTheme = () => themes.find((t) => t.id === state?.theme);
 export const allThemes = () => themes;
-export const appearance = () => state;
 
 // The theme's colours for the mode in effect, or null before any are known.
-export function resolved(): (Mode & { theme: Theme }) | null {
+function resolved(): (Mode & { theme: Theme }) | null {
   const t = currentTheme();
   return t ? { ...(isDark() ? t.dark : t.light), theme: t } : null;
 }
