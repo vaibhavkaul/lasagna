@@ -35,8 +35,7 @@ struct MachineSignInSection: View {
                              expired: expired, busy: busy == "claude",
                              start: { start("claude") }, send: sendCode, useToken: { tokenFor = "claude" })
             if let error {
-                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                ErrorText(error)
             }
         }
         .sheet(item: Binding(get: { tokenFor.map(TokenTarget.init) }, set: { tokenFor = $0?.id })) { t in
@@ -196,7 +195,7 @@ struct GitHubSignInCard: View {
                     .font(.ui(size: 12)).foregroundStyle(Palette.faint)
             } else {
                 if signIn.state == SignInState.failed, let e = signIn.error {
-                    Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true)
+                    ErrorText(e)
                 } else if expired {
                     Text("\(machine)'s GitHub sign-in ran out. Its agents can't push or open PRs until it signs in again.")
                         .font(.ui(size: 12)).foregroundStyle(Palette.warning).fixedSize(horizontal: false, vertical: true)
@@ -249,7 +248,7 @@ struct ClaudeSignInCard: View {
                 Button("Use a token instead…", action: useToken).buttonStyle(LasagnaButton(kind: .quiet))
             } else {
                 if signIn.state == SignInState.failed, let e = signIn.error {
-                    Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true)
+                    ErrorText(e)
                 } else if expired {
                     Text("\(machine)'s Claude sign-in ran out. Its works wait at Claude's login until it signs in again.")
                         .font(.ui(size: 12)).foregroundStyle(Palette.warning).fixedSize(horizontal: false, vertical: true)
@@ -423,7 +422,7 @@ struct MachineReposStep: View {
             Text("Each is cloned from its origin into ~/work. Secrets stay here unless you tick them.")
                 .font(.ui(size: 12)).foregroundStyle(Palette.muted)
             MachineRepoPicker(options: list, choices: $choices)
-            if let error { Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger) }
+            if let error { ErrorText(error) }
             HStack(spacing: 8) {
                 let n = choices.values.filter(\.on).count
                 Button(n == 0 ? "Clone none" : "Clone \(n) repo\(n == 1 ? "" : "s")") { clone(MachineRepoPicker.request(choices)) }
@@ -552,7 +551,7 @@ struct ClaudeSetupStep: View {
             ClaudeSetupChecklist(items: list, chosen: $chosen)
             Text("Plugins are installed from their marketplaces, not copied.")
                 .font(.ui(size: 12)).foregroundStyle(Palette.faint)
-            if let error { Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger) }
+            if let error { ErrorText(error) }
             HStack(spacing: 8) {
                 Button(chosen.isEmpty ? "Copy nothing" : "Copy \(chosen.count) item\(chosen.count == 1 ? "" : "s")") { copy(Array(chosen).sorted()) }
                     .buttonStyle(LasagnaButton(kind: .primary))

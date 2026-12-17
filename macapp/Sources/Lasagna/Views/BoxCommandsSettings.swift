@@ -41,7 +41,7 @@ struct BoxCommandsPanel: View {
                 ProgressView().controlSize(.small)
             }
             if let error {
-                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                ErrorText(error)
             }
         }
         .task {

@@ -203,8 +203,7 @@ struct LasagnaMachineCard: View {
             }
             actions
             if let error = error ?? box.actionError, !error.isEmpty {
-                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                ErrorText(error)
             }
         }
         .padding(14)
@@ -509,8 +508,7 @@ struct MakeMachineSheet: View {
                 Text("after its last work goes idle").font(.ui(size: 13)).foregroundStyle(Palette.text2)
             }
             if let error {
-                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                ErrorText(error)
             }
             HStack(spacing: 8) {
                 Button("Cancel") { done(false) }.buttonStyle(LasagnaButton(kind: .quiet))
@@ -584,7 +582,7 @@ struct AdoptSandboxSheet: View {
                 .surface(Palette.canvas, radius: 10)
             }
             if let error {
-                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                ErrorText(error)
             }
             HStack {
                 Spacer()

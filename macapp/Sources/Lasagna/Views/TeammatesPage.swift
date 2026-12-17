@@ -174,8 +174,7 @@ struct TeammateCard: View {
                     Text("From " + t.counts).font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 }
                 if let e = t.error, !e.isEmpty {
-                    Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
+                    ErrorText(e).lineLimit(3)
                     Button("Refresh…") { refresh(t) }
                         .buttonStyle(LasagnaButton(kind: .secondary))
                         .controlSize(.small)
@@ -640,7 +639,7 @@ struct AddTeammateSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .surface(Palette.raised, radius: 8, stroke: .clear)
             if let e = saveError {
-                Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true)
+                ErrorText(e)
             }
             HStack {
                 Spacer()
@@ -667,7 +666,7 @@ struct AddTeammateSheet: View {
                 Text("Looking them up…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
             }
         } else if let e = lookError {
-            Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger)
+            ErrorText(e)
         } else if let l = lookup {
             let shared = l.repos.filter(\.active).count
             HStack(spacing: 10) {
@@ -885,7 +884,7 @@ struct RefreshTeammateSheet: View {
             Text("However far back it goes, it reads at most the 400 most recent review comments and 60 PRs.")
                 .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             if let e = saveError {
-                Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true)
+                ErrorText(e)
             }
             HStack {
                 Spacer()

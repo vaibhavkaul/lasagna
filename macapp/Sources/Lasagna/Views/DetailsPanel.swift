@@ -158,7 +158,7 @@ struct DetailsPanel: View, Equatable {
                     }
                 }
                 if let e = work.error, !e.isEmpty {
-                    Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                    ErrorText(e)
                 }
             }
             .padding(.horizontal, 14)

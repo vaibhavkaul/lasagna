@@ -93,7 +93,7 @@ struct AWSSSOSheet: View {
                 field("Account ID", $req.accountId, "123456789012")
                 field("Role", $req.roleName, "Admin")
             }
-            if let error { Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true) }
+            if let error { ErrorText(error) }
             HStack {
                 Button("Cancel") { done(nil) }.buttonStyle(LasagnaButton(kind: .quiet))
                 Spacer()
@@ -149,7 +149,7 @@ struct AWSKeysSheet: View {
                 SecureField("", text: $session, prompt: Text("Optional").foregroundStyle(Palette.faint)).lasagnaField()
             }
             field("Region", $region, "us-east-1")
-            if let error { Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true) }
+            if let error { ErrorText(error) }
             HStack {
                 Button("Cancel") { done(nil) }.buttonStyle(LasagnaButton(kind: .quiet))
                 Spacer()
@@ -566,8 +566,7 @@ struct AWSProviderPanel: View {
                 }
             }
             if let error {
-                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                ErrorText(error)
             }
         }
         .task(id: signingIn) { await waitForSignIn() }

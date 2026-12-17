@@ -38,7 +38,7 @@ struct HistoryView: View {
                     }
                 }
             } else if let error {
-                Text(error).foregroundStyle(Palette.danger).font(.ui(size: 13))
+                ErrorText(error)
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }

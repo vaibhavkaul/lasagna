@@ -112,8 +112,7 @@ struct WorkflowChatCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let e = run.error, !e.isEmpty {
-                    Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                    ErrorText(e)
                 }
                 if run.delivery != nil || (!skipped && (run.did ?? []).contains(where: Self.toldAgent)) {
                     DeliveryLine(delivery: run.delivery, ref: run.id, work: work)

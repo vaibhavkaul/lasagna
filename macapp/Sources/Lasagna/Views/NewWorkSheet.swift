@@ -119,7 +119,7 @@ struct NewWorkSheet: View {
                 Task { draft.images += await Attachments.load(files) }
                 return true
             }
-            if let error = draft.error { Text(error).foregroundStyle(Palette.danger).font(.ui(size: 12)) }
+            if let error = draft.error { ErrorText(error) }
             HStack(spacing: 8) {
                 Spacer()
                 Button("Cancel") { dismiss() }

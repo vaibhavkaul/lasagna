@@ -212,8 +212,7 @@ struct NewMachineWizard: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             if let error {
-                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                ErrorText(error)
             }
             HStack(spacing: 8) {
                 Button("Cancel") { done(nil) }.buttonStyle(LasagnaButton(kind: .quiet))

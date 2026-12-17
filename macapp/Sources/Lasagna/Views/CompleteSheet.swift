@@ -51,7 +51,7 @@ struct CompleteSheet: View {
             } else if unsaved == nil {
                 ProgressView().controlSize(.small)
             }
-            if let error { Text(error).foregroundStyle(Palette.danger).font(.ui(size: 12)) }
+            if let error { ErrorText(error) }
             HStack(spacing: 8) {
                 Spacer()
                 Button("Cancel") { dismiss() }

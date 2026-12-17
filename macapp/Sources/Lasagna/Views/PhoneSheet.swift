@@ -33,7 +33,7 @@ struct PhoneSheet: View {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 120)
             }
             if let error {
-                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true)
+                ErrorText(error)
             }
             HStack {
                 Spacer()

@@ -54,7 +54,7 @@ struct GeneralSettings: View {
                 if LoginItem.needsApproval {
                     Text("Allow it in System Settings → General → Login Items.").font(Theme.meta).foregroundStyle(.secondary)
                 }
-                if let loginError { Text(loginError).font(Theme.meta).foregroundStyle(Palette.danger) }
+                if let loginError { ErrorText(loginError) }
                 Toggle("Start Lasagna's daemon when the app opens", isOn: $settings.startDaemon)
                 Toggle(isOn: $settings.reopenWorkWindows) {
                     Text("Reopen work windows at launch")
@@ -161,7 +161,7 @@ struct AppearanceSettings: View {
             }
             Text("Every Lasagna window on this machine uses it: this app and the web UI.")
                 .font(Theme.meta).foregroundStyle(.secondary)
-            if let error { Text(error).font(Theme.meta).foregroundStyle(Palette.danger) }
+            if let error { ErrorText(error) }
         }
         .formStyle(.grouped)
         .task { if preview == nil { await store.loadAppearance() } }
@@ -246,11 +246,11 @@ struct WebSettings: View {
                 }
                 Text("The link holds the daemon's token: keep it to your own devices.")
                     .font(Theme.meta).foregroundStyle(.secondary)
-                if let e = web.error, !e.isEmpty { Text(e).font(Theme.meta).foregroundStyle(Palette.danger) }
+                if let e = web.error, !e.isEmpty { ErrorText(e) }
             } else if error == nil {
                 ProgressView()
             }
-            if let error { Text(error).foregroundStyle(Palette.danger) }
+            if let error { ErrorText(error) }
         }
         .formStyle(.grouped)
         .task { await load() }

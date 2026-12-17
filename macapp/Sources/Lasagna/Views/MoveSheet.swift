@@ -131,8 +131,7 @@ struct MoveSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let error {
-                Text(error).foregroundStyle(Palette.danger).font(.ui(size: 12)).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                ErrorText(error)
             }
             HStack(spacing: 8) {
                 if busy || checking {

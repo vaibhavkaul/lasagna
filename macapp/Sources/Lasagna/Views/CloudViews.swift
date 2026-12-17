@@ -76,7 +76,7 @@ struct ProviderSetupPanel: View {
                         .font(.ui(size: 12)).foregroundStyle(Palette.faint)
                 }
                 if !provider.ok, let e = provider.error {
-                    Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                    ErrorText(e)
                 }
                 if provider.source == "env" {
                     Text("Using the key in \(provider.name.uppercased())_API_KEY. Unset it to use a saved key instead.")
@@ -108,7 +108,7 @@ struct ProviderSetupPanel: View {
                 }
             }
             if let error {
-                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                ErrorText(error)
             }
         }
         .padding(14)
@@ -278,8 +278,7 @@ struct ResizeBoxSheet: View {
                 .font(.ui(size: 12)).foregroundStyle(Palette.text2)
             BoxSizePicker(vcpu: $vcpu, memoryGib: $memoryGib, provider: provider, diskGib: box.diskGib)
             if let error {
-                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                ErrorText(error)
             }
             HStack(spacing: 8) {
                 Button("Cancel") { done() }.buttonStyle(LasagnaButton(kind: .quiet))
@@ -521,7 +520,7 @@ struct CloudMachineCard: View {
                 }
             }
             if let e = box.actionError, !e.isEmpty, busy == nil {
-                Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                ErrorText(e)
             }
             if !box.isResizing {
                 HStack(spacing: 8) {
@@ -556,7 +555,7 @@ struct CloudMachineCard: View {
                 }
             }
             if let error {
-                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                ErrorText(error)
             }
         }
         .padding(14)

@@ -414,3 +414,18 @@ enum LasagnaMarkdown {
 
     static var cached: (Key, MarkdownUI.Theme)?
 }
+
+/// An action's error, in red, selectable so it can be copied.
+struct ErrorText: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.ui(size: 12))
+            .foregroundStyle(Palette.danger)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}

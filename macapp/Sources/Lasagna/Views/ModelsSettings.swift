@@ -136,7 +136,7 @@ struct ModelsSettings: View {
             } else if error == nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if let error { Text(error).foregroundStyle(Palette.danger).padding(12) }
+            if let error { ErrorText(error).padding(12) }
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .task { if preview == nil { await load() } }
