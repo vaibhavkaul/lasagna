@@ -73,8 +73,14 @@ func (s *Server) LoginCode() string {
 	st := s.webAuth()
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	now := st.now()
+	for c, exp := range st.codes {
+		if !now.Before(exp) {
+			delete(st.codes, c)
+		}
+	}
 	code := randomHex(16)
-	st.codes[code] = st.now().Add(loginCodeTTL)
+	st.codes[code] = now.Add(loginCodeTTL)
 	return code
 }
 

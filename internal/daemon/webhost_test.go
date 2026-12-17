@@ -47,8 +47,10 @@ func TestWebTokenLink(t *testing.T) {
 		t.Fatalf("token link: %d to %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	cookie := sessionCookie(t, resp)
-	if resp := req(t, c, "GET", "/web", "", false, cookie); resp.StatusCode != http.StatusOK {
-		t.Fatalf("web status with the cookie: %d", resp.StatusCode)
+	// A browser never gets the token back in a link.
+	resp = req(t, c, "GET", "/web", "", false, cookie)
+	if body, _ := io.ReadAll(resp.Body); resp.StatusCode != http.StatusOK || strings.Contains(string(body), "test-token") {
+		t.Fatalf("web status with the cookie: %d %s", resp.StatusCode, body)
 	}
 	if resp := req(t, c, "GET", "/login?token=test-token", "", false, nil); resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
 		t.Fatalf("token on /login: %d to %q", resp.StatusCode, resp.Header.Get("Location"))
@@ -82,10 +84,16 @@ func TestWebOnNetwork(t *testing.T) {
 	if want := c.Base + "/?token=test-token"; st.URLLocal != want {
 		t.Fatalf("local link %q, want %q", st.URLLocal, want)
 	}
-	// Each address a phone may use, with its own link.
-	if len(st.Addresses) != 2 || st.Addresses[0].Interface != "en0" ||
-		st.Addresses[1].URL != "http://192.0.2.77:"+port+"/?token=test-token" {
+	// Each address a phone may use, with its own link: a login code that
+	// signs one browser in, once, never the token.
+	prefix := "http://192.0.2.77:" + port + "/login?code="
+	if len(st.Addresses) != 2 || st.Addresses[0].Interface != "en0" || !strings.HasPrefix(st.Addresses[1].URL, prefix) {
 		t.Fatalf("addresses: %+v", st.Addresses)
+	}
+	code := strings.TrimPrefix(st.Addresses[1].URL, prefix)
+	sessionCookie(t, req(t, c, "GET", "/login?code="+code, "", false, nil))
+	if got := req(t, c, "GET", "/login?code="+code, "", false, nil).Header.Get("Location"); got != "/?login=expired" {
+		t.Fatalf("the phone's code signed in twice: %q", got)
 	}
 	// The daemon's own port is taken by its local listener, so the next
 	// one is used.

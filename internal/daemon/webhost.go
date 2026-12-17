@@ -141,36 +141,53 @@ func (s *Server) link(host string, port string) string {
 	return "http://" + net.JoinHostPort(host, port) + "/?token=" + url.QueryEscape(s.Token)
 }
 
-// WebStatus is what GET /web says.
+// webLinks is what the links in a web status sign a browser in with.
+type webLinks int
+
+const (
+	// linksToken: the token, in every link, and the addresses' links
+	// (a phone's QR code) a one-time login code instead. For callers
+	// with the token: the CLI and the Mac app.
+	linksToken webLinks = iota
+	// linksPlain: nothing; the browser asks for the token. For a browser
+	// signed in by its session cookie, which never sees the token.
+	linksPlain
+)
+
+// WebStatus is what GET /web says to a caller with the token.
 func (s *Server) WebStatus() api.WebStatus {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	return s.webStatusLocked()
+	return s.webStatusLocked(linksToken)
 }
 
-func (s *Server) webStatusLocked() api.WebStatus {
+func (s *Server) webStatusLocked(links webLinks) api.WebStatus {
 	h, p, err := net.SplitHostPort(s.mainAddr())
 	if err != nil || h == "" || h == "0.0.0.0" || h == "::" {
 		h = "127.0.0.1"
 	}
-	st := api.WebStatus{Enabled: s.web.enabled, URLLocal: s.link(h, p), Error: s.web.err}
+	link := s.link
+	if links == linksPlain {
+		link = plainLink
+	}
+	st := api.WebStatus{Enabled: s.web.enabled, URLLocal: link(h, p), Error: s.web.err}
 	// The listener may be up for joined nodes only; the web UI is served on
 	// it only when it is on.
 	if s.web.srv != nil && s.web.enabled {
 		st.Listening = s.web.addr
 		_, port, _ := net.SplitHostPort(s.web.addr)
 		if host, err := s.networkHost(); err == nil {
-			st.URLNetwork = s.link(host, port)
+			st.URLNetwork = link(host, port)
 		} else if st.Error == "" {
 			st.Error = err.Error()
 		}
-		st.Addresses = s.webAddresses(port)
+		st.Addresses = s.webAddresses(port, links)
 		// A VPN address reaches this machine from any network, so it is the
 		// link to share, unless a host is configured.
 		if s.config().Web.Host == "" {
 			for _, a := range st.Addresses {
 				if vpnRange.Contains(net.ParseIP(a.Host)) {
-					st.URLNetwork = a.URL
+					st.URLNetwork = link(a.Host, port)
 					break
 				}
 			}
@@ -179,9 +196,16 @@ func (s *Server) webStatusLocked() api.WebStatus {
 	return st
 }
 
+// plainLink is the web UI's address, signing nothing in.
+func plainLink(host, port string) string {
+	return "http://" + net.JoinHostPort(host, port) + "/"
+}
+
 // webAddresses are the addresses another device may open the web UI on,
-// each with its link: web.host first when set, then the interfaces.
-func (s *Server) webAddresses(port string) []api.WebAddress {
+// each with its link: web.host first when set, then the interfaces. With
+// linksToken the links share one login code, good once and for a short
+// while, so a QR code shown on a screen never holds the token.
+func (s *Server) webAddresses(port string, links webLinks) []api.WebAddress {
 	var out []api.WebAddress
 	seen := map[string]bool{}
 	if cfg, _ := setup.Load(s.StateDir); strings.TrimSpace(cfg.Web.Host) != "" {
@@ -201,8 +225,15 @@ func (s *Server) webAddresses(port string) []api.WebAddress {
 			}
 		}
 	}
+	code := ""
+	if links == linksToken && len(out) > 0 {
+		code = s.LoginCode()
+	}
 	for i := range out {
-		out[i].URL = s.link(out[i].Host, port)
+		out[i].URL = plainLink(out[i].Host, port)
+		if code != "" {
+			out[i].URL = "http://" + net.JoinHostPort(out[i].Host, port) + "/login?code=" + code
+		}
 	}
 	return out
 }
@@ -223,9 +254,21 @@ func (s *Server) SetWeb(on bool) (api.WebStatus, error) {
 		s.web.err = ""
 		s.saveWebLocked()
 	}
-	st := s.webStatusLocked()
+	st := s.webStatusLocked(linksToken)
 	s.wmu.Unlock()
 	return st, err
+}
+
+// webStatusFor is the web status for the caller of r: with the token's
+// links only for a caller that sent the token.
+func (s *Server) webStatusFor(r *http.Request) api.WebStatus {
+	links := linksPlain
+	if s.hasToken(r) {
+		links = linksToken
+	}
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	return s.webStatusLocked(links)
 }
 
 // RestoreWeb starts the network listener when the config says the web UI
@@ -353,8 +396,8 @@ func (s *Server) saveWebLocked() {
 	})
 }
 
-func (s *Server) webStatusHandler(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.WebStatus())
+func (s *Server) webStatusHandler(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.webStatusFor(r))
 }
 
 func (s *Server) setWebHandler(w http.ResponseWriter, r *http.Request) {
@@ -364,7 +407,8 @@ func (s *Server) setWebHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	// A web UI that couldn't be turned on is still a status: its Error
 	// says why.
-	st, err := s.SetWeb(req.Enabled)
+	_, err := s.SetWeb(req.Enabled)
+	st := s.webStatusFor(r)
 	if err != nil {
 		st.Error = err.Error()
 	}
