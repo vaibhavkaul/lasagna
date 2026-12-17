@@ -578,8 +578,7 @@ func (s *Server) boxSSH(ctx context.Context, p cloud.Provider, id, command strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, machineStepTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, sshProgram, "-F", boxsync.ConfigPath(s.StateDir), "-o", "BatchMode=yes", "-T",
-		boxsync.Alias(id), machineEnv+command)
+	cmd := exec.CommandContext(ctx, sshProgram, sshArgs(boxsync.ConfigPath(s.StateDir), boxsync.Alias(id), machineEnv+command)...)
 	if stdin != nil {
 		cmd.Stdin = stdin
 	}

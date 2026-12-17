@@ -262,7 +262,7 @@ func (s *Server) BoxLook(ctx context.Context, workID string, req api.BoxLook) (s
 	lctx, cancel := context.WithTimeout(ctx, lookTimeout)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(lctx, sshProgram, "-F", p.SSHConfig, "-o", "BatchMode=yes", p.Alias, command)
+	cmd := exec.CommandContext(lctx, sshProgram, sshArgs(p.SSHConfig, p.Alias, command)...)
 	cmd.Stdout, cmd.Stderr = &capped{buf: &stdout, n: 2 * lookMaxBytes}, &capped{buf: &stderr, n: 4096}
 	err = cmd.Run()
 	var exit *exec.ExitError

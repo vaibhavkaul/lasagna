@@ -192,8 +192,7 @@ func (s *Server) StartSignIn(ctx context.Context, provider, id, tool string, req
 	// The flow outlives this request (the person finishes it in a
 	// browser), but not signInTimeout: one nobody finishes is stopped.
 	flowCtx, stop := context.WithTimeout(context.Background(), signInTimeout)
-	cmd := exec.CommandContext(flowCtx, sshProgram, "-F", boxsync.ConfigPath(s.StateDir), "-o", "BatchMode=yes", "-T",
-		boxsync.Alias(id), machineEnv+command)
+	cmd := exec.CommandContext(flowCtx, sshProgram, sshArgs(boxsync.ConfigPath(s.StateDir), boxsync.Alias(id), machineEnv+command)...)
 	cmd.WaitDelay = 5 * time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

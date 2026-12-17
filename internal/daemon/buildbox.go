@@ -535,12 +535,19 @@ func (s *Server) pollPorts(p cloud.Provider, id string) {
 	}()
 }
 
+// sshArgs is ssh's arguments for running command on the host alias names
+// in the ssh config at config. BatchMode and -T make a host key, password
+// or passphrase question fail at once rather than wait for an answer no
+// one can give.
+func sshArgs(config, alias, command string) []string {
+	return []string{"-F", config, "-o", "BatchMode=yes", "-T", alias, command}
+}
+
 // listening asks the box which TCP ports it listens on.
 func (s *Server) listening(ssh, id string) ([]int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, ssh, "-F", boxsync.ConfigPath(s.StateDir), "-o", "BatchMode=yes",
-		boxsync.Alias(id), "ss -ltnH 2>/dev/null").Output()
+	out, err := exec.CommandContext(ctx, ssh, sshArgs(boxsync.ConfigPath(s.StateDir), boxsync.Alias(id), "ss -ltnH 2>/dev/null")...).Output()
 	if err != nil {
 		return nil, err
 	}
@@ -935,8 +942,7 @@ func syncMoving(status string) bool {
 // makeRemoteParent makes the folder a work's repo syncs into on the box
 // (Mutagen makes the repo folder itself, not the ones above it). Tests swap it.
 var makeRemoteParent = func(ctx context.Context, stateDir, alias, remote string) error {
-	out, err := exec.CommandContext(ctx, sshProgram, "-F", boxsync.ConfigPath(stateDir), alias,
-		"mkdir -p -- "+shellQuote(path.Dir(remote))).CombinedOutput()
+	out, err := exec.CommandContext(ctx, sshProgram, sshArgs(boxsync.ConfigPath(stateDir), alias, "mkdir -p -- "+shellQuote(path.Dir(remote)))...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
