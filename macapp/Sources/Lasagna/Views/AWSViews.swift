@@ -526,10 +526,9 @@ struct AWSProviderPanel: View {
     @State private var identity: AWSIdentity?
     @State private var report: AWSPermReport?
     @State private var settings = AWSSettings(profile: "")
-    @State private var checking = false
     @State private var signingIn: String?
     @State private var sheet: NewMachineWizard.AWSSheet?
-    @State private var error: String?
+    @State private var action = ActionState()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -553,19 +552,19 @@ struct AWSProviderPanel: View {
             HStack(spacing: 8) {
                 Button(provider.profile == chosen && provider.configured ? "Check again" : "Use \(chosen ?? "this profile")") { use() }
                     .buttonStyle(LasagnaButton(kind: .primary))
-                    .disabled(chosen == nil || checking)
-                if checking { ProgressView().controlSize(.small) }
+                    .disabled(chosen == nil || action.busy)
+                if action.busy { ProgressView().controlSize(.small) }
             }
             if identity != nil || report != nil {
                 AWSAccountCheck(profile: chosen ?? "", identity: identity, report: report, tags: settings.tags ?? [:],
-                                checking: checking) { keys in
+                                checking: action.busy) { keys in
                     var t = settings.tags ?? [:]
                     for k in keys where t[k] == nil { t[k] = "" }
                     settings.tags = t
                     save()
                 }
             }
-            if let error {
+            if let error = action.error {
                 ErrorText(error)
             }
         }
@@ -618,7 +617,7 @@ struct AWSProviderPanel: View {
             await store.refreshProviders()
         } catch {
             if Task.isCancelled { return }
-            self.error = error.localizedDescription
+            action.error = error.localizedDescription
         }
         signingIn = nil
     }
@@ -627,25 +626,18 @@ struct AWSProviderPanel: View {
     private func use() {
         guard live, let chosen else { return }
         if settings.profile != chosen { settings = AWSSettings(profile: chosen) }
-        checking = true
-        error = nil
-        Task {
-            do {
-                identity = try await store.client.awsCheck(settings)
-                report = try await store.client.awsPermissions(settings)
-                _ = try await store.client.setAWS(settings)
-                await store.refreshProviders()
-            } catch {
-                self.error = error.localizedDescription
-            }
-            checking = false
+        action.run {
+            identity = try await store.client.awsCheck(settings)
+            report = try await store.client.awsPermissions(settings)
+            _ = try await store.client.setAWS(settings)
+            await store.refreshProviders()
         }
     }
 
     private func save() {
         guard live else { return }
         Task {
-            do { _ = try await store.client.setAWS(settings) } catch { self.error = error.localizedDescription }
+            do { _ = try await store.client.setAWS(settings) } catch { action.error = error.localizedDescription }
         }
     }
 }

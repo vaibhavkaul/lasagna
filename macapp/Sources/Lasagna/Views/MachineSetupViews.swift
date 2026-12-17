@@ -413,8 +413,7 @@ struct MachineReposStep: View {
     var plan: MachineRepos?
     @State private var list: [RepoOption] = []
     @State private var choices: [String: RepoChoice] = [:]
-    @State private var asking = false
-    @State private var error: String?
+    @State private var action = ActionState()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -422,13 +421,13 @@ struct MachineReposStep: View {
             Text("Each is cloned from its origin into ~/work. Secrets stay here unless you tick them.")
                 .font(.ui(size: 12)).foregroundStyle(Palette.muted)
             MachineRepoPicker(options: list, choices: $choices)
-            if let error { ErrorText(error) }
+            if let error = action.error { ErrorText(error) }
             HStack(spacing: 8) {
                 let n = choices.values.filter(\.on).count
                 Button(n == 0 ? "Clone none" : "Clone \(n) repo\(n == 1 ? "" : "s")") { clone(MachineRepoPicker.request(choices)) }
                     .buttonStyle(LasagnaButton(kind: .primary))
-                    .disabled(asking)
-                if asking { ProgressView().controlSize(.small) }
+                    .disabled(action.busy)
+                if action.busy { ProgressView().controlSize(.small) }
             }
         }
         .padding(14)
@@ -450,17 +449,10 @@ struct MachineReposStep: View {
 
     private func clone(_ req: MachineRepos) {
         guard live else { return }
-        asking = true
-        error = nil
-        Task {
-            do {
-                _ = try await store.client.cloneRepos(box.provider, box.id, req)
-                store.machinePlans[box.id]?.repos = nil
-                await store.refreshMachines()
-            } catch {
-                self.error = error.localizedDescription
-            }
-            asking = false
+        action.run {
+            _ = try await store.client.cloneRepos(box.provider, box.id, req)
+            store.machinePlans[box.id]?.repos = nil
+            await store.refreshMachines()
         }
     }
 }
@@ -542,8 +534,7 @@ struct ClaudeSetupStep: View {
     var plan: [String]?
     @State private var list: [ClaudeItem] = []
     @State private var chosen: Set<String> = []
-    @State private var asking = false
-    @State private var error: String?
+    @State private var action = ActionState()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -551,12 +542,12 @@ struct ClaudeSetupStep: View {
             ClaudeSetupChecklist(items: list, chosen: $chosen)
             Text("Plugins are installed from their marketplaces, not copied.")
                 .font(.ui(size: 12)).foregroundStyle(Palette.faint)
-            if let error { ErrorText(error) }
+            if let error = action.error { ErrorText(error) }
             HStack(spacing: 8) {
                 Button(chosen.isEmpty ? "Copy nothing" : "Copy \(chosen.count) item\(chosen.count == 1 ? "" : "s")") { copy(Array(chosen).sorted()) }
                     .buttonStyle(LasagnaButton(kind: .primary))
-                    .disabled(asking)
-                if asking { ProgressView().controlSize(.small) }
+                    .disabled(action.busy)
+                if action.busy { ProgressView().controlSize(.small) }
             }
         }
         .padding(14)
@@ -574,17 +565,10 @@ struct ClaudeSetupStep: View {
 
     private func copy(_ ids: [String]) {
         guard live else { return }
-        asking = true
-        error = nil
-        Task {
-            do {
-                _ = try await store.client.copyClaude(box.provider, box.id, items: ids)
-                store.machinePlans[box.id]?.claude = nil
-                await store.refreshMachines()
-            } catch {
-                self.error = error.localizedDescription
-            }
-            asking = false
+        action.run {
+            _ = try await store.client.copyClaude(box.provider, box.id, items: ids)
+            store.machinePlans[box.id]?.claude = nil
+            await store.refreshMachines()
         }
     }
 }

@@ -56,8 +56,7 @@ struct ProviderSetupPanel: View {
     let provider: Provider
     @State private var key = ""
     @State private var replacing = false
-    @State private var busy = false
-    @State private var error: String?
+    @State private var action = ActionState()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -95,9 +94,9 @@ struct ProviderSetupPanel: View {
                     SecureField("", text: $key, prompt: Text("API key").foregroundStyle(Palette.faint))
                         .lasagnaField()
                         .onSubmit(save)
-                    Button(busy ? "Checking…" : "Save", action: save)
+                    Button(action.busy ? "Checking…" : "Save", action: save)
                         .buttonStyle(LasagnaButton(kind: .primary))
-                        .disabled(busy || key.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(action.busy || key.trimmingCharacters(in: .whitespaces).isEmpty)
                     if replacing {
                         Button("Cancel") { replacing = false; key = "" }.buttonStyle(LasagnaButton())
                     }
@@ -107,7 +106,7 @@ struct ProviderSetupPanel: View {
                         .font(.ui(size: 12))
                 }
             }
-            if let error {
+            if let error = action.error {
                 ErrorText(error)
             }
         }
@@ -128,19 +127,12 @@ struct ProviderSetupPanel: View {
 
     private func save() {
         let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !k.isEmpty, !busy else { return }
-        busy = true
-        error = nil
-        Task {
-            do {
-                _ = try await store.client.setProviderKey(provider.name, key: k)
-                key = ""
-                replacing = false
-                await store.refreshProviders()
-            } catch {
-                self.error = error.localizedDescription
-            }
-            busy = false
+        guard !k.isEmpty, !action.busy else { return }
+        action.run {
+            _ = try await store.client.setProviderKey(provider.name, key: k)
+            key = ""
+            replacing = false
+            await store.refreshProviders()
         }
     }
 
@@ -150,7 +142,7 @@ struct ProviderSetupPanel: View {
                 _ = try await store.client.removeProviderKey(provider.name)
                 await store.refreshProviders()
             } catch {
-                self.error = error.localizedDescription
+                action.error = error.localizedDescription
             }
         }
     }
@@ -252,8 +244,7 @@ struct ResizeBoxSheet: View {
     let done: () -> Void
     @State private var vcpu: Int
     @State private var memoryGib: Int
-    @State private var asking = false
-    @State private var error: String?
+    @State private var action = ActionState()
 
     init(name: String, box: CloudBox, live: Bool = true, done: @escaping () -> Void) {
         self.name = name
@@ -277,16 +268,16 @@ struct ResizeBoxSheet: View {
             Text("Now: \(CloudFormat.size(box)), \(CloudFormat.hourly(box.pricePerHour))")
                 .font(.ui(size: 12)).foregroundStyle(Palette.text2)
             BoxSizePicker(vcpu: $vcpu, memoryGib: $memoryGib, provider: provider, diskGib: box.diskGib)
-            if let error {
+            if let error = action.error {
                 ErrorText(error)
             }
             HStack(spacing: 8) {
                 Button("Cancel") { done() }.buttonStyle(LasagnaButton(kind: .quiet))
                 Spacer()
-                if asking { ProgressView().controlSize(.small) }
+                if action.busy { ProgressView().controlSize(.small) }
                 Button("Resize") { resize() }
                     .buttonStyle(LasagnaButton(kind: .primary))
-                    .disabled(asking || unchanged)
+                    .disabled(action.busy || unchanged)
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -297,17 +288,10 @@ struct ResizeBoxSheet: View {
 
     private func resize() {
         guard live else { return }
-        asking = true
-        error = nil
-        Task {
-            do {
-                try await store.client.resize(box, vcpu: vcpu, memoryGib: memoryGib)
-                await store.refreshMachines()
-                done()
-            } catch {
-                self.error = error.localizedDescription
-            }
-            asking = false
+        action.run {
+            try await store.client.resize(box, vcpu: vcpu, memoryGib: memoryGib)
+            await store.refreshMachines()
+            done()
         }
     }
 }
@@ -430,8 +414,7 @@ struct CloudMachineCard: View {
     @State private var confirmDestroy = false
     @State private var resizing = false
     @State private var making = false
-    @State private var asking = false
-    @State private var error: String?
+    @State private var action = ActionState()
 
     var body: some View {
         let busy = BoxStatus.busy(box)
@@ -540,21 +523,21 @@ struct CloudMachineCard: View {
                             .help((box.sync?.busy ?? 0) > 0 ? "A command is running on it; resize it once that finishes" : "Replace it with a box of another size")
                     }
                     Button("Destroy…") { confirmDestroy = true }.buttonStyle(LasagnaButton(kind: .danger))
-                    if asking { ProgressView().controlSize(.small) }
+                    if action.busy { ProgressView().controlSize(.small) }
                     Spacer()
                 }
-                .disabled(asking || !BoxStatus.canAct(box))
+                .disabled(action.busy || !BoxStatus.canAct(box))
                 if box.state == "running" || box.state == "stopped" {
                     HStack(spacing: 10) {
                         Button("Make it a Lasagna machine…") { making = true }.buttonStyle(LasagnaButton())
-                            .disabled(asking || !BoxStatus.canAct(box))
+                            .disabled(action.busy || !BoxStatus.canAct(box))
                         Text(Self.makeNote(box.sync?.works?.count ?? 0))
                             .font(.ui(size: 12)).foregroundStyle(Palette.faint)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
-            if let error {
+            if let error = action.error {
                 ErrorText(error)
             }
         }
@@ -599,16 +582,9 @@ struct CloudMachineCard: View {
     /// Asks the daemon, which answers at once and keeps the action pending
     /// until the provider settles; the refresh shows it.
     private func act(_ action: String) {
-        asking = true
-        error = nil
-        Task {
-            do {
-                try await store.client.cloudMachine(box, action)
-                await store.refreshMachines()
-            } catch {
-                self.error = error.localizedDescription
-            }
-            asking = false
+        self.action.run {
+            try await store.client.cloudMachine(box, action)
+            await store.refreshMachines()
         }
     }
 }
