@@ -63,6 +63,10 @@ enum UpdateCheck {
             } catch {
                 return error.localizedDescription
             }
+            // Read stderr while stdout is read: a full stderr pipe would
+            // stop the update and leave both sides waiting.
+            let errHandle = errPipe.fileHandleForReading
+            let errRead = Task.detached { errHandle.readDataToEndOfFile() }
             var lastError: String?
             var other: [String] = []
             do {
@@ -77,9 +81,10 @@ enum UpdateCheck {
             } catch {
                 lastError = lastError ?? error.localizedDescription
             }
+            let errData = await errRead.value
             p.waitUntilExit()
             if p.terminationStatus == 0 { return nil }
-            let stderr = String(decoding: errPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            let stderr = String(decoding: errData, as: UTF8.self)
             let said = (other + [stderr]).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
             return lastError ?? (said.isEmpty ? "lasagna update stopped (\(p.terminationStatus))." : said)
         }.value
