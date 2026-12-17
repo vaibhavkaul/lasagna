@@ -995,7 +995,13 @@ final class AppStore {
             selectedID = firstInMain
         }
         if ev.type == "removed", let id = ev.id { drafts.clear(id) }
-        if ev.type == "snapshot" { drafts.keep(only: Set(core.works.map(\.id))) }
+        if ev.type == "snapshot" {
+            let ids = Set(core.works.map(\.id))
+            drafts.keep(only: ids)
+            forget { !ids.contains($0) }
+        } else if let id = ev.id ?? ev.work?.id, ev.type == "removed" || ev.work?.status == Status.completed {
+            forget { $0 == id }
+        }
         if ev.type == "status", let id = ev.id, isShowing(id), ev.status == Status.needsInput, core.prompts[id] == nil {
             Task { await loadPrompt(id) }
         }
@@ -1003,6 +1009,17 @@ final class AppStore {
             // A turn's start or end can change the model or the mode.
             Task { await loadAgentState(id) }
         }
+    }
+
+    /// Drops what the app keeps per work for works that are gone: their
+    /// slots and the lists loaded for them.
+    private func forget(where gone: (String) -> Bool) {
+        for id in slots.keys where gone(id) { slots[id] = nil }
+        if agentStates.keys.contains(where: gone) { agentStates = agentStates.filter { !gone($0.key) } }
+        if diffs.keys.contains(where: gone) { diffs = diffs.filter { !gone($0.key) } }
+        if commands.keys.contains(where: gone) { commands = commands.filter { !gone($0.key) } }
+        if reviewers.keys.contains(where: gone) { reviewers = reviewers.filter { !gone($0.key) } }
+        if planErrors.keys.contains(where: gone) { planErrors = planErrors.filter { !gone($0.key) } }
     }
 
     /// The work in front of the user: shown in Lasagna's frontmost window

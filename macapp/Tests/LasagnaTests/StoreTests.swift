@@ -65,11 +65,15 @@ final class StoreTests: XCTestCase {
         store.receive(Event(type: "box", id: "a", boxActivity: BoxActivity(box: "crispy-rigatoni", running: 1)))
         XCTAssertEqual(store.box("a")?.running, 1)
 
+        store.diffs["a"] = Diff(repos: [])
         store.receive(Event(type: "removed", id: "a"))
         XCTAssertNil(a.work)
         XCTAssertTrue(a.thread.items.isEmpty)
         XCTAssertNil(store.box("a"))
         XCTAssertEqual(store.sidebarIDs, ["c", "b"])
+        // What was kept for it goes with it.
+        XCTAssertNil(store.diffs["a"])
+        XCTAssertFalse(store.slot("a") === a)
 
         // Writing the whole state reaches the slots too.
         store.state.works[0].summary = "changed"
