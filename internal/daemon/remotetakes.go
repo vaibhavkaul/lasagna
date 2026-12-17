@@ -247,8 +247,7 @@ func (s *Server) reviewersNoteHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req api.ReviewersNote
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	putReviewersNote(wk, req.Markdown)

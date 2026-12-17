@@ -658,8 +658,7 @@ func (s *Server) MoveCheckFor(id, to string) (api.MoveCheck, error) {
 
 func (s *Server) moveCheckHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.MoveWork
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	check, err := s.MoveCheckFor(r.PathValue("id"), req.Machine)
@@ -668,8 +667,7 @@ func (s *Server) moveCheckHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) moveHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.MoveWork
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	moved, err := s.Move(r.PathValue("id"), req.Machine, req.Replace)

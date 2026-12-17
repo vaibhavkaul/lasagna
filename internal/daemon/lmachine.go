@@ -856,8 +856,7 @@ func (s *Server) machineRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) 
 
 func (s *Server) makeMachineHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.MakeMachine
-	if err := decode(r, &req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	out, err := s.MakeMachine(r.Context(), req)
@@ -930,7 +929,10 @@ func (s *Server) machineSleepHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req api.SetSleep
-	if err := decode(r, &req); err != nil || req.SleepMinutes < 1 || provider == cloud.SSHProviderName {
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.SleepMinutes < 1 || provider == cloud.SSHProviderName {
 		http.Error(w, "sleep_minutes is 1 or more, for a machine Lasagna can stop", http.StatusBadRequest)
 		return
 	}

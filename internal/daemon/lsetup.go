@@ -196,8 +196,7 @@ func exportGitCryptKey(path string) ([]byte, error) {
 
 func (s *Server) machineReposHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.MachineRepos
-	if err := decode(r, &req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	out, err := s.CloneRepos(r.Context(), r.PathValue("provider"), r.PathValue("id"), req)
@@ -295,8 +294,7 @@ func (s *Server) mergeRemoteJSON(ctx context.Context, p cloud.Provider, id, path
 
 func (s *Server) machineClaudeHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.CopyClaude
-	if err := decode(r, &req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	out, err := s.CopyClaude(r.Context(), r.PathValue("provider"), r.PathValue("id"), req)
@@ -398,8 +396,7 @@ func (s *Server) FixCheck(ctx context.Context, provider, id, name string) (api.M
 
 func (s *Server) machineFixHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.FixCheck
-	if err := decode(r, &req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	out, err := s.FixCheck(r.Context(), r.PathValue("provider"), r.PathValue("id"), req.Name)

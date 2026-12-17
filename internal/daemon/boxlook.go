@@ -477,8 +477,7 @@ func (l lookOut) grep(maxMatches int) string {
 // HTTP: POST /works/{id}/box/look.
 func (s *Server) boxLookHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.BoxLook
-	if err := decode(r, &req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	text, err := s.BoxLook(r.Context(), r.PathValue("id"), req)

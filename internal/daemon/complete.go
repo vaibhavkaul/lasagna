@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -118,11 +117,8 @@ func removeWorktree(main, path string) error {
 
 func (s *Server) completeHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.Complete
-	if r.ContentLength != 0 {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
+	if !decodeOptional(w, r, &req) {
+		return
 	}
 	wk, unsaved, err := s.Complete(r.PathValue("id"), req.Discard)
 	if errors.Is(err, ErrUnsaved) {

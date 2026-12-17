@@ -320,8 +320,7 @@ func unquote(s string) string {
 
 func (s *Server) newTicketHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.NewTicket
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	// This is the agent's way to create a ticket, so the user says yes first.
@@ -335,8 +334,7 @@ func (s *Server) reposHandler(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) guardHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.Guard
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	d, err := s.Guard(req)

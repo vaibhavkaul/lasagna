@@ -216,8 +216,7 @@ func (s *Server) providerStatus(ctx context.Context, name string) api.Provider {
 
 func (s *Server) setProviderHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.SetProviderKey
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	p, err := s.SetProviderKey(r.Context(), r.PathValue("name"), req.Key)
@@ -629,8 +628,7 @@ func (s *Server) rerunHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) newMachineHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.NewMachine
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	box, err := s.NewMachine(r.Context(), req)

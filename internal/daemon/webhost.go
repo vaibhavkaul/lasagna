@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -346,8 +345,7 @@ func (s *Server) webStatusHandler(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) setWebHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.SetWeb
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	// A web UI that couldn't be turned on is still a status: its Error

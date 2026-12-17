@@ -328,8 +328,7 @@ func (s *Server) updateRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) h
 	}))
 	mux.HandleFunc("PUT /updates", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.UpdateSettings
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		st, err := s.SetUpdateSettings(req)
@@ -349,8 +348,7 @@ func (s *Server) updateRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) h
 	}))
 	mux.HandleFunc("POST /updates/answer", guard(func(w http.ResponseWriter, r *http.Request) {
 		var a api.UpdateAnswer
-		if err := json.NewDecoder(r.Body).Decode(&a); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &a) {
 			return
 		}
 		st, err := s.AnswerUpdate(a)

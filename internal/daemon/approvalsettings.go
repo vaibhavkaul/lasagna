@@ -221,8 +221,7 @@ func (s *Server) approvalSettingsHandler(w http.ResponseWriter, _ *http.Request)
 
 func (s *Server) setApprovalSettingsHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.ApprovalSettings
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	a, err := s.SetApprovalSettings(req)

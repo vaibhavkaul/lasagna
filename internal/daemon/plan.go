@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -1224,8 +1223,7 @@ func (s *Server) answerPlan(d *chat.Dialog, a api.Answer, keys func(...string) e
 func (s *Server) planRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("POST /works/{id}/plan", guard(func(w http.ResponseWriter, r *http.Request) {
 		var a api.PlanAction
-		if err := json.NewDecoder(r.Body).Decode(&a); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &a) {
 			return
 		}
 		run, err := s.PlanAct(r.PathValue("id"), a)
@@ -1233,8 +1231,7 @@ func (s *Server) planRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) htt
 	}))
 	mux.HandleFunc("POST /works/{id}/plan/takes", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.PlanTakeRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		run, err := s.PlanTakeNow(r.PathValue("id"), req.Login)

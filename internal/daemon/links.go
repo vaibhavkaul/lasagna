@@ -105,8 +105,7 @@ func (s *Server) publishWork(id string) (api.Work, error) {
 
 func (s *Server) addLinkHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.AddLink
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	wk, err := s.AddLink(r.PathValue("id"), req)
@@ -163,8 +162,7 @@ func (s *Server) linkPRHandler(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		URL string `json:"url"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	wk, err := s.LinkPR(r.PathValue("id"), req.URL)
@@ -175,11 +173,13 @@ func (s *Server) linkPRHandler(w http.ResponseWriter, r *http.Request) {
 // the body, which the app and the web UI sent before.
 func (s *Server) unlinkPRHandler(w http.ResponseWriter, r *http.Request) {
 	u := r.URL.Query().Get("url")
-	if u == "" && r.Body != nil {
+	if u == "" {
 		var req struct {
 			URL string `json:"url"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
+		if !decodeOptional(w, r, &req) {
+			return
+		}
 		u = req.URL
 	}
 	if u == "" {

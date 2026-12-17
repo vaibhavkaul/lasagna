@@ -999,8 +999,7 @@ func (s *Server) pairRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) htt
 	}))
 	mux.HandleFunc("POST /works/{id}/pair", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.StartPair
-		if err := decode(r, &req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		p, err := s.StartPair(r.PathValue("id"), req)
@@ -1008,8 +1007,7 @@ func (s *Server) pairRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) htt
 	}))
 	mux.HandleFunc("PATCH /works/{id}/pair", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.PatchPair
-		if err := decode(r, &req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		id := r.PathValue("id")
@@ -1031,8 +1029,7 @@ func (s *Server) pairRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) htt
 	}))
 	mux.HandleFunc("POST /works/{id}/pair/ask", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.AskPair
-		if err := decode(r, &req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		it, err := s.AskPair(r.PathValue("id"), req)

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -977,8 +976,7 @@ func (s *Server) teammateRoutes(mux *http.ServeMux, guard func(http.HandlerFunc)
 	}))
 	mux.HandleFunc("POST /teammates", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.AddTeammate
-		if err := decode(r, &req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		t, err := s.AddTeammate(r.Context(), req)
@@ -994,8 +992,7 @@ func (s *Server) teammateRoutes(mux *http.ServeMux, guard func(http.HandlerFunc)
 	mux.HandleFunc("POST /teammates/{login}/refresh", guard(func(w http.ResponseWriter, r *http.Request) {
 		// No body, or {}, builds it again as it was.
 		var req api.RefreshTeammate
-		if err := decode(r, &req); err != nil && !errors.Is(err, io.EOF) {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decodeOptional(w, r, &req) {
 			return
 		}
 		t, err := s.RefreshTeammate(r.PathValue("login"), req)
@@ -1006,8 +1003,7 @@ func (s *Server) teammateRoutes(mux *http.ServeMux, guard func(http.HandlerFunc)
 	}))
 	mux.HandleFunc("POST /teammates/{login}/edits", guard(func(w http.ResponseWriter, r *http.Request) {
 		var e api.ProfileEdit
-		if err := decode(r, &e); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &e) {
 			return
 		}
 		t, err := s.EditTeammate(r.PathValue("login"), e)
@@ -1045,8 +1041,7 @@ func (s *Server) teammateRoutes(mux *http.ServeMux, guard func(http.HandlerFunc)
 	}))
 	mux.HandleFunc("POST /works/{id}/reviewers", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.SetReviewer
-		if err := decode(r, &req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		rv, err := s.SetWorkReviewer(r.PathValue("id"), req)
@@ -1054,8 +1049,7 @@ func (s *Server) teammateRoutes(mux *http.ServeMux, guard func(http.HandlerFunc)
 	}))
 	mux.HandleFunc("POST /works/{id}/prereview", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.StartPreReview
-		if err := decode(r, &req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		p, err := s.StartPreReview(r.PathValue("id"), req)
@@ -1067,8 +1061,7 @@ func (s *Server) teammateRoutes(mux *http.ServeMux, guard func(http.HandlerFunc)
 	}))
 	mux.HandleFunc("POST /works/{id}/prereviews/{pid}/fix", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.FixFindings
-		if err := decode(r, &req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		p, err := s.FixPreReview(r.PathValue("id"), r.PathValue("pid"), req.IDs)

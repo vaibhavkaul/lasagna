@@ -431,11 +431,8 @@ func (s *Server) signInStatusHandler(w http.ResponseWriter, r *http.Request) {
 func (s *Server) signInHandler(tool string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req api.StartSignIn
-		if r.ContentLength != 0 {
-			if err := decode(r, &req); err != nil {
-				http.Error(w, "bad request", http.StatusBadRequest)
-				return
-			}
+		if !decodeOptional(w, r, &req) {
+			return
 		}
 		out, err := s.StartSignIn(r.Context(), r.PathValue("provider"), r.PathValue("id"), tool, req)
 		req.Token = ""
@@ -445,8 +442,7 @@ func (s *Server) signInHandler(tool string) http.HandlerFunc {
 
 func (s *Server) claudeCodeHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.SignInCode
-	if err := decode(r, &req); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	out, err := s.SendClaudeCode(r.Context(), r.PathValue("provider"), r.PathValue("id"), req.Code)

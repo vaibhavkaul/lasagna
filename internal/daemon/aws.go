@@ -263,11 +263,7 @@ func (s *Server) SetAWS(ctx context.Context, set api.AWSSettings) (api.Provider,
 
 func decodeAWS[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
 	var v T
-	if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
-		return v, false
-	}
-	return v, true
+	return v, decode(w, r, &v)
 }
 
 func (s *Server) awsProfilesHandler(w http.ResponseWriter, r *http.Request) {

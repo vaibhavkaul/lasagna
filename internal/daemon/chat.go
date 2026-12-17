@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"bufio"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -354,8 +353,7 @@ func (s *Server) answerHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var a api.Answer
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&a); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &a) {
 		return
 	}
 	if (a.Choose == "") == (a.Text == "") {

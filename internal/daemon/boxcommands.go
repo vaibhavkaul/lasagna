@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"encoding/json"
 	"net/http"
 	"sort"
 	"strings"
@@ -75,8 +74,7 @@ func (s *Server) boxCommandsHandler(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) setBoxCommandsHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.SetBoxCommands
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	out, err := s.SetBoxCommands(req)

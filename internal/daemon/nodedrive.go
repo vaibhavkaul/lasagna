@@ -404,8 +404,7 @@ func (s *Server) mainMux() *http.ServeMux {
 // Claude: the main can't choose what runs here.
 func (s *Server) createForMain(w http.ResponseWriter, r *http.Request) {
 	var req api.CreateWork
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	req.Command, req.Node = "", ""

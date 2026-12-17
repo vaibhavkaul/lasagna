@@ -638,8 +638,7 @@ func askReply(w http.ResponseWriter, v any, err error) {
 
 func (s *Server) openPRHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.NewPR
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	pr, err := s.OpenPR(r.PathValue("id"), req)
@@ -652,8 +651,7 @@ func (s *Server) approvalsHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) decideHandler(w http.ResponseWriter, r *http.Request) {
 	var d api.Decision
-	if err := json.NewDecoder(r.Body).Decode(&d); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &d) {
 		return
 	}
 	if err := s.Decide(r.PathValue("id"), d.Approve); err != nil {

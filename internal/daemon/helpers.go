@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -124,8 +123,7 @@ func (s *Server) helpersHandler(w http.ResponseWriter, r *http.Request) {
 // setHelpersHandler is POST /helpers.
 func (s *Server) setHelpersHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.SetHelpers
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	h, err := s.SetHelpers(req)

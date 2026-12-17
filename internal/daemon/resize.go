@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -222,8 +221,7 @@ func (s *Server) forgetBox(id string) {
 
 func (s *Server) resizeHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.ResizeBox
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	err := s.ResizeBox(r.Context(), r.PathValue("provider"), r.PathValue("id"), req)

@@ -1292,8 +1292,7 @@ func (s *Server) getHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) createHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.CreateWork
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	if req.Node != "" && req.Pair != "" {
@@ -1310,8 +1309,7 @@ func (s *Server) createHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) patchHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.Patch
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	if req.BuildBox != nil {
@@ -1341,8 +1339,7 @@ func (s *Server) patchHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) addRepoHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.AddRepo
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	wk, err := s.AddRepo(r.PathValue("id"), req.Repo)
@@ -1351,8 +1348,7 @@ func (s *Server) addRepoHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) linkTicketHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.LinkTicket
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	wk, err := s.LinkTicket(r.PathValue("id"), req)
@@ -1435,8 +1431,7 @@ func reply(w http.ResponseWriter, status int, v any, err error) {
 
 func (s *Server) hookHandler(w http.ResponseWriter, r *http.Request) {
 	var h api.Hook
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&h); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &h) {
 		return
 	}
 	if err := s.Hook(h); err != nil {
@@ -1518,6 +1513,27 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func decode(r *http.Request, v any) error {
-	return json.NewDecoder(r.Body).Decode(v)
+// maxBody is the most a JSON request body may hold. Attachments, which
+// are bigger, are read by their own handlers with their own limit.
+const maxBody = 1 << 20
+
+// decode reads a JSON request body of at most maxBody bytes into v. When
+// it can't, it answers 400 with the reason and returns false.
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(v); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+// decodeOptional is decode for a request whose body may be left out: an
+// empty body leaves v as it was.
+func decodeOptional(w http.ResponseWriter, r *http.Request, v any) bool {
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(v)
+	if err != nil && !errors.Is(err, io.EOF) {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return false
+	}
+	return true
 }

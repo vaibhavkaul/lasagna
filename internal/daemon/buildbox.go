@@ -677,8 +677,7 @@ func (s *Server) boxPrepareHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) boxDoneHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.BoxDone
-	if err := decode(r, &req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	err := s.DoneBox(r.PathValue("id"), req.Run)

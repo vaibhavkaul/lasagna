@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 
@@ -65,8 +64,7 @@ func (s *Server) appearanceHandler(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) setAppearanceHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.SetAppearance
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	a, err := s.SetAppearance(req)

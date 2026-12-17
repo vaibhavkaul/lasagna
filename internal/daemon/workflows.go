@@ -768,8 +768,7 @@ func (s *Server) workflowRoutes(mux *http.ServeMux, guard func(http.HandlerFunc)
 	mux.HandleFunc("POST /workflows/parse", guard(s.parseWorkflowHandler))
 	mux.HandleFunc("POST /workflows/check", guard(func(w http.ResponseWriter, r *http.Request) {
 		var wf api.Workflow
-		if err := decode(r, &wf); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &wf) {
 			return
 		}
 		wf = workflows.Clean(wf)
@@ -783,8 +782,7 @@ func (s *Server) workflowRoutes(mux *http.ServeMux, guard func(http.HandlerFunc)
 	mux.HandleFunc("PUT /workflows/{id}", guard(s.saveWorkflowHandler))
 	mux.HandleFunc("PATCH /workflows/{id}", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.SetWorkflowOn
-		if err := decode(r, &req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !decode(w, r, &req) {
 			return
 		}
 		wf, err := s.SetWorkflowOn(r.PathValue("id"), req.On)
@@ -817,8 +815,7 @@ func wfReply(w http.ResponseWriter, status int, v any, err error) {
 
 func (s *Server) saveWorkflowHandler(w http.ResponseWriter, r *http.Request) {
 	var wf api.Workflow
-	if err := decode(r, &wf); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &wf) {
 		return
 	}
 	status := http.StatusCreated
@@ -833,8 +830,7 @@ func (s *Server) saveWorkflowHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) parseWorkflowHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.ParseWorkflow
-	if err := decode(r, &req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	d, err := workflows.Parse(r.Context(), req.Sentence, s.have(r.Context()))

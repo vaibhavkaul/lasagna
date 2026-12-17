@@ -397,8 +397,7 @@ func (s *Server) remoteHandler(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) joinMainHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.JoinMain
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
 	st, err := s.JoinMain(r.Context(), req)
