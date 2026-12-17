@@ -1569,18 +1569,23 @@ func attachmentFile(folder string, a api.Attachment) (string, error) {
 
 // serveAttachment writes an attachment's bytes so a browser never runs
 // them: an image type only for the images Lasagna takes (octet-stream for
-// anything else), no sniffing, a download rather than a page, and a
-// sandbox for anything opened directly.
+// anything else), no sniffing, a sandbox, and a download for anything that
+// isn't one of those images, which can open in a tab.
 func serveAttachment(w http.ResponseWriter, status int, name string, data []byte) {
 	h := w.Header()
-	h.Set("Content-Type", attach.ContentType(data))
+	ct := attach.ContentType(data)
+	h.Set("Content-Type", ct)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "sandbox")
 	name = attach.CleanName(name)
 	if name == "" {
 		name = "attachment"
 	}
-	h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	disposition := "attachment"
+	if strings.HasPrefix(ct, "image/") {
+		disposition = "inline"
+	}
+	h.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": name}))
 	w.WriteHeader(status)
 	_, _ = w.Write(data)
 }
