@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/vaibhavkaul/lasagna/internal/fsutil"
 )
 
 // Host is one box as ssh reaches it: an alias, the provider's gateway and
@@ -92,17 +94,13 @@ func WriteSSH(stateDir string, hosts []Host) error {
 		}
 	}
 	cfg := ConfigPath(stateDir)
-	tmp := cfg + ".tmp"
-	if err := os.WriteFile(tmp, []byte(b.String()), 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, cfg); err != nil {
+	if err := fsutil.WriteFile(cfg, []byte(b.String()), 0o600); err != nil {
 		return err
 	}
 	for _, prog := range []string{"ssh", "scp"} {
 		sys := "/usr/bin/" + prog
 		script := fmt.Sprintf("#!/bin/sh\n# Lasagna's %s for Mutagen: the system one with Lasagna's config.\nexec %s -F %q \"$@\"\n", prog, sys, cfg)
-		if err := os.WriteFile(filepath.Join(BinDir(stateDir), prog), []byte(script), 0o700); err != nil {
+		if err := fsutil.WriteFile(filepath.Join(BinDir(stateDir), prog), []byte(script), 0o700); err != nil {
 			return err
 		}
 	}

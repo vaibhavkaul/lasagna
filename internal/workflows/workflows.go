@@ -17,6 +17,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/fsutil"
 )
 
 // MaxPerHour is the most a rule fires on one work in an hour.
@@ -433,11 +434,7 @@ func Save(path string, rules []api.Workflow) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append([]byte("# Lasagna workflows: \"when X happens to a work, do Y\". Edit in the app, the web UI or `lasagna workflow`.\n"), b...), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return fsutil.WriteFile(path, append([]byte("# Lasagna workflows: \"when X happens to a work, do Y\". Edit in the app, the web UI or `lasagna workflow`.\n"), b...), 0o600)
 }
 
 // Find returns the rule with an id, or else a name (case ignored).

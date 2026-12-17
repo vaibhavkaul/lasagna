@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/vaibhavkaul/lasagna/internal/fsutil"
 )
 
 // DefaultAddr is where the daemon listens unless told otherwise.
@@ -76,7 +78,7 @@ func EnsureToken(home string) (string, error) {
 		return "", err
 	}
 	t := hex.EncodeToString(buf)
-	return t, os.WriteFile(filepath.Join(home, "token"), []byte(t+"\n"), 0o600)
+	return t, fsutil.WriteFile(filepath.Join(home, "token"), []byte(t+"\n"), 0o600)
 }
 
 // ReadToken reads the token a daemon wrote.
@@ -93,7 +95,7 @@ func WriteAddr(home, addr string) error {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(home, "addr"), []byte(addr+"\n"), 0o600)
+	return fsutil.WriteFile(filepath.Join(home, "addr"), []byte(addr+"\n"), 0o600)
 }
 
 // ReadAddr reads the address a daemon recorded.

@@ -24,6 +24,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/fsutil"
 )
 
 // RefreshEvery is how old a profile gets before it is built again.
@@ -400,18 +401,10 @@ func save(dir string, f File) error {
 	if err != nil {
 		return err
 	}
-	if err := writeAtomic(jsonPath(dir, f.Profile.Login), b); err != nil {
+	if err := fsutil.WriteFile(jsonPath(dir, f.Profile.Login), b, 0o600); err != nil {
 		return err
 	}
-	return writeAtomic(mdPath(dir, f.Profile.Login), []byte(Markdown(Merged(f))))
-}
-
-func writeAtomic(path string, b []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return fsutil.WriteFile(mdPath(dir, f.Profile.Login), []byte(Markdown(Merged(f))), 0o600)
 }
 
 // Remove deletes a profile, its Markdown and its avatar.

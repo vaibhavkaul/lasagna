@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vaibhavkaul/lasagna/internal/fsutil"
 	"github.com/vaibhavkaul/lasagna/internal/macapp"
 	"github.com/vaibhavkaul/lasagna/internal/release"
 )
@@ -317,28 +318,7 @@ func replaceFile(src, dst string) error {
 		return err
 	}
 	defer in.Close()
-	f, err := os.CreateTemp(filepath.Dir(dst), ".lasagna-update-*")
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(f, in); err != nil {
-		f.Close()
-		os.Remove(f.Name())
-		return err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(f.Name())
-		return err
-	}
-	if err := os.Chmod(f.Name(), 0o755); err != nil {
-		os.Remove(f.Name())
-		return err
-	}
-	if err := os.Rename(f.Name(), dst); err != nil {
-		os.Remove(f.Name())
-		return err
-	}
-	return nil
+	return fsutil.WriteReader(dst, in, 0o755)
 }
 
 // placeApp copies a staged app into a folder on dir's volume, then hands

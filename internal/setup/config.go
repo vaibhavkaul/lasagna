@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/vaibhavkaul/lasagna/internal/fsutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -167,7 +168,7 @@ func Save(home string, c Config) error {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(ConfigPath(home), append([]byte("# Written by `lasagna setup`. Run it again to refresh the repo list.\n"), b...), 0o600)
+	return fsutil.WriteFile(ConfigPath(home), append([]byte("# Written by `lasagna setup`. Run it again to refresh the repo list.\n"), b...), 0o600)
 }
 
 // Remote is the main machine this one joined with `lasagna join`. Its daemon

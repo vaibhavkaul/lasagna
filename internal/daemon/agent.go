@@ -12,6 +12,7 @@ import (
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/boxsync"
+	"github.com/vaibhavkaul/lasagna/internal/fsutil"
 	"github.com/vaibhavkaul/lasagna/internal/helpers"
 	"github.com/vaibhavkaul/lasagna/internal/links"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
@@ -100,7 +101,7 @@ func writeJSONFile(path string, v any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(path, b, 0o600)
+	return fsutil.WriteFile(path, b, 0o600)
 }
 
 // claudeFlags is what a lead agent is started with on top of `claude`: the
