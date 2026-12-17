@@ -7,7 +7,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'preact/hooks'
 import { Terminal } from '@xterm/xterm';
 import {
   ls, setSignedOut, HttpError, api, enc, wpath, wsURL, isPhone, isWide, when, ago, took, since, useNow,
-  showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText, tapFocus, Boundary, composing,
+  showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText, tapFocus, Boundary, composing, memo,
 } from './common';
 import { Settings } from './settings';
 import { WorkflowsSheet, WorkflowCard } from './workflows';
@@ -448,7 +448,8 @@ function MachinesButton({ machines, nodes, onOpen }: any) {
 
 function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn, tmCount, onTeammates, onPick, onMenu, onNew, onHistory, onWorkflows, onMachines, onSettings, onCollapse, top }: any) {
   const [q, setQ] = useState('');
-  const now = useNow(true);
+  // Ages read in minutes: every half minute is often enough.
+  const now = useNow(true, 30000);
   const shown = useMemo(() => matchWorks(sidebarOrder(works), q), [works, q]);
   return (
     <nav class="side" aria-label="Works">
@@ -510,6 +511,9 @@ function Menu({ x, y, items, onClose }: { x: number; y: number; items: any[]; on
 }
 
 // ---- the chat ------------------------------------------------------------
+
+// Under a chat item the daemon cut short.
+const CUT_SHORT = 'Cut short here; the terminal has the rest.';
 
 // The files each turn edited, by the id of the turn's last item: where its
 // changes card goes. A turn runs from one thing the user said to the next.
@@ -726,7 +730,7 @@ function ToolGroup({ it, now, bx }: { it: Item; now: number; bx: BoxCtx }) {
         <div class="calls">
           {calls.map((c, i) => c.agent ? <SubagentGroup key={i} c={c} now={now} bx={bx} />
             : c.helper ? <HelperRunGroup key={i} c={c} now={now} /> : <CallLine key={i} c={c} now={now} bx={bx} />)}
-          {it.truncated && <div class="faint small">Cut short here; the terminal has the rest.</div>}
+          {it.truncated && <div class="faint small">{CUT_SHORT}</div>}
         </div>
       ) : (liveAgents.length > 0 || helpers.length > 0) && (
         <div class="calls">
@@ -776,7 +780,24 @@ async function copyCode(e: any) {
   setTimeout(() => { b.textContent = 'Copy'; b.classList.remove('done'); }, 1400);
 }
 
-function ChatItem({ it, now, bx, w, tms, onReply }: { it: Item; now: number; bx: BoxCtx; w?: Work; tms?: any[] | null; onReply?: (t: string) => void }) {
+// Whether an item has a call still running, so its timers tick.
+const ticking = (it: Item) => (it.calls || []).some((c: Call) => c.running || c.agent?.running || c.helper?.running);
+
+// An agent's reply: its markdown made into HTML once per change, not on
+// every redraw of the chat.
+function AssistantItem({ it, w, tms }: { it: Item; w?: Work; tms?: any[] | null }) {
+  const html = useMemo(() => markdown(it.markdown || '') + (it.truncated ? '<p class="faint small">' + CUT_SHORT + '</p>' : ''), [it.markdown, it.truncated]);
+  return (
+    <div class="md-wrap">
+      <div class="md" onClick={copyCode} dangerouslySetInnerHTML={{ __html: html }} />
+      {w && <MessageTake w={w} it={it} tms={tms || null} />}
+    </div>
+  );
+}
+
+// One item of the chat. Drawn again only when its props change: the chat
+// passes now (the ticking clock) only to an item with a call running.
+const ChatItem = memo(function ChatItem({ it, now, bx, w, tms, onReply }: { it: Item; now: number; bx: BoxCtx; w?: Work; tms?: any[] | null; onReply?: (t: string) => void }) {
   switch (it.kind) {
     case 'pair': return w && it.pair ? <PairChatCard it={it} w={w} tms={tms || null} onReply={onReply || (() => {})} /> : null;
     case 'workflow': return <WorkflowCard it={it} workId={w?.id || ''} ro={!!w?.offline} />;
@@ -786,16 +807,10 @@ function ChatItem({ it, now, bx, w, tms, onReply }: { it: Item; now: number; bx:
         <div class="bubble-row"><div>
           {it.images > 0 && <div class="imgs">{Array.from({ length: it.images }).map((_, i) => <span key={i}>▧</span>)}</div>}
           {it.text && <div class="bubble">{it.text}</div>}
-          {it.truncated && <div class="faint small" style="text-align:right">Cut short here; the terminal has the rest.</div>}
+          {it.truncated && <div class="faint small" style="text-align:right">{CUT_SHORT}</div>}
         </div></div>
       );
-    case 'assistant':
-      return (
-        <div class="md-wrap">
-          <div class="md" onClick={copyCode} dangerouslySetInnerHTML={{ __html: markdown(it.markdown || '') + (it.truncated ? '<p class="faint small">Cut short here; the terminal has the rest.</p>' : '') }} />
-          {w && <MessageTake w={w} it={it} tms={tms || null} />}
-        </div>
-      );
+    case 'assistant': return <AssistantItem it={it} w={w} tms={tms} />;
     case 'tools': return <ToolGroup it={it} now={now} bx={bx} />;
     case 'question':
       return (
@@ -817,16 +832,22 @@ function ChatItem({ it, now, bx, w, tms, onReply }: { it: Item; now: number; bx:
     }
   }
   return null;
-}
+});
 
 function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTerminal, tms, onReply }: any) {
   const box = useRef<HTMLDivElement>(null);
   const bottom = useRef(true);
   const [unseen, setUnseen] = useState(false);
   const isWorking = working(w);
-  const runningCall = (thread?.items || []).some((it: Item) => (it.calls || []).some((c: Call) => c.running || c.agent?.running || c.helper?.running));
-  const bx: BoxCtx = { name: w.build_box ? boxTitle(w.build_box) : undefined, act: w.build_box ? boxAct : undefined };
+  const runningCall = (thread?.items || []).some(ticking);
+  const boxName = w.build_box ? boxTitle(w.build_box) : undefined;
+  const act = w.build_box ? boxAct : undefined;
+  const bx: BoxCtx = useMemo(() => ({ name: boxName, act }), [boxName, act]);
   const now = useNow(isWorking || runningCall);
+  // The same function every render, so the chat's items needn't redraw.
+  const replyTo = useRef(onReply);
+  replyTo.current = onReply;
+  const reply = useCallback((t: string) => replyTo.current?.(t), []);
   const changes = useMemo(() => turnChanges(thread?.items || []), [thread?.items]);
   const items: Item[] = thread?.items || [];
   const lastUser = [...items].reverse().find((x) => x.kind === 'user');
@@ -883,7 +904,7 @@ function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTer
         ) : items.map((it) => (
           <Fragment key={it.id}>
             <Boundary fallback={<div class="small faint">This part of the conversation couldn't be shown. The terminal has it.</div>}>
-              <ChatItem it={it} now={now} bx={bx} w={w} tms={tms} onReply={onReply} />
+              <ChatItem it={it} now={ticking(it) ? now : 0} bx={bx} w={w} tms={tms} onReply={reply} />
             </Boundary>
             {changes[it.id] && <ChangesCard files={changes[it.id]} folder={w.folder} onDiff={onDiff} ro={!!w.offline} />}
           </Fragment>

@@ -58,15 +58,29 @@ export function took(ms: number) {
 }
 export const since = (iso?: string, now = Date.now()) => (iso ? now - Date.parse(iso) : 0);
 
-// Ticks once a second while on, so timers move.
-export function useNow(on: boolean) {
+// Ticks every ms (a second by default) while on, so timers move.
+export function useNow(on: boolean, ms = 1000) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!on) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
+    const t = setInterval(() => setNow(Date.now()), ms);
     return () => clearInterval(t);
-  }, [on]);
+  }, [on, ms]);
   return now;
+}
+
+// A component that draws again only when one of its props changed (by
+// ===), as preact/compat's memo.
+export function memo<P extends object>(C: (props: P) => any) {
+  return class Memo extends Component<P> {
+    shouldComponentUpdate(next: P) {
+      const a = this.props as any, b = next as any;
+      for (const k in b) if (a[k] !== b[k]) return true;
+      for (const k in a) if (!(k in b)) return true;
+      return false;
+    }
+    render() { return h(C, this.props); }
+  };
 }
 
 // ---- toast ---------------------------------------------------------------
