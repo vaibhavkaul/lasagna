@@ -258,7 +258,11 @@ func (s *Server) reclaimBranch(r api.MoveRepo) error {
 			if _, err := os.Stat(wr.Worktree); err != nil {
 				continue
 			}
-			if out, _ := exec.Command("git", "-C", wr.Worktree, "status", "--porcelain").Output(); strings.TrimSpace(string(out)) != "" {
+			out, err := exec.Command("git", "-C", wr.Worktree, "status", "--porcelain").Output()
+			if err != nil {
+				return fmt.Errorf("%s, the copy of work %s left here when it moved away, can't be read by git (%v); fix or remove it first", wr.Worktree, w.ID, err)
+			}
+			if strings.TrimSpace(string(out)) != "" {
 				return fmt.Errorf("%s, the copy of work %s left here when it moved away, has changes on %s; commit or remove them first", wr.Worktree, w.ID, r.Branch)
 			}
 			if out, err := exec.Command("git", "-C", wr.Path, "worktree", "remove", wr.Worktree).CombinedOutput(); err != nil {
@@ -371,7 +375,11 @@ func (s *Server) worktreeBlocker(repo worktree.Repo, wt string) string {
 			}
 		}
 	}
-	if out, _ := exec.Command("git", "-C", wt, "status", "--porcelain").Output(); strings.TrimSpace(string(out)) != "" {
+	out, err := exec.Command("git", "-C", wt, "status", "--porcelain").Output()
+	if err != nil {
+		return fmt.Sprintf("it's checked out in %s, which git can't read (%v); fix or remove it first", wt, err)
+	}
+	if strings.TrimSpace(string(out)) != "" {
 		return fmt.Sprintf("it's checked out in %s, which has uncommitted changes; commit or discard them first", wt)
 	}
 	return ""
