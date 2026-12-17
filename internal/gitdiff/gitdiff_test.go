@@ -101,7 +101,7 @@ func TestParseLimits(t *testing.T) {
 		b.WriteString("+line\n")
 	}
 	room := 10
-	files := Parse(b.String(), &room)
+	files, _ := Parse(strings.NewReader(b.String()), &room)
 	if len(files) != 1 || files[0].Added != 50 || !files[0].Truncated || len(files[0].Hunks[0].Lines) != 10 {
 		t.Fatalf("files = %+v", files)
 	}

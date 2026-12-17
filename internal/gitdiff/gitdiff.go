@@ -4,7 +4,9 @@
 package gitdiff
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
@@ -44,13 +47,17 @@ func Repo(name, dir, branch string) api.RepoDiff {
 		return d
 	}
 	mb = strings.TrimSpace(mb)
-	patch, err := git(dir, "-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff", "-M", mb)
+	room := MaxRepoLines
+	err = gitRead(dir, func(r io.Reader) error {
+		var err error
+		d.Files, err = Parse(r, &room)
+		return err
+	}, "-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff", "-M", mb)
 	if err != nil {
+		d.Files = []api.FileDiff{}
 		d.Error = "git diff: " + err.Error()
 		return d
 	}
-	room := MaxRepoLines
-	d.Files = Parse(patch, &room)
 	d.Truncated = room <= 0
 	if out, err := git(dir, "ls-files", "--others", "--exclude-standard", "-z"); err == nil {
 		for i, path := range strings.Split(strings.TrimRight(out, "\x00"), "\x00") {
@@ -111,10 +118,11 @@ func Base(dir string) string {
 
 var hunkHeader = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
 
-// Parse reads a unified diff as git writes it into files. room is how many
-// more lines may be kept across files; each line kept uses one, and once
-// it runs out the rest are counted but not kept.
-func Parse(patch string, room *int) []api.FileDiff {
+// Parse reads a unified diff as git writes it into files, a line at a
+// time, so a huge diff never sits in memory whole. room is how many more
+// lines may be kept across files; each line kept uses one, and once it
+// runs out the rest are counted but not kept.
+func Parse(patch io.Reader, room *int) ([]api.FileDiff, error) {
 	files := []api.FileDiff{}
 	var f *api.FileDiff
 	var h *api.DiffHunk
@@ -125,7 +133,16 @@ func Parse(patch string, room *int) []api.FileDiff {
 		}
 		f, h, kept = nil, nil, 0
 	}
-	for _, l := range strings.Split(patch, "\n") {
+	br := bufio.NewReader(patch)
+	for {
+		l, err := br.ReadString('\n')
+		if err != nil && err != io.EOF {
+			return nil, err
+		}
+		if err == io.EOF && l == "" {
+			break
+		}
+		l = strings.TrimSuffix(l, "\n")
 		switch {
 		case strings.HasPrefix(l, "diff --git "):
 			done()
@@ -192,7 +209,7 @@ func Parse(patch string, room *int) []api.FileDiff {
 		}
 	}
 	done()
-	return files
+	return files, nil
 }
 
 // newFile reads a file git doesn't track yet as a diff that adds it.
@@ -238,9 +255,44 @@ func readHead(path string, n int) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(file, int64(n)))
 }
 
-func git(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
+// gitTimeout bounds one git command, so a diff of a huge or wedged repo
+// can't hold its caller forever.
+const gitTimeout = time.Minute
+
+// gitRead runs git and hands its output to read as it comes.
+func gitRead(dir string, read func(io.Reader) error, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	cmd.WaitDelay = 5 * time.Second
+	var errOut bytes.Buffer
+	cmd.Stderr = &errOut
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	rerr := read(out)
+	// Whatever read left is drained, so git doesn't block on a full pipe.
+	_, _ = io.Copy(io.Discard, out)
+	if err := cmd.Wait(); err != nil {
+		if msg := strings.TrimSpace(errOut.String()); msg != "" {
+			return fmt.Errorf("%s", msg)
+		}
+		return err
+	}
+	return rerr
+}
+
+func git(dir string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	cmd.WaitDelay = 5 * time.Second
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	if err := cmd.Run(); err != nil {
