@@ -567,3 +567,19 @@ func checkMouse(t *testing.T, mouse *bool, want string) {
 		t.Fatalf("mouse = %q (%v), want %q", strings.TrimSpace(got), err, want)
 	}
 }
+
+// A PATCH with an empty body changes nothing and answers with the work;
+// one with only a blank summary is refused.
+func TestPatchEmptyBody(t *testing.T) {
+	c, _, _ := startServer(t)
+	w, err := c.Create(api.CreateWork{Summary: "patch", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp := req(t, c, "PATCH", "/works/"+w.ID, `{}`, true, nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("empty patch: %d, want 200", resp.StatusCode)
+	}
+	if resp := req(t, c, "PATCH", "/works/"+w.ID, `{"summary":" "}`, true, nil); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("blank summary: %d, want 400", resp.StatusCode)
+	}
+}

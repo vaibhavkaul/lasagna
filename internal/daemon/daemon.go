@@ -1307,33 +1307,48 @@ func (s *Server) createHandler(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusCreated, wk, err)
 }
 
+// patchHandler applies each field the body gives, in turn, and answers
+// once with the work as the last change left it (or the first error). A
+// blank summary next to other fields leaves the summary as it is (clients
+// send one with every patch); on its own it is refused. An empty body
+// changes nothing.
 func (s *Server) patchHandler(w http.ResponseWriter, r *http.Request) {
-	var req api.Patch
-	if !decode(w, r, &req) {
+	var raw json.RawMessage
+	if !decode(w, r, &raw) {
 		return
 	}
+	var req api.Patch
+	var given struct {
+		Summary *string `json:"summary"`
+	}
+	if err := errors.Join(json.Unmarshal(raw, &req), json.Unmarshal(raw, &given)); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	id := r.PathValue("id")
+	var changes []func() (api.Work, error)
 	if req.BuildBox != nil {
-		wk, err := s.SetBuildBox(r.PathValue("id"), req.BuildBox)
-		if err != nil || (req.Pinned == nil && req.AutoApprove == nil && strings.TrimSpace(req.Summary) == "") {
-			reply(w, http.StatusOK, wk, err)
-			return
-		}
+		changes = append(changes, func() (api.Work, error) { return s.SetBuildBox(id, req.BuildBox) })
 	}
 	if req.Pinned != nil {
-		wk, err := s.SetPinned(r.PathValue("id"), *req.Pinned)
-		if err != nil || (req.AutoApprove == nil && strings.TrimSpace(req.Summary) == "") {
-			reply(w, http.StatusOK, wk, err)
-			return
-		}
+		changes = append(changes, func() (api.Work, error) { return s.SetPinned(id, *req.Pinned) })
 	}
 	if req.AutoApprove != nil {
-		wk, err := s.SetAutoApprove(r.PathValue("id"), *req.AutoApprove)
-		if err != nil || strings.TrimSpace(req.Summary) == "" {
-			reply(w, http.StatusOK, wk, err)
-			return
+		changes = append(changes, func() (api.Work, error) { return s.SetAutoApprove(id, *req.AutoApprove) })
+	}
+	if strings.TrimSpace(req.Summary) != "" || (len(changes) == 0 && given.Summary != nil) {
+		changes = append(changes, func() (api.Work, error) { return s.SetSummary(id, req.Summary) })
+	}
+	if len(changes) == 0 {
+		changes = append(changes, func() (api.Work, error) { return s.Get(id) })
+	}
+	var wk api.Work
+	var err error
+	for _, change := range changes {
+		if wk, err = change(); err != nil {
+			break
 		}
 	}
-	wk, err := s.SetSummary(r.PathValue("id"), req.Summary)
 	reply(w, http.StatusOK, wk, err)
 }
 
