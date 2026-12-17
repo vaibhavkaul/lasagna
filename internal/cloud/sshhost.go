@@ -96,6 +96,8 @@ func (h *SSHHost) Run(ctx context.Context, id, command string, timeout time.Dura
 	out, err := exec.CommandContext(ctx, h.ssh(), HostArgs(a, command)...).CombinedOutput()
 	var ee *exec.ExitError
 	switch {
+	case err != nil && ctx.Err() != nil:
+		return Result{}, fmt.Errorf("ssh %s: %w: %s", a, ctx.Err(), strings.TrimSpace(string(out)))
 	case err == nil:
 		return Result{ExitCode: 0, Output: string(out)}, nil
 	case errors.As(err, &ee) && ee.ExitCode() != 255:

@@ -1128,7 +1128,11 @@ func (a *AWS) Run(ctx context.Context, id, command string, timeout time.Duration
 		var out bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &out
 		err := cmd.Run()
+		ctxErr := rctx.Err()
 		cancel()
+		if err != nil && ctxErr != nil {
+			return Result{}, fmt.Errorf("ssh to %s: %w: %s", id, ctxErr, strings.TrimSpace(out.String()))
+		}
 		code := 0
 		if err != nil {
 			var ee *exec.ExitError
