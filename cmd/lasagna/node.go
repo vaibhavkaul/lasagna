@@ -10,9 +10,13 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/api"
 )
 
-const nodeUsage = `usage: lasagna node [ls | invite | remove <name>]
+const nodeUsage = `usage: lasagna node [ls | invite [--name <name>] | remove <name>]
   lasagna node ls             the machines joined to this one
   lasagna node invite         a one-time command (10 minutes) to run on another machine to join it
+                              under a new name
+  lasagna node invite --name <name>
+                              the same, for that machine only: it may take the place of a machine
+                              of that name that has already joined (the same machine joining again)
   lasagna node remove <name>  forget a machine: its token stops working and it disconnects
 `
 
@@ -39,7 +43,12 @@ func runNode(args []string) error {
 		printNodes(nodes)
 		return nil
 	case "invite":
-		inv, err := c.Invite()
+		fs := flag.NewFlagSet("node invite", flag.ContinueOnError)
+		name := fs.String("name", "", "the machine the invite is for")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		inv, err := c.Invite(*name)
 		if err != nil {
 			return err
 		}

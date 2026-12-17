@@ -158,7 +158,7 @@ func TestWebHostFromConfig(t *testing.T) {
 	if want := "http://mac.example.lan:" + port + "/?token=test-token"; st.URLNetwork != want {
 		t.Fatalf("network link %q, want %q", st.URLNetwork, want)
 	}
-	inv, err := srv.Invite()
+	inv, err := srv.Invite("")
 	if err != nil || inv.Main != "mac.example.lan:"+port || inv.Warning != "" {
 		t.Fatalf("invite %+v %v", inv, err)
 	}

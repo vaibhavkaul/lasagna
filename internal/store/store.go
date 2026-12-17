@@ -152,6 +152,11 @@ var columns = []struct{ table, name, decl string }{
 	{"workflow_runs", "before", "TEXT NOT NULL DEFAULT ''"},
 	// A plan rule's round: the takes on a plan, with it.
 	{"workflow_runs", "planning", "TEXT NOT NULL DEFAULT ''"},
+	// Whether a node joined over the network, which keeps the network
+	// listener up; a cloud machine joins through its tunnel or relay
+	// instead. Nodes from before this was kept are taken to be on the
+	// network.
+	{"nodes", "lan", "INTEGER NOT NULL DEFAULT 1"},
 }
 
 // migrate makes the tables, brings an older database's up to date, and
@@ -817,7 +822,8 @@ var ErrNoNode = errors.New("no such node")
 
 // AddNode keeps a joined node with its token's hash (never the token). A
 // node of the same name is replaced: it is the same machine joining again.
-func (s *Store) AddNode(n api.Node, tokenHash string) error {
+// lan says it joined over the network.
+func (s *Store) AddNode(n api.Node, tokenHash string, lan bool) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -826,8 +832,8 @@ func (s *Store) AddNode(n api.Node, tokenHash string) error {
 	if _, err := tx.Exec(`DELETE FROM nodes WHERE name = ?`, n.Name); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO nodes (id, name, token_hash, version, last_seen, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		n.ID, n.Name, tokenHash, n.Version, n.LastSeen, n.Created); err != nil {
+	if _, err := tx.Exec(`INSERT INTO nodes (id, name, token_hash, version, last_seen, created_at, lan) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		n.ID, n.Name, tokenHash, n.Version, n.LastSeen, n.Created, lan); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -860,6 +866,13 @@ func (s *Store) Nodes() ([]api.Node, error) {
 		out = append(out, n)
 	}
 	return out, rows.Err()
+}
+
+// AnyLANNode reports whether some node joined over the network.
+func (s *Store) AnyLANNode() (bool, error) {
+	var any bool
+	err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM nodes WHERE lan = 1)`).Scan(&any)
+	return any, err
 }
 
 // NodeByToken finds the node whose token hashes to tokenHash.
