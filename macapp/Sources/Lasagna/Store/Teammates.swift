@@ -149,10 +149,10 @@ extension AppStore {
     }
 
     func mergeTake(_ p: PreReview) {
-        var item = ChatItem(id: "pre-" + p.id, kind: ChatKind.prereview)
-        item.at = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: TimeInterval(p.created)))
+        var item = ChatItem.synthetic(id: "pre-" + p.id, kind: ChatKind.prereview,
+                                      at: Date(timeIntervalSince1970: TimeInterval(p.created)))
         item.prereview = p
-        if state.chats[p.work]?.loaded == true { mutate { $0.chats[p.work]?.merge([item]) } }
+        mergeIntoChat(p.work, item)
     }
 
     func fixTake(_ p: PreReview, ids: [String]) {

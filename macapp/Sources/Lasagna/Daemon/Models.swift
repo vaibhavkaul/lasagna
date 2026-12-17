@@ -695,6 +695,12 @@ extension ChatItem {
         return fractional.date(from: at)
     }
 
+    /// An item the app puts in a chat itself, from a daemon's answer,
+    /// until the chat's own copy of it comes.
+    static func synthetic(id: String, kind: String, at date: Date) -> ChatItem {
+        ChatItem(id: id, kind: kind, at: plain.string(from: date))
+    }
+
     /// Made once: a formatter is slow to make, and chat views read times
     /// as they draw. ISO8601DateFormatter is safe to share across threads.
     private static let plain = ISO8601DateFormatter()

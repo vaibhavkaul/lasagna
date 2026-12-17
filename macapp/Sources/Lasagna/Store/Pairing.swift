@@ -86,10 +86,9 @@ extension AppStore {
             if s.pair != p { s.pair = p }
         }
         if it.isAnswer, it.via == AskVia.composer || it.via == AskVia.agent, state.chats[it.work]?.loaded == true {
-            var item = ChatItem(id: "pair-" + it.id, kind: ChatKind.pair)
-            item.at = ISO8601DateFormatter().string(from: it.date)
+            var item = ChatItem.synthetic(id: "pair-" + it.id, kind: ChatKind.pair, at: it.date)
             item.pair = it
-            mutate { $0.chats[it.work]?.merge([item]) }
+            mergeIntoChat(it.work, item)
         }
     }
 

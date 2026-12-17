@@ -1541,10 +1541,15 @@ final class AppStore {
 
     /// Keeps a run the daemon answered with in the work's chat.
     private func keepRun(_ workID: String, _ r: WorkflowRun) {
-        var item = ChatItem(id: "wf-" + r.id, kind: ChatKind.workflow)
-        item.at = ISO8601DateFormatter().string(from: r.date)
+        var item = ChatItem.synthetic(id: "wf-" + r.id, kind: ChatKind.workflow, at: r.date)
         item.workflow = r
-        if state.chats[workID]?.loaded == true { state.chats[workID]?.merge([item]) }
+        mergeIntoChat(workID, item)
+    }
+
+    /// Adds an item the app made to a work's chat, when the chat is loaded:
+    /// one that isn't loads whole when it's opened.
+    func mergeIntoChat(_ workID: String, _ item: ChatItem) {
+        if core.chats[workID]?.loaded == true { mutate { $0.chats[workID]?.merge([item]) } }
     }
 
     /// The round whose card shows with no plan dialog on screen: a plan
@@ -1600,11 +1605,7 @@ final class AppStore {
         Task {
             defer { decidingRuns.remove(r.id) }
             do {
-                let done = try await client.decideRun(workID, r.id, run: yes)
-                var item = ChatItem(id: "wf-" + done.id, kind: ChatKind.workflow)
-                item.at = ISO8601DateFormatter().string(from: done.date)
-                item.workflow = done
-                if state.chats[workID]?.loaded == true { state.chats[workID]?.merge([item]) }
+                keepRun(workID, try await client.decideRun(workID, r.id, run: yes))
             } catch {
                 self.error = error.localizedDescription
             }
