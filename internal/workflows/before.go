@@ -128,14 +128,6 @@ func (a Attempt) RecordsChanges(staged bool) bool {
 	return a.Adds || staged
 }
 
-// KindOf is the round kind of a Before trigger.
-func KindOf(trigger string) string {
-	if trigger == api.TriggerBeforeCommit {
-		return api.BeforeCommit
-	}
-	return api.BeforePR
-}
-
 // TriggerOf is the Before trigger of a round kind.
 func TriggerOf(kind string) string {
 	if kind == api.BeforeCommit {

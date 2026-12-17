@@ -70,21 +70,6 @@ var (
 	}
 )
 
-// UseReleaseLookup swaps how the daemon finds releases (tests); it returns
-// the undo.
-func UseReleaseLookup(f func(channel string) (release.Release, error)) func() {
-	old := lookupRelease
-	lookupRelease = f
-	return func() { lookupRelease = old }
-}
-
-// UseDownload swaps how the daemon downloads in the background (tests).
-func UseDownload(f func(stateDir string) (func() error, error)) func() {
-	old := startDownload
-	startDownload = f
-	return func() { startDownload = old }
-}
-
 // updater is a daemon's update state beyond its files.
 type updater struct {
 	mu          sync.Mutex

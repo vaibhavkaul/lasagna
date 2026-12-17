@@ -177,11 +177,6 @@ func (s *Server) machineProvider(name string) cloud.Provider {
 	return s.provider(name)
 }
 
-// canSleep reports whether Lasagna can stop and start a machine.
-func canSleep(provider string, m cloud.Machine) bool {
-	return provider != cloud.SSHProviderName && !m.Ephemeral
-}
-
 // ---- making a machine ----
 
 // MakeMachine makes a box a Lasagna machine: one of Lasagna's build boxes

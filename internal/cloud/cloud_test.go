@@ -374,3 +374,19 @@ func TestDaytonaListPages(t *testing.T) {
 		t.Fatalf("%d search pages, want 3", searches)
 	}
 }
+
+// Temporary keys come with a session token, often over 1000 characters: it
+// is checked without panicking, and one with a space is refused.
+func TestPasteKeysWithASessionToken(t *testing.T) {
+	dir := t.TempDir()
+	f := AWSFiles{Config: filepath.Join(dir, "config"), Credentials: filepath.Join(dir, "credentials")}
+	k := AWSKeys{AccessKeyID: "ASIAEXAMPLEKEY123456", SecretAccessKey: "wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY", Region: "us-east-1",
+		SessionToken: strings.Repeat("IQoJb3JpZ2luX2VjE", 80)}
+	if err := f.PasteKeys(k); err != nil {
+		t.Fatal(err)
+	}
+	k.SessionToken = "two words"
+	if err := f.PasteKeys(k); err == nil {
+		t.Error("a token with a space was taken")
+	}
+}

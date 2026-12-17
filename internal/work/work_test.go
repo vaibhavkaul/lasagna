@@ -105,11 +105,11 @@ func TestClaudeMD(t *testing.T) {
 
 func TestAttachmentsInFirstPrompt(t *testing.T) {
 	w := api.Work{ID: "w-1", Summary: "Login is cut off"}
-	if got := FirstPrompt(w); got != "Login is cut off" {
+	if got := FirstPromptFrom(w, ""); got != "Login is cut off" {
 		t.Fatalf("FirstPrompt without images = %q", got)
 	}
 	w.Attachments = []api.Attachment{{N: 1, Path: "attachments/1-shot.png"}, {N: 2, Path: "attachments/2-more.png"}}
-	if got := FirstPrompt(w); !strings.Contains(got, "Screenshots attached for this work: attachments/1-shot.png, attachments/2-more.png. Read them first.") {
+	if got := FirstPromptFrom(w, ""); !strings.Contains(got, "Screenshots attached for this work: attachments/1-shot.png, attachments/2-more.png. Read them first.") {
 		t.Fatalf("FirstPrompt = %q", got)
 	}
 }

@@ -31,6 +31,11 @@ jobs:
       - name: Formatting
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
 
+      # Bugs vet doesn't catch (unused code, regexps that don't compile,
+      # loops that always stop at once); staticcheck.conf picks the checks.
+      - name: Staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+
       # The web UI's bundle is checked in; it must match its sources.
       - name: Web bundle up to date
         run: |

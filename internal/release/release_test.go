@@ -3,9 +3,9 @@ package release
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 )
@@ -28,9 +28,9 @@ func TestNewer(t *testing.T) {
 	}
 }
 
-// A binary whose checksum doesn't match the release's is refused; one that
-// matches is saved, executable.
-func TestDownloadChecksMatch(t *testing.T) {
+// A file whose checksum doesn't match the release's is refused; one that
+// matches is returned, and one checksums.txt doesn't list is ErrNoAsset.
+func TestFetchChecksMatch(t *testing.T) {
 	bin := []byte("new lasagna")
 	sum := sha256.Sum256(bin)
 	sums := hex.EncodeToString(sum[:]) + "  " + Asset() + "\n"
@@ -47,19 +47,14 @@ func TestDownloadChecksMatch(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Setenv("LASAGNA_RELEASES_URL", srv.URL)
 
-	path, err := Download("v0.1.1", t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	if got, err := Fetch("v0.1.1", Asset()); err != nil || string(got) != string(bin) {
+		t.Fatalf("Fetch = %q, %v", got, err)
 	}
-	if b, _ := os.ReadFile(path); string(b) != string(bin) {
-		t.Fatalf("saved %q", b)
+	if _, err := Fetch("v0.1.1", "lasagna-plan9-mips"); !errors.Is(err, ErrNoAsset) {
+		t.Fatalf("unlisted: err = %v", err)
 	}
-	if st, _ := os.Stat(path); st.Mode()&0o111 == 0 {
-		t.Fatalf("not executable: %v", st.Mode())
-	}
-
 	sums = strings.Repeat("0", 64) + "  " + Asset() + "\n"
-	if _, err := Download("v0.1.1", t.TempDir()); err == nil || !strings.Contains(err.Error(), "doesn't match") {
+	if _, err := Fetch("v0.1.1", Asset()); err == nil || !strings.Contains(err.Error(), "doesn't match") {
 		t.Fatalf("mismatch: err = %v", err)
 	}
 }

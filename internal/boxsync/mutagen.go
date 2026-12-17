@@ -292,12 +292,6 @@ func (m Mutagen) Unforward(ctx context.Context, boxID string, remotePort int) er
 	return err
 }
 
-// Installed reports whether the mutagen program is on PATH.
-func Installed() bool {
-	_, err := exec.LookPath("mutagen")
-	return err == nil
-}
-
 // DataDir is Lasagna's Mutagen data directory under its state dir.
 func DataDir(stateDir string) string { return filepath.Join(stateDir, "mutagen") }
 

@@ -400,7 +400,7 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	if req.Queue {
 		status = api.StatusQueued
 	}
-	w, err := s.Store.Insert(api.Work{ID: id, Summary: summary, Folder: folder, Session: id, Status: status,
+	_, err := s.Store.Insert(api.Work{ID: id, Summary: summary, Folder: folder, Session: id, Status: status,
 		ParentID: req.ParentID, Handoff: strings.TrimSpace(req.Handoff), TicketSpace: ticketSpace})
 	if err != nil {
 		return api.Work{}, err
@@ -413,7 +413,9 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	if refreshErr != "" {
 		_, _ = s.Store.SetError(id, refreshErr)
 	}
-	if w, err = s.Store.Get(id); err != nil {
+	// Read back with its tickets and error.
+	w, err := s.Store.Get(id)
+	if err != nil {
 		return api.Work{}, err
 	}
 	if err := work.WriteClaudeMD(w); err != nil {

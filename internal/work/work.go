@@ -148,10 +148,6 @@ func WriteClaudeMD(w api.Work) error {
 	return os.WriteFile(filepath.Join(w.Folder, "CLAUDE.md"), []byte(md), 0o644)
 }
 
-// FirstPrompt is what the lead agent is asked first: the summary, and the
-// images it should look at before anything else.
-func FirstPrompt(w api.Work) string { return FirstPromptFrom(w, "") }
-
 // FirstPromptFrom is FirstPrompt for a work spun off from another, whose
 // summary is parentSummary: the parent and its agent's handoff follow the
 // summary.

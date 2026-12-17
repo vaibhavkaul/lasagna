@@ -589,13 +589,6 @@ func (s *Server) releaseFit(v *paneView) {
 	}
 }
 
-// fitting reports whether a web viewer is fitting a session's window.
-func (s *Server) fitting(session string) bool {
-	s.fmu.Lock()
-	defer s.fmu.Unlock()
-	return len(s.fits[session]) > 0
-}
-
 // followClients makes a session's window follow the size of the client
 // looking at it again. Unsetting window-size is what does it: tmux's
 // resize-window -A would set the window back to "manual".

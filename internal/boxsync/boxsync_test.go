@@ -40,12 +40,12 @@ func TestRoute(t *testing.T) {
 		{"dotnet build", tree, true, ""},
 		{"deno task check", tree, true, ""},
 	} {
-		d := Route(c.cmd, c.cwd, trees, nil, false)
+		d := route(c.cmd, c.cwd, trees, nil, false)
 		if d.Remote != c.remote || (c.reason == "") != (d.Reason == "") || (c.reason != "" && !strings.Contains(d.Reason, c.reason)) {
-			t.Errorf("Route(%q in %s) = %+v, want remote %v reason %q", c.cmd, c.cwd, d, c.remote, c.reason)
+			t.Errorf("route(%q in %s) = %+v, want remote %v reason %q", c.cmd, c.cwd, d, c.remote, c.reason)
 		}
 	}
-	if !Route("buf generate", tree, trees, []string{"buf"}, false).Remote {
+	if !route("buf generate", tree, trees, []string{"buf"}, false).Remote {
 		t.Error("a repo's extra heavy program didn't go to the box")
 	}
 	// The person's own list: a default turned off stays here, one they
@@ -125,23 +125,23 @@ func TestWriteSSH(t *testing.T) {
 // line after `docker info` stays here and says why.
 func TestRouteUnwrapsShellWrappers(t *testing.T) {
 	wt := "/w/appian-server"
-	d := Route(`zsh -lc 'eval "$(mise activate zsh)"; ./gradlew ktlintFormat -q 2>&1 | tail -20'`, wt, []string{wt}, nil, false)
+	d := route(`zsh -lc 'eval "$(mise activate zsh)"; ./gradlew ktlintFormat -q 2>&1 | tail -20'`, wt, []string{wt}, nil, false)
 	if !d.Remote || d.Command != "./gradlew ktlintFormat -q 2>&1 | tail -20" {
 		t.Fatalf("wrapped gradle: %+v", d)
 	}
-	d = Route(`bash -c "npm test"`, wt, []string{wt}, nil, false)
+	d = route(`bash -c "npm test"`, wt, []string{wt}, nil, false)
 	if !d.Remote || d.Command != "npm test" {
 		t.Fatalf("bash -c: %+v", d)
 	}
-	d = Route(`docker info >/dev/null 2>&1 && echo docker-ok; zsh -lc 'eval "$(mise activate zsh)"; ./gradlew testClasses'`, wt, []string{wt}, nil, false)
+	d = route(`docker info >/dev/null 2>&1 && echo docker-ok; zsh -lc 'eval "$(mise activate zsh)"; ./gradlew testClasses'`, wt, []string{wt}, nil, false)
 	if d.Remote || d.Reason == "" {
 		t.Fatalf("docker plus wrapped gradle should stay here with a reason: %+v", d)
 	}
 	// On a box with Docker, docker runs there with the build.
-	if d := Route(`docker compose up -d && ./gradlew test`, wt, []string{wt}, nil, true); !d.Remote {
+	if d := route(`docker compose up -d && ./gradlew test`, wt, []string{wt}, nil, true); !d.Remote {
 		t.Fatalf("docker with gradle on a Docker box should go there: %+v", d)
 	}
-	if d := Route(`zsh -lc 'ls -la'`, wt, []string{wt}, nil, false); d.Remote {
+	if d := route(`zsh -lc 'ls -la'`, wt, []string{wt}, nil, false); d.Remote {
 		t.Fatalf("a wrapped light command went remote: %+v", d)
 	}
 }
@@ -150,7 +150,7 @@ func TestRouteUnwrapsShellWrappers(t *testing.T) {
 // daemon on its own data directory even when Mutagen is registered as a
 // login service, and stops it again.
 func TestRealMutagenDaemon(t *testing.T) {
-	if os.Getenv("LASAGNA_REAL_MUTAGEN") == "" || !Installed() {
+	if os.Getenv("LASAGNA_REAL_MUTAGEN") == "" || !mutagenOnPath() {
 		t.Skip("set LASAGNA_REAL_MUTAGEN=1 with mutagen installed")
 	}
 	m := Mutagen{DataDir: t.TempDir()}
@@ -177,4 +177,15 @@ func TestRealMutagenDaemon(t *testing.T) {
 		time.Sleep(250 * time.Millisecond)
 	}
 	t.Fatal("Lasagna's mutagen daemon is still running after StopDaemon")
+}
+
+// route is RouteWith with a repo's heavy commands and whether the box runs
+// Docker.
+func route(command, cwd string, worktrees, extra []string, docker bool) Decision {
+	return RouteWith(command, cwd, worktrees, Rules{Extra: extra, Docker: docker})
+}
+
+func mutagenOnPath() bool {
+	_, err := exec.LookPath("mutagen")
+	return err == nil
 }

@@ -165,15 +165,10 @@ func MCPServer(path string) map[string]any {
 	return map[string]any{"type": "stdio", "command": path, "args": []string{"mcp"}}
 }
 
-// Instructions is what a work's agent is told about its helpers: who they
-// are, and when to hand them a task. names may be empty when the roster
-// couldn't be read; the agent then asks brigade.
-func Instructions(names []string) string {
-	return InstructionsFor(names, nil)
-}
-
-// InstructionsFor is Instructions with each helper's description and what
-// it is good for, from brigade's roster, so the agent can pick one itself.
+// InstructionsFor is what a work's agent is told about its helpers: who
+// they are, what each is good for (from brigade's roster, so the agent can
+// pick one itself), and when to hand them a task. names may be empty when
+// the roster couldn't be read; the agent then asks brigade.
 func InstructionsFor(names []string, roster []api.HelperAgent) string {
 	var b strings.Builder
 	b.WriteString("## Other models\n\n")

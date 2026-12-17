@@ -64,9 +64,6 @@ func DownloadsURL() string {
 
 var client = &http.Client{Timeout: 60 * time.Second}
 
-// Latest describes the latest full release.
-func Latest() (Release, error) { return LatestOn(ChannelStable) }
-
 // LatestOn describes the newest release on a channel.
 func LatestOn(channel string) (Release, error) {
 	rs, err := List()
@@ -205,47 +202,6 @@ func comparePre(a, b string) int {
 
 // Asset is the binary's file name for this machine.
 func Asset() string { return "lasagna-" + runtime.GOOS + "-" + runtime.GOARCH }
-
-// Download fetches tag's binary for this machine into a new file in dir,
-// checks it against the release's checksums.txt and makes it executable.
-// It returns the file's path; the caller moves it into place.
-func Download(tag, dir string) (string, error) {
-	base := DownloadsURL() + "/download/" + tag + "/"
-	sums, err := fetch(base + "checksums.txt")
-	if err != nil {
-		return "", err
-	}
-	want, err := sumFor(sums, Asset())
-	if err != nil {
-		return "", err
-	}
-	bin, err := fetch(base + Asset())
-	if err != nil {
-		return "", err
-	}
-	got := sha256.Sum256(bin)
-	if hex.EncodeToString(got[:]) != want {
-		return "", fmt.Errorf("%s doesn't match the release's checksum; not installing it", Asset())
-	}
-	f, err := os.CreateTemp(dir, ".lasagna-update-*")
-	if err != nil {
-		return "", err
-	}
-	if _, err := f.Write(bin); err != nil {
-		f.Close()
-		os.Remove(f.Name())
-		return "", err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(f.Name())
-		return "", err
-	}
-	if err := os.Chmod(f.Name(), 0o755); err != nil {
-		os.Remove(f.Name())
-		return "", err
-	}
-	return f.Name(), nil
-}
 
 // ErrNoAsset means a release has no file of that name.
 var ErrNoAsset = errors.New("the release has no such file")

@@ -416,14 +416,6 @@ func (a *AWS) subnet(ctx context.Context, c awsAPI, instanceType string) (subnet
 	return "", "", fmt.Errorf("no default subnet offers %s", instanceType)
 }
 
-func (a *AWS) region(ctx context.Context) string {
-	cfg, err := a.conf(ctx)
-	if err != nil {
-		return a.Region
-	}
-	return cfg.Region
-}
-
 func (a *AWS) arch() string {
 	if a.Arch == "arm64" {
 		return "arm64"
@@ -893,13 +885,13 @@ func (a *AWS) instance(ctx context.Context, c awsAPI, id string) (ec2Instance, e
 	if err != nil {
 		return ec2Instance{}, a.awsErr(err)
 	}
-	for _, in := range list {
-		if tagValue(in.Tags, Label) != "1" {
-			return ec2Instance{}, fmt.Errorf("%w: %s isn't a Lasagna machine", ErrNotFound, id)
-		}
-		return in, nil
+	if len(list) == 0 {
+		return ec2Instance{}, fmt.Errorf("%w: %s", ErrNotFound, id)
 	}
-	return ec2Instance{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+	if tagValue(list[0].Tags, Label) != "1" {
+		return ec2Instance{}, fmt.Errorf("%w: %s isn't a Lasagna machine", ErrNotFound, id)
+	}
+	return list[0], nil
 }
 
 func (a *AWS) Get(ctx context.Context, id string) (Machine, error) {
