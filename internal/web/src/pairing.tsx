@@ -5,7 +5,7 @@
 // As the Mac app's PairViews.
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, ls, Sheet, Switch, SentLine, usePopover } from './common';
+import { api, enc, wpath, fail, ls, Sheet, Switch, SentLine, usePopover, ago } from './common';
 import { Avatar, possessive, profileOf } from './teammates';
 import {
   pairSendable, pairLabel, pairPlace, pairReading, CHATTINESS, shortLink, mergePairItem, pairNewest, pairUnread,
@@ -175,14 +175,6 @@ export function PairTab({ w, p, onPair }: { w: any; p: Pairing | null | undefine
   );
 }
 
-function itemAgo(at: number) {
-  const s = Math.floor(Date.now() / 1000 - (at || 0));
-  if (s < 60) return 'just now';
-  if (s < 3600) return Math.floor(s / 60) + ' min ago';
-  if (s < 86400) return Math.floor(s / 3600) + 'h ago';
-  return new Date(at * 1000).toLocaleDateString();
-}
-
 const Evidence = ({ list }: { list?: string[] }) => (list || []).length ? (
   <div class="small row" style="gap:6px"><span class="faint">e.g.</span>
     {(list || []).map((u) => <a key={u} href={u} target="_blank" rel="noopener" title={u}>{shortLink(u)}</a>)}</div>
@@ -215,7 +207,7 @@ function PairNoteCard({ it, w, newest, p, onPair }: any) {
   return (
     <div class={'surface pair-note' + (newest && !it.sent ? ' newest' : '')}>
       <div class="small ell"><b class={color}>{pairLabel(it)}</b>
-        {place && <span class="muted" title={it.file}> · {place}</span>}<span class="muted"> · {itemAgo(it.at)}</span></div>
+        {place && <span class="muted" title={it.file}> · {place}</span>}<span class="muted"> · {ago(it.at, { style: 'long' })}</span></div>
       <div class="pair-say">{it.say}</div>
       {it.from_text && <div class="small faint">From {profileOf(who)}: “{it.from_text}”</div>}
       {it.why_state === 'thinking' ? <div class="small muted"><span class="spin" /> {profileOf(who)} is thinking…</div>
@@ -259,7 +251,7 @@ function PairAgentCard({ it }: any) {
   const who = firstName(it);
   return (
     <div class="surface pair-note">
-      <div class="small"><b class="c-primary">{pairLabel(it)}</b><span class="muted"> · {itemAgo(it.at)}</span></div>
+      <div class="small"><b class="c-primary">{pairLabel(it)}</b><span class="muted"> · {ago(it.at, { style: 'long' })}</span></div>
       <div class="small muted">Asked: “{it.question}”</div>
       {it.state === 'thinking' ? <div class="small muted">{profileOf(who)} is thinking…</div>
         : it.state === 'failed' ? <div class="small c-danger">{it.error || 'No answer came.'}</div>

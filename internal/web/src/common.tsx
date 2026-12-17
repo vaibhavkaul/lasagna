@@ -41,14 +41,25 @@ export const isPhone = () => window.matchMedia('(max-width: 699px)').matches;
 export const isWide = () => window.matchMedia('(min-width: 1100px)').matches;
 export const when = (unix: number) => (unix ? new Date(unix * 1000).toLocaleString() : '');
 
-export function ago(unix: number, now = Date.now()) {
+// How long ago a unix time was, '' for none. Short, for the sidebar: now,
+// 5m, 3h, 2d. Long, in sentences: just now, 5 min ago, 3h ago, yesterday,
+// 4 days ago, 2 weeks ago, then the date.
+export function ago(unix: number | undefined, { style = 'short', now = Date.now() }: { style?: 'short' | 'long'; now?: number } = {}) {
   if (!unix) return '';
   const s = Math.floor(now / 1000 - unix);
-  if (s < 60) return 'now';
-  if (s < 3600) return Math.floor(s / 60) + 'm';
-  if (s < 86400) return Math.floor(s / 3600) + 'h';
-  return Math.floor(s / 86400) + 'd';
+  const short = style === 'short';
+  if (s < 60) return short ? 'now' : 'just now';
+  if (s < 3600) return Math.floor(s / 60) + (short ? 'm' : ' min ago');
+  if (s < 86400) return Math.floor(s / 3600) + (short ? 'h' : 'h ago');
+  const d = Math.floor(s / 86400);
+  if (short) return d + 'd';
+  if (d < 7) return d === 1 ? 'yesterday' : d + ' days ago';
+  const w = Math.floor(d / 7);
+  return w < 5 ? plural(w, 'week', 'weeks') + ' ago' : new Date(unix * 1000).toLocaleDateString();
 }
+
+// "1 file", "3 files".
+export const plural = (n: number, one: string, many: string) => n + ' ' + (n === 1 ? one : many);
 
 export function took(ms: number) {
   const s = Math.max(0, Math.floor((ms || 0) / 1000));

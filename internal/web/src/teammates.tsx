@@ -5,7 +5,7 @@
 // take" menu, the take's chat card, and "Who will review this".
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, showToast, Sheet, SentLine, usePopover } from './common';
+import { api, enc, wpath, fail, showToast, Sheet, SentLine, usePopover, ago, plural } from './common';
 import { firstName, display, hasProfile } from './logic';
 
 type Teammate = any;
@@ -69,18 +69,6 @@ function AvatarFace({ t, size }: { t: any; size: number }) {
   return <span class="tm-av" style={`${st};color:${c};background:${c}29`} aria-hidden="true">{personInitials(t)}</span>;
 }
 
-function agoText(unix: number) {
-  if (!unix) return '';
-  const s = Math.floor(Date.now() / 1000 - unix);
-  if (s < 60) return 'just now';
-  if (s < 3600) return Math.floor(s / 60) + ' min ago';
-  if (s < 86400) return Math.floor(s / 3600) + 'h ago';
-  const d = Math.floor(s / 86400);
-  if (d < 7) return d === 1 ? 'yesterday' : d + ' days ago';
-  const w = Math.floor(d / 7);
-  return w < 5 ? (w === 1 ? '1 week ago' : w + ' weeks ago') : new Date(unix * 1000).toLocaleDateString();
-}
-const plural = (n: number, one: string, many: string) => (n === 1 ? '1 ' + one : n + ' ' + many);
 const counts = (t: any) => plural(t.read_comments || 0, 'review comment', 'review comments') + ' and ' + plural(t.read_prs || 0, 'PR', 'PRs');
 const repoShort = (r: string) => r.split('/').pop() || r;
 const SINCE: Record<string, string> = { '3m': 'the last 3 months', '6m': 'the last 6 months', '1y': 'the last year', '2y': 'the last 2 years' };
@@ -156,7 +144,7 @@ function Card({ t, onOpen, onRefresh }: { t: Teammate; onOpen: () => void; onRef
           <div class="tm-name">{profileOf(display(t))}</div>
           <div class="small muted tm-sub">@{t.login}{(t.repos || []).length ? ' · ' + t.repos.map(repoShort).join(', ') : ''}</div>
         </div>
-        {!b && t.updated > 0 && <span class="small faint">{agoText(t.updated)}</span>}
+        {!b && t.updated > 0 && <span class="small faint">{ago(t.updated, { style: 'long' })}</span>}
       </div>
       {b ? (
         <Fragment>
@@ -389,7 +377,7 @@ function Profile({ t, works, onBack, onClose, onRefresh }: { t: Teammate; works:
         <div style="flex:1;min-width:200px">
           <h2 class="wf-h" style="margin:0">{possessive(display(t))} review profile</h2>
           <div class="small muted">Simulated from @{t.login}'s GitHub history
-            {t.updated > 0 && ` · from ${counts(t)} in ${(t.repos || []).map(repoShort).join(' and ')} · updated ${agoText(t.updated)}`}
+            {t.updated > 0 && ` · from ${counts(t)} in ${(t.repos || []).map(repoShort).join(' and ')} · updated ${ago(t.updated, { style: 'long' })}`}
             {t.capped && ` · read ${t.capped}`}</div>
           <div class="small faint">{settingsText(t)}</div>
         </div>

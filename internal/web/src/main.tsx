@@ -6,7 +6,7 @@ import { h, render, Fragment } from 'preact';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'preact/hooks';
 import { Terminal } from '@xterm/xterm';
 import {
-  ls, setSignedOut, HttpError, api, enc, wpath, wsURL, isPhone, isWide, when, ago, took, since, useNow,
+  ls, setSignedOut, HttpError, api, enc, wpath, wsURL, isPhone, isWide, when, ago, took, since, useNow, plural,
   showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText, tapFocus, Boundary, composing, memo, usePopover,
 } from './common';
 import { Settings } from './settings';
@@ -465,7 +465,7 @@ function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn,
           : <div class="empty"><span class="spin" /></div>)}
         {works.length > 0 && shown.length === 0 && <div class="empty"><b>No matches</b>Nothing matches “{q}”.</div>}
         {shown.map((w: Work) => (
-          <WorkRow key={w.id} w={w} sel={w.id === sel} age={ago(activity[w.id] || w.created, now)}
+          <WorkRow key={w.id} w={w} sel={w.id === sel} age={ago(activity[w.id] || w.created, { now })}
             onPick={() => onPick(w.id)} onMenu={(x: number, y: number) => onMenu(w, x, y)} />
         ))}
       </div>
@@ -596,19 +596,18 @@ function toolSummary(calls: Call[]): string {
     counts[k] = (counts[k] || 0) + 1;
     if (c.path) (files[k] = files[k] || new Set()).add(c.path);
   }
-  const n = (x: number, one: string, many: string) => `${x} ${x === 1 ? one : many}`;
   const parts = order.map((k) => {
     const x = counts[k]; const f = files[k]?.size || x;
     switch (k) {
-      case 'shell': return 'ran ' + n(x, 'shell command', 'shell commands');
-      case 'edit': return 'edited ' + n(f, 'file', 'files');
-      case 'read': return 'read ' + n(f, 'file', 'files');
-      case 'search': return n(x, 'search', 'searches');
-      case 'web': return n(x, 'web lookup', 'web lookups');
-      case 'agent': return 'ran ' + n(x, 'subagent', 'subagents');
-      case 'helper': return 'asked ' + n(x, 'helper', 'helpers');
+      case 'shell': return 'ran ' + plural(x, 'shell command', 'shell commands');
+      case 'edit': return 'edited ' + plural(f, 'file', 'files');
+      case 'read': return 'read ' + plural(f, 'file', 'files');
+      case 'search': return plural(x, 'search', 'searches');
+      case 'web': return plural(x, 'web lookup', 'web lookups');
+      case 'agent': return 'ran ' + plural(x, 'subagent', 'subagents');
+      case 'helper': return 'asked ' + plural(x, 'helper', 'helpers');
     }
-    return 'used ' + n(x, 'other tool', 'other tools');
+    return 'used ' + plural(x, 'other tool', 'other tools');
   });
   const line = parts.join(', ');
   return line.charAt(0).toUpperCase() + line.slice(1);

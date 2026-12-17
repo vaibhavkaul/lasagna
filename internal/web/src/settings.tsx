@@ -5,7 +5,7 @@
 // it; on a phone, the list and then the row.
 import { h, Fragment } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
-import { ls, api, enc, fail, Badge, Sheet, Switch, Dot, DotKind, copyText, useNow } from './common';
+import { ls, api, enc, fail, Badge, Sheet, Switch, Dot, DotKind, copyText, useNow, ago } from './common';
 import * as Look from './theme';
 
 // ---- formatting ------------------------------------------------------------
@@ -104,13 +104,9 @@ const BoxStatus = {
 const gb = (b: number) => { const g = (b || 0) / 1073741824; return g < 10 ? g.toFixed(1) + ' GB' : g.toFixed(0) + ' GB'; };
 const roomText = (st: any) => (st.room <= 0 ? 'No room for more agents' : `Room for about ${st.room} more agent${st.room === 1 ? '' : 's'}`);
 const roomColor = (st: any) => (!st ? 'var(--faint)' : st.room <= 0 ? 'var(--danger)' : st.room <= 2 ? 'var(--warning)' : 'var(--success)');
-function seen(at?: number, now = Date.now()) {
-  if (!at) return 'Never connected';
-  const s = Math.floor(now / 1000) - at;
-  if (s < 60) return 'Seen just now';
-  if (s < 3600) return `Seen ${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `Seen ${Math.floor(s / 3600)}h ago`;
-  return `Seen ${Math.floor(s / 86400)}d ago`;
+function seen(at?: number) {
+  const a = ago(at);
+  return !a ? 'Never connected' : a === 'now' ? 'Seen just now' : `Seen ${a} ago`;
 }
 
 // ---- the frame -------------------------------------------------------------

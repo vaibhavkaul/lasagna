@@ -4,7 +4,7 @@
 // step by step, and deletes them. The chat shows each firing as a card.
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, showToast, Sheet, Switch, HttpError, SentLine, usePopover } from './common';
+import { api, enc, wpath, fail, showToast, Sheet, Switch, HttpError, SentLine, usePopover, ago } from './common';
 import { profileOf, profilesOf } from './teammates';
 import { firstName } from './logic';
 
@@ -12,14 +12,6 @@ type Rule = any;
 type Catalog = any;
 
 const blankRule = (): Rule => ({ name: '', on: true, trigger: { kind: '' }, scope: { kind: 'any' }, actions: [], once_per_pr: true, ask_first: false });
-
-function agoText(unix: number) {
-  const s = Math.floor(Date.now() / 1000 - unix);
-  if (s < 60) return 'just now';
-  if (s < 3600) return Math.floor(s / 60) + ' min ago';
-  if (s < 86400) return Math.floor(s / 3600) + 'h ago';
-  return Math.floor(s / 86400) + 'd ago';
-}
 
 // Groups a catalog list by its menu group, in order.
 function groups(list: any[]): [string, any[]][] {
@@ -429,7 +421,7 @@ function RuleCard({ rule, cat, focus }: any) {
       ) : <div class="wf-summary">{summary(rule, cat)}</div>}
       {last ? (
         <details class="wf-last">
-          <summary class="small muted">Last run: {runOutcome(last)}, {agoText(last.created)} on {last.ref || last.work_summary || last.work}</summary>
+          <summary class="small muted">Last run: {runOutcome(last)}, {ago(last.created, { style: 'long' })} on {last.ref || last.work_summary || last.work}</summary>
           <div class="small">
             {last.why && <div class="muted">Ran because {last.why}</div>}
             {last.work_summary && <div class="muted">Work: {last.work_summary}{last.pr && <Fragment> · <a href={last.pr} target="_blank" rel="noopener">{last.ref || 'PR'}</a></Fragment>}</div>}
@@ -602,7 +594,7 @@ export function WorkflowCard({ it, workId, ro }: { it: any; workId: string; ro?:
     return (
       <div class="surface wf-ask">
         <div class="wf-ran-head"><b>{r.rule_name}</b>
-          <span class="grow" /><span class="faint small">{r.created ? agoText(r.created) : ''}</span></div>
+          <span class="grow" /><span class="faint small">{ago(r.created, { style: 'long' })}</span></div>
         <div class="wf-why c-warning">Wants to run: {r.why}</div>
         {(r.plan || []).map((p: string, i: number) => <div key={i} class="small">Will {p.charAt(0).toLowerCase() + p.slice(1)}</div>)}
         <div class="wf-foot">
@@ -634,7 +626,7 @@ export function WorkflowCard({ it, workId, ro }: { it: any; workId: string; ro?:
     return (
       <div class="surface wf-ran">
         <div class="wf-ran-head"><b>{r.rule_name}</b>
-          <span class="grow" /><span class="faint small">{r.created ? agoText(r.created) : ''}</span></div>
+          <span class="grow" /><span class="faint small">{ago(r.created, { style: 'long' })}</span></div>
         <BeforeRound b={r.before} error={r.error} d={r.delivery} />
         {r.before.phase !== 'holding' && (r.delivery || r.before.phase === 'sent') &&
           <SentLine workId={workId} card={r.id} d={r.delivery} ro={ro} fallback={r.delivery ? undefined : ''} />}
@@ -648,7 +640,7 @@ export function WorkflowCard({ it, workId, ro }: { it: any; workId: string; ro?:
     <div class={'surface wf-ran' + (r.state === 'failed' ? ' failed' : '') + (r.state === 'skipped' ? ' skipped' : '')}>
       <div class="wf-ran-head"><b>{r.rule_name}</b>
         {state && <span class={'wf-state ' + r.state}>{state}</span>}
-        <span class="grow" /><span class="faint small">{r.created ? agoText(r.created) : ''}</span></div>
+        <span class="grow" /><span class="faint small">{ago(r.created, { style: 'long' })}</span></div>
       <div class="wf-why muted small">{r.state === 'skipped' ? 'You skipped it. It would have run because ' + r.why : 'Ran because ' + r.why}</div>
       {r.state !== 'skipped' && (r.did || []).map((d: string, i: number) => <div key={i} class="small">✓ {d}</div>)}
       {r.state === 'skipped' && (r.plan || []).map((p: string, i: number) => <div key={i} class="small faint">Would have: {p.charAt(0).toLowerCase() + p.slice(1)}</div>)}
