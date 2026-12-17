@@ -235,8 +235,7 @@ struct WebSettings: View {
                     HStack {
                         Text(web.url).font(Theme.mono).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                         Button("Copy") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(web.url, forType: .string)
+                            Pasteboard.copy(web.url)
                         }
                         Button("Open") { store.open(web.url) }
                     }

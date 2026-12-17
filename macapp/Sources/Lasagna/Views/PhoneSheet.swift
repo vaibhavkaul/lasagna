@@ -95,8 +95,7 @@ struct PhoneSheet: View {
             }
             HStack(spacing: 8) {
                 Button(copied ? "Copied" : "Copy link") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(link, forType: .string)
+                    Pasteboard.copy(link)
                     copied = true
                 }
                 .buttonStyle(LasagnaButton(kind: .secondary))

@@ -157,8 +157,7 @@ struct MachinesSettings: View {
                     Text(invite.command).font(Theme.mono).textSelection(.enabled).lineLimit(2)
                     Spacer()
                     Button("Copy") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(invite.command, forType: .string)
+                        Pasteboard.copy(invite.command)
                     }
                     .buttonStyle(LasagnaButton())
                 }
@@ -503,8 +502,7 @@ struct ClaudeInstallSection: View {
                         Text(issue.fix).font(Theme.mono).textSelection(.enabled).lineLimit(3)
                         Spacer()
                         Button("Copy") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(issue.fix, forType: .string)
+                            Pasteboard.copy(issue.fix)
                         }
                         .buttonStyle(LasagnaButton())
                     }

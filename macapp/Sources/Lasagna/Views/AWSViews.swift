@@ -246,8 +246,7 @@ struct AWSAccountCheck: View {
                 .surface(Palette.canvas, radius: 10)
                 HStack(spacing: 8) {
                     Button("Copy IAM policy") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(r.policy, forType: .string)
+                        Pasteboard.copy(r.policy)
                     }
                     .buttonStyle(LasagnaButton())
                     Text("Exactly the actions Lasagna uses, for an admin to grant.")

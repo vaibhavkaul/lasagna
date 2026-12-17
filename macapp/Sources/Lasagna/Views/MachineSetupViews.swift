@@ -173,8 +173,7 @@ struct GitHubSignInCard: View {
                     .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(10), style: .continuous))
                 HStack(spacing: 8) {
                     Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(code, forType: .string)
+                        Pasteboard.copy(code)
                         copied = true
                         if let u = URL(string: signIn.url ?? "https://github.com/login/device") { NSWorkspace.shared.open(u) }
                         Task {

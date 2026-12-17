@@ -295,8 +295,7 @@ struct PRRow: View {
         .contextMenu {
             Button("Open in Browser") { store.open(pr.url) }
             Button("Copy Link") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(pr.url, forType: .string)
+                Pasteboard.copy(pr.url)
             }
             Divider()
             Button("Remove from Work", action: remove).disabled(!canRemove)

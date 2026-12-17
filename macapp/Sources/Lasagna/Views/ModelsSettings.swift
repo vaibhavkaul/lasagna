@@ -426,8 +426,7 @@ struct SetupBox: View {
                         Text(step.command).font(Theme.mono).textSelection(.enabled).lineLimit(1)
                         Spacer()
                         Button("Copy") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(step.command, forType: .string)
+                            Pasteboard.copy(step.command)
                         }
                         .controlSize(.small)
                     }
@@ -696,8 +695,7 @@ private struct CopyableCommand: View {
             Text(command).font(Theme.mono).textSelection(.enabled).lineLimit(2)
             Spacer()
             Button("Copy") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(command, forType: .string)
+                Pasteboard.copy(command)
             }
             .controlSize(.small)
         }

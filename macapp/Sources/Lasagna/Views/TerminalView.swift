@@ -321,8 +321,7 @@ final class ScreenStream: NSObject, TerminalViewDelegate {
 
     func clipboardCopy(source: SwiftTerm.TerminalView, content: Data) {
         guard let s = String(data: content, encoding: .utf8) else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(s, forType: .string)
+        Pasteboard.copy(s)
     }
 
     func clipboardRead(source: SwiftTerm.TerminalView) -> Data? {

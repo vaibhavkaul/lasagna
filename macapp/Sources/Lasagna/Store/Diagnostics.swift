@@ -48,8 +48,7 @@ extension AppStore {
         let daemon: Result<[Work], Error>
         do { daemon = .success(try await client.works()) } catch { daemon = .failure(error) }
         let text = WorkDiagnostics.text(app: state.works, daemon: daemon, connection: "\(connection)")
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        Pasteboard.copy(text)
         notice = "Copied work diagnostics to the clipboard."
     }
 }
