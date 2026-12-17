@@ -217,7 +217,7 @@ struct BoxSyncSection: View {
                     heading("Sync")
                     ForEach(health, id: \.name) { h in
                         HStack(spacing: 6) {
-                            Circle().fill(Self.color(h)).frame(width: 6, height: 6)
+                            StatusDot(color: Self.color(h), size: 6)
                             Text(Self.repo(h.name)).foregroundStyle(Palette.text2)
                             Text(Self.state(h)).foregroundStyle(Palette.muted).lineLimit(1)
                         }

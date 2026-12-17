@@ -429,3 +429,13 @@ struct ErrorText: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 }
+
+/// A small filled circle telling a state by its colour.
+struct StatusDot: View {
+    let color: Color
+    var size: CGFloat = 7
+
+    var body: some View {
+        Circle().fill(color).frame(width: size, height: size)
+    }
+}

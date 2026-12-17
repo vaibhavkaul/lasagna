@@ -20,7 +20,7 @@ struct MachineCard: View {
                 }
                 Spacer()
                 HStack(spacing: 5) {
-                    Circle().fill(machine.online ? Palette.success : Palette.faint).frame(width: 6, height: 6)
+                    StatusDot(color: machine.online ? Palette.success : Palette.faint, size: 6)
                     Text(machine.online ? "Online" : MachineFormat.seen(machine.lastSeen))
                 }
                 .font(.ui(size: 12))
@@ -51,7 +51,7 @@ struct MachineCard: View {
                 .font(.ui(size: 12))
                 .foregroundStyle(Palette.muted)
                 HStack(spacing: 8) {
-                    Circle().fill(RoomHint(st).color).frame(width: 8, height: 8)
+                    StatusDot(color: RoomHint(st).color, size: 8)
                     Text(MachineFormat.room(st)).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
                     if let r = st.roomReason, !r.isEmpty {
                         Text(r).font(.ui(size: 12)).foregroundStyle(Palette.muted)

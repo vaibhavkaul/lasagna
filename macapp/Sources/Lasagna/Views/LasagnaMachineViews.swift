@@ -246,7 +246,7 @@ struct LasagnaMachineCard: View {
                     if waking || box.isDestroying || (setup.map { $0.current?.state == StageState.running } ?? false) {
                         ProgressView().controlSize(.mini)
                     } else {
-                        Circle().fill(CloudMachineFormat.dot(box).color).frame(width: 7, height: 7)
+                        StatusDot(color: CloudMachineFormat.dot(box).color)
                     }
                     Text(CloudMachineFormat.status(box, waking: waking)).lineLimit(1)
                 }

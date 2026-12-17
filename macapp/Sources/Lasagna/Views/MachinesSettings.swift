@@ -459,7 +459,7 @@ struct MachineSidebarRow: View {
                     if row.busy {
                         ProgressView().controlSize(.mini)
                     } else if showsDot {
-                        Circle().fill(row.dot.color).frame(width: 7, height: 7)
+                        StatusDot(color: row.dot.color)
                     }
                 }
                 .frame(width: 12)

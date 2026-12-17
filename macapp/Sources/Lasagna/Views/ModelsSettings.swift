@@ -247,7 +247,7 @@ struct RosterTable: View {
                     }
                     Text(a.bestFor ?? a.description ?? "").foregroundStyle(.secondary).lineLimit(2)
                     HStack(spacing: 5) {
-                        Circle().fill(HelperStatus.color(a)).frame(width: 6, height: 6)
+                        StatusDot(color: HelperStatus.color(a), size: 6)
                         Text(HelperStatus.label(a))
                     }
                     .foregroundStyle(.secondary)
@@ -382,7 +382,7 @@ struct ProviderSidebarRow: View {
     var body: some View {
         Button(action: choose) {
             HStack(spacing: 8) {
-                Circle().fill(dot.color).frame(width: 7, height: 7)
+                StatusDot(color: dot.color)
                 Text(title).lineLimit(1).foregroundStyle(Palette.label)
                 Spacer(minLength: 4)
                 if let count { Text(count).font(Theme.meta).foregroundStyle(.secondary) }
@@ -455,7 +455,7 @@ struct ProviderDetail: View {
                 HStack(spacing: 8) {
                     Text(group.title).font(.ui(size: 17, weight: .semibold))
                     Spacer()
-                    Circle().fill(Providers.dot(group, helpers).color).frame(width: 7, height: 7)
+                    StatusDot(color: Providers.dot(group, helpers).color)
                     Text(status(tool)).font(Theme.meta).foregroundStyle(.secondary)
                 }
                 Text(subtitle(tool)).font(Theme.meta).foregroundStyle(.secondary)
@@ -502,7 +502,7 @@ struct BrigadeDetail: View {
                     Text("brigade").font(.ui(size: 17, weight: .semibold))
                     Spacer()
                     if let tool {
-                        Circle().fill(HelperSetup.ok(tool) ? Palette.success : Palette.warning).frame(width: 7, height: 7)
+                        StatusDot(color: HelperSetup.ok(tool) ? Palette.success : Palette.warning)
                         Text(HelperSetup.state(tool)).font(Theme.meta).foregroundStyle(.secondary)
                     }
                 }

@@ -275,7 +275,7 @@ struct RoomChip<Content: View>: View {
             content().opacity(hint.full ? 0.55 : 1)
             if !hint.text.isEmpty {
                 HStack(spacing: 4) {
-                    Circle().fill(hint.color).frame(width: 5, height: 5)
+                    StatusDot(color: hint.color, size: 5)
                     Text(hint.text)
                 }
                 .font(.ui(size: 11))

@@ -62,7 +62,7 @@ struct ProviderSetupPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Circle().fill(dot).frame(width: 8, height: 8)
+                StatusDot(color: dot, size: 8)
                 Text(provider.title).font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
                 Text(status).font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 Spacer()
@@ -448,7 +448,7 @@ struct CloudMachineCard: View {
                     if busy != nil {
                         ProgressView().controlSize(.mini)
                     } else {
-                        Circle().fill(BoxStatus.dot(box).color).frame(width: 7, height: 7)
+                        StatusDot(color: BoxStatus.dot(box).color)
                     }
                     Text(BoxStatus.short(box)).lineLimit(1)
                 }

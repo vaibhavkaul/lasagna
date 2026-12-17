@@ -178,7 +178,7 @@ struct Composer: View {
                 }
                 Spacer()
                 HStack(spacing: 5) {
-                    Circle().fill(agentColor).frame(width: 6, height: 6)
+                    StatusDot(color: agentColor, size: 6)
                     Text(agentLine)
                 }
                 .font(.ui(size: 12))

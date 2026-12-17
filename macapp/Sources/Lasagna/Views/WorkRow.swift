@@ -190,7 +190,7 @@ struct StatusPill: View {
         case .done:
             HStack(spacing: 6) {
                 Text(age).foregroundStyle(Palette.faint)
-                Circle().fill(Palette.success).frame(width: 6, height: 6)
+                StatusDot(color: Palette.success, size: 6)
             }
         case .error:
             label(work.status == Status.ended ? "Ended" : "Error", symbol: "exclamationmark.circle", Palette.danger)
