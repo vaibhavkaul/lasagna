@@ -279,8 +279,8 @@ func (s *Server) sendHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// QuickKeys are the keys the web UI's buttons may press, by tmux name.
-var QuickKeys = map[string]bool{
+// quickKeys are the keys the web UI's buttons may press, by tmux name.
+var quickKeys = map[string]bool{
 	"Escape": true, "C-c": true, "Enter": true, "Tab": true, "BTab": true, "BSpace": true, "Space": true,
 	"Up": true, "Down": true, "Left": true, "Right": true,
 	"1": true, "2": true, "3": true, "4": true, "5": true, "y": true, "n": true,
@@ -305,7 +305,7 @@ func (s *Server) keysHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, k := range req.Keys {
-		if !QuickKeys[k] {
+		if !quickKeys[k] {
 			http.Error(w, fmt.Sprintf("key %q isn't one the web UI may press", k), http.StatusBadRequest)
 			return
 		}

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -128,7 +129,7 @@ func (s *Server) boxActivity(w api.Work) api.BoxActivity {
 	if w.BuildBox == nil {
 		return api.BoxActivity{}
 	}
-	a := api.BoxActivity{Box: firstNonEmpty(w.BuildBox.Name, w.BuildBox.ID)}
+	a := api.BoxActivity{Box: cmp.Or(w.BuildBox.Name, w.BuildBox.ID)}
 	b := s.box(w.BuildBox.ID)
 	b.mu.Lock()
 	for _, work := range b.runs {

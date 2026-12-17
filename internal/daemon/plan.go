@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -660,7 +661,7 @@ func (p *planState) settleAfter(rd *planRound) {
 	unsent := 0
 	for _, t := range pr.Takes {
 		for _, c := range t.Concerns {
-			if !contains(t.Sent, c.ID) {
+			if !slices.Contains(t.Sent, c.ID) {
 				unsent++
 			}
 		}
@@ -670,15 +671,6 @@ func (p *planState) settleAfter(rd *planRound) {
 		return
 	}
 	rd.closed, pr.Phase = true, api.PlanApproved
-}
-
-func contains(list []string, v string) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }
 
 // capturePlan closes the work's rounds when ExitPlanMode went through:

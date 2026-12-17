@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -199,9 +200,9 @@ func (s *Server) moveIn(b api.MoveBundle) (api.Work, []api.BranchBackup, error) 
 	if b.BuildBox != nil && b.BuildBox.ID != "" {
 		box := *b.BuildBox
 		if s.provider(box.Provider) == nil {
-			boxNote = fmt.Sprintf("It built on box %s there; this machine has no %s key, so builds run here.", firstNonEmpty(box.Name, box.ID), box.Provider)
+			boxNote = fmt.Sprintf("It built on box %s there; this machine has no %s key, so builds run here.", cmp.Or(box.Name, box.ID), box.Provider)
 		} else if _, err := s.SetBuildBox(w.ID, &box); err != nil {
-			boxNote = fmt.Sprintf("It built on box %s there, which this machine can't use (%v), so builds run here.", firstNonEmpty(box.Name, box.ID), err)
+			boxNote = fmt.Sprintf("It built on box %s there, which this machine can't use (%v), so builds run here.", cmp.Or(box.Name, box.ID), err)
 		}
 	}
 	if w, err = s.Store.Get(w.ID); err != nil {

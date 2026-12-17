@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -216,7 +217,7 @@ func (s *Server) StartSignIn(ctx context.Context, provider, id, tool string, req
 				case "github":
 					if m := ghCode.FindStringSubmatch(text); m != nil && f.view.Code == "" {
 						f.view.Code = m[1]
-						f.view.URL = firstNonEmpty(ghURL.FindString(text), "https://github.com/login/device")
+						f.view.URL = cmp.Or(ghURL.FindString(text), "https://github.com/login/device")
 						// gh waits for Enter before "opening" the browser.
 						_, _ = io.WriteString(f.stdin, "\n")
 					}

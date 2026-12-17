@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -208,13 +209,13 @@ func (s *Server) BoxLook(ctx context.Context, workID string, req api.BoxLook) (s
 		params = [4]string{strconv.Itoa(req.Offset), strconv.Itoa(req.Limit + 1), strconv.Itoa(lookMaxBytes + 1), ""}
 	case api.BoxFind:
 		req.Max = clamp(req.Max, lookFindMax)
-		params = [4]string{firstNonEmpty(req.Name, "*"), strconv.Itoa(req.Max + 1), strconv.Itoa(max(req.Minutes, 0)), strconv.Itoa(lookMaxBytes + 1)}
+		params = [4]string{cmp.Or(req.Name, "*"), strconv.Itoa(req.Max + 1), strconv.Itoa(max(req.Minutes, 0)), strconv.Itoa(lookMaxBytes + 1)}
 	case api.BoxGrep:
 		if req.Pattern == "" {
 			return "", errors.New("say what to search for")
 		}
 		req.Max = clamp(req.Max, lookGrepMax)
-		params = [4]string{req.Pattern, firstNonEmpty(req.Glob, "*"), strconv.Itoa(req.Max + 1), strconv.Itoa(lookMaxBytes + 1)}
+		params = [4]string{req.Pattern, cmp.Or(req.Glob, "*"), strconv.Itoa(req.Max + 1), strconv.Itoa(lookMaxBytes + 1)}
 	default:
 		return "", fmt.Errorf("unknown look %q", req.Op)
 	}
@@ -237,14 +238,14 @@ func (s *Server) BoxLook(ctx context.Context, workID string, req api.BoxLook) (s
 	var note string
 	p, err := s.PrepareBox(ctx, w.ID, false)
 	if errors.Is(err, errBoxWaking) {
-		note = fmt.Sprintf("Waking %s… (about 30s)\n\n", firstNonEmpty(w.BuildBox.Name, w.BuildBox.ID))
+		note = fmt.Sprintf("Waking %s… (about 30s)\n\n", cmp.Or(w.BuildBox.Name, w.BuildBox.ID))
 		p, err = s.PrepareBox(ctx, w.ID, true)
 	}
 	if err != nil {
 		return "", err
 	}
 	if p.Local {
-		return "", fmt.Errorf("build box %s isn't available (%s), so its files can't be read now", firstNonEmpty(w.BuildBox.Name, w.BuildBox.ID), p.Reason)
+		return "", fmt.Errorf("build box %s isn't available (%s), so its files can't be read now", cmp.Or(w.BuildBox.Name, w.BuildBox.ID), p.Reason)
 	}
 	defer s.releaseBox(w, p.Run)
 
@@ -266,7 +267,7 @@ func (s *Server) BoxLook(ctx context.Context, workID string, req api.BoxLook) (s
 	err = cmd.Run()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		shown := firstNonEmpty(req.Path, "this work's worktrees")
+		shown := cmp.Or(req.Path, "this work's worktrees")
 		switch exit.ExitCode() {
 		case 3:
 			return "", fmt.Errorf("%s: nothing there on the box", shown)

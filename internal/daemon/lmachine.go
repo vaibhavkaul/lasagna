@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -950,7 +951,7 @@ func (s *Server) adoptable(ctx context.Context) []api.AdoptableBox {
 			rec, _ := s.boxRecord(m.ID)
 			role := ""
 			if lasagna {
-				role = firstNonEmpty(rec.Role, api.RoleBuild)
+				role = cmp.Or(rec.Role, api.RoleBuild)
 			}
 			out = append(out, api.AdoptableBox{Provider: kp.name, ID: m.ID, Name: m.Name, State: m.State,
 				VCPU: m.VCPU, MemoryGiB: m.MemoryGiB, DiskGiB: m.DiskGiB, Lasagna: lasagna, Role: role,

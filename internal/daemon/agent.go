@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -381,7 +382,7 @@ func (s *Server) routeToBox(w api.Work, cfg setup.Config, g api.Guard, cmd strin
 	}
 	extra = append(extra, cfg.BuildBox.Heavy...)
 	d := boxsync.RouteWith(cmd, g.Cwd, worktrees, boxsync.Rules{Extra: extra, Off: cfg.BuildBox.Off, Docker: w.BuildBox.Docker})
-	name := firstNonEmpty(w.BuildBox.Name, w.BuildBox.ID)
+	name := cmp.Or(w.BuildBox.Name, w.BuildBox.ID)
 	if !d.Remote {
 		if d.Reason != "" {
 			s.noteRoute(w.ID, g.ToolUseID, routeNote{Local: d.Reason})

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 
@@ -45,9 +46,9 @@ func (s *Server) detachBox(boxID string) []api.Work {
 func (s *Server) boxGone(boxID string) []api.Work {
 	moved := s.detachBox(boxID)
 	for _, w := range moved {
-		name := firstNonEmpty(w.BuildBox.Name, w.BuildBox.ID)
+		name := cmp.Or(w.BuildBox.Name, w.BuildBox.ID)
 		s.notice(api.Notice{Work: w.ID, Title: "Build box gone",
-			Body: name + " no longer exists, so " + firstNonEmpty(w.Summary, w.ID) + " builds on this Mac now"})
+			Body: name + " no longer exists, so " + cmp.Or(w.Summary, w.ID) + " builds on this Mac now"})
 	}
 	return moved
 }

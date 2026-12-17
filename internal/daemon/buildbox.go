@@ -1,12 +1,10 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/vaibhavkaul/lasagna/internal/work"
 	"net"
 	"net/http"
 	"os/exec"
@@ -21,6 +19,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/boxsync"
 	"github.com/vaibhavkaul/lasagna/internal/cloud"
+	"github.com/vaibhavkaul/lasagna/internal/work"
 )
 
 // A work can send its heavy commands to a build box: Lasagna's guard
@@ -232,7 +231,7 @@ func (s *Server) PrepareBox(ctx context.Context, workID string, wait bool) (api.
 		if errors.Is(err, cloud.ErrNotFound) {
 			// The box is gone: the work builds on this Mac from now on.
 			s.boxGone(b.ID)
-			return api.BoxPrepare{Local: true, Reason: firstNonEmpty(b.Name, b.ID) + " no longer exists, so this work builds on this Mac now"}, nil
+			return api.BoxPrepare{Local: true, Reason: cmp.Or(b.Name, b.ID) + " no longer exists, so this work builds on this Mac now"}, nil
 		}
 		return s.fallback(out, err)
 	}
@@ -298,16 +297,7 @@ func (s *Server) fallback(out api.BoxPrepare, err error) (api.BoxPrepare, error)
 		out.Local, out.Reason = true, err.Error()
 		return out, nil
 	}
-	return api.BoxPrepare{}, fmt.Errorf("build box %s isn't available: %w", firstNonEmpty(out.Box.Name, out.Box.ID), err)
-}
-
-func firstNonEmpty(a ...string) string {
-	for _, s := range a {
-		if s != "" {
-			return s
-		}
-	}
-	return ""
+	return api.BoxPrepare{}, fmt.Errorf("build box %s isn't available: %w", cmp.Or(out.Box.Name, out.Box.ID), err)
 }
 
 // wakeBox makes sure a box runs. A stopped one is started; callers that
@@ -425,7 +415,7 @@ func (s *Server) refreshSSH(ctx context.Context, p cloud.Provider, id string) er
 // markBusy counts a command running on a box, and while any does, keeps
 // the provider's idle timer from stopping it.
 func (s *Server) markBusy(p cloud.Provider, id, work string) string {
-	run := randomRun()
+	run := randomHex(8)
 	b := s.box(id)
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -495,12 +485,6 @@ func (s *Server) boxBusy(id string) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.busy
-}
-
-func randomRun() string {
-	var b [8]byte
-	_, _ = rand.Read(b[:])
-	return hex.EncodeToString(b[:])
 }
 
 // pollPorts starts, once per box, a loop that forwards each port a server
@@ -725,7 +709,7 @@ func (s *Server) waitSynced(ctx context.Context, p cloud.Provider, b api.BuildBo
 	for _, r := range w.Repos {
 		repoOf[boxsync.SessionName(workLabel(work), r.Name)] = r.Name
 	}
-	name := firstNonEmpty(b.Name, b.ID)
+	name := cmp.Or(b.Name, b.ID)
 	reset := map[string]bool{}
 	started := time.Now()
 	lastCheck := time.Now()
@@ -749,11 +733,11 @@ func (s *Server) waitSynced(ctx context.Context, p cloud.Provider, b api.BuildBo
 					done = false
 					continue
 				}
-				return fmt.Errorf("syncing %s to %s failed: %s", firstNonEmpty(repoOf[h.Name], h.Name), name, h.Error)
+				return fmt.Errorf("syncing %s to %s failed: %s", cmp.Or(repoOf[h.Name], h.Name), name, h.Error)
 			}
 			if !h.Synced() {
 				done = false
-				waiting = append(waiting, firstNonEmpty(repoOf[h.Name], h.Name))
+				waiting = append(waiting, cmp.Or(repoOf[h.Name], h.Name))
 				if h.Percent >= 0 && (pct < 0 || h.Percent < pct) {
 					pct = h.Percent
 				}
