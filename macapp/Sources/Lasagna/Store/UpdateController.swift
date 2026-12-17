@@ -209,8 +209,8 @@ final class UpdateController {
         phase = .working(progress)
         openWindow?()
         Task {
-            let failure = await UpdateCheck.run(revert ? ["--revert"] : []) { [weak self] ev in
-                guard let self, case .working(let p) = self.phase else { return }
+            let failure = await UpdateCheck.run(revert ? ["--revert"] : []) { ev in
+                guard case .working(let p) = self.phase else { return }
                 if ev.stage == "up-to-date" {
                     self.phase = .upToDate
                     return

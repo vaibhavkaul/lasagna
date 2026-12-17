@@ -566,16 +566,10 @@ struct AppMenuItems: View {
 
     var body: some View {
         Button("About Lasagna") { openWindow(id: "about") }
-        Button("Check for Updates…") {
-            store.updates.openWindow = { openWindow(id: "update") }
-            store.updates.check()
-        }
+        Button("Check for Updates…") { store.updates.check() }
         .disabled(store.updates.working)
         if store.updates.staged != nil {
-            Button("Restart to Update") {
-                store.updates.openWindow = { openWindow(id: "update") }
-                store.updates.install()
-            }
+            Button("Restart to Update") { store.updates.install() }
             .disabled(store.updates.working)
         }
     }
