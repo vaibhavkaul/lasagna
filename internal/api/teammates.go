@@ -258,12 +258,11 @@ type PreReviewFinding struct {
 }
 
 // StartPreReview is POST /works/{id}/prereview: whose take, on a helper
-// or not, and, from a chat message's menu, exactly that message.
+// or not, and, from a chat message's menu, that message's text.
 type StartPreReview struct {
-	Login     string `json:"login"`
-	Helper    string `json:"helper,omitempty"`
-	Message   string `json:"message,omitempty"`
-	MessageID string `json:"message_id,omitempty"`
+	Login   string `json:"login"`
+	Helper  string `json:"helper,omitempty"`
+	Message string `json:"message,omitempty"`
 }
 
 // FixFindings is POST /works/{id}/prereviews/{pid}/fix: the checked

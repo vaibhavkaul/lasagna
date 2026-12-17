@@ -745,14 +745,6 @@ func (c *Client) Workflows() (api.WorkflowList, error) {
 	return l, err
 }
 
-// WorkflowCatalog is every trigger, scope and action, and this machine's
-// values for them.
-func (c *Client) WorkflowCatalog() (api.WorkflowCatalog, error) {
-	var cat api.WorkflowCatalog
-	err := c.do("GET", "/workflows/catalog", nil, &cat)
-	return cat, err
-}
-
 // ParseWorkflow turns a sentence into a draft rule.
 func (c *Client) ParseWorkflow(sentence string) (api.WorkflowDraft, error) {
 	var d api.WorkflowDraft
@@ -781,24 +773,6 @@ func (c *Client) SetWorkflowOn(idOrName string, on bool) (api.Workflow, error) {
 // DeleteWorkflow removes a rule, by id or name.
 func (c *Client) DeleteWorkflow(idOrName string) error {
 	return c.do("DELETE", "/workflows/"+url.PathEscape(idOrName), nil, nil)
-}
-
-// WorkflowRuns lists a work's firings, oldest first.
-func (c *Client) WorkflowRuns(id string) ([]api.WorkflowRun, error) {
-	var runs []api.WorkflowRun
-	err := c.do("GET", "/works/"+url.PathEscape(id)+"/workflow-runs", nil, &runs)
-	return runs, err
-}
-
-// DecideRun runs an ask-first firing now, or skips it.
-func (c *Client) DecideRun(workID, runID string, run bool) (api.WorkflowRun, error) {
-	do := "skip"
-	if run {
-		do = "run"
-	}
-	var out api.WorkflowRun
-	err := c.do("POST", "/works/"+url.PathEscape(workID)+"/workflow-runs/"+url.PathEscape(runID)+"/"+do, nil, &out)
-	return out, err
 }
 
 // ProblemsError is a workflow the daemon wouldn't save, and why.

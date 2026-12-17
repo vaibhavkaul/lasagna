@@ -591,7 +591,7 @@ func Capped(it api.ChatItem) api.ChatItem {
 		}
 		it.Truncated = true
 		var longest *string
-		for _, f := range []*string{&it.Markdown, &it.Text, &it.Input, &it.Prompt} {
+		for _, f := range []*string{&it.Markdown, &it.Text, &it.Prompt} {
 			if longest == nil || len(*f) > len(*longest) {
 				longest = f
 			}
@@ -613,6 +613,6 @@ func Capped(it api.ChatItem) api.ChatItem {
 }
 
 // oldReminder is the tail Lasagna added to a work's first message before
-// v0.3.2 (work.OldReminder; chat can't import work). It's instructions
+// v0.3.2. It's instructions
 // for the agent, not the user's words, so the chat leaves it out.
 const oldReminder = "Use the lasagna tools (work_get) to see this work's tickets and repos. Keep the work's links complete without being asked: pr_link a PR you push to, sync, fix or merge for it, ticket_link a ticket you work from or change, link_add a doc you read or write for it."

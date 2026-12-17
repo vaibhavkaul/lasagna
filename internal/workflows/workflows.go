@@ -125,7 +125,7 @@ func Catalog(h Have) api.WorkflowCatalog {
 	}
 	return api.WorkflowCatalog{Triggers: Triggers, Scopes: Scopes, Actions: Actions,
 		Helpers: nz(h.Helpers), Repos: nz(h.Repos), Machines: nz(h.Machines), Boxes: append([]string{api.ThisMac}, h.Boxes...), Outcomes: Outcomes,
-		PlanOutcomes: PlanOutcomes, Teammates: nz(h.Teammates), TeammateNames: h.TeammateNames}
+		Teammates: nz(h.Teammates), TeammateNames: h.TeammateNames}
 }
 
 func has(list []string, v string) bool {
@@ -460,12 +460,6 @@ var Outcomes = []api.CatalogItem{
 	{ID: api.OutcomeFix, Label: "fix findings"},
 	{ID: api.OutcomeReport, Label: "report"},
 	{ID: api.OutcomeComment, Label: "comment on PR"},
-}
-
-// PlanOutcomes are what a plan rule's take does, for the menus.
-var PlanOutcomes = []api.CatalogItem{
-	{ID: api.OutcomeShow, Label: "show with the plan"},
-	{ID: api.OutcomeRevise, Label: "revise the plan first"},
 }
 
 // OutcomeLabel names an outcome: "fix findings", "report", "comment on PR".

@@ -246,9 +246,6 @@ func ValuesFor(w api.Work, ev Event) Values {
 	return v
 }
 
-// Placeholders are the names a message may use.
-var Placeholders = []string{"{pr}", "{pr_url}", "{repo}", "{branch}", "{ticket}", "{ticket_status}", "{work}", "{ci_failures}"}
-
 // Fill puts values in for a message's placeholders.
 func Fill(text string, v Values) string {
 	ci := v.CIFailures

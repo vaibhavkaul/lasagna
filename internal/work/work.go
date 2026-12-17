@@ -174,10 +174,6 @@ func FirstPromptFrom(w api.Work, parentSummary string) string {
 	return p
 }
 
-// OldReminder is the tail the first prompt carried before v0.3.2. The chat
-// drops it from works started earlier.
-const OldReminder = "Use the lasagna tools (work_get) to see this work's tickets and repos. Keep the work's links complete without being asked: pr_link a PR you push to, sync, fix or merge for it, ticket_link a ticket you work from or change, link_add a doc you read or write for it."
-
 // LinkRule is what the lead agent is told about keeping the work's links
 // complete. Lasagna also links what it can see for itself (PRs pushed to or
 // changed with gh, tickets changed with acli or the Jira tools, docs

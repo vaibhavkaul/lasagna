@@ -141,7 +141,7 @@ else
   if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
     # exec, and nothing left on the ssh session's output: a shell waiting
     # on the daemon would hold the session open.
-    ( cd "$HOME"; export ` + CloudMachineEnv + `=1; set -a; [ -f "$HOME/.lasagna/env" ] && . "$HOME/.lasagna/env"; set +a
+    ( cd "$HOME"; export ` + CloudMachineEnv + `=1; set -a; [ -f "` + MachineEnvFile + `" ] && . "` + MachineEnvFile + `"; set +a
       exec setsid nohup "$HOME/.local/bin/lasagna" daemon >> "$HOME/.lasagna/daemon.log" 2>&1 < /dev/null ) > /dev/null 2>&1 < /dev/null &
   fi
   echo NOHUP
@@ -178,5 +178,5 @@ const RelayCommand = LasagnaBin + " relay --listen 127.0.0.1:7434"
 const SignOutScript = `export PATH="$HOME/.local/bin:$PATH"
 gh auth logout -h github.com >/dev/null 2>&1 </dev/null
 claude auth logout >/dev/null 2>&1 </dev/null
-rm -f "$HOME/.lasagna/env" "$HOME/.claude/.credentials.json"
+rm -f "` + MachineEnvFile + `" "$HOME/.claude/.credentials.json"
 echo signed out`
