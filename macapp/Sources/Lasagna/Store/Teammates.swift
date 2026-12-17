@@ -173,8 +173,6 @@ extension AppStore {
 
     /// Helpers a take can run on instead of a headless Claude call.
     var takeHelpers: [String] { catalog.helpers }
-
-    func toggleSidebar() { sidebarCollapsed.toggle() }
 }
 
 /// Turns an avatar's file into a ready-to-draw bitmap, off the main

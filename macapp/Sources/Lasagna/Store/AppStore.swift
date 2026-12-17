@@ -110,8 +110,7 @@ struct ChatThread: Equatable {
     }
 }
 
-/// What the app knows, and how each event changes it. Kept apart from the
-/// store's actions so it can be tested without a daemon.
+/// Plan helpers: where a chat's plan round is.
 extension StoreState {
     /// The plan round that waits with a plan, from a chat's items: the
     /// latest workflow item with a round that isn't approved or ended.
@@ -131,6 +130,8 @@ extension StoreState {
     }
 }
 
+/// What the app knows, and how each event changes it. Kept apart from the
+/// store's actions so it can be tested without a daemon.
 struct StoreState: Equatable {
     var works: [Work] = []
     var chats: [String: ChatThread] = [:]
@@ -358,9 +359,6 @@ enum SheetKind: Identifiable, Equatable {
     }
 }
 
-/// One work's live pieces, observed on their own: a change to one work
-/// redraws only the views that show that work, not every view that reads
-/// the store. The store keeps them in step with its state.
 /// A message the user sent that the agent's transcript doesn't show yet.
 /// The chat shows it as a pending bubble until the transcript's own item
 /// for it comes, which takes its place.
@@ -378,6 +376,9 @@ struct OutgoingMessage: Identifiable, Equatable {
     }
 }
 
+/// One work's live pieces, observed on their own: a change to one work
+/// redraws only the views that show that work, not every view that reads
+/// the store. The store keeps them in step with its state.
 @Observable
 @MainActor
 final class WorkSlot {
@@ -597,6 +598,8 @@ final class AppStore {
     static let sidebarKey = "sidebarCollapsed"
     /// Off for previews, which don't keep what they change.
     @ObservationIgnored var remembersSidebar = true
+
+    func toggleSidebar() { sidebarCollapsed.toggle() }
 
     /// Updates: what the daemon says, and the update window.
     let updates: UpdateController
@@ -1074,13 +1077,13 @@ final class AppStore {
         }
     }
 
-    /// Reloads the machines and their room. An older daemon has no
-    /// /machines; the list then stays empty.
     /// Reloads the cloud providers. An older daemon has none.
     func refreshProviders() async {
         if let p = try? await client.providers() { providers = p }
     }
 
+    /// Reloads the machines and their room. An older daemon has no
+    /// /machines; the list then stays empty.
     func refreshMachines() async {
         if let m = try? await client.machines() {
             machines = m
