@@ -35,7 +35,7 @@ struct ScreenFrame: Codable, Equatable {
 /// The work's agent pane, live: frames down, keys up. While it shows, the
 /// work's window is fitted to it through the screen stream's fit, and given
 /// back (unfit, then the stream closed) when it hides, so the daemon's
-/// viewer counting hands the window back to the TUI.
+/// viewer counting lets the window follow its tmux clients again.
 struct TerminalPane: View {
     @Environment(AppStore.self) private var store
     let work: Work

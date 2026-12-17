@@ -126,7 +126,7 @@ struct HotKeyRecorder: View {
 }
 
 /// The machine's look: light, dark or the system's, and a theme. It is
-/// kept by the daemon, so the web UI and the TUI on this machine change too.
+/// kept by the daemon, so the web UI on this machine changes too.
 struct AppearanceSettings: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
@@ -159,7 +159,7 @@ struct AppearanceSettings: View {
                     .padding(.vertical, 4)
                 }
             }
-            Text("Every Lasagna window on this machine uses it: this app, the web UI and the terminal UI.")
+            Text("Every Lasagna window on this machine uses it: this app and the web UI.")
                 .font(Theme.meta).foregroundStyle(.secondary)
             if let error { Text(error).font(Theme.meta).foregroundStyle(Palette.danger) }
         }
