@@ -124,7 +124,8 @@ grep -q 'mise/shims' "$HOME/.profile" 2>/dev/null || echo 'export PATH="$HOME/.l
 		b.WriteString(strings.TrimRight(e.Script, "\n") + "\n")
 	}
 	if len(skipped) > 0 {
-		fmt.Fprintf(&b, "echo \"skipped (not installed automatically): %s\"\n", strings.Join(skipped, " "))
+		// The names come from the repos' files, so they're quoted, not trusted.
+		fmt.Fprintf(&b, "echo %s\n", shellQuote("skipped (not installed automatically): "+strings.Join(skipped, " ")))
 	}
 	step(&b, "checking versions")
 	b.WriteString("{ mise ls 2>&1 || true\n" +

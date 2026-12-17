@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -388,5 +389,33 @@ func TestPasteKeysWithASessionToken(t *testing.T) {
 	k.SessionToken = "two words"
 	if err := f.PasteKeys(k); err == nil {
 		t.Error("a token with a space was taken")
+	}
+}
+
+// A tool name read from a repo's files is only ever echoed as text: one
+// that looks like a command doesn't run on the box.
+func TestBootstrapQuotesSkippedNames(t *testing.T) {
+	script := Bootstrap([]api.Need{{Kind: "tool", Name: "$(touch pwned)", Version: "1"}, {Kind: "tool", Name: "it's"}})
+	dir := t.TempDir()
+	line := ""
+	for _, l := range strings.Split(script, "\n") {
+		if strings.Contains(l, "skipped (not installed automatically)") {
+			line = l
+		}
+	}
+	if line == "" {
+		t.Fatalf("no skipped line in:\n%s", script)
+	}
+	cmd := exec.Command("sh", "-c", line)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pwned")); err == nil {
+		t.Fatal("the name ran as a command")
+	}
+	if got := strings.TrimSpace(string(out)); got != "skipped (not installed automatically): $(touch pwned) it's" {
+		t.Errorf("echoed %q", got)
 	}
 }
