@@ -5,7 +5,7 @@
 // As the Mac app's PairViews.
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, ls, Sheet, Switch, SentLine, usePopover, ago } from './common';
+import { api, enc, wpath, fail, ls, Sheet, Switch, SentLine, usePopover, ago, useAction } from './common';
 import { Avatar, possessive, profileOf } from './teammates';
 import {
   pairSendable, pairLabel, pairPlace, pairReading, CHATTINESS, shortLink, mergePairItem, pairNewest, pairUnread,
@@ -103,7 +103,7 @@ export function PairTab({ w, p, onPair }: { w: any; p: Pairing | null | undefine
   const items = p?.items || [];
   const [q, setQ] = useState('');
   const [offer, setOffer] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction();
   const list = useRef<HTMLDivElement>(null);
   const ro = !!w.offline;
   const who = firstName(pair);
@@ -112,10 +112,7 @@ export function PairTab({ w, p, onPair }: { w: any; p: Pairing | null | undefine
   const newest = [...items].reverse().find((x) => x.kind !== 'answer')?.id;
   useEffect(() => { markPairSeen(w.id, items); }, [w.id, pairNewest(items)]);
   useEffect(() => { const el = list.current; if (el) el.scrollTop = el.scrollHeight; }, [w.id, items.length, p?.watching]);
-  const sendAll = async () => {
-    setBusy(true);
-    try { onPair(await api(ppath(w.id) + '/send-all', { method: 'POST' })); } catch (e) { fail(e); } finally { setBusy(false); }
-  };
+  const sendAll = () => run(async () => onPair(await api(ppath(w.id) + '/send-all', { method: 'POST' })));
   const setAuto = async (on: boolean) => {
     if (p) onPair({ ...p, auto_send: on });
     try {
@@ -189,12 +186,12 @@ async function itemAction(it: any, action: string, p: Pairing | null | undefined
 
 // Send to agent, or once sent, how that went.
 function SendToAgent({ it, w, p, onPair }: { it: any; w: any; p?: Pairing | null; onPair?: SetPair }) {
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction();
   if (it.sent) return <SentLine workId={w.id} card={it.id} d={it.delivery} ro={!!w.offline} fallback="✓ Sent to the agent" />;
   if (it.queued) return <span class="small muted" title="Auto-send is on: this goes with the others as one checklist once the agent is at its prompt">◷ Queued for the agent's next prompt</span>;
   return (
     <button class="btn primary" disabled={busy || !!w.offline || !it.say}
-      onClick={async () => { setBusy(true); await itemAction(it, 'send', p, onPair || (() => {})); setBusy(false); }}>Send to agent</button>
+      onClick={() => run(() => itemAction(it, 'send', p, onPair || (() => {})))}>Send to agent</button>
   );
 }
 

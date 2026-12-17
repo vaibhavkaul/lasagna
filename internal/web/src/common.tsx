@@ -1,7 +1,7 @@
 // What the web UI's screens share: the API, formatting, the toast, and a
 // few small pieces drawn the same way everywhere.
 import { h, Component } from 'preact';
-import { useState, useEffect } from 'preact/hooks';
+import { useState, useEffect, useRef } from 'preact/hooks';
 import { deliveryLine } from './logic';
 
 export const ls = {
@@ -110,6 +110,19 @@ export function Toast() {
 
 export const fail = (e: any) => { if (!(e instanceof HttpError && e.status === 401)) showToast(e.message || String(e), true); };
 
+// A button's action: busy while it runs, a press while busy ignored, and
+// an error shown as a toast.
+export function useAction(): [boolean, (f: () => Promise<unknown>) => Promise<void>] {
+  const [busy, setBusy] = useState(false);
+  const going = useRef(false);
+  const run = async (f: () => Promise<unknown>) => {
+    if (going.current) return;
+    going.current = true; setBusy(true);
+    try { await f(); } catch (e) { fail(e); } finally { going.current = false; setBusy(false); }
+  };
+  return [busy, run];
+}
+
 // Copies text, with a toast unless quiet (the button says so itself).
 // Over plain http on a phone there is no clipboard API: a hidden textarea
 // and execCommand do it instead.
@@ -207,12 +220,8 @@ export function Switch({ on, disabled, label, onChange }: { on: boolean; disable
 // latest message, or makes it again for a card from before deliveries were
 // kept (no d), which says what fallback gives.
 export function SentLine({ workId, card, d, fallback, ro }: { workId: string; card: string; d?: any; fallback?: string; ro?: boolean }) {
-  const [busy, setBusy] = useState(false);
-  const again = async () => {
-    setBusy(true);
-    try { await api(wpath(workId) + '/deliveries/' + enc(card || d?.id) + '/resend', { method: 'POST' }); }
-    catch (e) { fail(e); } finally { setBusy(false); }
-  };
+  const [busy, run] = useAction();
+  const again = () => run(() => api(wpath(workId) + '/deliveries/' + enc(card || d?.id) + '/resend', { method: 'POST' }));
   const l = deliveryLine(d, fallback);
   if (l.kind === 'none') return null;
   if (l.kind === 'sending') return <div class="small muted sent-line" role="status"><span class="spin" /> {l.text}</div>;

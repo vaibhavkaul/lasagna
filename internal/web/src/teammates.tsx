@@ -5,7 +5,7 @@
 // take" menu, the take's chat card, and "Who will review this".
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, showToast, Sheet, SentLine, usePopover, ago, plural } from './common';
+import { api, enc, wpath, fail, showToast, Sheet, SentLine, usePopover, ago, plural, useAction } from './common';
 import { firstName, display, hasProfile } from './logic';
 
 type Teammate = any;
@@ -178,7 +178,7 @@ function AddTeammate({ onCancel, onDone }: { onCancel: () => void; onDone: () =>
   const [addingOther, setAddingOther] = useState(false);
   const [comments, setComments] = useState(true);
   const [prs, setPrs] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction();
   const seq = useRef(0);
   useEffect(() => {
     const l = login.trim().replace(/^@/, '');
@@ -204,14 +204,11 @@ function AddTeammate({ onCancel, onDone }: { onCancel: () => void; onDone: () =>
     return () => clearTimeout(t);
   }, [login, since]);
   const repos = [...Object.keys(picked).filter((k) => picked[k]), ...other];
-  const build = async () => {
-    setBusy(true);
-    try {
-      await api('/teammates', { method: 'POST', body: { login: look?.login || login.trim(), repos, since, comments, prs } });
-      showToast('Building ' + (look?.name || look?.login || login) + "'s profile");
-      onDone();
-    } catch (e) { fail(e); } finally { setBusy(false); }
-  };
+  const build = () => run(async () => {
+    await api('/teammates', { method: 'POST', body: { login: look?.login || login.trim(), repos, since, comments, prs } });
+    showToast('Building ' + (look?.name || look?.login || login) + "'s profile");
+    onDone();
+  });
   const addOther = () => {
     const v = otherText.trim().replace(/^https:\/\/github\.com\//, '');
     if (/^[\w.-]+\/[\w.-]+$/.test(v) && !other.includes(v)) setOther([...other, v]);
@@ -280,7 +277,7 @@ function RefreshTeammate({ t, onDone }: { t: Teammate; onDone: () => void }) {
   const [addingOther, setAddingOther] = useState(false);
   const [comments, setComments] = useState(t.comments !== false);
   const [prs, setPrs] = useState(t.prs !== false);
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction();
   const seq = useRef(0);
   // The same lookup as adding: the repos Lasagna knows, with their counts
   // over the range picked.
@@ -293,14 +290,11 @@ function RefreshTeammate({ t, onDone }: { t: Teammate; onDone: () => void }) {
   const known = (hits || []).map((h: any) => h.repo.toLowerCase());
   const saved = (t.repos || []).filter((r: string) => !known.includes(r.toLowerCase()));
   const repos = [...Object.keys(picked).filter((k) => picked[k]), ...other];
-  const go = async () => {
-    setBusy(true);
-    try {
-      await api(tpath(t.login) + '/refresh', { method: 'POST', body: { repos, since, comments, prs } });
-      showToast('Building ' + display(t) + "'s profile again");
-      onDone();
-    } catch (e) { fail(e); } finally { setBusy(false); }
-  };
+  const go = () => run(async () => {
+    await api(tpath(t.login) + '/refresh', { method: 'POST', body: { repos, since, comments, prs } });
+    showToast('Building ' + display(t) + "'s profile again");
+    onDone();
+  });
   const addOther = () => {
     const v = otherText.trim().replace(/^https:\/\/github\.com\//, '');
     if (/^[\w.-]+\/[\w.-]+$/.test(v) && !other.includes(v) && !picked[v]) setOther([...other, v]);
@@ -588,17 +582,14 @@ const codeStage = (s: string) => s === 'changes' || s === 'pr';
 export function TakeCard({ it, w }: { it: any; w: any }) {
   const p = it.prereview || {};
   const [checked, setChecked] = useState<Record<string, boolean>>({});
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction();
   useEffect(() => { const c: Record<string, boolean> = {}; for (const f of p.findings || []) c[f.id] = true; setChecked(c); }, [p.id, (p.findings || []).length]);
   const who = { login: p.login, name: p.name, avatar: p.avatar };
   const name = display(who);
   const first = firstName(who);
   const ro = !!w?.offline;
   const roWhy = ro ? `${w.node || 'That machine'} is offline` : '';
-  const post = async (what: string, body?: any) => {
-    setBusy(true);
-    try { await api(wpath(w.id) + '/prereviews/' + enc(p.id) + '/' + what, { method: 'POST', body }); } catch (e) { fail(e); } finally { setBusy(false); }
-  };
+  const post = (what: string, body?: any) => run(() => api(wpath(w.id) + '/prereviews/' + enc(p.id) + '/' + what, { method: 'POST', body }));
   if (p.state === 'dismissed') {
     return <div class="small faint tm-dismissed"><Avatar t={who} size={16} /> Take from {profileOf(first)} {stageText(p)}, dismissed</div>;
   }

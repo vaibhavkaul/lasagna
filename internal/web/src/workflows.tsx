@@ -4,7 +4,7 @@
 // step by step, and deletes them. The chat shows each firing as a card.
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, showToast, Sheet, Switch, HttpError, SentLine, usePopover, ago } from './common';
+import { api, enc, wpath, fail, showToast, Sheet, Switch, HttpError, SentLine, usePopover, ago, useAction } from './common';
 import { profileOf, profilesOf } from './teammates';
 import { firstName } from './logic';
 
@@ -330,18 +330,17 @@ function useOption(r: Rule, cat: Catalog, label: string): Rule {
 function DraftCard({ draft, cat, onSaved, onCancel }: any) {
   const start = draft.rule;
   const [r, setR] = useState<Rule>(start);
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction();
   const chk = useCheck(r, draft.manual ? null : draft, start, true);
-  const save = async () => {
-    setBusy(true);
+  const save = () => run(async () => {
     try {
       const saved = await api('/workflows', { method: 'POST', body: strip(r) });
       showToast(`Saved “${saved.name}”. It's on.`);
       onSaved(saved);
     } catch (e: any) {
-      if (e instanceof HttpError && e.json?.problems) chk.setProblems(e.json); else fail(e);
-    } finally { setBusy(false); }
-  };
+      if (e instanceof HttpError && e.json?.problems) chk.setProblems(e.json); else throw e;
+    }
+  });
   return (
     <div class="surface wf-card draft">
       <label class="wf-field"><span class="small muted">Name</span>
@@ -368,21 +367,20 @@ function RuleCard({ rule, cat, focus }: any) {
   const [editing, setEditing] = useState(!!focus);
   const [r, setR] = useState<Rule>(rule);
   const [menu, setMenu] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction();
   const dirty = JSON.stringify(strip(r)) !== JSON.stringify(strip(rule));
   // A refreshed list keeps what's being edited.
   useEffect(() => { if (!editing || !dirty) setR(rule); }, [rule]);
   useEffect(() => { if (focus) { setEditing(true); document.getElementById('wf-' + rule.id)?.scrollIntoView({ block: 'center' }); } }, [focus]);
   const chk = useCheck(r, null, rule, editing && dirty);
-  const save = async () => {
-    setBusy(true);
+  const save = () => run(async () => {
     try {
       await api('/workflows/' + enc(rule.id), { method: 'PUT', body: strip(r) });
       showToast('Saved'); setEditing(false);
     } catch (e: any) {
-      if (e instanceof HttpError && e.json?.problems) chk.setProblems(e.json); else fail(e);
-    } finally { setBusy(false); }
-  };
+      if (e instanceof HttpError && e.json?.problems) chk.setProblems(e.json); else throw e;
+    }
+  });
   const toggle = (on: boolean) => api('/workflows/' + enc(rule.id), { method: 'PATCH', body: { on } }).catch(fail);
   const remove = () => {
     setMenu(false);
@@ -583,12 +581,8 @@ function BeforeRound({ b, error, d }: { b: any; error?: string; d?: any }) {
 // Run now and Skip.
 export function WorkflowCard({ it, workId, ro }: { it: any; workId: string; ro?: boolean }) {
   const r = it.workflow || {};
-  const [busy, setBusy] = useState(false);
-  const decide = async (run: boolean) => {
-    setBusy(true);
-    try { await api(wpath(workId) + '/workflow-runs/' + enc(r.id) + '/' + (run ? 'run' : 'skip'), { method: 'POST' }); }
-    catch (e) { fail(e); } finally { setBusy(false); }
-  };
+  const [busy, run] = useAction();
+  const decide = (now: boolean) => run(() => api(wpath(workId) + '/workflow-runs/' + enc(r.id) + '/' + (now ? 'run' : 'skip'), { method: 'POST' }));
   const edit = <button class="btn" onClick={() => editWorkflow(r.rule)}>Edit workflow</button>;
   if (r.state === 'pending') {
     return (

@@ -6,7 +6,7 @@ import { h, render, Fragment } from 'preact';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'preact/hooks';
 import { Terminal } from '@xterm/xterm';
 import {
-  ls, setSignedOut, HttpError, api, enc, wpath, wsURL, isPhone, isWide, when, ago, took, since, useNow, plural,
+  ls, setSignedOut, HttpError, api, enc, wpath, wsURL, isPhone, isWide, when, ago, took, since, useNow, plural, useAction,
   showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText, tapFocus, Boundary, composing, memo, usePopover,
 } from './common';
 import { Settings } from './settings';
@@ -938,15 +938,9 @@ function PromptCard({ w, p, onTerminal, onReload }: any) {
   const [ticked, setTicked] = useState<string[]>([]);
   // One answer at a time: a second press while the first is on its way
   // would answer a dialog that's gone (409).
-  const [busy, setBusy] = useState(false);
-  const sending = useRef(false);
+  const [busy, run] = useAction();
   useEffect(() => { setTicked((p.options || []).filter((o: any) => o.checked).map((o: any) => o.key)); }, [p.seen]);
-  const answer = async (body: any) => {
-    if (sending.current) return;
-    sending.current = true; setBusy(true);
-    try { await answerPrompt(w.id, p, body, onReload, () => showToast('The dialog changed; showing it again.')); } catch (e) { fail(e); }
-    sending.current = false; setBusy(false);
-  };
+  const answer = (body: any) => run(() => answerPrompt(w.id, p, body, onReload, () => showToast('The dialog changed; showing it again.')));
   // A number key picks that option, unless it's typed somewhere, held with
   // a modifier, mid-composition, already taken, or a sheet is open.
   useEffect(() => {
@@ -1258,7 +1252,7 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
   const [text, setText] = useState(() => ls.get('draft.' + w.id));
   useEffect(() => { if (text.trim()) ls.set('draft.' + w.id, text); else ls.del('draft.' + w.id); }, [text]);
   const [focus, setFocus] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction();
   const [uploading, setUploading] = useState(false);
   const [cmds, setCmds] = useState<any[]>(BUILTINS);
   const [pick, setPick] = useState(0);
@@ -1312,25 +1306,21 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
     const to = w.node ? null : mentionRoute(t, w.pair?.login, tms || []);
     if (to) {
       if (!to.question) { showToast('Type your question after @' + firstName({ login: to.login, name: (tms || []).find((x: any) => x.login === to.login)?.name })); return; }
-      setBusy(true);
-      try {
+      await run(async () => {
         const it = await askPair(w.id, to.question, 'composer', to.login);
         setText(''); ls.del('draft.' + w.id); setTimeout(grow);
         onAsked?.(it);
-      } catch (e) { fail(e); }
-      setBusy(false);
+      });
       return;
     }
-    setBusy(true);
-    try {
+    await run(async () => {
       await api(wpath(w.id) + '/send', { method: 'POST', body: { text: t, enter: true } });
       setText(''); ls.del('draft.' + w.id); setTimeout(grow);
       // A command that opens its own screen (/model, /mcp, ...) shows up in
       // the terminal, so go there.
       const name = /^\/([^\s]+)/.exec(t)?.[1];
       if (name && cmds.find((c) => c.name === name)?.interactive) onTerminal();
-    } catch (e) { fail(e); }
-    setBusy(false);
+    });
   };
   const interrupt = () => api(wpath(w.id) + '/keys', { method: 'POST', body: { keys: ['Escape'] } }).catch(fail);
   const upload = async (files: File[]) => {
@@ -2259,14 +2249,12 @@ function EditSummary({ w, onClose }: any) {
 // holds work saved nowhere else, unless the user discards it.
 function Complete({ w, onClose }: any) {
   const [unsaved, setUnsaved] = useState<any[] | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useAction();
   useEffect(() => { api(wpath(w.id) + '/unsaved').then((u: any) => setUnsaved(u || [])).catch(() => setUnsaved([])); }, [w.id]);
-  const go = async (discard: boolean) => {
-    setBusy(true);
+  const go = (discard: boolean) => run(async () => {
     try { await api(wpath(w.id) + '/complete', { method: 'POST', body: discard ? { discard: true } : {} }); showToast('Completed'); onClose(); }
-    catch (e: any) { if (e.status === 409 && e.json?.unsaved) setUnsaved(e.json.unsaved); else fail(e); }
-    setBusy(false);
-  };
+    catch (e: any) { if (e.status === 409 && e.json?.unsaved) setUnsaved(e.json.unsaved); else throw e; }
+  });
   return (
     <Sheet title="Complete this work?" onClose={onClose}>
       <h2>Complete this work?</h2>
