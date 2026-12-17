@@ -7,7 +7,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'preact/hooks'
 import { Terminal } from '@xterm/xterm';
 import {
   ls, setSignedOut, HttpError, api, enc, wpath, wsURL, isPhone, isWide, when, ago, took, since, useNow,
-  showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText, tapFocus, Boundary, composing, memo,
+  showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText, tapFocus, Boundary, composing, memo, usePopover,
 } from './common';
 import { Settings } from './settings';
 import { WorkflowsSheet, WorkflowCard } from './workflows';
@@ -488,18 +488,14 @@ function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn,
 function Menu({ x, y, items, onClose }: { x: number; y: number; items: any[]; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y });
+  usePopover(ref, true, onClose);
   useEffect(() => {
-    const off = () => onClose();
-    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    const t = setTimeout(() => window.addEventListener('click', off), 0);
-    window.addEventListener('keydown', k);
     const el = ref.current;
     if (el) {
       const r = el.getBoundingClientRect();
       const vw = document.documentElement.clientWidth, vh = window.visualViewport?.height || window.innerHeight;
       setPos({ left: Math.max(8, Math.min(x, vw - r.width - 8)), top: Math.max(8, Math.min(y, vh - r.height - 8)) });
     }
-    return () => { clearTimeout(t); window.removeEventListener('click', off); window.removeEventListener('keydown', k); };
   }, []);
   return (
     <div class="menu" ref={ref} style={`left:${pos.left}px;top:${pos.top}px`} role="menu">
@@ -1058,6 +1054,8 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload, onBig, expanded }: a
   const [off, setOff] = useState<string[]>([]);
   const [reply, setReply] = useState('');
   const [menu, setMenu] = useState(false);
+  const menuRef = useRef<HTMLSpanElement>(null);
+  usePopover(menuRef, menu, setMenu);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   useEffect(() => { setOff([]); setErr(''); }, [round?.id, pl?.version]);
@@ -1162,7 +1160,7 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload, onBig, expanded }: a
           {!held && canAddress && <button class="btn" disabled={busy} onClick={() => act('send_back', { concerns: checked })}>Send back with these</button>}
           {!held && <button class={'btn' + (canAddress ? '' : ' primary')} disabled={busy} onClick={() => act('approve')}>{pl ? 'Approve as is' : 'Approve'}</button>}
           <span class="grow" />
-          {!remote && people.length > 0 && <span class="wf-tm-wrap">
+          {!remote && people.length > 0 && <span class="wf-tm-wrap" ref={menuRef}>
             <button class="btn quiet" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>{takes.length ? 'Get another take' : 'Get takes'} ▾</button>
             {menu && <div class="menu plan-menu" role="menu">{people.map((t: any) => <button key={t.login} role="menuitem" onClick={() => another(t.login)}>{t.name || t.login}</button>)}</div>}
           </span>}
@@ -1241,9 +1239,11 @@ function slashMatches(q: string, cmds: any[]) {
 }
 
 // A chip under the composer that opens a menu (the model or the mode).
-function ChipMenu({ label, title, disabled, open, onToggle, children }: any) {
+function ChipMenu({ label, title, disabled, open, onToggle, onClose, children }: any) {
+  const ref = useRef<HTMLSpanElement>(null);
+  usePopover(ref, open, onClose);
   return (
-    <span style="position:relative">
+    <span ref={ref} style="position:relative">
       <button class="chip" disabled={disabled} onClick={onToggle} aria-haspopup="menu" aria-expanded={open} title={title}>{label} <span class="faint" style="font-size:9px">▾</span></button>
       {open && <div class="pop" role="menu" style="bottom:calc(100% + 6px);left:0;min-width:180px">{children}</div>}
     </span>
@@ -1293,12 +1293,6 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
   const loadState = () => api(wpath(w.id) + '/mode').then((s: any) => setSt(s || {})).catch(() => {});
   useEffect(() => { setSt({}); api(wpath(w.id) + '/commands').then((c: any) => setCmds(Array.isArray(c) && c.length ? c : BUILTINS)).catch(() => setCmds(BUILTINS)); }, [w.id]);
   useEffect(() => { if (!w.offline && !switching) loadState(); }, [w.id, w.status]);
-  useEffect(() => {
-    if (!pop) return;
-    const off = () => setPop('');
-    const t = setTimeout(() => window.addEventListener('click', off), 0);
-    return () => { clearTimeout(t); window.removeEventListener('click', off); };
-  }, [pop]);
 
   const q = disabled || closedFor === text ? undefined : /^\/([^\s]*)$/.exec(text)?.[1];
   const found = q !== undefined ? slashMatches(q, cmds).slice(0, 40) : [];
@@ -1435,7 +1429,7 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
           <input type="file" accept="image/*,application/pdf" multiple class="sr" disabled={disabled} onChange={(e: any) => { upload([...e.target.files]); e.target.value = ''; }} /></label>
         <ChipMenu label={<Fragment><span aria-hidden="true">◇</span> {modelName(st.model)}</Fragment>} disabled={disabled} open={pop === 'model'}
           title={st.model ? `Model: ${st.model}. Choosing one sends /model.` : 'The model shows once the agent has answered.'}
-          onToggle={() => setPop(pop === 'model' ? '' : 'model')}>
+          onToggle={() => setPop(pop === 'model' ? '' : 'model')} onClose={() => setPop('')}>
           {modelChoices(st.model, models).map(([id, label]) => (
             <button key={id} role="menuitemradio" aria-checked={isCurrentModel(id, st.model)} onClick={() => setModel(id)}>
               <span class="check">{isCurrentModel(id, st.model) ? '✓' : ''}</span>{label}</button>
@@ -1446,7 +1440,7 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
         <ChipMenu label={<Fragment><span aria-hidden="true">{switching ? '…' : modeSymbol(st.mode)}</span> {switching ? 'Switching…' : modeKnown ? modeLabel(st.mode) : 'Mode'}</Fragment>}
           disabled={disabled || !modeKnown || switching} open={pop === 'mode'}
           title={modeKnown ? 'Permission mode. Choosing one presses Shift+Tab until Claude shows it.' : "Claude's mode shows when its input box is on screen."}
-          onToggle={() => setPop(pop === 'mode' ? '' : 'mode')}>
+          onToggle={() => setPop(pop === 'mode' ? '' : 'mode')} onClose={() => setPop('')}>
           {MODES.map(([m, l]) => (
             <button key={m} role="menuitemradio" aria-checked={st.mode === m} onClick={() => setMode(m)}><span class="check">{st.mode === m ? '✓' : ''}</span>{l}</button>
           ))}
@@ -1695,18 +1689,14 @@ function BoxActivityPill({ a }: { a: any }) {
 // switchable any time, with the ports forwarded from its box.
 function BuildsChip({ w, machines, act, host }: any) {
   const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    const off = () => setOpen(false);
-    const t = setTimeout(() => window.addEventListener('click', off), 0);
-    return () => { clearTimeout(t); window.removeEventListener('click', off); };
-  }, [open]);
+  const ref = useRef<HTMLSpanElement>(null);
+  usePopover(ref, open, setOpen);
   const boxes = buildBoxes(machines);
   const current = boxOf(w, machines);
   const ports: any[] = current?.cloud?.sync?.ports || [];
   const on = !!w.build_box;
   return (
-    <span class="builds" style="position:relative">
+    <span class="builds" ref={ref} style="position:relative">
       <button class={'pill-builds' + (on ? ' on' : '')} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="Where this work's builds and tests run">
         <span aria-hidden="true">{on ? '▤' : '▭'}</span><span class="builds-label">Builds: {on ? boxTitle(w.build_box) : host}</span>
         {ports.length > 0 && <span class="muted builds-label">· {ports.length} port{ports.length === 1 ? '' : 's'}</span>}
@@ -1724,7 +1714,7 @@ function BuildsChip({ w, machines, act, host }: any) {
           {ports.length > 0 && <Fragment>
             <hr /><div class="pop-h">Forwarded from {current?.name || 'the box'}</div>
             {ports.map((p) => (
-              <a key={p.remote} role="menuitem" class="pop-a" href={`http://localhost:${p.local}`} target="_blank" rel="noopener"
+              <a key={p.remote} role="menuitem" class="pop-a" href={`http://localhost:${p.local}`} target="_blank" rel="noopener" onClick={() => setOpen(false)}
                 title={`Port ${p.remote} on the box, forwarded to the daemon's Mac`}>localhost:{p.local}{p.local === p.remote ? '' : `  (box :${p.remote})`}</a>
             ))}
           </Fragment>}

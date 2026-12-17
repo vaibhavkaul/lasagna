@@ -5,7 +5,7 @@
 // take" menu, the take's chat card, and "Who will review this".
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, showToast, Sheet, SentLine } from './common';
+import { api, enc, wpath, fail, showToast, Sheet, SentLine, usePopover } from './common';
 
 type Teammate = any;
 
@@ -541,13 +541,8 @@ export function TakeMenu({ w, tms }: { w: any; tms: Teammate[] | null }) {
   const [got, setGot] = useState<{ likely: Teammate[]; rest: Teammate[]; helpers: string[] } | null>(null);
   const ref = useRef<HTMLSpanElement>(null);
   const why = takeBlocker(w, useNodes(!!w.node));
-  useEffect(() => {
-    if (!open) return;
-    likelyFor(w, tms || []).then(async (l) => setGot({ ...l, helpers: await helperNames() }));
-    const off = (e: any) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
-    window.addEventListener('mousedown', off);
-    return () => window.removeEventListener('mousedown', off);
-  }, [open, w.id]);
+  useEffect(() => { if (open) likelyFor(w, tms || []).then(async (l) => setGot({ ...l, helpers: await helperNames() })); }, [open, w.id]);
+  usePopover(ref, open, setOpen);
   if (!tms || tms.filter(built).length === 0 || w.status === 'completed') return null;
   const go = (t: any, helper?: string) => { setOpen(false); startTake(w, t, helper ? { helper } : {}); };
   const first = got ? (got.likely[0] || got.rest[0]) : null;

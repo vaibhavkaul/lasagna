@@ -5,7 +5,7 @@
 // As the Mac app's PairViews.
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, ls, Sheet, Switch, SentLine } from './common';
+import { api, enc, wpath, fail, ls, Sheet, Switch, SentLine, usePopover } from './common';
 import { Avatar, firstName, display, possessive, profileOf } from './teammates';
 import {
   pairSendable, pairLabel, pairPlace, pairReading, CHATTINESS, shortLink, mergePairItem, pairNewest, pairUnread,
@@ -66,12 +66,7 @@ export const PairFace = ({ p, size = 16 }: { p: any; size?: number }) => <Avatar
 export function PairTabs({ w, tab, setTab, unread, onPair, tms }: any) {
   const [menu, setMenu] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    if (!menu) return;
-    const off = (e: any) => { if (ref.current && !ref.current.contains(e.target)) setMenu(false); };
-    window.addEventListener('pointerdown', off);
-    return () => window.removeEventListener('pointerdown', off);
-  }, [menu]);
+  usePopover(ref, menu, setMenu);
   const pair = w.pair;
   const others = pairPeople(tms, (w.repos || []).map((r: any) => r.name)).filter((x) => x.t.login.toLowerCase() !== pair.login.toLowerCase());
   return (

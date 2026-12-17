@@ -4,7 +4,7 @@
 // step by step, and deletes them. The chat shows each firing as a card.
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, showToast, Sheet, Switch, HttpError, SentLine } from './common';
+import { api, enc, wpath, fail, showToast, Sheet, Switch, HttpError, SentLine, usePopover } from './common';
 import { firstName, profileOf, profilesOf } from './teammates';
 
 type Rule = any;
@@ -95,14 +95,7 @@ function TeammatesPick({ a, cat, onChange }: any) {
   const all: string[] = cat.teammates || [];
   // Logins the rule names that this machine no longer lists stay pickable.
   const list = [...all, ...logins.filter((l) => !all.includes(l))];
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: any) => { if (wrap.current && !wrap.current.contains(e.target)) setOpen(false); };
-    const esc = (e: any) => { if (e.key === 'Escape') setOpen(false); };
-    document.addEventListener('mousedown', away);
-    document.addEventListener('keydown', esc);
-    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
-  }, [open]);
+  usePopover(wrap, open, setOpen);
   const flip = (l: string) => onChange(withLogins(a, logins.includes(l) ? logins.filter((x) => x !== l) : [...logins, l]));
   return (
     <span class="wf-tm-wrap" ref={wrap}>

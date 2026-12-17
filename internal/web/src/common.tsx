@@ -145,6 +145,20 @@ export class Boundary extends Component<{ fallback?: any; children?: any }, { fa
   render() { return this.state.failed ? (this.props.fallback ?? null) : this.props.children; }
 }
 
+// Closes a popover (a menu under a button) on a press outside ref's element,
+// which holds the button and the menu, or on Escape. That Escape goes no
+// further, so a sheet the popover is in stays open.
+export function usePopover(ref: { current: HTMLElement | null }, open: boolean, setOpen: (on: boolean) => void) {
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', esc); };
+  }, [open]);
+}
+
 // A status dot: ok green, warn amber, danger red, unknown grey.
 export type DotKind = 'ok' | 'warn' | 'danger' | 'unknown';
 const dotVar = (k: DotKind) => (k === 'ok' ? 'var(--success)' : k === 'warn' ? 'var(--warning)' : k === 'danger' ? 'var(--danger)' : 'var(--faint)');
