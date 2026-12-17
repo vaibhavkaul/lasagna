@@ -538,7 +538,7 @@ struct BuildBox: Codable, Hashable {
     /// fails it with the reason.
     var fallback: String?
 
-    var title: String { (name ?? "").isEmpty ? id : name! }
+    var title: String { name.nonEmpty ?? id }
     static let thisMac = BuildBox(provider: "", id: "")
 }
 
@@ -652,7 +652,7 @@ struct WebStatus: Codable, Hashable {
     var error: String?
 
     /// The link to give a browser: the network one when it is served.
-    var url: String { (urlNetwork?.isEmpty == false ? urlNetwork : urlLocal) ?? "" }
+    var url: String { urlNetwork.nonEmpty ?? urlLocal ?? "" }
 }
 
 /// One address the web UI is served on for other devices: an interface

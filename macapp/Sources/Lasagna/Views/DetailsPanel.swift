@@ -88,7 +88,7 @@ struct DetailsPanel: View, Equatable {
                         Button { store.open(l.url) } label: {
                             HStack(spacing: 7) {
                                 Image(systemName: Self.linkIcon(l.kind)).font(.ui(size: 11)).foregroundStyle(Palette.muted).frame(width: 12)
-                                Text(l.title?.isEmpty == false ? l.title! : l.url).lineLimit(1)
+                                Text(l.title.nonEmpty ?? l.url).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
                             .contentShape(Rectangle())

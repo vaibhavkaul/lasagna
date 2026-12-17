@@ -268,7 +268,7 @@ final class ScreenStream: NSObject, TerminalViewDelegate {
             }
             guard let self, !self.closed else { return }
             let why = t.closeReason.flatMap { String(data: $0, encoding: .utf8) }
-            self.onEnd(why?.isEmpty == false ? why : "The terminal stream ended")
+            self.onEnd(why.nonEmpty ?? "The terminal stream ended")
         }
     }
 

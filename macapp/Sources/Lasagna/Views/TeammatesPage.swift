@@ -44,12 +44,12 @@ struct TeammateAvatar: View {
             if simulated { BotBadge(avatar: size).offset(x: BotBadge.diameter(size) * 0.28, y: -BotBadge.diameter(size) * 0.28) }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(simulated ? Teammate.profileLabel(name?.isEmpty == false ? name! : login) : (name ?? login))
+        .accessibilityLabel(simulated ? Teammate.profileLabel(name.nonEmpty ?? login) : (name ?? login))
     }
 
     private var initials: some View {
         let tint = Palette.repo(login)
-        return Text(Teammate.initials(name?.isEmpty == false ? name! : login))
+        return Text(Teammate.initials(name.nonEmpty ?? login))
             .font(.ui(size: size * 0.36, weight: .bold))
             .foregroundStyle(tint)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -672,7 +672,7 @@ struct AddTeammateSheet: View {
             HStack(spacing: 10) {
                 TeammateAvatar(login: l.login, name: l.name, has: false, size: 32, url: l.avatarUrl, simulated: false)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(l.name?.isEmpty == false ? l.name! : l.login).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+                    Text(l.name.nonEmpty ?? l.login).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
                     Text("In \(shared) \(shared == 1 ? "repo" : "repos") you work in · reviewed \(l.reviewed) PRs, opened \(l.authored) in \(Self.range(l.since))")
                         .font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
                 }

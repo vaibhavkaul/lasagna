@@ -58,7 +58,7 @@ struct OnBoxBadge: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: "server.rack").font(.ui(size: 9, weight: .semibold))
-            Text((count > 1 ? "\(count) on " : "") + ((name ?? "").isEmpty ? "build box" : name!))
+            Text((count > 1 ? "\(count) on " : "") + (name.nonEmpty ?? "build box"))
         }
         .font(.ui(size: 11, weight: .semibold))
         .foregroundStyle(Palette.box)
@@ -66,7 +66,7 @@ struct OnBoxBadge: View {
         .frame(height: 18)
         .background(Palette.box.opacity(0.16), in: Pill())
         .fixedSize()
-        .help("Ran on build box \((name ?? "").isEmpty ? "" : name!)")
+        .help("Ran on build box \(name ?? "")")
     }
 }
 

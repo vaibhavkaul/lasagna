@@ -320,7 +320,7 @@ struct ReviewerRow: View {
     var body: some View {
         HStack(spacing: 8) {
             TeammateAvatar(login: reviewer.login, name: reviewer.name, has: reviewer.avatar ?? false, size: 20)
-            Button((reviewer.name?.isEmpty == false ? reviewer.name! : reviewer.login)) { store.openTeammates(login: reviewer.login) }
+            Button(reviewer.name.nonEmpty ?? reviewer.login) { store.openTeammates(login: reviewer.login) }
                 .buttonStyle(.plain)
                 .lineLimit(1)
             Text(reviewer.why).font(.ui(size: 11)).foregroundStyle(Palette.muted).lineLimit(1)

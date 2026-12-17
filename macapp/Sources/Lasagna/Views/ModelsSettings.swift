@@ -316,7 +316,7 @@ enum Providers {
     static func groups(_ h: Helpers) -> [ProviderGroup] {
         var out = known.map { ProviderGroup(id: $0.id, title: $0.title, tool: $0.tool, models: []) }
         for a in h.roster {
-            let key = (a.harness?.isEmpty == false ? a.harness! : (a.product ?? "other")).lowercased()
+            let key = (a.harness.nonEmpty ?? a.product ?? "other").lowercased()
             if let i = out.firstIndex(where: { $0.id == key || ($0.id == "agy" && key == "antigravity") }) {
                 out[i].models.append(a)
             } else {

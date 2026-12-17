@@ -241,7 +241,7 @@ struct PlanRound: Codable, Hashable {
     /// The takes came back after the plan was approved.
     var isAfter: Bool { phase == PlanPhase.after }
     /// The plan as last presented.
-    var latest: String { (revised ?? "").isEmpty ? plan : revised! }
+    var latest: String { revised.nonEmpty ?? plan }
     /// Concerns not sent to the agent yet, "login/id", in the takes' order.
     var unsent: [String] {
         takes.flatMap { t in t.concerns.filter { !(t.sent ?? []).contains($0.id) }.map(t.key) }
@@ -281,7 +281,7 @@ struct PlanTake: Codable, Hashable, Identifiable {
 
     var id: String { login }
     var firstName: String { (name ?? "").split(separator: " ").first.map(String.init) ?? login }
-    var fullName: String { (name ?? "").isEmpty ? login : name! }
+    var fullName: String { name.nonEmpty ?? login }
     var isRunning: Bool { state == "running" }
     var failed: Bool { state == "failed" }
     /// A concern's id as the plan card sends it back: "login/id".
@@ -637,7 +637,7 @@ enum RuleText {
     /// "last ran 12 min ago on api #815", or "never ran".
     static func lastRan(_ r: WorkflowRun?) -> String {
         guard let r else { return "never ran" }
-        let on = r.ref?.isEmpty == false ? r.ref! : (r.workSummary ?? "")
+        let on = r.ref.nonEmpty ?? r.workSummary ?? ""
         let when = r.isPending ? "wanted to run " : "last ran "
         return when + ago(r.date) + (on.isEmpty ? "" : " on " + on)
     }
