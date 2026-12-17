@@ -137,29 +137,48 @@ func RemoteDir(workID, repo string) string {
 // boxes. Moving away ends the work's sync sessions; a new box gets them on
 // its first command.
 func (s *Server) SetBuildBox(id string, b *api.BuildBox) (api.Work, error) {
+	if _, err := s.Store.Get(id); err != nil {
+		return api.Work{}, err
+	}
+	if err := s.checkBuildBox(b); err != nil {
+		return api.Work{}, err
+	}
+	return s.setBuildBox(id, b)
+}
+
+// checkBuildBox makes sure a box a work is to build on exists, and fills
+// in its name and whether it runs Docker. A nil box or one with an empty
+// id (this Mac) needs no check.
+func (s *Server) checkBuildBox(b *api.BuildBox) error {
+	if b == nil || b.ID == "" {
+		return nil
+	}
+	p := s.provider(b.Provider)
+	if p == nil {
+		return errors.New(b.Provider + " isn't set up")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
+	m, err := p.Get(ctx, b.ID)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("build box %s: %w", b.ID, err)
+	}
+	if b.Name == "" {
+		b.Name = m.Name
+	}
+	rec, _ := s.boxRecord(b.ID)
+	b.Docker = rec.Docker()
+	if b.Fallback != "" && b.Fallback != api.FallbackLocal {
+		return errors.New(`fallback is "" (fail) or "local"`)
+	}
+	return nil
+}
+
+// setBuildBox is SetBuildBox for a box checkBuildBox has checked.
+func (s *Server) setBuildBox(id string, b *api.BuildBox) (api.Work, error) {
 	w, err := s.Store.Get(id)
 	if err != nil {
 		return api.Work{}, err
-	}
-	if b != nil && b.ID != "" {
-		p := s.provider(b.Provider)
-		if p == nil {
-			return api.Work{}, errors.New(b.Provider + " isn't set up")
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
-		m, err := p.Get(ctx, b.ID)
-		cancel()
-		if err != nil {
-			return api.Work{}, fmt.Errorf("build box %s: %w", b.ID, err)
-		}
-		if b.Name == "" {
-			b.Name = m.Name
-		}
-		rec, _ := s.boxRecord(b.ID)
-		b.Docker = rec.Docker()
-		if b.Fallback != "" && b.Fallback != api.FallbackLocal {
-			return api.Work{}, errors.New(`fallback is "" (fail) or "local"`)
-		}
 	}
 	if w.BuildBox != nil && (b == nil || b.ID != w.BuildBox.ID) {
 		ctx, cancel := boxsync.Context()

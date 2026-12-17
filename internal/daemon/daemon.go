@@ -367,6 +367,12 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 			return api.Work{}, fmt.Errorf("pairing with %s: %w", req.Pair, err)
 		}
 	}
+	box := req.BuildBox
+	if box != nil && box.ID != "" {
+		if err := s.checkBuildBox(box); err != nil {
+			return api.Work{}, err
+		}
+	}
 
 	var tickets []api.Ticket
 	var refreshErr, ticketSpace string
@@ -437,14 +443,20 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	if req.Queue {
 		status = api.StatusQueued
 	}
-	_, err := s.Store.Insert(api.Work{ID: id, Summary: summary, Folder: folder, Session: id, Status: status,
-		ParentID: req.ParentID, Handoff: strings.TrimSpace(req.Handoff), TicketSpace: ticketSpace})
-	if err != nil {
+	if _, err := s.Store.Insert(api.Work{ID: id, Summary: summary, Folder: folder, Session: id, Status: status,
+		ParentID: req.ParentID, Handoff: strings.TrimSpace(req.Handoff), TicketSpace: ticketSpace}); err != nil {
+		_ = os.RemoveAll(folder)
+		return api.Work{}, err
+	}
+	// From here a failure takes the half-made work away again.
+	fail := func(err error) (api.Work, error) {
+		s.forgetPair(id)
+		s.abandon(api.Work{ID: id, Session: id, Folder: folder})
 		return api.Work{}, err
 	}
 	for _, t := range tickets {
 		if err := s.Store.AddTicket(id, t); err != nil {
-			return api.Work{}, err
+			return fail(err)
 		}
 	}
 	if refreshErr != "" {
@@ -453,25 +465,25 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	// Read back with its tickets and error.
 	w, err := s.Store.Get(id)
 	if err != nil {
-		return api.Work{}, err
+		return fail(err)
 	}
 	if err := work.WriteClaudeMD(w); err != nil {
-		return api.Work{}, err
+		return fail(err)
 	}
 	if mate.Login != "" {
 		// Before the agent starts, so its CLAUDE.md says who pairs.
 		if err := s.setPair(w, mate, ""); err != nil {
-			return api.Work{}, err
+			return fail(err)
 		}
 	}
 	if isClaude(command) {
 		if err := s.setUpHelpers(w, req.Helpers); err != nil {
-			return api.Work{}, err
+			return fail(err)
 		}
 	}
-	if req.BuildBox != nil && req.BuildBox.ID != "" {
-		if w, err = s.SetBuildBox(id, req.BuildBox); err != nil {
-			return api.Work{}, err
+	if box != nil && box.ID != "" {
+		if w, err = s.setBuildBox(id, box); err != nil {
+			return fail(err)
 		}
 	}
 	switch {
@@ -489,8 +501,7 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 		s.mu.Unlock()
 	default:
 		if err := s.start(w, command, s.firstPrompt(w)); err != nil {
-			s.abandon(w)
-			return api.Work{}, err
+			return fail(err)
 		}
 	}
 	s.publish("created", w)
@@ -650,35 +661,48 @@ func (s *Server) firstPrompt(w api.Work) string {
 // the parent's images it names. A work that copies images and isn't queued
 // is started only once they are in, so its first prompt names them.
 func (s *Server) CreateWork(req api.CreateWork) (api.Work, error) {
-	start := false
-	if len(req.CopyAttachments) > 0 && !req.Queue && !req.Hold {
-		req.Hold, start = true, true
+	if len(req.CopyAttachments) == 0 {
+		return s.Create(req)
 	}
-	w, err := s.Create(req)
-	if err != nil || len(req.CopyAttachments) == 0 {
-		return w, err
-	}
+	// The parent's attachments are found first, so a name it doesn't have
+	// makes no work at all.
 	parent, err := s.Store.Get(req.ParentID)
 	if err != nil {
-		return w, err
+		return api.Work{}, err
 	}
+	var copies []api.Attachment
 	for _, name := range req.CopyAttachments {
 		found := false
 		for _, a := range parent.Attachments {
-			if a.Name != name && filepath.Base(a.Path) != name {
-				continue
-			}
-			found = true
-			data, err := os.ReadFile(filepath.Join(parent.Folder, a.Path))
-			if err != nil {
-				return w, err
-			}
-			if _, err := s.AddAttachment(w.ID, a.Name, data); err != nil {
-				return w, err
+			if a.Name == name || filepath.Base(a.Path) == name {
+				copies, found = append(copies, a), true
 			}
 		}
 		if !found {
-			return w, fmt.Errorf("work %s has no attachment %q", parent.ID, name)
+			return api.Work{}, fmt.Errorf("work %s has no attachment %q", parent.ID, name)
+		}
+	}
+	start := false
+	if !req.Queue && !req.Hold {
+		req.Hold, start = true, true
+	}
+	w, err := s.Create(req)
+	if err != nil {
+		return w, err
+	}
+	for _, a := range copies {
+		data, err := os.ReadFile(filepath.Join(parent.Folder, a.Path))
+		if err == nil {
+			_, err = s.AddAttachment(w.ID, a.Name, data)
+		}
+		if err != nil {
+			// The work never started: take it away again.
+			s.mu.Lock()
+			delete(s.held, w.ID)
+			s.mu.Unlock()
+			s.forgetPair(w.ID)
+			s.abandon(w)
+			return api.Work{}, err
 		}
 	}
 	if start {
