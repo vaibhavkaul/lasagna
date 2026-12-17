@@ -516,7 +516,7 @@ struct CloudMachineCard: View {
             }
             if box.phase == "ready", let v = box.versions, !v.isEmpty, busy == nil {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Installed").font(.ui(size: 11, weight: .semibold)).foregroundStyle(Palette.muted)
+                    Text("Installed").font(Theme.sectionTitle).foregroundStyle(Palette.muted)
                     logBox(v)
                 }
             }

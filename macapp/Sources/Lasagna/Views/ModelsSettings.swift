@@ -214,46 +214,6 @@ struct ModelsSettings: View {
     }
 }
 
-/// One CLI: whether it is ready, and the commands to install and log in.
-struct ToolRow: View {
-    let tool: HelperTool
-
-    var body: some View {
-        let guide = HelperSetup.guide(tool.name)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Image(systemName: HelperSetup.ok(tool) ? "checkmark.circle.fill" : HelperSetup.warn(tool) ? "exclamationmark.circle" : "questionmark.circle")
-                    .foregroundStyle(HelperSetup.ok(tool) ? Palette.success : HelperSetup.warn(tool) ? Palette.warning : Palette.faint)
-                Text(tool.title).fontWeight(.semibold)
-                Spacer()
-                Text(HelperSetup.state(tool)).font(Theme.meta)
-                    .foregroundStyle(HelperSetup.warn(tool) ? Palette.warning : Color.secondary)
-            }
-            if let guide {
-                Text(guide.what).font(Theme.meta).foregroundStyle(.secondary)
-                if !HelperSetup.ok(tool) {
-                    ForEach(HelperSetup.todo(tool), id: \.self) { step in
-                        HStack(spacing: 8) {
-                            Text(step.label).font(Theme.meta).foregroundStyle(.secondary).frame(width: 44, alignment: .leading)
-                            Text(step.command).font(Theme.mono).textSelection(.enabled).lineLimit(1)
-                            Spacer()
-                            Button("Copy") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(step.command, forType: .string)
-                            }
-                            .controlSize(.small)
-                        }
-                    }
-                    if let url = URL(string: guide.docs) {
-                        SwiftUI.Link("Its docs", destination: url).font(Theme.meta)
-                    }
-                }
-            }
-        }
-        .padding(.vertical, 2)
-    }
-}
-
 /// The models Claude can hand tasks to, one row each: whether Claude may
 /// use it, which model and where it runs, what it's good for, whether it
 /// could take a task now, and its rough cost.
@@ -270,7 +230,7 @@ struct RosterTable: View {
         Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
             GridRow {
                 ForEach(["Use", "Model", "Good for", "Status", "Cost"], id: \.self) {
-                    Text($0).font(.ui(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    Text($0).font(Theme.sectionTitle).foregroundStyle(.secondary)
                 }
             }
             ForEach(roster) { a in
@@ -326,37 +286,6 @@ enum HelperStatus {
     static func cost(_ a: HelperAgent) -> String {
         guard let c = a.costPerTask, c > 0 else { return "–" }
         return String(format: "$%.2f/task", c)
-    }
-}
-
-/// One model Claude can call on: its name, where it runs and on which
-/// model, what it's good at, whether it could take a task now and its
-/// cost, and whether Claude may use it.
-struct HelperRow: View {
-    let agent: HelperAgent
-    @Binding var allowed: Bool
-
-    var body: some View {
-        Toggle(isOn: $allowed) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(agent.name).fontWeight(.semibold)
-                    Text([agent.product ?? HelperRunGroup.harness(agent.harness), agent.model].compactMap { $0 }.joined(separator: " · "))
-                        .font(Theme.meta).foregroundStyle(.secondary)
-                }
-                if let best = agent.bestFor ?? agent.description {
-                    Text("Good for " + best).font(Theme.meta).foregroundStyle(.secondary)
-                }
-                HStack(spacing: 5) {
-                    Circle().fill(HelperStatus.color(agent)).frame(width: 6, height: 6)
-                    Text(HelperStatus.label(agent))
-                    if HelperStatus.cost(agent) != "–" {
-                        Text("· about " + HelperStatus.cost(agent)).foregroundStyle(.secondary)
-                    }
-                }
-                .font(Theme.meta)
-            }
-        }
     }
 }
 
@@ -474,7 +403,7 @@ struct SidebarHeading: View {
     let text: String
 
     var body: some View {
-        Text(text).font(.ui(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+        Text(text).font(Theme.sectionTitle).foregroundStyle(.secondary)
             .padding(.horizontal, 10).padding(.bottom, 2)
     }
 }
@@ -702,7 +631,7 @@ struct BrigadeUpdateBox: View {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(notes, id: \.self) { n in
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(n.version).font(.ui(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                                    Text(n.version).font(Theme.sectionTitle).foregroundStyle(.secondary)
                                     ForEach(n.lines, id: \.self) { Text("• " + $0).font(Theme.meta) }
                                 }
                             }

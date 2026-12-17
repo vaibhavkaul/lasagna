@@ -311,12 +311,6 @@ final class DaemonClient: @unchecked Sendable {
 
     // MARK: settings
 
-    struct Health: Decodable {
-        var version: String?
-        var latestVersion: String?
-    }
-
-    func healthInfo() async throws -> Health { try await get("/health") }
     func web() async throws -> WebStatus { try await get("/web") }
     /// This machine's helpers, or with node a joined machine's.
     func helpers(node: String? = nil) async throws -> Helpers {

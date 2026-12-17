@@ -332,7 +332,6 @@ extension DaemonClient {
     func sshHosts() async throws -> [SSHHostOption] { (try await get("/machines/ssh-hosts") as [SSHHostOption]?) ?? [] }
     func repoOptions() async throws -> [RepoOption] { (try await get("/machines/repo-options") as [RepoOption]?) ?? [] }
     func claudeInventory() async throws -> ClaudeInventory { try await get("/machines/claude-setup") }
-    func machineSetup(_ provider: String, _ id: String) async throws -> MachineSetup { try await get(machinePath(provider, id)) }
     func resumeMachine(_ provider: String, _ id: String) async throws -> MachineSetup {
         try await call("POST", machinePath(provider, id) + "/resume", [String: String]())
     }
@@ -370,9 +369,6 @@ extension DaemonClient {
     }
     func copyClaude(_ provider: String, _ id: String, items: [String]) async throws -> MachineSetup {
         try await call("POST", machinePath(provider, id) + "/claude-setup", ["items": items])
-    }
-    func checkMachine(_ provider: String, _ id: String) async throws -> MachineSetup {
-        try await call("POST", machinePath(provider, id) + "/check", [String: String]())
     }
     func fixMachineCheck(_ provider: String, _ id: String, name: String) async throws -> MachineSetup {
         try await call("POST", machinePath(provider, id) + "/check/fix", ["name": name])

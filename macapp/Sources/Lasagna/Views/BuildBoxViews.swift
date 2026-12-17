@@ -245,7 +245,7 @@ struct BoxSyncSection: View {
     }
 
     private func heading(_ s: String) -> some View {
-        Text(s).font(.ui(size: 11, weight: .semibold)).foregroundStyle(Palette.muted)
+        Text(s).font(Theme.sectionTitle).foregroundStyle(Palette.muted)
     }
 
     /// "web" from "lasagna-w-cac8-web".
