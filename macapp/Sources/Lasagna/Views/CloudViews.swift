@@ -452,7 +452,7 @@ struct CloudMachineCard: View {
                 HStack(spacing: 10) {
                     if !CloudFormat.soFar(box.costSoFar).isEmpty { Text(CloudFormat.soFar(box.costSoFar)) }
                     if let m = box.autoStopMinutes {
-                        Text("Stops itself after \(m < 60 ? "\(m) min" : "\(m / 60) h") idle")
+                        Text("Stops itself after \(Formatting.minutes(m)) idle")
                     }
                 }
                 .foregroundStyle(Palette.faint)

@@ -129,8 +129,7 @@ struct StageRow: View {
 
     private var took: String? {
         guard stage.state == StageState.done, let s = stage.started, let e = stage.ended, e >= s else { return nil }
-        let d = Int(e - s)
-        return d < 60 ? "\(d)s" : "\(d / 60)m \(d % 60)s"
+        return Formatting.duration(seconds: Int(e - s))
     }
 
     @ViewBuilder private var icon: some View {
@@ -383,7 +382,7 @@ struct LasagnaMachineCard: View {
                         act { _ = try await store.client.setMachineSleep(box.provider, box.id, minutes: m) }
                     })) {
                         ForEach(Self.sleepChoices(s.sleepMinutes), id: \.self) { m in
-                            Text(CloudMachineFormat.minutes(m)).tag(m)
+                            Text(Formatting.minutes(m)).tag(m)
                         }
                     }
                     .labelsHidden().fixedSize()
@@ -489,7 +488,7 @@ struct MakeMachineSheet: View {
             HStack(spacing: 8) {
                 Text("Sleeps").font(.ui(size: 13)).foregroundStyle(Palette.text2)
                 Picker("", selection: $sleepMinutes) {
-                    ForEach([15, 30, 60, 120], id: \.self) { Text(CloudMachineFormat.minutes($0)).tag($0) }
+                    ForEach([15, 30, 60, 120], id: \.self) { Text(Formatting.minutes($0)).tag($0) }
                 }
                 .labelsHidden().fixedSize()
                 Text("after its last work goes idle").font(.ui(size: 13)).foregroundStyle(Palette.text2)

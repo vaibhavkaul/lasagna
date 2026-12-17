@@ -14,7 +14,7 @@ struct Elapsed: View {
 
     static func text(_ since: Date?, now: Date = Date()) -> String {
         guard let since else { return "" }
-        return ToolGroup.took(Int64(max(now.timeIntervalSince(since), 0) * 1000))
+        return Formatting.duration(ms: Int64(max(now.timeIntervalSince(since), 0) * 1000))
     }
 }
 
@@ -215,7 +215,7 @@ struct SubagentGroup: View {
                         if running {
                             Elapsed(since: call.date)
                         } else {
-                            Text(ToolGroup.took(agent.tookMs))
+                            Text(Formatting.duration(ms: agent.tookMs))
                         }
                     }
                     .font(.ui(size: 12))
@@ -321,7 +321,7 @@ struct HelperRunGroup: View {
                         } else if let s = helper.status, s != "done" {
                             Text(s)
                         } else {
-                            Text(ToolGroup.took(helper.tookMs))
+                            Text(Formatting.duration(ms: helper.tookMs))
                         }
                     }
                     .font(.ui(size: 12))

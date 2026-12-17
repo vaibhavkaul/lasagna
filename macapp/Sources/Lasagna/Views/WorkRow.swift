@@ -142,13 +142,7 @@ struct WorkRow: View {
     static func age(_ w: Work, last: Date? = nil, now: Date = Date()) -> String {
         let at = last?.timeIntervalSince1970 ?? TimeInterval(w.created ?? 0)
         guard at > 0 else { return "" }
-        let s = Int(now.timeIntervalSince1970 - at)
-        switch s {
-        case ..<60: return "now"
-        case ..<3600: return "\(s / 60)m"
-        case ..<86400: return "\(s / 3600)h"
-        default: return "\(s / 86400)d"
-        }
+        return Formatting.age(seconds: Int(now.timeIntervalSince1970 - at))
     }
 }
 

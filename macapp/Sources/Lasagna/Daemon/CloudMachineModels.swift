@@ -485,12 +485,6 @@ enum CloudMachineFormat {
         return m.ready && m.connected ? .ok : .warn
     }
 
-    /// "30 minutes", "1 hour", "2 hours".
-    static func minutes(_ m: Int) -> String {
-        if m % 60 == 0 { return m == 60 ? "1 hour" : "\(m / 60) hours" }
-        return m == 1 ? "1 minute" : "\(m) minutes"
-    }
-
     /// "13 min left", from a GitHub device code shown at started, which
     /// lasts 15 minutes.
     static func expiresIn(since started: Date?, now: Date = Date()) -> String {

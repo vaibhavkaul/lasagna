@@ -590,18 +590,6 @@ enum RuleText {
         return out
     }
 
-    /// "12 min ago".
-    static func ago(_ d: Date, now: Date = Date()) -> String {
-        let s = Int(now.timeIntervalSince(d))
-        switch s {
-        case ..<60: return "just now"
-        case ..<3600: return "\(s / 60) min ago"
-        case ..<86400: return "\(s / 3600)h ago"
-        case ..<172_800: return "yesterday"
-        default: return "\(s / 86400) days ago"
-        }
-    }
-
     /// The rule in words: "When PR opened in any work → Review with codex".
     static func summary(_ w: Workflow, _ cat: WorkflowCatalog) -> String {
         var parts = ["When " + (trigger(w.trigger, cat) ?? "(no trigger)") + " in " + scope(w.scope)]
@@ -631,7 +619,7 @@ enum RuleText {
 
     /// "12 min ago on api #815 · Done".
     static func lastRanShort(_ r: WorkflowRun) -> String {
-        ago(r.date) + (on(r).map { " on " + $0 } ?? "") + " · " + (r.before.map { BeforeText.short($0.phase) } ?? outcome(r.state))
+        Formatting.ago(r.date) + (on(r).map { " on " + $0 } ?? "") + " · " + (r.before.map { BeforeText.short($0.phase) } ?? outcome(r.state))
     }
 
     /// "last ran 12 min ago on api #815", or "never ran".
@@ -639,7 +627,7 @@ enum RuleText {
         guard let r else { return "never ran" }
         let on = r.ref.nonEmpty ?? r.workSummary ?? ""
         let when = r.isPending ? "wanted to run " : "last ran "
-        return when + ago(r.date) + (on.isEmpty ? "" : " on " + on)
+        return when + Formatting.ago(r.date) + (on.isEmpty ? "" : " on " + on)
     }
 }
 

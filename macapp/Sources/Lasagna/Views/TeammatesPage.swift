@@ -160,7 +160,7 @@ struct TeammateCard: View {
                 }
                 Spacer(minLength: 6)
                 if !t.isBuilding, let d = t.updatedDate {
-                    Text(RuleText.ago(d)).font(.ui(size: 12)).foregroundStyle(Palette.faint)
+                    Text(Formatting.ago(d)).font(.ui(size: 12)).foregroundStyle(Palette.faint)
                 }
             }
             if let b = t.build {
@@ -363,7 +363,7 @@ struct TeammateProfile: View {
         if t.isBuilt {
             s += " · from " + t.counts
             if !t.repoNames.isEmpty { s += " in " + t.repoNames }
-            if let d = t.updatedDate { s += " · updated " + RuleText.ago(d) }
+            if let d = t.updatedDate { s += " · updated " + Formatting.ago(d) }
         }
         if let c = t.capped, !c.isEmpty { s += " · read " + c }
         return s

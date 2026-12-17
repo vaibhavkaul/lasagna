@@ -207,13 +207,6 @@ struct ToolGroup: View {
         _open = State(initialValue: open)
     }
 
-    static func took(_ ms: Int64?) -> String {
-        let s = Int((ms ?? 0) / 1000)
-        if s < 60 { return "\(s)s" }
-        if s < 3600 { return "\(s / 60)m \(s % 60)s" }
-        return "\(s / 3600)h \(s % 3600 / 60)m"
-    }
-
     /// What a group's calls did, in a few words: "Ran 3 shell commands,
     /// edited 2 files". Kinds come in the order they were first used.
     static func summary(_ calls: [ChatCall]) -> String {
@@ -273,7 +266,7 @@ struct ToolGroup: View {
                             Text("· \(calls.count) steps").foregroundStyle(Palette.faint)
                         }
                     } else {
-                        Text("Worked for \(Self.took(item.tookMs))").layoutPriority(1)
+                        Text("Worked for \(Formatting.duration(ms: item.tookMs))").layoutPriority(1)
                         let what = Self.summary(calls)
                         if !what.isEmpty {
                             Text("·").foregroundStyle(Palette.faint)

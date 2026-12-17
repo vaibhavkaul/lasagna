@@ -478,7 +478,7 @@ struct NewMachineWizard: View {
                             Text("Sleeps after").font(.ui(size: 13)).foregroundStyle(Palette.muted).frame(width: 110, alignment: .leading)
                             Picker("", selection: $draft.sleepMinutes) {
                                 ForEach(LasagnaMachineCard.sleepChoices(30), id: \.self) { m in
-                                    Text("\(CloudMachineFormat.minutes(m)) idle").tag(m)
+                                    Text("\(Formatting.minutes(m)) idle").tag(m)
                                 }
                             }
                             .labelsHidden()

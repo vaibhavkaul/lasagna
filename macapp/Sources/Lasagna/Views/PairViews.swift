@@ -326,7 +326,7 @@ struct PairNoteCard: View {
                 if let p = item.place {
                     Text("· " + p).font(.ui(size: 11)).foregroundStyle(Palette.muted).help(item.file ?? "")
                 }
-                Text("· " + RuleText.ago(item.date)).font(.ui(size: 11)).foregroundStyle(Palette.muted)
+                Text("· " + Formatting.ago(item.date)).font(.ui(size: 11)).foregroundStyle(Palette.muted)
             }
             .lineLimit(1)
             Text(item.say ?? "").font(.ui(size: 13)).foregroundStyle(Palette.text)
@@ -498,7 +498,7 @@ struct PairAgentCard: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
                 Text(item.label).font(.ui(size: 11, weight: .bold)).foregroundStyle(Palette.primary)
-                Text("· " + RuleText.ago(item.date)).font(.ui(size: 11)).foregroundStyle(Palette.muted)
+                Text("· " + Formatting.ago(item.date)).font(.ui(size: 11)).foregroundStyle(Palette.muted)
             }
             Text("Asked: “\(item.question ?? "")”").font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)

@@ -213,8 +213,8 @@ final class ViewHelperTests: XCTestCase {
 
     func testTicketKeysAndTook() {
         XCTAssertEqual(NewWorkSheet.keys("B2B-12 and STA-3 then B2B-12 again, not b2b-4"), ["B2B-12", "STA-3"])
-        XCTAssertEqual(ToolGroup.took(23000), "23s")
-        XCTAssertEqual(ToolGroup.took(134_000), "2m 14s")
+        XCTAssertEqual(Formatting.duration(ms: 23000), "23s")
+        XCTAssertEqual(Formatting.duration(ms: 134_000), "2m 14s")
     }
 
     func testScreenFrameDrawing() {

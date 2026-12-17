@@ -29,7 +29,7 @@ struct TakeCard: View {
                 Text("From \(Teammate.possessive(take.firstName)) review profile").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
                 Text(headline).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1)
                 Spacer(minLength: 6)
-                Text(RuleText.ago(Date(timeIntervalSince1970: TimeInterval(take.created)))).font(.ui(size: 11)).foregroundStyle(Palette.faint)
+                Text(Formatting.ago(Date(timeIntervalSince1970: TimeInterval(take.created)))).font(.ui(size: 11)).foregroundStyle(Palette.faint)
             }
             if let ex = take.excerpt, !ex.isEmpty, !take.isCode {
                 Text("“\(ex)”").font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)

@@ -611,7 +611,7 @@ struct LastRunView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         Text(RuleText.outcome(r.state)).font(.ui(size: 12, weight: .semibold)).foregroundStyle(color(r.state))
-                        Text("· " + RuleText.ago(r.date)).foregroundStyle(Palette.muted)
+                        Text("· " + Formatting.ago(r.date)).foregroundStyle(Palette.muted)
                         if let on = RuleText.on(r) { Text("· " + on).foregroundStyle(Palette.muted) }
                     }
                     Text("Because " + r.why).foregroundStyle(Palette.text2)
