@@ -282,3 +282,22 @@ func TestWebCookieChangesNeedTheirOwnOrigin(t *testing.T) {
 		}
 	}
 }
+
+// A page whose own name was rebound to this machine's address still names
+// itself in Host, and gets nothing; loopback names are answered.
+func TestOnlyKnownHostsAreAnswered(t *testing.T) {
+	c, _, _ := startServer(t)
+	_, port, _ := strings.Cut(strings.TrimPrefix(c.Base, "http://"), ":")
+	for host, want := range map[string]int{"rebound.example:" + port: http.StatusMisdirectedRequest, "localhost:" + port: http.StatusOK} {
+		r, _ := http.NewRequest("GET", c.Base+"/health", nil)
+		r.Host = host
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("Host %s: %d, want %d", host, resp.StatusCode, want)
+		}
+	}
+}

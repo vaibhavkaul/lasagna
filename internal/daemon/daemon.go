@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -133,7 +134,46 @@ type Server struct {
 }
 
 // Handler returns the daemon's HTTP routes behind the bearer token.
-func (s *Server) Handler() http.Handler { return s.routes(s.auth) }
+func (s *Server) Handler() http.Handler { return s.checkHost(s.routes(s.auth)) }
+
+// checkHost answers only requests addressed to this machine by a name it
+// knows: loopback (127.0.0.1, localhost, ::1), the address the request
+// came in on when it is named by number, or the configured web.host. A
+// web page on another site that rebinds its own name to this machine's
+// address still sends its own name, and is turned away.
+func (s *Server) checkHost(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.knownHost(r) {
+			http.Error(w, "this daemon doesn't answer to "+r.Host, http.StatusMisdirectedRequest)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) knownHost(r *http.Request) bool {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+	switch host {
+	case "127.0.0.1", "localhost", "::1":
+		return true
+	case "":
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if a, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+			if local, _, err := net.SplitHostPort(a.String()); err == nil {
+				return ip.Equal(net.ParseIP(local))
+			}
+		}
+		return false
+	}
+	web := strings.ToLower(strings.TrimSpace(s.config().Web.Host))
+	return web != "" && host == web
+}
 
 // LocalHandler is the same routes without the token, for the unix socket in
 // the state dir: only this user can reach it.
