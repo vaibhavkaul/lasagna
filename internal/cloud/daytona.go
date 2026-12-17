@@ -73,6 +73,23 @@ func (d *Daytona) client() *http.Client {
 // do sends a request with the key and decodes a 2xx JSON answer into out
 // (when not nil). Any other answer is the API's error, as it says it.
 func (d *Daytona) do(ctx context.Context, method, rawURL string, body, out any) error {
+	return d.doWith(ctx, d.client(), method, rawURL, body, out)
+}
+
+// doLong is do for a request the API holds open for up to wait, such as
+// waiting on a process: the client's own 60-second timeout would cut it
+// short, so ctx bounds it instead, a minute past wait.
+func (d *Daytona) doLong(ctx context.Context, wait time.Duration, method, rawURL string, body, out any) error {
+	c := d.HTTP
+	if c == nil {
+		c = &http.Client{}
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait+time.Minute)
+	defer cancel()
+	return d.doWith(ctx, c, method, rawURL, body, out)
+}
+
+func (d *Daytona) doWith(ctx context.Context, c *http.Client, method, rawURL string, body, out any) error {
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -90,7 +107,7 @@ func (d *Daytona) do(ctx context.Context, method, rawURL string, body, out any) 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := d.client().Do(req)
+	resp, err := c.Do(req)
 	if err != nil {
 		return err
 	}
@@ -424,7 +441,7 @@ func (d *Daytona) Run(ctx context.Context, id, command string, timeout time.Dura
 		ExitCode *int `json:"exitCode"`
 	}
 	waitURL := base + "/processes/" + url.PathEscape(proc.ID) + "/wait?timeoutMs=" + strconv.FormatInt(timeout.Milliseconds(), 10)
-	if err := d.do(ctx, http.MethodGet, waitURL, nil, &exit); err != nil {
+	if err := d.doLong(ctx, timeout, http.MethodGet, waitURL, nil, &exit); err != nil {
 		return Result{}, err
 	}
 	var out strings.Builder
