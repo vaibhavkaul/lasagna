@@ -82,7 +82,7 @@ func connected(srv *daemon.Server) func() bool {
 
 func join(t *testing.T, main, node *daemon.Server) api.Node {
 	t.Helper()
-	inv, err := main.Invite()
+	inv, err := main.Invite("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,14 +131,14 @@ func TestNodeInviteOnce(t *testing.T) {
 	main := nodeDaemon(t, t.TempDir(), "", nil)
 	main.InviteTTL = 100 * time.Millisecond
 	node := nodeDaemon(t, t.TempDir(), "", nil)
-	inv, _ := main.Invite()
+	inv, _ := main.Invite("")
 	if _, err := node.JoinMain(context.Background(), api.JoinMain{Main: inv.Main, Code: inv.Code}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := node.JoinMain(context.Background(), api.JoinMain{Main: inv.Main, Code: inv.Code}); err == nil || !strings.Contains(err.Error(), "used or expired") {
 		t.Fatalf("a used code: %v", err)
 	}
-	inv, _ = main.Invite()
+	inv, _ = main.Invite("")
 	time.Sleep(200 * time.Millisecond)
 	if _, err := node.JoinMain(context.Background(), api.JoinMain{Main: inv.Main, Code: inv.Code}); err == nil {
 		t.Fatal("an expired code joined")
@@ -239,5 +239,52 @@ func TestLoginProblems(t *testing.T) {
 	got := daemon.LoginProblems(run(`{"loggedIn":false}`, errors.New("exit status 1")))
 	if strings.Join(got, ",") != "claude logged out,gh logged out" {
 		t.Fatalf("both logged out: %v", got)
+	}
+}
+
+// A machine can't take the name of one that has joined, unless its invite
+// was made for that name; an invite made for a name takes only that name.
+func TestNodeNameTakeover(t *testing.T) {
+	main := nodeDaemon(t, t.TempDir(), "", nil)
+	join(t, main, nodeDaemon(t, t.TempDir(), "", nil))
+	before, _ := main.Nodes()
+	other := nodeDaemon(t, t.TempDir(), "", nil)
+	ctx := context.Background()
+	inv, _ := main.Invite("")
+	if _, err := other.JoinMain(ctx, api.JoinMain{Main: inv.Main, Code: inv.Code, Name: "mini"}); err == nil || !strings.Contains(err.Error(), "already joined") {
+		t.Fatalf("a second machine took the name mini: %v", err)
+	}
+	if after, _ := main.Nodes(); len(after) != 1 || after[0].ID != before[0].ID {
+		t.Fatalf("nodes after the refused join: %+v", after)
+	}
+	inv, _ = main.Invite("mini")
+	if _, err := other.JoinMain(ctx, api.JoinMain{Main: inv.Main, Code: inv.Code, Name: "studio"}); err == nil || !strings.Contains(err.Error(), "for a machine called mini") {
+		t.Fatalf("an invite for mini joined as studio: %v", err)
+	}
+	if _, err := other.JoinMain(ctx, api.JoinMain{Main: inv.Main, Code: inv.Code, Name: "mini"}); err != nil {
+		t.Fatalf("the invite made for mini: %v", err)
+	}
+}
+
+// The network listener stays up for machines that joined over the network,
+// not for cloud machines, which join through their tunnel or relay.
+func TestNetworkListenerOnlyForNetworkNodes(t *testing.T) {
+	main := nodeDaemon(t, t.TempDir(), "", nil)
+	t.Cleanup(main.StopWeb)
+	box := nodeDaemon(t, t.TempDir(), "", nil)
+	if _, err := box.JoinMain(context.Background(), api.JoinMain{Main: main.Addr, Code: main.MachineInvite("box"), Name: "box"}); err != nil {
+		t.Fatal(err)
+	}
+	main.RestoreWeb(t.Context())
+	if main.ListensOnNetwork() {
+		t.Fatal("listening on the network for a cloud machine")
+	}
+	inv, _ := main.Invite("")
+	if _, err := nodeDaemon(t, t.TempDir(), "", nil).JoinMain(context.Background(), api.JoinMain{Main: inv.Main, Code: inv.Code, Name: "mini"}); err != nil {
+		t.Fatal(err)
+	}
+	main.RestoreWeb(t.Context())
+	if !main.ListensOnNetwork() {
+		t.Fatal("not listening on the network for a machine that joined over it")
 	}
 }

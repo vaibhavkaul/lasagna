@@ -1181,7 +1181,7 @@ function WebSettings({ onLogout }: any) {
           {url && <div class="row" style="flex-wrap:nowrap"><span class="muted" style="flex:none">Link</span><code class="mono grow ell">{url}</code>
             <button class="btn" onClick={() => copyText(url)}>Copy</button></div>}
           {web.url_network && <div class="small muted">Open from your other devices: {web.url_network}. Make sure they can reach this machine.</div>}
-          <div class="small muted">The link holds the daemon's token: keep it to your own devices.</div>
+          <div class="small muted">Another device signs in with the daemon's token, or with Open on Phone in the Mac app.</div>
           {web.error && <div class="small c-danger">{web.error}</div>}
         </div>
       ) : !error && <span class="spin" />}

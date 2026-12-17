@@ -1130,6 +1130,14 @@ type NodeInvite struct {
 	Warning string `json:"warning,omitempty"`
 }
 
+// MakeInvite is the optional body of POST /nodes/invite. Name ties the
+// invite to the machine that will join with it: only such an invite lets
+// a machine join under the name of one that has already joined (the same
+// machine joining again). Without it, the name must be new.
+type MakeInvite struct {
+	Name string `json:"name,omitempty"`
+}
+
 // NodeJoin is POST /nodes/join, sent by a joining machine's daemon.
 type NodeJoin struct {
 	Code    string `json:"code"`

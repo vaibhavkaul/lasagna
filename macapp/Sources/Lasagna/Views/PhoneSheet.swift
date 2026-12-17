@@ -4,7 +4,7 @@ import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 /// Open on Phone: a QR code of the web UI's link on this Mac's address,
-/// with the token, opening the work when there is one. When the web UI
+/// with a one-time login code, opening the work when there is one. When the web UI
 /// isn't served to other devices, it says so and offers Turn on.
 struct PhoneSheet: View {
     @Environment(AppStore.self) private var store
@@ -57,7 +57,7 @@ struct PhoneSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Web access for other devices is off", systemImage: "iphone.slash")
                 .font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
-            Text("Turn it on to serve Lasagna's web UI on this Mac's network address, so your phone can open it. Only devices with the link's token can sign in.")
+            Text("Turn it on to serve Lasagna's web UI on this Mac's network address, so your phone can open it. Each link signs in one device, once.")
                 .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             Button("Turn on") { turnOn() }
                 .buttonStyle(LasagnaButton(kind: .primary))
@@ -102,7 +102,7 @@ struct PhoneSheet: View {
                 SharePickerButton(url: link)
                     .frame(width: 80, height: 28)
             }
-            Text("Your phone must be on the same network as this Mac. The link holds Lasagna's token, so keep it to your own devices.")
+            Text("Your phone must be on the same network as this Mac. The link signs in one device, once, within 10 minutes; reopen this sheet for a new one.")
                 .font(.ui(size: 11)).foregroundStyle(Palette.faint).fixedSize(horizontal: false, vertical: true)
         }
     }

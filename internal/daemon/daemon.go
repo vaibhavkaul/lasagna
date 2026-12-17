@@ -10,7 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -131,7 +134,46 @@ type Server struct {
 }
 
 // Handler returns the daemon's HTTP routes behind the bearer token.
-func (s *Server) Handler() http.Handler { return s.routes(s.auth) }
+func (s *Server) Handler() http.Handler { return s.checkHost(s.routes(s.auth)) }
+
+// checkHost answers only requests addressed to this machine by a name it
+// knows: loopback (127.0.0.1, localhost, ::1), the address the request
+// came in on when it is named by number, or the configured web.host. A
+// web page on another site that rebinds its own name to this machine's
+// address still sends its own name, and is turned away.
+func (s *Server) checkHost(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.knownHost(r) {
+			http.Error(w, "this daemon doesn't answer to "+r.Host, http.StatusMisdirectedRequest)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) knownHost(r *http.Request) bool {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+	switch host {
+	case "127.0.0.1", "localhost", "::1":
+		return true
+	case "":
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if a, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+			if local, _, err := net.SplitHostPort(a.String()); err == nil {
+				return ip.Equal(net.ParseIP(local))
+			}
+		}
+		return false
+	}
+	web := strings.ToLower(strings.TrimSpace(s.config().Web.Host))
+	return web != "" && host == web
+}
 
 // LocalHandler is the same routes without the token, for the unix socket in
 // the state dir: only this user can reach it.
@@ -240,21 +282,60 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		// A browser signed in to the web UI carries a session cookie.
-		if s.webSignedIn(r) {
+		if s.hasToken(r) {
 			next(w, r)
 			return
 		}
-		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if got == "" {
-			got = r.URL.Query().Get("token")
-		}
-		if subtle.ConstantTimeCompare([]byte(got), []byte(s.Token)) != 1 {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		// A browser signed in to the web UI carries a session cookie. Any
+		// page on this host sends it too (cookies don't care about the
+		// port), so a change must also come from the web UI's own origin.
+		if s.webSignedIn(r) {
+			if why := crossSite(r); why != "" {
+				http.Error(w, why, http.StatusForbidden)
+				return
+			}
+			next(w, r)
 			return
 		}
-		next(w, r)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 	}
+}
+
+// hasToken reports whether a request carries the daemon's token, as a
+// bearer token (the CLI and the Mac app) or in ?token=.
+func (s *Server) hasToken(r *http.Request) bool {
+	got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if got == "" {
+		got = r.URL.Query().Get("token")
+	}
+	return got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(s.Token)) == 1
+}
+
+// crossSite says why a request signed in by the session cookie can't
+// change anything, or "" when it may. Reads always may. A change must have
+// a JSON body (or an image, for an upload), which a plain HTML form or a
+// no-CORS fetch can't send, and come from this daemon's own origin.
+func crossSite(r *http.Request) string {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return ""
+	}
+	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	upload := r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/attachments")
+	if ct != "application/json" && !(upload && (ct == "application/octet-stream" || strings.HasPrefix(ct, "image/"))) {
+		return "a change from the web UI must be sent as application/json"
+	}
+	if o := r.Header.Get("Origin"); o != "" {
+		u, err := url.Parse(o)
+		if err != nil || !strings.EqualFold(u.Host, r.Host) {
+			return "a change from the web UI must come from its own page"
+		}
+		return ""
+	}
+	if r.Header.Get("Sec-Fetch-Site") == "same-origin" {
+		return ""
+	}
+	return "a change from the web UI must come from its own page"
 }
 
 // Reap marks works whose session is gone as ended, once.
@@ -694,7 +775,11 @@ func (s *Server) CreateWork(req api.CreateWork) (api.Work, error) {
 		return w, err
 	}
 	for _, a := range copies {
-		data, err := os.ReadFile(filepath.Join(parent.Folder, a.Path))
+		var data []byte
+		path, err := attachmentFile(parent.Folder, a)
+		if err == nil {
+			data, err = os.ReadFile(path)
+		}
 		if err == nil {
 			_, err = s.AddAttachment(w.ID, a.Name, data)
 		}
@@ -721,6 +806,7 @@ func (s *Server) AddAttachment(id, name string, data []byte) (api.Attachment, er
 	if err := attach.Check(data); err != nil {
 		return api.Attachment{}, err
 	}
+	name = attach.CleanName(name)
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	w, err := s.Store.Get(id)
@@ -936,7 +1022,7 @@ func (s *Server) LinkTicket(id string, req api.LinkTicket) (api.Work, error) {
 			return api.Work{}, err
 		}
 		if f, ok := found[key]; ok {
-			t.Title, t.Status, t.URL = f.Title, f.Status, f.URL
+			t.Title, t.Status, t.URL = f.Title, f.Status, webOnly(f.URL)
 		}
 		if err := s.Store.AddTicket(id, t); err != nil {
 			return api.Work{}, err
@@ -945,7 +1031,7 @@ func (s *Server) LinkTicket(id string, req api.LinkTicket) (api.Work, error) {
 	}
 	// Without acli the agent read the ticket with its own tools: keep what
 	// it says, and when, so the UIs can show how old the status is.
-	t.Title, t.Status, t.URL = strings.TrimSpace(req.Title), strings.TrimSpace(req.Status), strings.TrimSpace(req.URL)
+	t.Title, t.Status, t.URL = strings.TrimSpace(req.Title), strings.TrimSpace(req.Status), webOnly(strings.TrimSpace(req.URL))
 	if t.Status != "" || t.Title != "" {
 		t.Checked = time.Now().Unix()
 	}
@@ -1440,12 +1526,63 @@ func (s *Server) attachmentFileHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, a := range wk.Attachments {
-		if fmt.Sprint(a.N) == r.PathValue("n") {
-			http.ServeFile(w, r, filepath.Join(wk.Folder, a.Path))
+		if fmt.Sprint(a.N) != r.PathValue("n") {
+			continue
+		}
+		path, err := attachmentFile(wk.Folder, a)
+		var data []byte
+		if err == nil {
+			data, err = os.ReadFile(path)
+		}
+		if err != nil {
+			http.Error(w, "no such attachment", http.StatusNotFound)
 			return
 		}
+		serveAttachment(w, http.StatusOK, filepath.Base(path), data)
+		return
 	}
 	http.Error(w, "no such attachment", http.StatusNotFound)
+}
+
+// attachmentFile is where an attachment's bytes are: its path inside the
+// work's folder. A path that leads outside the folder, by .. or a link,
+// is refused.
+func attachmentFile(folder string, a api.Attachment) (string, error) {
+	errOutside := badRequestf("attachment %d isn't in the work's folder", a.N)
+	if a.Path == "" || filepath.IsAbs(a.Path) {
+		return "", errOutside
+	}
+	root, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		return "", err
+	}
+	full, err := filepath.EvalSymlinks(filepath.Join(folder, a.Path))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(root, full)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", errOutside
+	}
+	return full, nil
+}
+
+// serveAttachment writes an attachment's bytes so a browser never runs
+// them: an image type only for the images Lasagna takes (octet-stream for
+// anything else), no sniffing, a download rather than a page, and a
+// sandbox for anything opened directly.
+func serveAttachment(w http.ResponseWriter, status int, name string, data []byte) {
+	h := w.Header()
+	h.Set("Content-Type", attach.ContentType(data))
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "sandbox")
+	name = attach.CleanName(name)
+	if name == "" {
+		name = "attachment"
+	}
+	h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	w.WriteHeader(status)
+	_, _ = w.Write(data)
 }
 
 func (s *Server) deleteHandler(w http.ResponseWriter, r *http.Request) {

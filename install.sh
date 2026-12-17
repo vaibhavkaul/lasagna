@@ -53,6 +53,19 @@ if ! curl -fsSL "$url" -o "$tmp"; then
     fi
     exit 1
 fi
+# The binary must match the release's checksums.txt, as `lasagna update`
+# checks.
+rel="${url%/*}"
+if ! sums="$(curl -fsSL "$rel/checksums.txt")"; then
+    echo "lasagna: can't read the release's checksums ($rel/checksums.txt)" >&2
+    exit 1
+fi
+want="$(printf '%s\n' "$sums" | awk -v a="$asset" '$2 == a || $2 == "*" a { print $1 }')"
+got="$( (shasum -a 256 "$tmp" 2>/dev/null || sha256sum "$tmp") | awk '{ print $1 }')"
+if [ -z "$want" ] || [ "$got" != "$want" ]; then
+    echo "lasagna: $asset doesn't match the release's checksum; not installed" >&2
+    exit 1
+fi
 chmod +x "$tmp"
 mv "$tmp" "$bin_dir/lasagna"
 trap - EXIT
@@ -65,8 +78,6 @@ echo "Installed $("$bin_dir/lasagna" version) to $bin_dir/lasagna"
 # .Lasagna-next.app, and the app swaps it in when it next starts.
 app_dir="${LASAGNA_APP_DIR:-$HOME/Applications}"
 install_app() {
-    rel="${url%/*}"
-    sums="$(curl -fsSL "$rel/checksums.txt")" || { echo "can't read the release's checksums"; return 1; }
     want="$(printf '%s\n' "$sums" | awk '$2 == "Lasagna.app.zip" || $2 == "*Lasagna.app.zip" { print $1 }')"
     [ -n "$want" ] || return 0
     app_tmp="$(mktemp -d)"

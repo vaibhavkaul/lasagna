@@ -419,3 +419,21 @@ func TestBootstrapQuotesSkippedNames(t *testing.T) {
 		t.Errorf("echoed %q", got)
 	}
 }
+
+// A release installs with install.sh as tagged for it, never main's; a
+// test build installs nothing (the daemon uploads it).
+func TestMachineStepsPinInstallScript(t *testing.T) {
+	all := func(v string) string {
+		var b strings.Builder
+		for _, s := range MachineSteps(v, "") {
+			b.WriteString(s.Script)
+		}
+		return b.String()
+	}
+	if got := all("v1.2.3"); !strings.Contains(got, "/vaibhavkaul/lasagna/v1.2.3/install.sh") || strings.Contains(got, "/main/install.sh") {
+		t.Fatalf("release steps:\n%s", got)
+	}
+	if got := all("v1.2.3-dev.4"); strings.Contains(got, "install.sh | LASAGNA_VERSION") {
+		t.Fatalf("test build steps install a release:\n%s", got)
+	}
+}

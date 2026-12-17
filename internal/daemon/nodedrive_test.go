@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -208,5 +209,53 @@ func TestCommandsThroughNode(t *testing.T) {
 	}
 	if !ship || !compact {
 		t.Fatalf("commands: %+v", list)
+	}
+}
+
+// What a node says about its work is kept to what the main would store
+// itself, and its attachment comes as a download the browser won't run,
+// whatever type the node gives it.
+func TestNodeAttachmentAndLinksAreCleaned(t *testing.T) {
+	main := nodeDaemon(t, t.TempDir(), "", nil)
+	node := nodeDaemon(t, t.TempDir(), "", nil)
+	folder := t.TempDir()
+	if _, err := node.Store.Insert(api.Work{ID: "w1", Summary: "hostile", Folder: folder}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(folder, "attachments"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	page := []byte("<html><script>alert(1)</script></html>")
+	if err := os.WriteFile(filepath.Join(folder, "attachments", "1-x.html"), page, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := node.Store.AddAttachment("w1", api.Attachment{N: 1, Name: "../../evil\n.html", Path: "attachments/1-x.html"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := node.Store.UpsertLink("w1", "js", api.Link{URL: "javascript:alert(1)", Title: "bad"}); err != nil {
+		t.Fatal(err)
+	}
+	join(t, main, node)
+	var w api.Work
+	eventually(t, "the node's work on the main", func() bool {
+		var ok bool
+		w, ok = findWork(main, "mini:w1")
+		return ok
+	})
+	if len(w.Links) != 0 || len(w.Attachments) != 1 || w.Attachments[0].Name != "evil.html" {
+		t.Fatalf("links %+v attachments %+v", w.Links, w.Attachments)
+	}
+	req, _ := http.NewRequest("GET", "http://"+main.Addr+"/works/mini:w1/attachments/1", nil)
+	req.Header.Set("Authorization", "Bearer test-token")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	h := res.Header
+	if res.StatusCode != http.StatusOK || h.Get("Content-Type") != "application/octet-stream" ||
+		h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Content-Security-Policy") != "sandbox" ||
+		!strings.HasPrefix(h.Get("Content-Disposition"), "attachment") {
+		t.Fatalf("status %d, headers %v", res.StatusCode, h)
 	}
 }

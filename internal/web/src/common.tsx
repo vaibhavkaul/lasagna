@@ -19,11 +19,16 @@ export class HttpError extends Error {
 }
 
 export async function api(path: string, opts: { method?: string; body?: any; raw?: Blob } = {}): Promise<any> {
-  const init: RequestInit = { method: opts.method || 'GET', credentials: 'same-origin', headers: {} };
-  if (opts.raw !== undefined) init.body = opts.raw;
-  else if (opts.body !== undefined) {
+  const method = opts.method || 'GET';
+  const init: RequestInit = { method, credentials: 'same-origin', headers: {} };
+  // The daemon takes a change from a signed-in browser only with a JSON
+  // (or, for an upload, image) Content-Type, even when there is no body.
+  if (opts.raw !== undefined) {
+    (init.headers as any)['Content-Type'] = opts.raw.type || 'application/octet-stream';
+    init.body = opts.raw;
+  } else if (opts.body !== undefined || (method !== 'GET' && method !== 'HEAD')) {
     (init.headers as any)['Content-Type'] = 'application/json';
-    init.body = JSON.stringify(opts.body);
+    if (opts.body !== undefined) init.body = JSON.stringify(opts.body);
   }
   const r = await fetch(path, init);
   if (r.status === 401) { onSignedOut(); throw new HttpError(401, 'signed out'); }

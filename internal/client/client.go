@@ -542,10 +542,11 @@ func (c *Client) Nodes() ([]api.Node, error) {
 	return out, err
 }
 
-// Invite makes a one-time code another machine joins this one with.
-func (c *Client) Invite() (api.NodeInvite, error) {
+// Invite makes a one-time code another machine joins this one with; a
+// name ties it to that machine (see api.MakeInvite).
+func (c *Client) Invite(name string) (api.NodeInvite, error) {
 	var out api.NodeInvite
-	err := c.do("POST", "/nodes/invite", nil, &out)
+	err := c.do("POST", "/nodes/invite", api.MakeInvite{Name: name}, &out)
 	return out, err
 }
 

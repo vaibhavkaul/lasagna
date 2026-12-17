@@ -42,12 +42,27 @@ func (s *Server) captureLinks(h api.Hook) {
 	}
 }
 
+// isWebURL reports whether raw is an http or https address with a host:
+// the only links Lasagna keeps, so a javascript:, data: or file: one can't
+// reach a UI.
+func isWebURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+// webOnly is raw when it is a web address, else "".
+func webOnly(raw string) string {
+	if isWebURL(raw) {
+		return raw
+	}
+	return ""
+}
+
 // AddLink records a doc for the work by hand (the user) or through the
 // agent's link_add tool. Only web addresses are taken.
 func (s *Server) AddLink(id string, req api.AddLink) (api.Work, error) {
 	raw := strings.TrimSpace(req.URL)
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	if !isWebURL(raw) {
 		return api.Work{}, badRequest("a link needs an http or https address")
 	}
 	// A pull request goes under PRs, and a Jira issue under tickets, not

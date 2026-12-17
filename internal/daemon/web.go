@@ -73,8 +73,14 @@ func (s *Server) LoginCode() string {
 	st := s.webAuth()
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	now := st.now()
+	for c, exp := range st.codes {
+		if !now.Before(exp) {
+			delete(st.codes, c)
+		}
+	}
 	code := randomHex(16)
-	st.codes[code] = st.now().Add(loginCodeTTL)
+	st.codes[code] = now.Add(loginCodeTTL)
 	return code
 }
 
@@ -151,6 +157,8 @@ func (s *Server) webRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http
 		var req struct {
 			Token string `json:"token"`
 		}
+		// Anyone who can reach the daemon may ask: a sign-in is small.
+		r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 		if !decode(w, r, &req) {
 			return
 		}

@@ -307,7 +307,7 @@ func (s *Server) forwardOnce(ctx context.Context, id string, t *transport) error
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
+	_ = pidfile.Write(pidFile, cmd.Process.Pid)
 	defer os.Remove(pidFile)
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()

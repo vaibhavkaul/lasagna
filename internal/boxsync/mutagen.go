@@ -18,11 +18,14 @@ import (
 )
 
 // Ignores are never synced: what builds make (they stay on the box, which
-// is what makes it fast) and secrets (.env files never leave the Mac).
+// is what makes it fast), secrets (.env files never leave the Mac), and
+// tool settings that run commands or load code (a box can't write them
+// into the Mac's worktrees for Claude, direnv or an editor to run).
 var Ignores = []string{
 	"node_modules", "build", "dist", "target", ".gradle", ".next", ".turbo",
 	".venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".parcel-cache",
 	".env", ".env.*", "*.env",
+	".claude", ".mcp.json", ".envrc", ".vscode", ".idea",
 }
 
 // Labels mark Lasagna's sessions, so it lists and changes only its own.
