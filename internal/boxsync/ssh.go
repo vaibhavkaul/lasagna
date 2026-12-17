@@ -22,6 +22,11 @@ type Host struct {
 	// ProxyCommand reaches the host through something else (a bastion,
 	// AWS Session Manager); empty connects directly.
 	ProxyCommand string
+	// HostKeyAlias and KnownHostsFile, when set, pin the host's key under
+	// that name in that file instead of under its address in Lasagna's
+	// known_hosts, so a box that comes back on a new IP still matches.
+	HostKeyAlias   string
+	KnownHostsFile string
 }
 
 // SSHDir is where Lasagna keeps its ssh setup, apart from the person's
@@ -41,7 +46,8 @@ func Alias(boxID string) string { return "lasagna-box-" + clean(boxID) }
 // checkHost refuses a login that could break out of its config line.
 func checkHost(h Host) error {
 	if strings.ContainsAny(h.User, "\"\n\\") || strings.ContainsAny(h.Name, " \"\n") ||
-		strings.ContainsAny(h.IdentityFile, "\"\n") || strings.Contains(h.ProxyCommand, "\n") {
+		strings.ContainsAny(h.IdentityFile, "\"\n") || strings.Contains(h.ProxyCommand, "\n") ||
+		strings.ContainsAny(h.HostKeyAlias, " \"\n") || strings.ContainsAny(h.KnownHostsFile, "\"\n") {
 		return fmt.Errorf("unsafe ssh login for %s", h.Alias)
 	}
 	return nil
@@ -64,6 +70,12 @@ func hostBlock(h Host, known, stateDir string) string {
 	}
 	if h.ProxyCommand != "" {
 		fmt.Fprintf(&b, "\tProxyCommand %s\n", h.ProxyCommand)
+	}
+	if h.HostKeyAlias != "" {
+		fmt.Fprintf(&b, "\tHostKeyAlias %s\n", h.HostKeyAlias)
+	}
+	if h.KnownHostsFile != "" {
+		known = h.KnownHostsFile
 	}
 	fmt.Fprintf(&b, "\tStrictHostKeyChecking accept-new\n\tUserKnownHostsFile \"%s\"\n\tGlobalKnownHostsFile none\n\tServerAliveInterval 30\n\tServerAliveCountMax 4\n\tLogLevel ERROR\n", known)
 	return b.String()

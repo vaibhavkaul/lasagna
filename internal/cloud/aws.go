@@ -1063,6 +1063,7 @@ func (a *AWS) SSH(ctx context.Context, id string) (SSHLogin, error) {
 		return SSHLogin{}, fmt.Errorf("this machine's ssh key isn't on this Mac (%s)", key)
 	}
 	login := SSHLogin{Port: 22, User: a.sshUser(), IdentityFile: key, ReverseForward: true,
+		HostKeyAlias: id, KnownHostsFile: filepath.Join(a.KeyDir, "known_hosts"),
 		// Nothing expires; an hour makes the daemon look again, for a new IP.
 		Expires: time.Now().Add(time.Hour)}
 	if tagValue(in.Tags, awsTagSSM) == "1" {
@@ -1091,12 +1092,12 @@ func (a *AWS) ssmProxyCommand(region string) string {
 }
 
 // SSHArgs are ssh's options for a login, before the command: its key,
-// proxy, a known-hosts file of Lasagna's keyed by the machine (EC2 reuses
+// proxy, the known-hosts file and host key alias SSH gives it (EC2 reuses
 // IPs), and keep-alives.
 func (a *AWS) SSHArgs(id string, l SSHLogin) []string {
 	args := []string{"-p", strconv.Itoa(l.Port), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
-		"-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + filepath.Join(a.KeyDir, "known_hosts"),
-		"-o", "HostKeyAlias=" + id, "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30", "-o", "LogLevel=ERROR"}
+		"-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + l.KnownHostsFile,
+		"-o", "HostKeyAlias=" + l.HostKeyAlias, "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30", "-o", "LogLevel=ERROR"}
 	if l.IdentityFile != "" {
 		args = append(args, "-i", l.IdentityFile)
 	}

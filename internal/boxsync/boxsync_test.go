@@ -100,7 +100,8 @@ func TestMutagenIsolation(t *testing.T) {
 func TestWriteSSH(t *testing.T) {
 	dir := t.TempDir()
 	if err := WriteSSH(dir, []Host{{Alias: Alias("sbx_9"), Name: "ssh.example.test", Port: 2222, User: "sbx_9#secret"},
-		{Alias: Alias("i-0a"), Name: "i-0a", Port: 22, User: "admin", IdentityFile: "/keys/lasagna-sample", ProxyCommand: "aws ssm start-session --target %h"}}); err != nil {
+		{Alias: Alias("i-0a"), Name: "i-0a", Port: 22, User: "admin", IdentityFile: "/keys/lasagna-sample", ProxyCommand: "aws ssm start-session --target %h",
+			HostKeyAlias: "i-0a", KnownHostsFile: "/keys/known_hosts"}}); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(ConfigPath(dir))
@@ -109,7 +110,8 @@ func TestWriteSSH(t *testing.T) {
 	}
 	cfg, _ := os.ReadFile(ConfigPath(dir))
 	if !strings.Contains(string(cfg), `User "sbx_9#secret"`) || !strings.Contains(string(cfg), "Host lasagna-box-sbx-9") ||
-		!strings.Contains(string(cfg), "IdentityFile \"/keys/lasagna-sample\"") || !strings.Contains(string(cfg), "ProxyCommand aws ssm start-session --target %h") {
+		!strings.Contains(string(cfg), "IdentityFile \"/keys/lasagna-sample\"") || !strings.Contains(string(cfg), "ProxyCommand aws ssm start-session --target %h") ||
+		!strings.Contains(string(cfg), "HostKeyAlias i-0a\n\tStrictHostKeyChecking accept-new\n\tUserKnownHostsFile \"/keys/known_hosts\"") {
 		t.Fatalf("config:\n%s", cfg)
 	}
 	for _, p := range []string{"ssh", "scp"} {

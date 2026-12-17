@@ -414,7 +414,8 @@ func (s *Server) refreshSSH(ctx context.Context, p cloud.Provider, id string) er
 		st.mu.Lock()
 		if st.login.Host != "" {
 			hosts = append(hosts, boxsync.Host{Alias: boxsync.Alias(bid), Name: st.login.Host, Port: st.login.Port, User: st.login.User,
-				IdentityFile: st.login.IdentityFile, ProxyCommand: st.login.ProxyCommand})
+				IdentityFile: st.login.IdentityFile, ProxyCommand: st.login.ProxyCommand,
+				HostKeyAlias: st.login.HostKeyAlias, KnownHostsFile: st.login.KnownHostsFile})
 		}
 		st.mu.Unlock()
 	}
