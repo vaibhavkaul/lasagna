@@ -156,8 +156,8 @@ var columns = []struct{ table, name, decl string }{
 
 // migrate makes the tables, brings an older database's up to date, and
 // settles what a stopped daemon left running.
-func (st *Store) migrate() error {
-	db := st.db
+func (s *Store) migrate() error {
+	db := s.db
 	if _, err := db.Exec(schema); err != nil {
 		return fmt.Errorf("creating schema: %w", err)
 	}
@@ -187,10 +187,10 @@ func (st *Store) migrate() error {
 	if _, err := db.Exec(`UPDATE workflow_runs SET state = 'done' WHERE planning != '' AND state = 'running'`); err != nil {
 		return fmt.Errorf("closing plan takes: %w", err)
 	}
-	if err := st.openTeammates(); err != nil {
+	if err := s.openTeammates(); err != nil {
 		return fmt.Errorf("creating teammates tables: %w", err)
 	}
-	if err := st.openPairing(); err != nil {
+	if err := s.openPairing(); err != nil {
 		return fmt.Errorf("creating pairing tables: %w", err)
 	}
 	if _, err := db.Exec(deliveriesSchema); err != nil {
@@ -199,7 +199,7 @@ func (st *Store) migrate() error {
 	if _, err := db.Exec(approvalsSchema); err != nil {
 		return fmt.Errorf("creating approvals table: %w", err)
 	}
-	if err := st.moveLinks(); err != nil {
+	if err := s.moveLinks(); err != nil {
 		return fmt.Errorf("moving PR and ticket links: %w", err)
 	}
 	return nil
