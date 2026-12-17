@@ -11,8 +11,8 @@ import (
 // Tmux is one tmux server, named by its -L socket.
 type Tmux struct {
 	Socket string
-	// Config, when set, is passed as -f. The bench uses /dev/null so a
-	// user's tmux.conf can't change what it measures.
+	// Config, when set, is passed as -f. Tests use /dev/null so a user's
+	// tmux.conf can't change what they see.
 	Config string
 }
 

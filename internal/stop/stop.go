@@ -72,7 +72,7 @@ func (p Plan) Describe(w io.Writer) {
 	if p.Tmux {
 		fmt.Fprintf(w, "  the tmux server on socket %q and every session on it\n", p.Socket)
 	}
-	fmt.Fprintln(w, "Works, worktrees, branches and records are kept: start Lasagna again and press Enter on a work to resume its agent.")
+	fmt.Fprintln(w, "Works, worktrees, branches and records are kept: start Lasagna again and open a work to resume its agent.")
 }
 
 // Run ends the tmux server, so the agents end with it, then the daemon.

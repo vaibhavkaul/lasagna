@@ -1,7 +1,7 @@
-// Package cloud makes machines at cloud providers for builds: Lasagna's
-// agents stay on the person's Mac, and only commands run on these. A
-// provider makes, starts, stops and deletes them, and runs a command on
-// one (for the first-boot install now, and builds later).
+// Package cloud makes machines at cloud providers: build boxes, where a
+// Mac's builds and tests run, and cloud Lasagna machines, where agents
+// run under their own daemon. A provider makes, starts, stops and
+// deletes them, and runs a command on one.
 package cloud
 
 import (

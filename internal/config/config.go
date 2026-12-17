@@ -1,6 +1,6 @@
 // Package config says where Lasagna keeps its state and which tmux socket
 // it uses. Everything can be moved with environment variables, which
-// is how tests and the bench keep away from a real install.
+// is how tests keep away from a real install.
 package config
 
 import (

@@ -48,7 +48,7 @@ const usage = `lasagna
   lasagna setup [workdir] [--depth 2]      find the repos in a work dir, check this machine, write the config
   lasagna daemon [--addr 127.0.0.1:7433]   run this machine's daemon
   lasagna stop [--yes]                     end every agent, the daemon and the tmux server; works
-                                           are kept, and Enter on one resumes its agent
+                                           are kept, and opening one resumes its agent
   lasagna uninstall [--yes] [--keep-works] [--force]
                                            remove Lasagna from this machine; refuses while a work
                                            holds changes found nowhere else
