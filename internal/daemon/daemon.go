@@ -98,8 +98,11 @@ type Server struct {
 	// its own tools, by work id, as expiry times.
 	grants map[string][]time.Time
 
-	mu       sync.Mutex
-	subs     map[chan api.Event]struct{}
+	mu   sync.Mutex
+	subs map[chan api.Event]struct{}
+	// chatSubs are the subscribers that also get chat and prompt events,
+	// under mu.
+	chatSubs map[chan api.Event]struct{}
 	setup    sync.Once
 	kick     chan struct{}
 	kickInit sync.Once
@@ -1436,7 +1439,7 @@ func (s *Server) broadcast(ev api.Event) {
 	}
 	subs := s.subs
 	if chatEvent(ev.Type) {
-		subs = s.chatSubsLocked()
+		subs = s.chatSubs
 	}
 	for ch := range subs {
 		select {

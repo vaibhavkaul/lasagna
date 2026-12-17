@@ -39,7 +39,7 @@ func TestChatBurstKeepsStatusEvents(t *testing.T) {
 	stopChat()
 	s.mu.Lock()
 	s.broadcast(api.Event{Type: "chat", ID: "w-1"})
-	n := len(s.chatSubsLocked())
+	n := len(s.chatSubs)
 	s.mu.Unlock()
 	if n != 0 {
 		t.Fatalf("%d chat subscribers left after cancel", n)

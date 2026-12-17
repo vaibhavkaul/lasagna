@@ -1,8 +1,6 @@
 package daemon
 
 import (
-	"sync"
-
 	"github.com/vaibhavkaul/lasagna/internal/api"
 )
 
@@ -14,12 +12,12 @@ import (
 // chatEvent reports whether an event is one only chat subscribers get.
 func chatEvent(t string) bool { return t == "chat" || t == "prompt" || t == "pair" }
 
-// chatSubs are a server's chat subscribers, under the server's mu.
-var chatSubs sync.Map // *Server -> map[chan api.Event]struct{}
-
-func (s *Server) chatSubsLocked() map[chan api.Event]struct{} {
-	v, _ := chatSubs.LoadOrStore(s, map[chan api.Event]struct{}{})
-	return v.(map[chan api.Event]struct{})
+// addChatSubLocked adds a chat subscriber; the caller holds s.mu.
+func (s *Server) addChatSubLocked(ch chan api.Event) {
+	if s.chatSubs == nil {
+		s.chatSubs = map[chan api.Event]struct{}{}
+	}
+	s.chatSubs[ch] = struct{}{}
 }
 
 // subscribe adds a subscriber to the server's events: a channel for work,
@@ -34,14 +32,14 @@ func (s *Server) subscribe(chat bool) (events, chats chan api.Event, cancel func
 	s.subs[events] = struct{}{}
 	if chat {
 		chats = make(chan api.Event, 256)
-		s.chatSubsLocked()[chats] = struct{}{}
+		s.addChatSubLocked(chats)
 	}
 	s.mu.Unlock()
 	return events, chats, func() {
 		s.mu.Lock()
 		delete(s.subs, events)
 		if chats != nil {
-			delete(s.chatSubsLocked(), chats)
+			delete(s.chatSubs, chats)
 		}
 		s.mu.Unlock()
 	}
@@ -52,11 +50,11 @@ func (s *Server) subscribe(chat bool) (events, chats chan api.Event, cancel func
 func (s *Server) subscribeChat() (chats chan api.Event, cancel func()) {
 	chats = make(chan api.Event, 256)
 	s.mu.Lock()
-	s.chatSubsLocked()[chats] = struct{}{}
+	s.addChatSubLocked(chats)
 	s.mu.Unlock()
 	return chats, func() {
 		s.mu.Lock()
-		delete(s.chatSubsLocked(), chats)
+		delete(s.chatSubs, chats)
 		s.mu.Unlock()
 	}
 }
