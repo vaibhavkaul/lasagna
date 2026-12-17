@@ -79,6 +79,15 @@ enum SafeFile {
         try u.setResourceValues(values)
     }
 
+    /// A local attachment's file: the path under the work's folder, with
+    /// symlinks resolved, and nil if that lands outside the folder.
+    static func inside(folder: String, path: String) -> URL? {
+        let base = URL(fileURLWithPath: folder).standardizedFileURL.resolvingSymlinksInPath()
+        let file = base.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
+        let root = base.path.hasSuffix("/") ? base.path : base.path + "/"
+        return file.path.hasPrefix(root) ? file : nil
+    }
+
     /// Opens an image or PDF; shows anything else in Finder. Returns why it
     /// refused, if it did.
     @MainActor @discardableResult

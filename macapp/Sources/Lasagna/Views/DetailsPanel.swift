@@ -192,7 +192,11 @@ struct DetailsPanel: View, Equatable {
 
     private func openAttachment(_ a: Attachment) {
         if !work.isRemote, let f = work.folder, !f.isEmpty {
-            NSWorkspace.shared.open(URL(fileURLWithPath: (f as NSString).appendingPathComponent(a.path)))
+            guard let url = SafeFile.inside(folder: f, path: a.path) else {
+                store.error = "Lasagna won't open \u{201C}\(a.name)\u{201D}: it's outside the work's folder."
+                return
+            }
+            if let why = SafeFile.open(url) { store.error = why }
             return
         }
         // The name and bytes come from the box: only a plain name of a type
