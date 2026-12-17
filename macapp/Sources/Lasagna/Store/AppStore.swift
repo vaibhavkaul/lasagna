@@ -761,11 +761,8 @@ final class AppStore {
         registerNewWorkHotKey()
         Task {
             if settings.startDaemon, (try? await client.health()) == nil {
-                try? DaemonLauncher.start(home: client.config.home)
-                for _ in 0..<25 {
-                    try? await Task.sleep(nanoseconds: 200_000_000)
-                    if (try? await DaemonClient().health()) != nil { break }
-                }
+                try? await DaemonLauncher.start(home: client.config.home)
+                await DaemonLauncher.waitForDaemon(tries: 25)
             }
             connect()
         }
@@ -1077,16 +1074,13 @@ final class AppStore {
     /// Starts the daemon as `lasagna` does, detached, and tries to connect.
     func startDaemon() {
         startingDaemon = true
-        do {
-            try DaemonLauncher.start(home: client.config.home)
-        } catch {
-            self.error = error.localizedDescription
-        }
         Task {
-            for _ in 0..<30 {
-                try? await Task.sleep(nanoseconds: 200_000_000)
-                if (try? await DaemonClient().health()) != nil { break }
+            do {
+                try await DaemonLauncher.start(home: client.config.home)
+            } catch {
+                self.error = error.localizedDescription
             }
+            await DaemonLauncher.waitForDaemon(tries: 30)
             startingDaemon = false
             retry()
         }
@@ -1611,17 +1605,30 @@ enum DaemonLauncher {
         return candidates.compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    static func start(home: URL) throws {
+    /// Runs the launch off the main thread, which waits for the shell.
+    static func start(home: URL) async throws {
         guard let bin = binary() else {
             throw DaemonError.http(0, "Can't find the lasagna command. Install it with install.sh, or set LASAGNA_BIN.")
         }
-        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        let log = home.appendingPathComponent("daemon.log").path
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        // nohup and & leave it running on its own once the shell exits.
-        p.arguments = ["-c", "nohup \"$0\" daemon >>\"$1\" 2>&1 &", bin, log]
-        try p.run()
-        p.waitUntilExit()
+        try await Task.detached {
+            try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+            let log = home.appendingPathComponent("daemon.log").path
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            // nohup and & leave it running on its own once the shell exits.
+            p.arguments = ["-c", "nohup \"$0\" daemon >>\"$1\" 2>&1 &", bin, log]
+            try p.run()
+            p.waitUntilExit()
+        }.value
+    }
+
+    /// Waits up to tries × 0.2 s for a just-started daemon to answer. The
+    /// address is read again on each try: the daemon writes it as it
+    /// starts, and it can differ from the one read before.
+    static func waitForDaemon(tries: Int) async {
+        for _ in 0..<tries {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            if (try? await DaemonClient().health()) != nil { return }
+        }
     }
 }
