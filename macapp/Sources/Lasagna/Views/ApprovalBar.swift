@@ -3,25 +3,27 @@ import SwiftUI
 /// How an approval reads in the bar, notifications and the menu bar:
 /// "w-d4f0 wants to open a PR in appian-server: [B2B-3910] Require …".
 enum ApprovalText {
-    /// "open a PR", "open a draft PR", "create a ticket".
+    /// "open a PR", "open a draft PR", "create a ticket", "move this work".
     static func verb(_ a: Approval) -> String {
         if a.isPR { return a.draft == true ? "open a draft PR" : "open a PR" }
         if a.kind == ApprovalKind.ticket { return "create a ticket" }
+        if a.isMove { return "move this work" }
         return "do something"
     }
 
-    /// " in appian-server" or " in Jira B2B", or "".
+    /// " in appian-server", " in Jira B2B" or " to mini", or "".
     static func place(_ a: Approval) -> String {
         if let r = a.repo, !r.isEmpty { return " in " + r }
         if let s = a.space, !s.isEmpty { return " in Jira " + s }
+        if let m = a.machine, !m.isEmpty { return " to " + m }
         return ""
     }
 
-    /// The PR's title or the ticket's summary; the whole summary for an
-    /// approval from a daemon that doesn't send them.
+    /// The PR's title, the ticket's summary or the move's reason; the
+    /// whole summary for an approval from a daemon that doesn't send them.
     static func title(_ a: Approval) -> String {
         if let t = a.title, !t.isEmpty { return t }
-        return a.summary
+        return a.isMove ? "no reason given" : a.summary
     }
 
     /// "w-d4f0 wants to open a PR in appian-server".

@@ -100,6 +100,17 @@ final class DecodingTests: XCTestCase {
         XCTAssertEqual(evs[6].work?.isOffline, true)
     }
 
+    /// An agent's move: its approval names the machine, and the work says
+    /// where it goes once the agent's turn ends.
+    func testMoveApproval() throws {
+        let line = #"{"id":"mini:w-2","summary":"b","status":"needs_input","moving_to":"box","approvals":[{"id":"a-4","work":"mini:w-2","kind":"work_move","summary":"Move this work to box","machine":"box","title":"keep it going"}]}"#
+        let w = try JSON.decoder.decode(Work.self, from: Data(line.utf8))
+        let a = try XCTUnwrap(w.approvals?.first)
+        XCTAssertEqual(w.movingTo, "box")
+        XCTAssertEqual(ApprovalText.headline(a) + ": " + ApprovalText.title(a), "mini:w-2 wants to move this work to box: keep it going")
+        XCTAssertEqual(ApprovalCard.head(a), "Move this work to box")
+    }
+
     func testEncodesRequests() throws {
         let body = try JSON.encoder.encode(CreateWork(summary: "x", jiraSpace: "B2B", hold: nil, node: "mini"))
         let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])

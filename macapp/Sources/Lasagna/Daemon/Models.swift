@@ -47,6 +47,9 @@ struct Work: Codable, Identifiable, Hashable {
     var workflowAsks: [WorkflowRun]?
     /// The teammate pairing on it, when one is.
     var pair: WorkPair?
+    /// The machine it moves to once its agent's turn ends: a move its
+    /// agent asked for and the user approved.
+    var movingTo: String?
 
     var isPinned: Bool { pinned ?? false }
     var isRemote: Bool { node != nil && node != "" }
@@ -150,6 +153,8 @@ struct Approval: Codable, Hashable, Identifiable {
     var space: String?
     var title: String?
     var draft: Bool?
+    /// Where a move takes the work; its title is the agent's reason.
+    var machine: String?
     /// The agent's call stopped waiting: Lasagna does it on Approve.
     var later: Bool?
     /// Once answered: approved, declined, auto or failed, what happened,
@@ -160,11 +165,13 @@ struct Approval: Codable, Hashable, Identifiable {
     var decided: Int64?
 
     var isPR: Bool { kind == ApprovalKind.pr }
+    var isMove: Bool { kind == ApprovalKind.move }
 }
 
 enum ApprovalKind {
     static let pr = "pr_create"
     static let ticket = "ticket_create"
+    static let move = "work_move"
 }
 
 enum ApprovalState {
