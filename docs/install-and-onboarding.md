@@ -80,7 +80,7 @@ The daemon checks for a new release once a day (unless that's turned off). The M
 The daemon starts each work's Claude with three flags, for that one process, so your own settings and other Claude sessions are untouched:
 
 - `--add-dir <work dir>`: it can read every repo, and the work dir's own `CLAUDE.md` is loaded.
-- `--mcp-config <state>/mcp/<work>.json`: Lasagna's tools (`work_get`, `work_set_summary`, `ticket_link`, `ticket_create`, `pr_create`, `pr_link`, `link_add`, `attachments_list`, `work_create`, and the read-only `box_read`, `box_find` and `box_grep`), served by `lasagna mcp` for that work.
+- `--mcp-config <state>/mcp/<work>.json`: Lasagna's tools (`work_get`, `work_set_summary`, `ticket_link`, `ticket_create`, `pr_create`, `pr_link`, `link_add`, `attachments_list`, `work_create`, `work_move`, and the read-only `box_read`, `box_find` and `box_grep`), served by `lasagna mcp` for that work.
 - `--settings <state>/claude-settings.json`: hooks that report the agent's status (`lasagna hook <event>`), a guard that keeps edits out of main checkouts (`lasagna hook guard`), a hook that records the docs it publishes, and permissions that allow Lasagna's tools so Claude doesn't ask about them.
 
 Each work's folder is also added as trusted in `~/.claude.json`, so Claude starts without asking whether to trust it. Only folders under `~/.lasagna` are added, and `lasagna uninstall` removes exactly those.

@@ -33,6 +33,7 @@ type Backend interface {
 	OpenPR(id string, req api.NewPR) (api.OpenedPR, error)
 	BoxLook(id string, req api.BoxLook) (api.BoxLooked, error)
 	AskTeammate(id string, req api.AskPair) (api.PairItem, error)
+	AgentMove(id string, req api.AgentMove) (api.AgentMoved, error)
 }
 
 // View is what work_get returns: the work, with paths made absolute, and the
@@ -145,6 +146,11 @@ type newTicketIn struct {
 	Summary     string `json:"summary" jsonschema:"the ticket's title"`
 	Description string `json:"description,omitempty" jsonschema:"the ticket's description, plain text"`
 	Type        string `json:"type,omitempty" jsonschema:"the issue type, such as Story or Task; empty uses the work dir's default"`
+}
+
+type moveIn struct {
+	Machine string `json:"machine,omitempty" jsonschema:"the machine to move this work to, by the name Lasagna knows it by, or main (the user's Mac) to bring it back from another machine; empty lists the machines"`
+	Reason  string `json:"reason,omitempty" jsonschema:"why, in a line, for the user's approval card, such as: you asked to keep it going on mini while your Mac is off"`
 }
 
 type askIn struct {
@@ -352,6 +358,22 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 			}
 			text += "\n" + teammates.AgentRule
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "work_move",
+		Description: "Move this work to another of the user's machines, only when the user asks for that (\"keep this going on my other machine\"). Called with no machine, it lists the machines and whether each is online and has this work's repos, and asks nothing. Otherwise Lasagna checks the move first (everything committed, the machine online with the repos, no clashing branch there) and says why when it can't; then it asks the user, always, and this call waits a few minutes for the answer. Once approved, the move starts when you end your turn: wrap up and stop as the answer says. Its branches are pushed and the work is made again there on the same branches; this conversation stays here. If the user declines, don't move it another way."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in moveIn) (*mcp.CallToolResult, any, error) {
+			b := backend(ctx)
+			out, err := b.AgentMove(workID, api.AgentMove{Machine: in.Machine, Reason: in.Reason})
+			if err != nil {
+				msg := err.Error()
+				var se *client.StatusError
+				if errors.As(err, &se) {
+					msg = se.Msg
+				}
+				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: msg}}}, nil, nil
+			}
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: out.Say}}}, nil, nil
 		})
 
 	// Build output stays on the work's build box (the sync leaves it

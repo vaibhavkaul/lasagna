@@ -267,6 +267,8 @@ func (s *Server) chatWithTakes(node string, req api.NodeHTTP, body []byte) []byt
 		return body
 	}
 	page.Items = s.withPreReviews(RemoteID(node, local), page.Items)
+	// And the cards of the moves asked about here.
+	page.Items = s.withApprovals(RemoteID(node, local), page.Items)
 	b, err := json.Marshal(page)
 	if err != nil {
 		return body

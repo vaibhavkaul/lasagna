@@ -60,10 +60,22 @@ func asRemote(node string, w api.Work) api.Work {
 	if w.ParentID != "" {
 		w.ParentID = RemoteID(node, w.ParentID)
 	}
-	for i := range w.Approvals {
-		w.Approvals[i].Work = w.ID
-		w.Approvals[i].ID = RemoteID(node, w.Approvals[i].ID)
+	// A move is only ever asked about by the main itself: one a node
+	// says it holds is dropped.
+	held := make([]api.Approval, 0, len(w.Approvals))
+	for _, a := range w.Approvals {
+		if a.Kind == api.ApprovalMove {
+			continue
+		}
+		a.Work = w.ID
+		a.ID = RemoteID(node, a.ID)
+		held = append(held, a)
 	}
+	w.Approvals = nil
+	if len(held) > 0 {
+		w.Approvals = held
+	}
+	w.MovingTo = ""
 	return cleanRemote(w)
 }
 
@@ -220,6 +232,7 @@ func (s *Server) publishDiff(old, next []api.Work) {
 			continue
 		}
 		if o, ok := was[w.ID]; !ok || !reflect.DeepEqual(o, w) {
+			w = s.overlayRemote(w)
 			evs = append(evs, api.Event{Type: "updated", Work: &w})
 		}
 		delete(was, w.ID)
@@ -237,7 +250,6 @@ func (s *Server) publishDiff(old, next []api.Work) {
 // node listed them.
 func (s *Server) RemoteWorks() []api.Work {
 	nodeWorksMu.Lock()
-	defer nodeWorksMu.Unlock()
 	m := s.nodeWorksLocked()
 	ids := make([]string, 0, len(m))
 	for id := range m {
@@ -247,6 +259,10 @@ func (s *Server) RemoteWorks() []api.Work {
 	var out []api.Work
 	for _, id := range ids {
 		out = append(out, m[id].works...)
+	}
+	nodeWorksMu.Unlock()
+	for i := range out {
+		out[i] = s.overlayRemote(out[i])
 	}
 	return out
 }
@@ -265,6 +281,16 @@ func (s *Server) AllWorks() ([]api.Work, error) {
 // is completed or gone is dropped from what the main knows, not served
 // from it.
 func (s *Server) remoteWork(ctx context.Context, id string) (api.Work, bool) {
+	w, ok := s.remoteWorkRaw(ctx, id)
+	if ok {
+		w = s.overlayRemote(w)
+	}
+	return w, ok
+}
+
+// remoteWorkRaw is remoteWork as the node says it, without what the main
+// itself holds for it.
+func (s *Server) remoteWorkRaw(ctx context.Context, id string) (api.Work, bool) {
 	nodeWorksMu.Lock()
 	var (
 		found  api.Work

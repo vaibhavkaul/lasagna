@@ -69,22 +69,25 @@ export function mentionRoute(text: string, pair: string | undefined, people: Per
 
 // ---- approvals -----------------------------------------------------------------
 
-export type ApprovalLike = { id: string; work: string; kind: string; summary: string; created?: number; repo?: string; space?: string; title?: string; draft?: boolean };
+export type ApprovalLike = { id: string; work: string; kind: string; summary: string; created?: number; repo?: string; space?: string; title?: string; draft?: boolean; machine?: string };
 
-// "open a PR", "open a draft PR", "create a ticket".
+// "open a PR", "open a draft PR", "create a ticket", "move this work".
 export function approvalVerb(a: ApprovalLike) {
   if (a.kind === 'pr_create') return a.draft ? 'open a draft PR' : 'open a PR';
   if (a.kind === 'ticket_create') return 'create a ticket';
+  if (a.kind === 'work_move') return 'move this work';
   return 'do something';
 }
-// " in billing-service" or " in Jira WEB", or "".
+// " in billing-service", " in Jira WEB" or " to mini", or "".
 export function approvalPlace(a: ApprovalLike) {
   if (a.repo) return ' in ' + a.repo;
   if (a.space) return ' in Jira ' + a.space;
+  if (a.machine) return ' to ' + a.machine;
   return '';
 }
-// The PR's title or the ticket's summary; the whole summary without one.
-export const approvalTitle = (a: ApprovalLike) => a.title || a.summary;
+// The PR's title, the ticket's summary or the move's reason; the whole
+// summary without one.
+export const approvalTitle = (a: ApprovalLike) => a.title || (a.kind === 'work_move' ? 'no reason given' : a.summary);
 
 // Every waiting approval of every work, oldest first, with whether its
 // work's machine is offline.

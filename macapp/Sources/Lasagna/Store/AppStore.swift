@@ -1439,6 +1439,11 @@ final class AppStore {
         run { try await self.client.decide(approval.id, approve: approve) }
     }
 
+    /// Stops an approved move that waits for the work's agent's turn.
+    func cancelMove(_ id: String) {
+        run { try await self.client.cancelMove(id) }
+    }
+
     func setSummary(_ id: String, _ summary: String) {
         editingSummary = false
         let s = summary.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -37,6 +37,86 @@ type remoteLink struct {
 	done      chan struct{}
 	connected bool
 	err       string
+	// conn is the connection while it is up, and pending the requests
+	// this machine made of the main that wait for an answer, by id.
+	conn    *websocket.Conn
+	seq     int
+	pending map[string]chan api.NodeMsg
+}
+
+// errNoMain is a request for the main made while this machine isn't
+// connected to it.
+var errNoMain = badRequest("this machine isn't connected to its main machine right now; try again once it is")
+
+// askMain sends the main a request and waits for its answer. The main
+// answers only the few requests it takes from a joined machine.
+func (s *Server) askMain(ctx context.Context, method string, body any) (json.RawMessage, error) {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	l := s.remote()
+	ch := make(chan api.NodeMsg, 1)
+	l.mu.Lock()
+	c := l.conn
+	if c == nil {
+		l.mu.Unlock()
+		return nil, errNoMain
+	}
+	l.seq++
+	id := fmt.Sprint(l.seq)
+	if l.pending == nil {
+		l.pending = map[string]chan api.NodeMsg{}
+	}
+	l.pending[id] = ch
+	l.mu.Unlock()
+	forget := func() {
+		l.mu.Lock()
+		delete(l.pending, id)
+		l.mu.Unlock()
+	}
+	if err := wsjson.Write(ctx, c, api.NodeMsg{ID: id, Type: "req", Method: method, Body: raw}); err != nil {
+		forget()
+		return nil, errNoMain
+	}
+	select {
+	case m := <-ch:
+		if m.Error != "" {
+			return nil, errors.New(m.Error)
+		}
+		return m.Body, nil
+	case <-ctx.Done():
+		forget()
+		return nil, ctx.Err()
+	}
+}
+
+// setMainConn records the connection to the main, or its end (nil): the
+// requests still waiting on an ended one fail.
+func (s *Server) setMainConn(c *websocket.Conn) {
+	l := s.remote()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.conn = c
+	if c != nil {
+		return
+	}
+	for id, ch := range l.pending {
+		ch <- api.NodeMsg{ID: id, Type: "res", Error: errNoMain.Error()}
+		delete(l.pending, id)
+	}
+}
+
+// mainAnswered hands the main's answer to the request waiting for it.
+func (s *Server) mainAnswered(m api.NodeMsg) {
+	l := s.remote()
+	l.mu.Lock()
+	ch := l.pending[m.ID]
+	delete(l.pending, m.ID)
+	l.mu.Unlock()
+	if ch != nil {
+		ch <- m
+	}
 }
 
 var remoteLinks sync.Map // *Server -> *remoteLink
@@ -313,6 +393,8 @@ func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
 		return err
 	}
 	s.setRemote(true, "")
+	s.setMainConn(c)
+	defer s.setMainConn(nil)
 	pctx, stop := context.WithCancel(ctx)
 	defer stop()
 	// The main asks for its works' chat with "events.chat"; a main that
@@ -334,6 +416,10 @@ func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
 				return errRefused
 			}
 			return err
+		}
+		if m.Type == "res" {
+			s.mainAnswered(m)
+			continue
 		}
 		if m.Type != "req" {
 			continue

@@ -347,7 +347,22 @@ func (s *Server) serveNodeConn(w http.ResponseWriter, r *http.Request, n api.Nod
 		case "event":
 			s.nodeEvent(n, nc, m)
 		case "req":
-			_ = wsjson.Write(ctx, c, api.NodeMsg{ID: m.ID, Type: "res", Error: "unknown method " + m.Method})
+			// The one thing a joined machine may ask: that the user be
+			// asked, here, to move one of its works.
+			if m.Method != "work.move.ask" {
+				_ = wsjson.Write(ctx, c, api.NodeMsg{ID: m.ID, Type: "res", Error: "unknown method " + m.Method})
+				continue
+			}
+			go func(m api.NodeMsg) {
+				res := api.NodeMsg{ID: m.ID, Type: "res"}
+				out, err := s.nodeAsksMove(n, m.Body)
+				if err != nil {
+					res.Error = err.Error()
+				} else {
+					res.Body, _ = json.Marshal(out)
+				}
+				_ = wsjson.Write(ctx, c, res)
+			}(m)
 		}
 	}
 }

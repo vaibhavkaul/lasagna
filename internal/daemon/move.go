@@ -340,7 +340,14 @@ func conflictsStop(conflicts []api.BranchConflict, replace bool) error {
 // (origin's copies are fetched).
 func (s *Server) MoveCheck(repos []api.MoveRepo) (api.MoveCheck, error) {
 	c, err := s.branchConflicts(repos)
-	return api.MoveCheck{Machine: MachineName(), Conflicts: c}, err
+	check := api.MoveCheck{Machine: MachineName(), Conflicts: c}
+	cfg := s.config()
+	for _, r := range repos {
+		if _, ok := cfg.Repo(r.Name); !ok {
+			check.Missing = append(check.Missing, r.Name)
+		}
+	}
+	return check, err
 }
 
 // branchConflicts finds the branches of repos that this machine has with
