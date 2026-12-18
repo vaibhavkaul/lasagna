@@ -27,6 +27,10 @@ type fake struct {
 	asked []api.AskPair
 }
 
+func (f *fake) AgentMove(string, api.AgentMove) (api.AgentMoved, error) {
+	return api.AgentMoved{}, nil
+}
+
 func (f *fake) AskTeammate(_ string, req api.AskPair) (api.PairItem, error) {
 	if f.pair == "" {
 		return api.PairItem{}, &client.StatusError{Method: "POST", Path: "/works/w-1/pair/ask", Status: "400 Bad Request",
@@ -127,7 +131,7 @@ func TestTools(t *testing.T) {
 	for _, tl := range tools.Tools {
 		names = append(names, tl.Name)
 	}
-	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || !strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") || len(names) != 13 {
+	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || !strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") || len(names) != 14 {
 		t.Fatalf("tools = %s", got)
 	}
 	// The link tools tell the agent to link what it touches without being asked.
@@ -196,7 +200,7 @@ func TestTools(t *testing.T) {
 	// plan mode doesn't ask for them; ones that act elsewhere aren't. The
 	// box tools pass the agent's arguments through; a refusal is a tool
 	// error.
-	writes := map[string]bool{"work_create": true, "ticket_create": true, "pr_create": true}
+	writes := map[string]bool{"work_create": true, "ticket_create": true, "pr_create": true, "work_move": true}
 	for _, tl := range tools.Tools {
 		ro := tl.Annotations != nil && tl.Annotations.ReadOnlyHint
 		if ro == writes[tl.Name] {
