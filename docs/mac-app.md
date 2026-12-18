@@ -155,7 +155,7 @@ All of these already go through to a joined machine's works.
 - When the work's status becomes "asks permission" or "has a question", broadcast `{"type":"prompt","id":"<work>","prompt":{…}}`.
 - Broadcast `{"type":"prompt","id":"<work>"}` with no prompt when it clears.
 
-**Lasagna's own approvals** (ticket_create, pr_create) keep their existing API. The app shows them as cards too.
+**Lasagna's own approvals** (ticket_create, pr_create, work_move) keep their existing API. The app shows them as cards too.
 
 The prompt routes go through to nodes and join the node allow-list.
 
