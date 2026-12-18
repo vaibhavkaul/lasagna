@@ -74,3 +74,11 @@ func UseNodeCertRenewal(before, every time.Duration) (restore func()) {
 	nodeCertRenewBefore, nodeCertCheckEvery = before, every
 	return func() { nodeCertRenewBefore, nodeCertCheckEvery = ob, oe }
 }
+
+// UseAgentMovePoll makes a move waiting for its agent's turn to end look
+// every d (tests); restore puts it back.
+func UseAgentMovePoll(d time.Duration) (restore func()) {
+	old := agentMovePoll
+	agentMovePoll = d
+	return func() { agentMovePoll = old }
+}
