@@ -49,6 +49,7 @@ struct DetailsPanel: View, Equatable {
                     }
                 }
                 }
+                if store.use.showsRepos(work) {
                 section("Repos") {
                     if (work.repos ?? []).isEmpty { none }
                     ForEach(work.repos ?? [], id: \.name) { r in
@@ -57,7 +58,7 @@ struct DetailsPanel: View, Equatable {
                                 RepoBadge(name: r.name)
                                 Text(r.name).font(.ui(size: 13, weight: .medium))
                             }
-                            if let b = r.branch, !b.isEmpty {
+                            if let b = r.branch, !b.isEmpty, store.use.show.branches {
                                 HStack(spacing: 5) {
                                     Image(systemName: "arrow.triangle.branch").font(.ui(size: 10))
                                     Text(b).font(Theme.mono).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
@@ -67,6 +68,7 @@ struct DetailsPanel: View, Equatable {
                             }
                         }
                     }
+                }
                 }
                 if !work.allPRs.isEmpty {
                 section("Pull requests") {

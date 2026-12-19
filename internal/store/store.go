@@ -144,6 +144,8 @@ var columns = []struct{ table, name, decl string }{
 	{"works", "pinned", "INTEGER NOT NULL DEFAULT 0"},
 	// A work's own Approvals setting: on, off, or '' for the settings.
 	{"works", "auto_approve", "TEXT NOT NULL DEFAULT ''"},
+	// A work made in a plain folder, without the work dir's repos.
+	{"works", "plain", "INTEGER NOT NULL DEFAULT 0"},
 	{"work_tickets", "checked_at", "INTEGER NOT NULL DEFAULT 0"},
 	// A linked PR's comments and reviews, counted for workflows.
 	{"work_prs", "comments", "INTEGER NOT NULL DEFAULT 0"},
@@ -384,8 +386,8 @@ func (s *Store) Insert(w api.Work) (api.Work, error) {
 	if w.Status == "" {
 		w.Status = api.StatusStarting
 	}
-	_, err := s.db.Exec(`INSERT INTO works (id, summary, folder, session, status, created_at, parent_id, handoff, ticket_space) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		w.ID, w.Summary, w.Folder, w.Session, w.Status, w.Created, w.ParentID, w.Handoff, w.TicketSpace)
+	_, err := s.db.Exec(`INSERT INTO works (id, summary, folder, session, status, created_at, parent_id, handoff, ticket_space, plain) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		w.ID, w.Summary, w.Folder, w.Session, w.Status, w.Created, w.ParentID, w.Handoff, w.TicketSpace, w.Plain)
 	if err != nil {
 		return api.Work{}, err
 	}
@@ -395,8 +397,8 @@ func (s *Store) Insert(w api.Work) (api.Work, error) {
 // Get returns one work with its tickets and repos.
 func (s *Store) Get(id string) (api.Work, error) {
 	var w api.Work
-	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, status_detail, error, created_at, completed_at, parent_id, handoff, ticket_space, pinned, auto_approve FROM works WHERE id = ?`, id).
-		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.StatusDetail, &w.Error, &w.Created, &w.Completed, &w.ParentID, &w.Handoff, &w.TicketSpace, &w.Pinned, &w.AutoApprove)
+	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, status_detail, error, created_at, completed_at, parent_id, handoff, ticket_space, pinned, auto_approve, plain FROM works WHERE id = ?`, id).
+		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.StatusDetail, &w.Error, &w.Created, &w.Completed, &w.ParentID, &w.Handoff, &w.TicketSpace, &w.Pinned, &w.AutoApprove, &w.Plain)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.Work{}, ErrNotFound
 	}

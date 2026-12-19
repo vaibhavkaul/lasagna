@@ -168,6 +168,7 @@ struct QuickPills: View {
         let repos = model.repos
         let repo = draft.repo(in: repos)
         FlowLayout(spacing: 8, lineSpacing: 8) {
+            if store.use.show.repos {
             Menu {
                 Button { draft.pickedRepo = nil } label: {
                     check(draft.pickedRepo == nil, "Detect from the summary")
@@ -182,6 +183,7 @@ struct QuickPills: View {
             }
             .quickMenu()
             .help("The repo: Plan mode and pairing follow it")
+            }
 
             Menu {
                 Button { draft.node = "" } label: { check(draft.node.isEmpty, machineLine("This Mac", node: "")) }

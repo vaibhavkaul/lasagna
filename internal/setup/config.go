@@ -49,6 +49,17 @@ type Config struct {
 	// Approvals is what Lasagna approves without asking: PRs, tickets,
 	// and the repos and Jira spaces that applies to.
 	Approvals Approvals `yaml:"approvals,omitempty"`
+	// Use is how this machine's Lasagna is used: Settings > Your Lasagna.
+	Use Use `yaml:"use,omitempty"`
+}
+
+// Use is the Your Lasagna setting. Mode is developer (unset) or everyday;
+// Show holds only the switches turned away from the mode's preset; Folder
+// is where works without repos start (unset means ~/Documents/Lasagna).
+type Use struct {
+	Mode   string          `yaml:"mode,omitempty"`
+	Show   map[string]bool `yaml:"show,omitempty"`
+	Folder string          `yaml:"folder,omitempty"`
 }
 
 // Approvals is the Approvals setting. PRs is ask (unset), drafts or all;

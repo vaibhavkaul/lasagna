@@ -35,7 +35,7 @@ struct WorkWindowContent: View {
             } else if let w = store.work(workID) {
                 HStack(spacing: 0) {
                     WorkView(work: w)
-                    if pane.showDetails {
+                    if pane.showDetails && store.use.show.results {
                         ResizeHandle(width: $store.detailsWidth, pane: .details, direction: -1)
                         RightPanel(work: w)
                             .equatable()

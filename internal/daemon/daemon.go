@@ -264,6 +264,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /providers/aws/networks", guard(s.awsNetworksHandler))
 	mux.HandleFunc("GET /appearance", guard(s.appearanceHandler))
 	mux.HandleFunc("PUT /appearance", guard(s.setAppearanceHandler))
+	mux.HandleFunc("GET /use", guard(s.useHandler))
+	mux.HandleFunc("PUT /use", guard(s.setUseHandler))
 	mux.HandleFunc("GET /settings/approvals", guard(s.approvalSettingsHandler))
 	mux.HandleFunc("PUT /settings/approvals", guard(s.setApprovalSettingsHandler))
 	mux.HandleFunc("GET /helpers", guard(s.helpersHandler))
@@ -510,8 +512,22 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 		}
 		id = work.NewID()
 	}
+	// Without repos (Your Lasagna's Repos off) the work runs in a plain
+	// folder of the user's; else in one in Lasagna's state, beside the
+	// work dir.
+	use := useOf(cfg.Use)
+	plain := !use.Show.Repos
+	if req.Plain != nil {
+		plain = *req.Plain
+	}
 	folder := filepath.Join(s.StateDir, "work", id)
-	if err := os.MkdirAll(folder, 0o755); err != nil {
+	var err error
+	if plain {
+		folder, err = plainFolder(use.Folder, id, summary)
+	} else {
+		err = os.MkdirAll(folder, 0o755)
+	}
+	if err != nil {
 		return api.Work{}, err
 	}
 	command := req.Command
@@ -529,14 +545,14 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 		status = api.StatusQueued
 	}
 	if _, err := s.Store.Insert(api.Work{ID: id, Summary: summary, Folder: folder, Session: id, Status: status,
-		ParentID: req.ParentID, Handoff: strings.TrimSpace(req.Handoff), TicketSpace: ticketSpace}); err != nil {
-		_ = os.RemoveAll(folder)
+		ParentID: req.ParentID, Handoff: strings.TrimSpace(req.Handoff), TicketSpace: ticketSpace, Plain: plain}); err != nil {
+		_ = removeFolder(api.Work{Folder: folder, Plain: plain})
 		return api.Work{}, err
 	}
 	// From here a failure takes the half-made work away again.
 	fail := func(err error) (api.Work, error) {
 		s.forgetPair(id)
-		s.abandon(api.Work{ID: id, Session: id, Folder: folder})
+		s.abandon(api.Work{ID: id, Session: id, Folder: folder, Plain: plain})
 		return api.Work{}, err
 	}
 	for _, t := range tickets {
@@ -617,7 +633,7 @@ func (s *Server) takePlanMode(id string) bool {
 func (s *Server) abandon(w api.Work) {
 	_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
 	_ = s.Store.Delete(w.ID)
-	_ = os.RemoveAll(w.Folder)
+	_ = removeFolder(w)
 	s.emit(api.Event{Type: "removed", ID: w.ID})
 }
 
@@ -862,6 +878,9 @@ func (s *Server) start(w api.Work, command, prompt string) error {
 	}
 	if isClaude(command) {
 		workdir := s.config().Workdir
+		if w.Plain {
+			workdir = ""
+		}
 		flags, err := s.claudeFlags(w, workdir)
 		if err != nil {
 			return err

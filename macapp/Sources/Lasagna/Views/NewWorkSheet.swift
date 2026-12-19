@@ -49,6 +49,16 @@ struct NewWorkSheet: View {
                         Task { draft.images += await Attachments.load(pasted) }
                         return .handled
                     }
+                if let kinds = store.use.kinds, !kinds.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(kinds, id: \.self) { k in
+                            Chip(title: k.label, on: draft.summary.hasPrefix(k.prompt)) {
+                                draft.summary = WorkKind.start(k, summary: draft.summary, kinds: kinds)
+                                summaryFocused = true
+                            }
+                        }
+                    }
+                }
                 if !keys.isEmpty {
                     HStack(spacing: 6) {
                         Text("Links").font(.ui(size: 12)).foregroundStyle(Palette.muted)

@@ -11,6 +11,8 @@ struct WorkRow: View {
     /// Set for a work on a cloud Lasagna machine: its provider and whether
     /// it sleeps or is waking.
     var cloud: CloudWorkLine?
+    /// Your Lasagna's Branches switch: off leaves the branch out.
+    var branches = true
     @State private var hovering = false
 
     /// A work's cloud machine as its row shows it.
@@ -36,6 +38,11 @@ struct WorkRow: View {
                 if let first = work.repoNames.first {
                     RepoBadge(name: first)
                     Text(Self.repoLine(work))
+                        .lineLimit(1)
+                        .foregroundStyle(selectedText ?? Palette.muted)
+                } else if work.plain == true, let folder = work.folder {
+                    Image(systemName: "folder").font(.ui(size: 10, weight: .medium)).foregroundStyle(selectedText ?? Palette.faint)
+                    Text((folder as NSString).lastPathComponent)
                         .lineLimit(1)
                         .foregroundStyle(selectedText ?? Palette.muted)
                 } else {
@@ -75,9 +82,9 @@ struct WorkRow: View {
                 .truncationMode(.tail)
 
             HStack(spacing: 5) {
-                Image(systemName: Self.secondIcon(work))
+                Image(systemName: Self.secondIcon(work, branches: branches))
                     .font(.ui(size: 10, weight: .medium))
-                Text(Self.secondLine(work))
+                Text(Self.secondLine(work, branches: branches))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if let c = cloud {
@@ -122,17 +129,17 @@ struct WorkRow: View {
         return String(name.prefix(2)).uppercased()
     }
 
-    static func secondIcon(_ w: Work) -> String {
+    static func secondIcon(_ w: Work, branches: Bool = true) -> String {
         if w.isRemote { return "desktopcomputer" }
         if w.tickets?.isEmpty == false { return "ticket" }
         if (w.repos ?? []).isEmpty && !(w.linkedPrs ?? []).isEmpty { return "arrow.triangle.pull" }
-        return "arrow.triangle.branch"
+        return branches ? "arrow.triangle.branch" : "text.bubble"
     }
 
-    static func secondLine(_ w: Work) -> String {
+    static func secondLine(_ w: Work, branches: Bool = true) -> String {
         if w.isRemote { return "on \(w.node ?? "")" }
         if let t = w.tickets?.first { return t.key + (t.title.map { " · " + $0 } ?? "") }
-        if let b = w.repos?.first?.branch, !b.isEmpty { return b }
+        if branches, let b = w.repos?.first?.branch, !b.isEmpty { return b }
         if let prs = w.linkedPrs, !prs.isEmpty { return prs.prefix(3).map { "#\($0.number)" }.joined(separator: " · ") }
         return w.statusDetail ?? ""
     }

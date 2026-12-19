@@ -47,6 +47,8 @@ struct Work: Codable, Identifiable, Hashable {
     var workflowAsks: [WorkflowRun]?
     /// The teammate pairing on it, when one is.
     var pair: WorkPair?
+    /// Made in a plain folder of the user's, without repos.
+    var plain: Bool?
 
     var isPinned: Bool { pinned ?? false }
     var isRemote: Bool { node != nil && node != "" }
@@ -236,7 +238,7 @@ struct NodeUpdate: Codable, Hashable {
 /// What an event on GET /events is about.
 enum EventType: String, Codable {
     case snapshot, created, updated, removed, status, chat, box, prompt
-    case nodes, update, workflows, workflow, teammates, pair, notify, appearance, delivery
+    case nodes, update, workflows, workflow, teammates, pair, notify, appearance, delivery, use
     /// A newer daemon's event, which the app skips.
     case unknown
 
@@ -258,6 +260,8 @@ struct Event: Codable {
     var boxActivity: BoxActivity?
     /// The machine's new mode and theme, on an "appearance" event.
     var appearance: AppearanceInfo?
+    /// The machine's new Your Lasagna setting, on a "use" event.
+    var use: UseInfo?
     /// What a workflow tells the user, on a "notify" event.
     var notice: Notice?
     /// The workflows' new list, on a "workflows" event.

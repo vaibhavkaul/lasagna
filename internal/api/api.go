@@ -85,6 +85,10 @@ type Work struct {
 	WorkflowAsks []WorkflowRun `json:"workflow_asks,omitempty"`
 	// Pair is the teammate pairing on the work, when one is.
 	Pair *WorkPair `json:"pair,omitempty"`
+	// Plain is set on a work made in a plain folder of the user's (Your
+	// Lasagna's Repos off): it has no work dir, no repos or worktrees, and
+	// completing it leaves its folder.
+	Plain bool `json:"plain,omitempty"`
 }
 
 // BuildBox is where a work's heavy commands run: a cloud machine at a
@@ -405,6 +409,9 @@ type CreateWork struct {
 	// Pair starts the work paired with this teammate (a login). Only this
 	// machine's works can have a pair.
 	Pair string `json:"pair,omitempty"`
+	// Plain makes the work in a plain folder rather than with the work
+	// dir's repos; unset follows Your Lasagna's Repos switch.
+	Plain *bool `json:"plain,omitempty"`
 }
 
 // Patch is the body of PATCH /works/{id}.
@@ -469,6 +476,8 @@ type Event struct {
 	// Appearance is the machine's new look, on an "appearance" event. It
 	// carries no themes; a client has them from GET /appearance.
 	Appearance *Appearance `json:"appearance,omitempty"`
+	// Use is the machine's new Your Lasagna setting, on a "use" event.
+	Use *Use `json:"use,omitempty"`
 	// Notice is what a workflow tells the user, on a "notify" event.
 	Notice *Notice `json:"notice,omitempty"`
 	// Workflows is the rules' new list, on a "workflows" event.
@@ -716,6 +725,56 @@ type Appearance struct {
 	Mode   string        `json:"mode"`
 	Theme  string        `json:"theme"`
 	Themes []theme.Theme `json:"themes,omitempty"`
+}
+
+// The ways of using Lasagna that Settings > Your Lasagna offers.
+const (
+	UseEveryday  = "everyday"
+	UseDeveloper = "developer"
+)
+
+// Use is GET /use, Settings > Your Lasagna: the mode, the switches for
+// what the apps show (the mode's preset with the user's changes), and
+// what new works start with. Every UI on the machine reads it and follows
+// a "use" event.
+type Use struct {
+	Mode string  `json:"mode"`
+	Show UseShow `json:"show"`
+	// Custom is set when a switch differs from the mode's preset.
+	Custom bool `json:"custom"`
+	// Folder is where works start when Show.Repos is off: each in a
+	// folder of its own inside it.
+	Folder string `json:"folder"`
+	// Kinds are the kinds of work New work suggests.
+	Kinds []WorkKind `json:"kinds"`
+}
+
+// UseShow is what the apps show. A part that is off still shows on a work
+// that has it (a PR card on a work with a PR). Repos off also starts new
+// works in a plain folder, without the work dir's repos.
+type UseShow struct {
+	Results  bool `json:"results"`
+	Repos    bool `json:"repos"`
+	Changes  bool `json:"changes"`
+	PRs      bool `json:"prs"`
+	Branches bool `json:"branches"`
+	Terminal bool `json:"terminal"`
+}
+
+// WorkKind is a kind of work New work suggests: its label, and how the
+// summary starts when it is picked.
+type WorkKind struct {
+	Label  string `json:"label"`
+	Prompt string `json:"prompt"`
+}
+
+// SetUse is PUT /use. Mode picks a mode and resets the switches to its
+// preset; Show sets the switches; Folder sets where works without repos
+// start ("" for the default). An absent field is left as it is.
+type SetUse struct {
+	Mode   string   `json:"mode,omitempty"`
+	Show   *UseShow `json:"show,omitempty"`
+	Folder *string  `json:"folder,omitempty"`
 }
 
 // SetAppearance is PUT /appearance; an empty field is left as it is.

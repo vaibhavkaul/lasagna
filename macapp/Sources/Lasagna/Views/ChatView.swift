@@ -164,20 +164,26 @@ struct WorkHeader: View, Equatable {
             if !store.teammates.isEmpty {
                 TakeButton(work: work)
             }
-            ShipButton(work: work)
-            HStack(spacing: 2) {
-                IconButton(symbol: "bubble.left.and.text.bubble.right", help: "Chat", active: !pane.showTerminal) {
-                    pane.showTerminal = false
-                }
-                IconButton(symbol: "terminal", help: "Terminal (⌘T)", active: pane.showTerminal) {
-                    pane.showTerminal = true
-                }
+            if store.use.showsShip(work) {
+                ShipButton(work: work)
             }
-            .padding(2)
-            .surface(Palette.sidebar, radius: 9)
+            if store.use.show.terminal || pane.showTerminal {
+                HStack(spacing: 2) {
+                    IconButton(symbol: "bubble.left.and.text.bubble.right", help: "Chat", active: !pane.showTerminal) {
+                        pane.showTerminal = false
+                    }
+                    IconButton(symbol: "terminal", help: "Terminal (⌘T)", active: pane.showTerminal) {
+                        pane.showTerminal = true
+                    }
+                }
+                .padding(2)
+                .surface(Palette.sidebar, radius: 9)
+            }
             IconButton(symbol: "iphone", help: "Open on Phone…") { store.sheet = .phone(work.id) }
-            IconButton(symbol: "sidebar.right", help: "Details (⌥⌘0)", active: pane.showDetails) {
-                pane.showDetails.toggle()
+            if store.use.show.results {
+                IconButton(symbol: "sidebar.right", help: "Details (⌥⌘0)", active: pane.showDetails) {
+                    pane.showDetails.toggle()
+                }
             }
             if pane.isPopout {
                 IconButton(symbol: "arrow.down.left.square", help: "Move Back to Main Window") { store.popIn(work.id) }
@@ -197,8 +203,10 @@ struct WorkHeader: View, Equatable {
                 Button(work.isPinned ? "Unpin" : "Pin to Top") { store.pin(work.id, !work.isPinned) }
                     .disabled(work.isOffline)
                 AutoApproveMenu(work: work)
-                Button("Show Diff") { store.sheet = .diff(work.id) }
-                    .disabled(work.isOffline)
+                if store.use.showsChanges(work) {
+                    Button("Show Diff") { store.sheet = .diff(work.id) }
+                        .disabled(work.isOffline)
+                }
                 Menu("Get a review profile's take") { TakeMenuItems(work: work) }
                 PairMenuItems(work: work)
                 Button("Open Folder in Finder") { store.openFolder(work) }
@@ -283,7 +291,7 @@ struct ChatView: View {
                         // One view per row, so the stack can build only
                         // the rows on screen.
                         ForEach(shown) { item in
-                            ChatRow(item: item, work: work, changes: layout.changes(for: item.id))
+                            ChatRow(item: item, work: work, changes: store.use.showsChanges(work) ? layout.changes(for: item.id) : nil)
                                 .equatable()
                                 .id(item.id)
                         }

@@ -342,6 +342,16 @@ final class DaemonClient: @unchecked Sendable {
         body["theme"] = theme
         return try AppearanceInfo.decode(try await send(request("PUT", "/appearance", body: try JSONEncoder().encode(body))))
     }
+    /// Settings > Your Lasagna.
+    func use() async throws -> UseInfo {
+        try JSON.decoder.decode(UseInfo.self, from: try await send(request("GET", "/use")))
+    }
+    /// Picks a mode (resetting its switches), sets the switches, or sets
+    /// the folder ("" for the default); nil leaves each as it is.
+    func setUse(mode: String? = nil, show: UseShow? = nil, folder: String? = nil) async throws -> UseInfo {
+        struct Set: Encodable { var mode: String?; var show: UseShow?; var folder: String? }
+        return try await call("PUT", "/use", Set(mode: mode, show: show, folder: folder))
+    }
     func setWeb(_ on: Bool) async throws -> WebStatus { try await call("POST", "/web", ["enabled": on]) }
     func invite() async throws -> NodeInvite { try await call("POST", "/nodes/invite", [String: String]()) }
     func removeNode(_ idOrName: String) async throws {

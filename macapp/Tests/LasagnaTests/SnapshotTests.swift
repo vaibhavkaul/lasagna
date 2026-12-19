@@ -277,6 +277,21 @@ final class SnapshotTests: XCTestCase {
             ("update-up-to-date", AnyView(UpdateWindow().environment(updateStore(.upToDate, latest: nil))), CGSize(width: 440, height: 140)),
             ("settings-updates", AnyView(Form { UpdateSettingsSection() }.formStyle(.grouped)
                 .environment(updateStore(.idle))), CGSize(width: 620, height: 400)),
+            ("your-lasagna", AnyView(YourLasagnaSettings().environment({
+                let s = SampleData.store()
+                s.use = .everydaySample
+                return s
+            }())), CGSize(width: 820, height: 760)),
+            ("everyday-main", AnyView(RootView().environment({
+                let s = SampleData.store()
+                s.use = .everydaySample
+                return s
+            }())), CGSize(width: 1360, height: 700)),
+            ("new-work-everyday", AnyView(NewWorkSheet().environment({
+                let s = SampleData.store()
+                s.use = .everydaySample
+                return s
+            }())), CGSize(width: 520, height: 460)),
             ("teammates-page", AnyView(RootView().environment({
                 let s = SampleData.withTeammates(SampleData.store())
                 s.showTeammates = true

@@ -526,6 +526,8 @@ final class AppStore {
     var machinePlans: [String: MachinePlan] = [:]
     var completedCount = 0
     var search = ""
+    /// Settings > Your Lasagna, as the daemon last said.
+    var use = UseInfo.initial
     /// The main window's chat-or-terminal, summary editing and details
     /// panel. Each pop-out has a pane of its own.
     let main = WorkPane()
@@ -866,6 +868,17 @@ final class AppStore {
         if let a = try? await client.appearance() { ThemeStore.shared.apply(a) }
     }
 
+    /// Reads Your Lasagna from the daemon. One from before the setting has
+    /// none, and the app stays as it was.
+    func loadUse() async {
+        if let u = try? await client.use() { use = u }
+    }
+
+    /// Changes Your Lasagna; every UI on the machine follows.
+    func setUse(mode: String? = nil, show: UseShow? = nil, folder: String? = nil) async throws {
+        use = try await client.setUse(mode: mode, show: show, folder: folder)
+    }
+
     /// Changes the machine's look; every UI on it follows.
     func setAppearance(mode: String? = nil, theme: String? = nil) async throws {
         ThemeStore.shared.apply(try await client.setAppearance(mode: mode, theme: theme))
@@ -883,6 +896,7 @@ final class AppStore {
             // Chats missed events while away: each loads again when opened.
             mutate { s in for id in s.chats.keys { s.chats[id]?.loaded = false } }
             Task { await loadAppearance() }
+            Task { await loadUse() }
             for id in [selectedID].compactMap({ $0 }) + popouts {
                 // Missed while away: load the chat again.
                 Task { await loadChat(id); await loadPrompt(id) }
@@ -985,6 +999,7 @@ final class AppStore {
         if ev.type == .notify, let n = ev.notice {
             notifier?.post(n, workTitle: n.work.flatMap { work($0)?.summary }, front: front, settings: settings)
         }
+        if ev.type == .use, let u = ev.use { use = u }
         if ev.type == .appearance, let a = ev.appearance {
             ThemeStore.shared.apply(a)
             if ThemeStore.shared.current == nil { Task { await loadAppearance() } }

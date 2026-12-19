@@ -7,6 +7,7 @@ import { h, Fragment } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
 import { ls, api, enc, fail, Badge, Sheet, Switch, Dot, DotKind, copyText, useNow, ago, safeHref } from './common';
 import * as Look from './theme';
+import * as Use from './use';
 
 // ---- formatting ------------------------------------------------------------
 
@@ -111,10 +112,10 @@ function seen(at?: number) {
 
 // ---- the frame -------------------------------------------------------------
 
-const TABS: [string, string][] = [['machines', 'Machines'], ['models', 'Models'], ['approvals', 'Approvals'], ['web', 'Web'], ['appearance', 'Appearance']];
+const TABS: [string, string][] = [['use', 'Your Lasagna'], ['machines', 'Machines'], ['models', 'Models'], ['approvals', 'Approvals'], ['web', 'Web'], ['appearance', 'Appearance']];
 
 export function Settings({ tab: asked, machines, nodes, works, host, onRefresh, onPick, onLogout, onClose }: any) {
-  const [tab, setTab] = useState(asked || ls.get('settingsTab') || 'machines');
+  const [tab, setTab] = useState(asked || ls.get('settingsTab') || 'use');
   useEffect(() => { ls.set('settingsTab', tab); }, [tab]);
   return (
     <Sheet title="Settings" onClose={onClose} wide cls="settings">
@@ -126,12 +127,80 @@ export function Settings({ tab: asked, machines, nodes, works, host, onRefresh, 
         <span class="grow" />
         <button class="btn" onClick={onClose}>Done</button>
       </div>
+      {tab === 'use' && <UseSettings />}
       {tab === 'machines' && <MachinesSettings machines={machines} nodes={nodes} works={works} host={host} onRefresh={onRefresh} onPick={onPick} />}
       {tab === 'models' && <ModelsSettings />}
       {tab === 'approvals' && <ApprovalsSettings />}
       {tab === 'web' && <WebSettings onLogout={onLogout} />}
       {tab === 'appearance' && <AppearanceSettings />}
     </Sheet>
+  );
+}
+
+// ---- Your Lasagna ----------------------------------------------------------
+
+const MODES: [string, string, string][] = [
+  ['everyday', '▤', 'Research, docs, tickets and answers. Code tools stay out of the way.'],
+  ['developer', '⌘', 'Everything: repos, code changes, pull requests, branches and the terminal.'],
+];
+const SWITCHES: [keyof Use.UseShow, string, string][] = [
+  ['results', 'Results and sources panel', 'Docs, sources and linked items beside a work.'],
+  ['repos', 'Repos in New work', 'Off: works start in a folder of their own, without repos.'],
+  ['changes', 'Code changes', 'The diff and changed files on a work.'],
+  ['prs', 'Pull requests', 'The PR button and PR card on a work.'],
+  ['branches', 'Branches and worktrees', 'The branch on a work and in the list of works.'],
+  ['terminal', 'Terminal', 'The Chat and Terminal switch on a work.'],
+];
+
+// The way Lasagna is used: a mode sets every switch to its preset, and each
+// switch can then be changed. Kept by the daemon, so every app matches.
+function UseSettings() {
+  const u = Use.useUse();
+  const [folder, setFolder] = useState(u.folder);
+  useEffect(() => { Use.load(); }, []);
+  useEffect(() => { setFolder(u.folder); }, [u.folder]);
+  const set = (req: any) => Use.change(req).catch(fail);
+  return (
+    <div class="set-pad set-stack">
+      <div class="set-sub">
+        <div class="set-sh">How do you use Lasagna?</div>
+        <div class="themes" role="radiogroup" aria-label="Mode">
+          {MODES.map(([k, icon, about]) => (
+            <button key={k} role="radio" aria-checked={u.mode === k} class={'theme-opt' + (u.mode === k ? ' on' : '')} onClick={() => set({ mode: k })}>
+              <span aria-hidden="true">{icon}</span>
+              <span class="grow"><b>{Use.title(k)}</b><small class="muted">{about}</small></span>
+            </button>
+          ))}
+        </div>
+        <div class="small muted">Switching only changes what you see and how new works start. Nothing is uninstalled and running works keep going. A hidden part still shows on a work that has it, such as a pull request.</div>
+      </div>
+      <div class="set-sub">
+        <div class="row" style="justify-content:space-between">
+          <div class="set-sh">What you see</div>
+          {u.custom && <span class="small muted">Custom · <button class="btn quiet" onClick={() => set({ mode: u.mode })}>Reset to {Use.title(u.mode)}</button></span>}
+        </div>
+        {SWITCHES.map(([k, t, about]) => (
+          <div class="helpers-t" key={k}>
+            <span class="grow"><div style="font-weight:500;font-size:13px">{t}</div><div class="small muted">{about}</div></span>
+            <Switch on={u.show[k]} label={t} onChange={(on: boolean) => set({ show: { ...u.show, [k]: on } })} />
+          </div>
+        ))}
+      </div>
+      <div class="set-sub">
+        <div class="set-sh">New works start in</div>
+        {u.show.repos ? <div class="small muted">Your repos: each work picks the repo it needs and gets a worktree of its own.</div> : (
+          <form class="row" onSubmit={(e: Event) => { e.preventDefault(); set({ folder }); }}>
+            <input class="field grow mono" value={folder} onInput={(e: any) => setFolder(e.target.value)} aria-label="Folder for new works" />
+            <button class="btn" type="submit" disabled={folder === u.folder}>Save</button>
+          </form>
+        )}
+        {!u.show.repos && <div class="small muted">Each work gets a folder of its own here, made when it starts.</div>}
+      </div>
+      <div class="set-sub">
+        <div class="set-sh">New work suggests</div>
+        <div class="small muted">{u.kinds?.length ? u.kinds.map((k) => k.label).join(' · ') : 'Nothing: you describe each work yourself.'}</div>
+      </div>
+    </div>
   );
 }
 

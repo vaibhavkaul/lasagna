@@ -225,6 +225,11 @@ func (s *Server) createRemote(w http.ResponseWriter, r *http.Request, req api.Cr
 		return
 	}
 	req.Node = ""
+	if req.Plain == nil {
+		// The joined machine follows this one's Your Lasagna.
+		plain := !s.Use().Show.Repos
+		req.Plain = &plain
+	}
 	if node, local := splitRemote(req.ParentID); isRemote(req.ParentID) && node == n.Name {
 		req.ParentID = local
 	} else {
