@@ -2317,10 +2317,12 @@ function Complete({ w, onClose }: any) {
   const [unsaved, setUnsaved] = useState<any[] | null>(null);
   const [busy, run] = useAction();
   useEffect(() => { api(wpath(w.id) + '/unsaved').then((u: any) => setUnsaved(u || [])).catch(() => setUnsaved([])); }, [w.id]);
-  // An Everyday work's output folder: all kept unless ticked for the Trash.
-  const [files, setFiles] = useState<any[]>([]);
+  // An Everyday work's files (null while loading): all kept unless ticked
+  // for the Trash.
+  const [files, setFiles] = useState<any[] | null>(null);
   const [trash, setTrash] = useState<string[]>([]);
-  useEffect(() => { if (w.output) api(wpath(w.id) + '/output/files').then((f: any) => setFiles(f || [])).catch(() => {}); }, [w.id, w.output]);
+  useEffect(() => { if (w.plain) api(wpath(w.id) + '/output/files').then((f: any) => setFiles(f || [])).catch(() => setFiles([])); }, [w.id]);
+  const use = Use.useUse();
   const tick = (name: string, on: boolean) => setTrash((t) => (on ? [...t, name] : t.filter((x) => x !== name)));
   const go = (discard: boolean) => run(async () => {
     const body: any = discard ? { discard: true } : {};
@@ -2332,15 +2334,18 @@ function Complete({ w, onClose }: any) {
     <Sheet title="Complete this work?" onClose={onClose}>
       <h2>Complete this work?</h2>
       <div style="color:var(--text2)">{w.summary}</div>
-      <div class="surface" style="padding:12px;display:flex;flex-direction:column;gap:8px;font-size:13px;background:var(--canvas)">
-        <span class="small muted">The agent stops, and these go:</span>
-        {(w.repos || []).map((r: any) => <div class="line" key={r.name}><Badge name={r.name} /><span>{r.name} worktree</span>{r.branch && <span class="mono muted t">{r.branch}</span>}</div>)}
-        <div class="line"><span class="faint" style="width:16px">▢</span>The work's folder and attachments</div>
-      </div>
-      <span class="small muted">Its summary, tickets, PRs and docs stay in History.</span>
-      {w.output && files.length > 0 && (
+      {(!w.plain || (w.repos || []).length > 0) && (
+        <div class="surface" style="padding:12px;display:flex;flex-direction:column;gap:8px;font-size:13px;background:var(--canvas)">
+          <span class="small muted">The agent stops, and these go:</span>
+          {(w.repos || []).map((r: any) => <div class="line" key={r.name}><Badge name={r.name} /><span>{r.name} worktree</span>{r.branch && <span class="mono muted t">{r.branch}</span>}</div>)}
+          {!w.plain && <div class="line"><span class="faint" style="width:16px">▢</span>The work's folder and attachments</div>}
+        </div>
+      )}
+      {w.plain && files && files.length === 0 && <div style="color:var(--text2);font-size:13px">Nothing was saved by this work, so nothing is removed.</div>}
+      {w.plain && files && files.length > 0 && (
         <div class="surface" style="padding:12px;display:flex;flex-direction:column;gap:6px;font-size:13px;background:var(--canvas)">
-          <span class="small muted">Kept in <span class="mono">{w.output}</span></span>
+          <span class="small muted">Files from this work</span>
+          <span class="small muted">{w.output ? <>Kept in <span class="mono">{w.output}</span></> : <>Kept in a new folder in <span class="mono">{use.folder}</span></>}</span>
           {files.slice(0, 12).map((f: any) => (
             <label class="line" key={f.name} style="cursor:pointer">
               <input type="checkbox" checked={trash.includes(f.name)} onChange={(e: any) => tick(f.name, e.target.checked)} />
@@ -2352,6 +2357,7 @@ function Complete({ w, onClose }: any) {
           <span class={'small ' + (trash.length ? 'c-warning' : 'muted')}>{trash.length ? 'Ticked files go to the Trash, where you can put them back. The rest is kept.' : 'Everything here is kept. Tick files to move them to the Trash.'}</span>
         </div>
       )}
+      <span class="small muted">Its summary, tickets, PRs and docs stay in History.</span>
       {unsaved && unsaved.length > 0 && (
         <div style="background:color-mix(in srgb, var(--warning) 9%, transparent);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:6px">
           <b class="c-warning" style="font-size:13px">Not completed: this holds work saved nowhere else</b>

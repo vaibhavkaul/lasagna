@@ -10,8 +10,9 @@ struct CompleteSheet: View {
     @State private var unsaved: [Unsaved]?
     @State private var busy = false
     @State private var error: String?
-    /// The work's output folder, and the files ticked for the Trash.
-    @State private var files: [OutputFile] = []
+    /// An Everyday work's files (nil while loading), and the ones ticked
+    /// for the Trash.
+    @State private var files: [OutputFile]?
     @State private var trash: Set<String> = []
 
     var body: some View {
@@ -19,28 +20,37 @@ struct CompleteSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Complete this work?").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
             Text(w?.summary ?? workID).font(.ui(size: 14)).foregroundStyle(Palette.text2).lineLimit(3)
-            VStack(alignment: .leading, spacing: 8) {
-                Text("The agent stops, and these go:").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
-                ForEach(w?.repos ?? [], id: \.name) { r in
-                    HStack(spacing: 8) {
-                        RepoBadge(name: r.name)
-                        Text("\(r.name) worktree").foregroundStyle(Palette.text)
-                        if let b = r.branch { Text(b).font(Theme.mono).foregroundStyle(Palette.muted).lineLimit(1) }
+            let plain = w?.plain == true
+            if !plain || !(w?.repos ?? []).isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("The agent stops, and these go:").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
+                    ForEach(w?.repos ?? [], id: \.name) { r in
+                        HStack(spacing: 8) {
+                            RepoBadge(name: r.name)
+                            Text("\(r.name) worktree").foregroundStyle(Palette.text)
+                            if let b = r.branch { Text(b).font(Theme.mono).foregroundStyle(Palette.muted).lineLimit(1) }
+                        }
+                    }
+                    if !plain {
+                        HStack(spacing: 8) {
+                            Image(systemName: "folder").font(.ui(size: 11)).foregroundStyle(Palette.muted).frame(width: 16)
+                            Text("The work's folder and attachments").foregroundStyle(Palette.text)
+                        }
                     }
                 }
-                HStack(spacing: 8) {
-                    Image(systemName: "folder").font(.ui(size: 11)).foregroundStyle(Palette.muted).frame(width: 16)
-                    Text("The work's folder and attachments").foregroundStyle(Palette.text)
+                .font(.ui(size: 13))
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .surface(Palette.canvas, radius: 12)
+            }
+            if plain, let files {
+                if files.isEmpty {
+                    Text("Nothing was saved by this work, so nothing is removed.").font(.ui(size: 13)).foregroundStyle(Palette.text2)
+                } else {
+                    OutputKeepList(folder: keptIn(w), files: files, trash: $trash)
                 }
             }
-            .font(.ui(size: 13))
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .surface(Palette.canvas, radius: 12)
             Text("Its summary, tickets, PRs and docs stay in History.").font(.ui(size: 12)).foregroundStyle(Palette.muted)
-            if let out = w?.output, !out.isEmpty, !files.isEmpty {
-                OutputKeepList(folder: out, files: files, trash: $trash)
-            }
             if let unsaved, !unsaved.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Label("Not completed: this holds work saved nowhere else", systemImage: "exclamationmark.triangle.fill")
@@ -79,7 +89,7 @@ struct CompleteSheet: View {
         .frame(width: 480)
         .background(Palette.card)
         .task {
-            if let out = store.work(workID)?.output, !out.isEmpty {
+            if store.work(workID)?.plain == true {
                 files = (try? await store.client.outputFiles(workID)) ?? []
             }
             do {
@@ -91,12 +101,19 @@ struct CompleteSheet: View {
         }
     }
 
+    /// Where kept files end up: the work's output folder, or a new one in
+    /// the Everyday folder.
+    private func keptIn(_ w: Work?) -> String {
+        if let out = w?.output, !out.isEmpty { return "Kept in \((out as NSString).abbreviatingWithTildeInPath)" }
+        return "Kept in a new folder in \((store.use.folder as NSString).abbreviatingWithTildeInPath)"
+    }
+
     private func complete(discard: Bool) {
         busy = true
         error = nil
         Task {
             do {
-                _ = try await store.client.complete(workID, discard: discard, trash: files.map(\.name).filter(trash.contains))
+                _ = try await store.client.complete(workID, discard: discard, trash: (files ?? []).map(\.name).filter(trash.contains))
                 // As the daemon's event would: the main window moves on,
                 // and the work's own window closes.
                 store.receive(Event(type: .removed, id: workID))
@@ -116,9 +133,10 @@ struct CompleteSheet: View {
     }
 }
 
-/// Complete's list of a work's output folder: everything is kept unless
+/// Complete's list of an Everyday work's files: everything is kept unless
 /// ticked, and ticked files go to the Trash, where they can be put back.
 struct OutputKeepList: View {
+    /// Where the kept files go, as a line.
     let folder: String
     let files: [OutputFile]
     @Binding var trash: Set<String>
@@ -126,8 +144,8 @@ struct OutputKeepList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Kept in \((folder as NSString).abbreviatingWithTildeInPath)")
-                .font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted).lineLimit(1).truncationMode(.middle)
+            Text("Files from this work").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
+            Text(folder).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1).truncationMode(.middle)
             ForEach(files.prefix(Self.shown), id: \.name) { f in
                 Toggle(isOn: Binding(get: { trash.contains(f.name) }, set: { if $0 { trash.insert(f.name) } else { trash.remove(f.name) } })) {
                     HStack(spacing: 8) {

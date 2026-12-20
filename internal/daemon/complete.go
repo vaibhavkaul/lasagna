@@ -42,23 +42,30 @@ func unsavedIn(w api.Work) []api.Unsaved {
 // docs. A work holding unsaved work is refused with what it holds, unless
 // discard, which throws that work away.
 func (s *Server) Complete(id string, discard bool) (api.Work, []api.Unsaved, error) {
+	w, unsaved, _, err := s.complete(id, discard, nil)
+	return w, unsaved, err
+}
+
+// complete is Complete that also moves the plain work's files named in
+// trash to the Trash; trashErr says which of them couldn't go (they stay).
+func (s *Server) complete(id string, discard bool, trash []string) (_ api.Work, _ []api.Unsaved, trashErr, _ error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	w, err := s.Store.Get(id)
 	if err != nil {
-		return api.Work{}, nil, err
+		return api.Work{}, nil, nil, err
 	}
 	if w.Status == api.StatusCompleted {
-		return w, nil, nil
+		return w, nil, nil, nil
 	}
 	unsaved := unsavedIn(w)
 	if len(unsaved) > 0 && !discard {
-		return w, unsaved, ErrUnsaved
+		return w, unsaved, nil, ErrUnsaved
 	}
 	// Anything the agent still waits on is answered no.
 	s.dropApprovals(id)
 	if _, err := s.Tmux.Run("kill-session", "-t", "="+w.Session); err != nil && !strings.Contains(err.Error(), "can't find") && !tmux.NoServer(err) {
-		return w, nil, err
+		return w, nil, nil, err
 	}
 	for _, r := range w.Repos {
 		if r.Worktree != "" {
@@ -66,7 +73,7 @@ func (s *Server) Complete(id string, discard bool) (api.Work, []api.Unsaved, err
 				// Checked above: nothing here is lost, or the user chose to
 				// discard it. --force also takes untracked files.
 				if err := removeWorktree(r.Path, r.Worktree); err != nil {
-					return w, nil, fmt.Errorf("removing the %s worktree: %w", r.Name, err)
+					return w, nil, nil, fmt.Errorf("removing the %s worktree: %w", r.Name, err)
 				}
 			}
 		}
@@ -75,15 +82,20 @@ func (s *Server) Complete(id string, discard bool) (api.Work, []api.Unsaved, err
 		// being discarded), so -D loses nothing that wasn't chosen.
 		_ = exec.Command("git", "-C", r.Path, "branch", "-D", r.Branch).Run()
 	}
+	if w.Plain {
+		if trashErr, err = s.keepFiles(&w, trash); err != nil {
+			return w, nil, nil, err
+		}
+	}
 	if err := s.removeFolder(w); err != nil {
-		return w, nil, err
+		return w, nil, trashErr, err
 	}
 	if err := s.Store.MarkCompleted(id, time.Now().Unix()); err != nil {
-		return w, nil, err
+		return w, nil, trashErr, err
 	}
 	s.forgetWork(id)
 	w, err = s.Store.Get(id)
-	return w, nil, err
+	return w, nil, trashErr, err
 }
 
 // removeWorktree removes a work's checkout of a repo. One git no longer
@@ -114,15 +126,13 @@ func (s *Server) completeHandler(w http.ResponseWriter, r *http.Request) {
 	if !decodeOptional(w, r, &req) {
 		return
 	}
-	wk, unsaved, err := s.Complete(r.PathValue("id"), req.Discard)
+	wk, unsaved, terr, err := s.complete(r.PathValue("id"), req.Discard, req.Trash)
 	if errors.Is(err, ErrUnsaved) {
 		writeJSON(w, http.StatusConflict, api.CompleteRefused{Unsaved: unsaved})
 		return
 	}
-	if err == nil && len(req.Trash) > 0 {
-		if terr := trashOutput(wk.Output, req.Trash); terr != nil {
-			err = fmt.Errorf("completed, but not every file went to the Trash: %w", terr)
-		}
+	if err == nil && terr != nil {
+		err = fmt.Errorf("completed, but not every file went to the Trash: %w", terr)
 	}
 	reply(w, http.StatusOK, wk, err)
 }

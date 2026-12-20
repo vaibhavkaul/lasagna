@@ -209,33 +209,35 @@ func (s *Server) removeFolder(w api.Work) error {
 	return nil
 }
 
-// OutputFiles lists a work's output folder, by name: what completing it
-// keeps unless the user picks some for the Trash.
-func (s *Server) OutputFiles(id string) ([]api.OutputFile, error) {
-	w, err := s.Store.Get(id)
-	if err != nil {
-		return nil, err
-	}
-	files := []api.OutputFile{}
-	if w.Output == "" {
-		return files, nil
-	}
-	entries, err := os.ReadDir(w.Output)
-	if os.IsNotExist(err) {
-		return files, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	for _, e := range entries {
+// userFile is one of a plain work's files the user may keep: where it is,
+// and the name it has, or will have, in the work's output folder.
+type userFile struct {
+	api.OutputFile
+	path    string
+	scratch bool
+}
+
+// userFiles lists what is the user's in a plain work: its output folder,
+// then whatever in its scratch folder Lasagna didn't write (attachments
+// one by one), each named as it will be in the output folder.
+func (s *Server) userFiles(w api.Work) []userFile {
+	var files []userFile
+	taken := map[string]bool{}
+	add := func(dir string, e os.DirEntry, scratch bool) {
 		info, err := e.Info()
 		if err != nil {
-			continue
+			return
 		}
-		f := api.OutputFile{Name: e.Name(), Size: info.Size(), Modified: info.ModTime().Unix(), Dir: e.IsDir()}
+		name := e.Name()
+		ext := filepath.Ext(name)
+		for i := 2; taken[name]; i++ {
+			name = fmt.Sprintf("%s %d%s", strings.TrimSuffix(e.Name(), ext), i, ext)
+		}
+		taken[name] = true
+		f := userFile{OutputFile: api.OutputFile{Name: name, Size: info.Size(), Modified: info.ModTime().Unix(), Dir: e.IsDir()}, path: filepath.Join(dir, e.Name()), scratch: scratch}
 		if f.Dir {
 			f.Size = 0
-			_ = filepath.WalkDir(filepath.Join(w.Output, e.Name()), func(_ string, d os.DirEntry, err error) error {
+			_ = filepath.WalkDir(f.path, func(_ string, d os.DirEntry, err error) error {
 				if err == nil && !d.IsDir() {
 					if i, err := d.Info(); err == nil {
 						f.Size += i.Size()
@@ -246,17 +248,108 @@ func (s *Server) OutputFiles(id string) ([]api.OutputFile, error) {
 		}
 		files = append(files, f)
 	}
+	if !w.Plain {
+		return nil
+	}
+	own := map[string]bool{}
+	for _, f := range lasagnaFiles {
+		own[f] = true
+	}
+	for _, r := range w.Repos {
+		own[filepath.Base(r.Worktree)] = true
+	}
+	if w.Output != "" {
+		entries, _ := os.ReadDir(w.Output)
+		for _, e := range entries {
+			if w.Output != w.Folder || !own[e.Name()] {
+				add(w.Output, e, false)
+			}
+		}
+	}
+	if w.Folder == "" || w.Folder == w.Output {
+		return files
+	}
+	entries, _ := os.ReadDir(w.Folder)
+	for _, e := range entries {
+		switch {
+		case own[e.Name()] || strings.HasPrefix(e.Name(), "."):
+		case e.Name() == "attachments" && e.IsDir():
+			dir := filepath.Join(w.Folder, "attachments")
+			inner, _ := os.ReadDir(dir)
+			for _, a := range inner {
+				add(dir, a, true)
+			}
+		default:
+			add(w.Folder, e, true)
+		}
+	}
+	return files
+}
+
+// OutputFiles lists what completing a plain work keeps unless the user
+// picks some for the Trash.
+func (s *Server) OutputFiles(id string) ([]api.OutputFile, error) {
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	files := []api.OutputFile{}
+	for _, f := range s.userFiles(w) {
+		files = append(files, f.OutputFile)
+	}
 	return files, nil
 }
 
-// trashOutput moves the named entries of an output folder to the user's
-// Trash (~/.Trash), where they can be put back, never deleting them; a
-// name already in the Trash gets a number. The folder goes too if that
-// leaves it empty.
-func trashOutput(dir string, names []string) error {
-	if dir == "" {
-		return badRequest("this work has no output folder")
+// keepFiles settles a plain work's files as it completes: the ones named in
+// trash go to the Trash, and the rest of its scratch folder's move into its
+// output folder, made now if it has none, so nothing of the user's goes
+// with the work. A file that can't be trashed is kept. err stops the
+// completion; trashErr only reports.
+func (s *Server) keepFiles(w *api.Work, trash []string) (trashErr, err error) {
+	files := s.userFiles(*w)
+	picked := map[string]bool{}
+	for _, name := range trash {
+		picked[name] = true
 	}
+	var errs []error
+	for _, f := range files {
+		if picked[f.Name] {
+			delete(picked, f.Name)
+			terr := toTrash(f.path, f.Name)
+			if terr == nil {
+				continue
+			}
+			errs = append(errs, terr)
+		}
+		if !f.scratch {
+			continue
+		}
+		if w.Output == "" {
+			dir, err := plainFolder(s.Use().Folder, w.Summary)
+			if err != nil {
+				return nil, err
+			}
+			if err := s.Store.SetOutput(w.ID, dir); err != nil {
+				return nil, err
+			}
+			w.Output = dir
+		}
+		if err := os.Rename(f.path, filepath.Join(w.Output, f.Name)); err != nil {
+			return nil, fmt.Errorf("keeping %s: %w", f.Name, err)
+		}
+	}
+	for name := range picked {
+		errs = append(errs, fmt.Errorf("%q is not one of the work's files", name))
+	}
+	if w.Output != "" && w.Output != w.Folder {
+		_ = os.Remove(w.Output) // only if empty
+	}
+	return errors.Join(errs...), nil
+}
+
+// toTrash moves path to the user's Trash (~/.Trash) as name, where it can
+// be put back; a name already in the Trash gets a number.
+func toTrash(path, name string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -265,26 +358,15 @@ func trashOutput(dir string, names []string) error {
 	if err := os.MkdirAll(trash, 0o700); err != nil {
 		return err
 	}
-	var errs []error
-	for _, name := range names {
-		if name == "" || name == "." || name == ".." || filepath.Base(name) != name {
-			errs = append(errs, fmt.Errorf("%q is not a file of the output folder", name))
-			continue
+	ext := filepath.Ext(name)
+	to := filepath.Join(trash, name)
+	for i := 2; ; i++ {
+		if _, err := os.Lstat(to); err != nil {
+			break // free, or unreadable: let Rename say which
 		}
-		ext := filepath.Ext(name)
-		to := filepath.Join(trash, name)
-		for i := 2; ; i++ {
-			if _, err := os.Lstat(to); err != nil {
-				break // free, or unreadable: let Rename say which
-			}
-			to = filepath.Join(trash, fmt.Sprintf("%s %d%s", strings.TrimSuffix(name, ext), i, ext))
-		}
-		if err := os.Rename(filepath.Join(dir, name), to); err != nil {
-			errs = append(errs, err)
-		}
+		to = filepath.Join(trash, fmt.Sprintf("%s %d%s", strings.TrimSuffix(name, ext), i, ext))
 	}
-	_ = os.Remove(dir)
-	return errors.Join(errs...)
+	return os.Rename(path, to)
 }
 
 func (s *Server) outputFilesHandler(w http.ResponseWriter, r *http.Request) {

@@ -62,9 +62,10 @@ func TestEverydayWorkSavesToItsOutputFolder(t *testing.T) {
 	}
 }
 
-// Completing an Everyday work lists its output folder and moves only the
-// files the user picked to the Trash; the rest, and the folder, stay.
-func TestCompleteTrashesOnlyPickedOutput(t *testing.T) {
+// Completing an Everyday work lists the user's files, not Lasagna's: the
+// ones picked go to the Trash and the rest move into an output folder made
+// for them.
+func TestCompleteKeepsScratchFilesUnlessPicked(t *testing.T) {
 	c, _, srv := startServer(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -75,21 +76,19 @@ func TestCompleteTrashesOnlyPickedOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w, err = srv.OutputFolder(w.ID, api.OutputFolder{}); err != nil {
-		t.Fatal(err)
-	}
-	os.WriteFile(filepath.Join(w.Output, "agenda.md"), []byte("day one\n"), 0o644)
-	os.WriteFile(filepath.Join(w.Output, "draft.md"), []byte("scratch\n"), 0o644)
+	os.WriteFile(filepath.Join(w.Folder, "agenda.md"), []byte("day one\n"), 0o644)
+	os.WriteFile(filepath.Join(w.Folder, "draft.md"), []byte("scratch\n"), 0o644)
 	if files, err := srv.OutputFiles(w.ID); err != nil || len(files) != 2 || files[0].Name != "agenda.md" || files[0].Size != 8 {
 		t.Fatalf("files = %+v, %v", files, err)
 	}
-	if _, err := c.CompleteTrashing(w.ID, []string{"draft.md"}); err != nil {
+	done, err := c.CompleteTrashing(w.ID, []string{"draft.md"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".Trash", "draft.md")); err != nil {
 		t.Fatalf("draft.md isn't in the Trash: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(w.Output, "agenda.md")); err != nil {
-		t.Fatalf("agenda.md wasn't kept: %v", err)
+	if _, err := os.Stat(filepath.Join(done.Output, "agenda.md")); done.Output == "" || err != nil {
+		t.Fatalf("agenda.md wasn't kept in %q: %v", done.Output, err)
 	}
 }
