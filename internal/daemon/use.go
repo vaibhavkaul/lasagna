@@ -274,8 +274,8 @@ func trashOutput(dir string, names []string) error {
 		ext := filepath.Ext(name)
 		to := filepath.Join(trash, name)
 		for i := 2; ; i++ {
-			if _, err := os.Lstat(to); os.IsNotExist(err) {
-				break
+			if _, err := os.Lstat(to); err != nil {
+				break // free, or unreadable: let Rename say which
 			}
 			to = filepath.Join(trash, fmt.Sprintf("%s %d%s", strings.TrimSuffix(name, ext), i, ext))
 		}
