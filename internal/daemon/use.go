@@ -21,7 +21,7 @@ import (
 
 // usePresets are each mode's switches.
 var usePresets = map[string]api.UseShow{
-	api.UseEveryday:  {Results: true},
+	api.UseEveryday:  {Results: true, Terminal: true},
 	api.UseDeveloper: {Results: true, Repos: true, Changes: true, PRs: true, Branches: true, Terminal: true},
 }
 

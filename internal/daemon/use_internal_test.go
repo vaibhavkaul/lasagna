@@ -18,21 +18,21 @@ func TestUsePresetAndOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := useOf(u)
-	if got.Custom || got.Show != (api.UseShow{Results: true}) || len(got.Kinds) != 4 {
+	if got.Custom || got.Show != (api.UseShow{Results: true, Terminal: true}) || len(got.Kinds) != 4 {
 		t.Fatalf("everyday = %+v, want its preset and four kinds", got)
 	}
 	show := got.Show
-	show.Terminal = true
+	show.Changes = true
 	if err := applyUse(&u, api.SetUse{Show: &show}); err != nil {
 		t.Fatal(err)
 	}
-	if got = useOf(u); !got.Custom || !got.Show.Terminal || len(u.Show) != 1 {
-		t.Fatalf("after turning Terminal on = %+v (stored %v), want custom with one change", got, u.Show)
+	if got = useOf(u); !got.Custom || !got.Show.Changes || len(u.Show) != 1 {
+		t.Fatalf("after turning Changes on = %+v (stored %v), want custom with one change", got, u.Show)
 	}
 	if err := applyUse(&u, api.SetUse{Mode: api.UseEveryday}); err != nil {
 		t.Fatal(err)
 	}
-	if got = useOf(u); got.Custom || got.Show.Terminal {
+	if got = useOf(u); got.Custom || got.Show.Changes {
 		t.Fatalf("after reset = %+v, want the preset", got)
 	}
 	if err := applyUse(&u, api.SetUse{Mode: "gaming"}); err == nil {
