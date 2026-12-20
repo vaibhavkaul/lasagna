@@ -412,7 +412,7 @@ function WorkRow({ w, sel, age, onPick, onMenu }: any) {
         <Status w={w} age={age} />
       </div>
       <div class="l2">{w.summary || w.id}</div>
-      <div class={'l3' + (w.node ? ' node' : '')}><span aria-hidden="true">{secondIcon(w)}</span><span>{secondLine(w, use.show.branches)}</span></div>
+      <div class={'l3' + (w.node ? ' node' : '')}>{(use.show.branches || secondLine(w, false)) && <span aria-hidden="true">{secondIcon(w)}</span>}<span>{secondLine(w, use.show.branches)}</span></div>
     </button>
   );
 }
@@ -2089,6 +2089,11 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
   const [repos, setRepos] = useState<string[]>([]);
   const [pair, setPair] = useState('');
   const use = Use.useUse();
+  // Everyday work (Your Lasagna): one box, empty starts a blank work, and
+  // no Plan mode, pair, helpers, build box or Jira.
+  const everyday = use.mode === 'everyday';
+  const [saveIn, setSaveIn] = useState(use.folder);
+  useEffect(() => { setSaveIn(use.folder); }, [use.folder]);
   useEffect(() => { api('/workflows/catalog').then((c: any) => setRepos(c?.repos || [])).catch(() => {}); }, []);
   const planKey = planRepoKey(summary, repos);
   const [planMode, setPlanMode] = useState(() => planChoice(''));
@@ -2118,15 +2123,17 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
   const uploaded = useRef(new Set<File>());
   const make = async (e: Event) => {
     e.preventDefault();
-    if (!summary.trim() || going.current) return;
+    if ((!summary.trim() && !everyday) || going.current) return;
     going.current = true; setBusy(true);
     try {
       if (!made.current) {
         ls.set('space', space.trim());
-        rememberPlan(planKey, planMode);
+        if (!everyday) rememberPlan(planKey, planMode);
         const m = !node && box ? boxes.find((x: any) => x.cloud.id === box) : null;
         // Made held so the images are there before the agent starts.
-        const w = await api('/works', { method: 'POST', body: {
+        const w = await api('/works', { method: 'POST', body: everyday ? {
+          summary: summary.trim(), hold: true, node: node || undefined, folder: !node && saveIn.trim() !== use.folder ? saveIn.trim() : undefined,
+        } : {
           summary: summary.trim(), jira_space: keys.length ? undefined : space.trim() || undefined, hold: true, node: node || undefined,
           helpers: brigade?.installed ? useHelpers : undefined,
           plan_mode: planMode || undefined,
@@ -2145,6 +2152,54 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
     } catch (err) { fail(err); going.current = false; setBusy(false); }
   };
   const names = (helpers?.roster || []).map((a: any) => a.name).filter((n: string) => helperAllowed(n, helpers?.allowed));
+  if (everyday) {
+    const online = nodes.filter((n: any) => n.connected);
+    return (
+      <Sheet title="New work" onClose={onClose}>
+        <form onSubmit={make} style="display:flex;flex-direction:column;gap:12px">
+          <h2><Mark /> New work</h2>
+          <label for="nw-sum" class="sr">What do you need?</label>
+          <textarea id="nw-sum" class={'field' + (over ? ' over' : '')} rows={5} value={summary} autoFocus enterkeyhint="go"
+            placeholder="What do you need? Describe it, or leave it empty and just start."
+            onInput={(e: any) => setSummary(e.target.value)}
+            onKeyDown={(e: any) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) make(e); }}
+            onPaste={(e: any) => add(e.clipboardData?.files)}
+            onDragOver={(e: any) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
+            onDrop={(e: any) => { e.preventDefault(); setOver(false); add(e.dataTransfer?.files); }} />
+          {(files.length > 0 || keys.length > 0) && <div class="chips">
+            {files.map((f, i) => <span key={i} class="tag" style="margin:0">⎘ {f.name}
+              <button type="button" class="icon" style="width:18px;height:18px" aria-label={'Remove ' + f.name} onClick={() => setFiles(files.filter((_, j) => j !== i))}>×</button></span>)}
+            {keys.map((k) => <span key={k} class="tag" style="margin:0">▭ {k}</span>)}
+          </div>}
+          {use.kinds?.length > 0 && <div class="chips" role="group" aria-label="Kind of work">
+            {use.kinds.map((k) => <button type="button" key={k.label} class={summary.startsWith(k.prompt) ? 'on' : ''}
+              onClick={() => { setSummary(Use.startWith(k, summary, use.kinds)); document.getElementById('nw-sum')?.focus(); }}>{k.label}</button>)}
+          </div>}
+          {online.length > 0 && <div style="display:flex;flex-direction:column;gap:6px">
+            <span class="lbl">Run on</span>
+            <div class="chips">
+              <button type="button" class={node === '' ? 'on' : ''} onClick={() => setNode('')}>▭ {host}</button>
+              {online.map((n: any) => <button type="button" key={n.id} class={node === n.name ? 'on' : ''} onClick={() => setNode(n.name)}>▣ {n.name}</button>)}
+            </div>
+          </div>}
+          <details>
+            <summary class="small muted" style="cursor:pointer">More options</summary>
+            {node ? <div class="small muted" style="margin-top:8px">Saved on {node}, in its own Lasagna folder.</div> : (
+              <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">
+                <label class="lbl" for="nw-save">Save in</label>
+                <input id="nw-save" class="field mono" value={saveIn} onInput={(e: any) => setSaveIn(e.target.value)} />
+                <span class="small faint mono">{(saveIn.trim() || use.folder).replace(/\/+$/, '') + '/' + Use.folderName(summary)}</span>
+              </div>
+            )}
+          </details>
+          <div class="acts">
+            <button type="button" class="btn" onClick={onClose}>Cancel</button>
+            <button class="btn primary" type="submit" disabled={busy}>{busy ? 'Starting…' : made.current ? 'Try again' : 'Start'}</button>
+          </div>
+        </form>
+      </Sheet>
+    );
+  }
   return (
     <Sheet title="New work" onClose={onClose}>
       <form onSubmit={make} onPaste={(e: any) => add(e.clipboardData?.files)} style="display:flex;flex-direction:column;gap:14px">

@@ -52,6 +52,30 @@ struct WorkKind: Codable, Equatable, Hashable {
     }
 }
 
+extension UseInfo {
+    var isEveryday: Bool { mode == Self.everyday }
+
+    /// The folder a plain work with this summary gets inside root, as the
+    /// daemon names it (before any number for a name already taken).
+    static func folderName(_ summary: String) -> String {
+        var s = ""
+        for c in summary.lowercased().unicodeScalars {
+            if ("a"..."z").contains(c) || ("0"..."9").contains(c) {
+                s.unicodeScalars.append(c)
+            } else if !s.isEmpty && !s.hasSuffix("-") {
+                s += "-"
+            }
+        }
+        while s.hasSuffix("-") { s.removeLast() }
+        if s.count > 40 {
+            s = String(s.prefix(40))
+            if let i = s.lastIndex(of: "-"), s.distance(from: s.startIndex, to: i) > 20 { s = String(s[..<i]) }
+            while s.hasSuffix("-") { s.removeLast() }
+        }
+        return s.isEmpty ? "new-work" : s
+    }
+}
+
 extension Work {
     /// It has a worktree of a repo: its code changes and PR button matter.
     var hasWorktree: Bool { (repos ?? []).contains { !($0.worktree ?? "").isEmpty } }

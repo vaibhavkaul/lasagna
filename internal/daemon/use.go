@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -127,15 +128,19 @@ func (s *Server) SetUse(req api.SetUse) (api.Use, error) {
 }
 
 // plainFolder makes the folder a new work without repos runs in: one named
-// for its summary inside Your Lasagna's folder, made on demand.
-func plainFolder(root, id, summary string) (string, error) {
+// for its summary inside root, made on demand, numbered when the name is
+// taken (new-work, new-work-2).
+func plainFolder(root, summary string) (string, error) {
 	name := work.Slug(summary, 40)
 	if name == "" {
-		name = id
+		name = work.Slug(work.BlankSummary, 40)
 	}
 	dir := filepath.Join(root, name)
-	if _, err := os.Stat(dir); err == nil {
-		dir += "-" + id
+	for i := 2; ; i++ {
+		if _, err := os.Stat(dir); os.IsNotExist(err) {
+			break
+		}
+		dir = filepath.Join(root, fmt.Sprintf("%s-%d", name, i))
 	}
 	return dir, os.MkdirAll(dir, 0o755)
 }

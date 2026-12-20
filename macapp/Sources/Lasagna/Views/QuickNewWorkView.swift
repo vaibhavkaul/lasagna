@@ -23,7 +23,7 @@ struct QuickNewWorkView: View {
                 .frame(height: editorHeight)
                 .overlay(alignment: .topLeading) {
                     if draft.summary.isEmpty {
-                        Text("What should the agent do?")
+                        Text(draft.everyday ? "What do you need? Or press Return to just start." : "What should the agent do?")
                             .font(.system(size: QuickMetrics.fontSize))
                             .foregroundStyle(Palette.faint)
                             .allowsHitTesting(false)
@@ -73,7 +73,7 @@ struct QuickNewWorkView: View {
 
     private var footer: some View {
         HStack(spacing: 14) {
-            ForEach(QuickKey.hints, id: \.key) { h in
+            ForEach(QuickKey.hints(everyday: model.draft.everyday), id: \.key) { h in
                 HStack(spacing: 5) {
                     Text(h.key).font(.ui(size: 11, weight: .semibold)).foregroundStyle(Palette.muted)
                     Text(h.label).font(.ui(size: 11)).foregroundStyle(Palette.faint)
@@ -168,7 +168,8 @@ struct QuickPills: View {
         let repos = model.repos
         let repo = draft.repo(in: repos)
         FlowLayout(spacing: 8, lineSpacing: 8) {
-            if store.use.show.repos {
+            let everyday = draft.everyday
+            if store.use.show.repos && !everyday {
             Menu {
                 Button { draft.pickedRepo = nil } label: {
                     check(draft.pickedRepo == nil, "Detect from the summary")
@@ -185,6 +186,7 @@ struct QuickPills: View {
             .help("The repo: Plan mode and pairing follow it")
             }
 
+            if !everyday || EverydayNewWork.picksMachine(store) {
             Menu {
                 Button { draft.node = "" } label: { check(draft.node.isEmpty, machineLine("This Mac", node: "")) }
                 ForEach(store.nodes) { n in
@@ -207,14 +209,17 @@ struct QuickPills: View {
                 .quickPill()
             }
             .quickMenu()
+            }
 
+            if !everyday {
             Button { draft.setPlanMode(!draft.planMode) } label: {
                 label("list.bullet.clipboard", "Plan mode").quickPill(on: draft.planMode)
             }
             .buttonStyle(.plain)
             .help("The agent shows you a plan before writing any code")
+            }
 
-            if draft.node.isEmpty && store.hasTakePeople {
+            if !everyday && draft.node.isEmpty && store.hasTakePeople {
                 let people = store.pairPeople(repos: repo.map { [$0] } ?? [])
                 let picked = people.first { $0.teammate.login == draft.pair }?.teammate
                 Menu {
@@ -231,7 +236,7 @@ struct QuickPills: View {
                 .quickMenu()
             }
 
-            jira
+            if !everyday { jira }
 
             if !draft.images.isEmpty {
                 HStack(spacing: 6) {

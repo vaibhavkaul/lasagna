@@ -434,16 +434,35 @@ func (s *Server) Create(req api.CreateWork) (api.Work, error) {
 func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
+	cfg := s.config()
+	// Without repos (Your Lasagna's Repos off) the work runs in a plain
+	// folder of the user's; else in one in Lasagna's state, beside the
+	// work dir.
+	use := useOf(cfg.Use)
+	plain := !use.Show.Repos
+	if req.Plain != nil {
+		plain = *req.Plain
+	}
 	summary := strings.TrimSpace(req.Summary)
+	if summary == "" && plain {
+		// A blank work: its agent starts with nothing asked.
+		summary = work.BlankSummary
+	}
 	if summary == "" {
 		return api.Work{}, badRequest("a work needs a summary")
+	}
+	root := use.Folder
+	if f := strings.TrimSpace(req.Folder); plain && f != "" {
+		if !filepath.IsAbs(f) {
+			return api.Work{}, badRequestf("save in %q: it needs a full path", f)
+		}
+		root = f
 	}
 	if req.ParentID != "" {
 		if _, err := s.Store.Get(req.ParentID); err != nil {
 			return api.Work{}, fmt.Errorf("parent work %s: %w", req.ParentID, err)
 		}
 	}
-	cfg := s.config()
 	var mate api.Teammate
 	if req.Pair != "" {
 		if cfg.Remote.Main != "" {
@@ -512,18 +531,10 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 		}
 		id = work.NewID()
 	}
-	// Without repos (Your Lasagna's Repos off) the work runs in a plain
-	// folder of the user's; else in one in Lasagna's state, beside the
-	// work dir.
-	use := useOf(cfg.Use)
-	plain := !use.Show.Repos
-	if req.Plain != nil {
-		plain = *req.Plain
-	}
 	folder := filepath.Join(s.StateDir, "work", id)
 	var err error
 	if plain {
-		folder, err = plainFolder(use.Folder, id, summary)
+		folder, err = plainFolder(root, summary)
 	} else {
 		err = os.MkdirAll(folder, 0o755)
 	}

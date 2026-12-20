@@ -13,13 +13,14 @@ struct NewWorkRequest {
     var buildBox: BuildBox?
     var planMode: Bool
     var pair: String?
+    var folder: String?
 
     /// The body of POST /works. With images the work is held until they
     /// are attached.
     var createWork: CreateWork {
         CreateWork(summary: summary, jiraSpace: jiraSpace.isEmpty ? nil : jiraSpace,
                    hold: images.isEmpty ? nil : true, node: node, helpers: helpers, buildBox: buildBox,
-                   planMode: planMode ? true : nil, pair: pair)
+                   planMode: planMode ? true : nil, pair: pair, folder: folder)
     }
 }
 
@@ -47,6 +48,12 @@ final class NewWorkDraft {
     var pair = ""
     /// The repo picked by hand; nil takes the one the summary names.
     var pickedRepo: String?
+    /// Everyday work (Your Lasagna): an empty summary starts a blank work,
+    /// and there is no Plan mode, pair, helpers switch, build box or Jira.
+    var everyday = false
+    /// Everyday's Save in: where the work's folder is made; nil is Your
+    /// Lasagna's folder.
+    var saveIn: String?
     var busy = false
     var error: String?
 
@@ -70,7 +77,7 @@ final class NewWorkDraft {
 
     var keys: [String] { Self.keys(summary) }
     var trimmedSummary: String { summary.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var canCreate: Bool { !busy && !trimmedSummary.isEmpty }
+    var canCreate: Bool { !busy && (everyday || !trimmedSummary.isEmpty) }
 
     /// The work's repo: the one picked, else the first the summary names.
     /// Plan mode and the pair hints follow it.
@@ -103,6 +110,10 @@ final class NewWorkDraft {
 
     /// What to send. forcePlan starts in Plan mode whatever the switch says.
     func request(buildBoxes: [Machine], forcePlan: Bool = false) -> NewWorkRequest {
+        if everyday {
+            return NewWorkRequest(summary: trimmedSummary, jiraSpace: "", node: node.isEmpty ? nil : node, images: images,
+                                  helpers: nil, buildBox: nil, planMode: false, pair: nil, folder: node.isEmpty ? saveIn : nil)
+        }
         let box = node.isEmpty ? buildBoxes.first { $0.cloud?.id == buildBox } : nil
         return NewWorkRequest(
             summary: trimmedSummary,
@@ -112,7 +123,8 @@ final class NewWorkDraft {
             helpers: helpers?.tool("brigade")?.installed == true ? useHelpers : nil,
             buildBox: box?.cloud.map { BuildBox(provider: $0.provider, id: $0.id, name: box?.name) },
             planMode: planMode || forcePlan,
-            pair: node.isEmpty && !pair.isEmpty ? pair : nil)
+            pair: node.isEmpty && !pair.isEmpty ? pair : nil,
+            folder: nil)
     }
 
     /// Makes the work. It remembers the Plan mode choice for the repo, and
@@ -120,7 +132,7 @@ final class NewWorkDraft {
     @discardableResult
     func create(in store: AppStore, forcePlan: Bool = false) async -> Work? {
         guard canCreate else { return nil }
-        planMemory.set(planMode, for: repo(in: store.catalog.repos))
+        if !everyday { planMemory.set(planMode, for: repo(in: store.catalog.repos)) }
         busy = true
         error = nil
         defer { busy = false }

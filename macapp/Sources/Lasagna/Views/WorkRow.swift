@@ -82,9 +82,13 @@ struct WorkRow: View {
                 .truncationMode(.tail)
 
             HStack(spacing: 5) {
-                Image(systemName: Self.secondIcon(work, branches: branches))
-                    .font(.ui(size: 10, weight: .medium))
-                Text(Self.secondLine(work, branches: branches))
+                let line = Self.secondLine(work, branches: branches)
+                // With branches hidden, an empty line shows no icon either.
+                if branches || !line.isEmpty {
+                    Image(systemName: Self.secondIcon(work, branches: branches))
+                        .font(.ui(size: 10, weight: .medium))
+                }
+                Text(line)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if let c = cloud {

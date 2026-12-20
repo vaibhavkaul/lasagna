@@ -412,6 +412,9 @@ type CreateWork struct {
 	// Plain makes the work in a plain folder rather than with the work
 	// dir's repos; unset follows Your Lasagna's Repos switch.
 	Plain *bool `json:"plain,omitempty"`
+	// Folder is where a plain work's own folder is made; empty takes Your
+	// Lasagna's folder.
+	Folder string `json:"folder,omitempty"`
 }
 
 // Patch is the body of PATCH /works/{id}.

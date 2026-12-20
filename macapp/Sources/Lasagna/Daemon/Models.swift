@@ -525,6 +525,8 @@ struct CreateWork: Codable, Equatable {
     var planMode: Bool?
     /// A teammate (a login) to pair with from the start.
     var pair: String?
+    /// Where a plain work's folder is made; nil takes Your Lasagna's.
+    var folder: String?
 }
 
 /// Where a work's heavy commands run: a cloud machine at a provider. An

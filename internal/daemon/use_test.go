@@ -11,6 +11,7 @@ import (
 
 // In Everyday mode a new work runs in a plain folder of its own under
 // ~/Documents/Lasagna, and removing it leaves what the user made there.
+// A blank one is "New work", in new-work, then new-work-2.
 func TestEverydayWorkRunsInAPlainFolder(t *testing.T) {
 	c, _, srv := startServer(t)
 	home := t.TempDir()
@@ -39,5 +40,14 @@ func TestEverydayWorkRunsInAPlainFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(w.Folder, "CLAUDE.md")); !os.IsNotExist(err) {
 		t.Fatalf("Lasagna's CLAUDE.md stayed: %v", err)
+	}
+	for _, name := range []string{"new-work", "new-work-2"} {
+		b, err := c.Create(api.CreateWork{Command: "sh"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b.Summary != "New work" || filepath.Base(b.Folder) != name {
+			t.Fatalf("blank work = %q in %s, want New work in %s", b.Summary, b.Folder, name)
+		}
 	}
 }

@@ -32,6 +32,20 @@ struct NewWorkSheet: View {
     static func keys(_ s: String) -> [String] { NewWorkDraft.keys(s) }
 
     var body: some View {
+        if store.use.isEveryday {
+            EverydayNewWork(draft: draft, start: create, cancel: { dismiss() })
+                .task { await store.refreshMachines() }
+                .onAppear {
+                    draft.everyday = true
+                    if let n = previewNode { draft.node = n }
+                }
+        } else {
+            developer
+        }
+    }
+
+    /// The sheet as a developer has it.
+    @ViewBuilder private var developer: some View {
         @Bindable var draft = draft
         let keys = draft.keys
         VStack(alignment: .leading, spacing: 16) {

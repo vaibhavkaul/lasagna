@@ -124,6 +124,10 @@ func ClaudeMD(w api.Work) string {
 	return b.String()
 }
 
+// BlankSummary is the summary of a work started with nothing written: its
+// agent is asked nothing until the user writes.
+const BlankSummary = "New work"
+
 // HelpersNote is the file in a work's folder that holds what its agent is
 // told about its helpers (other models through brigade); CLAUDE.md
 // carries it whenever it is written.
@@ -160,6 +164,10 @@ func WriteClaudeMD(w api.Work) error {
 // summary.
 func FirstPromptFrom(w api.Work, parentSummary string) string {
 	p := w.Summary
+	if p == BlankSummary {
+		// Nothing was asked: the user types the first message.
+		p = ""
+	}
 	if w.ParentID != "" {
 		p += fmt.Sprintf("\n\nSpun off from work %s (%q).", w.ParentID, parentSummary)
 		if w.Handoff != "" {
@@ -178,7 +186,7 @@ func FirstPromptFrom(w api.Work, parentSummary string) string {
 	}
 	// How to use the lasagna tools and keep the work's links is in the
 	// work's CLAUDE.md, so it isn't repeated in what the user sees.
-	return p
+	return strings.TrimSpace(p)
 }
 
 // LinkRule is what the lead agent is told about keeping the work's links

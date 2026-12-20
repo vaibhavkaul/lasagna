@@ -27,10 +27,11 @@ enum QuickKey: Equatable {
         }
     }
 
-    /// The footer's hints, in order.
-    static let hints: [(key: String, label: String)] = [
-        ("↩", "Start"), ("⇧↩", "Plan first"), ("⌘↩", "Start and open"), ("⌥↩", "New line"), ("esc", "Close"),
-    ]
+    /// The footer's hints, in order. Everyday work has no Plan mode.
+    static func hints(everyday: Bool = false) -> [(key: String, label: String)] {
+        everyday ? [("↩", "Start"), ("⌘↩", "Start and open"), ("⌥↩", "New line"), ("esc", "Close")]
+            : [("↩", "Start"), ("⇧↩", "Plan first"), ("⌘↩", "Start and open"), ("⌥↩", "New line"), ("esc", "Close")]
+    }
 }
 
 /// The small note after a work starts from the panel.
@@ -85,6 +86,7 @@ final class QuickNewWork {
     /// helpers, Plan mode following the repo, and the cursor in place.
     func opened() {
         guard let store else { return }
+        draft.everyday = store.use.isEveryday
         if draft.space.isEmpty { draft.space = store.client.config.lastJiraSpace }
         draft.followPlanMemory(repos: repos)
         focusSummary()
@@ -106,7 +108,7 @@ final class QuickNewWork {
             return true
         case .start(let plan, let open):
             guard !draft.busy else { return true }
-            Task { await start(plan: plan, open: open) }
+            Task { await start(plan: plan && !draft.everyday, open: open) }
             return true
         }
     }
@@ -120,8 +122,8 @@ final class QuickNewWork {
             draft.error = "Lasagna isn't running. Start it from the menu bar, then try again."
             return
         }
-        let note = WorkStartedToast(workID: "", planning: draft.planMode || plan,
-                                    summary: draft.trimmedSummary, detail: detail)
+        let note = WorkStartedToast(workID: "", planning: !draft.everyday && (draft.planMode || plan),
+                                    summary: draft.trimmedSummary.isEmpty ? "New work" : draft.trimmedSummary, detail: detail)
         guard let w = await make(draft, plan) else {
             if draft.error == nil { draft.error = "The work couldn't be made." }
             return
@@ -141,6 +143,7 @@ final class QuickNewWork {
     /// "repo · machine" for the toast.
     var detail: String {
         let machine = draft.node.isEmpty ? "This Mac" : draft.node
+        if draft.everyday { return machine }
         return [draft.repo(in: repos), machine].compactMap { $0 }.joined(separator: " · ")
     }
 

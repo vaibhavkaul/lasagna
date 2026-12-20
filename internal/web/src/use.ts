@@ -49,3 +49,16 @@ export function startWith(k: WorkKind, summary: string, kinds: WorkKind[]) {
   const o = kinds.find((x) => summary.startsWith(x.prompt));
   return k.prompt + (o ? summary.slice(o.prompt.length) : summary);
 }
+
+// folderName is the folder a plain work with this summary gets, as the
+// daemon names it (before any number for a name already taken).
+export function folderName(summary: string) {
+  let s = summary.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  if (s.length > 40) {
+    s = s.slice(0, 40);
+    const i = s.lastIndexOf('-');
+    if (i > 20) s = s.slice(0, i);
+    s = s.replace(/-+$/, '');
+  }
+  return s || 'new-work';
+}
