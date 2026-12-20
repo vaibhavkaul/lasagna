@@ -146,6 +146,9 @@ var columns = []struct{ table, name, decl string }{
 	{"works", "auto_approve", "TEXT NOT NULL DEFAULT ''"},
 	// A work made in a plain folder, without the work dir's repos.
 	{"works", "plain", "INTEGER NOT NULL DEFAULT 0"},
+	// A plain work's output folder, made the first time it saves
+	// something for the user to keep.
+	{"works", "output", "TEXT NOT NULL DEFAULT ''"},
 	{"work_tickets", "checked_at", "INTEGER NOT NULL DEFAULT 0"},
 	// A linked PR's comments and reviews, counted for workflows.
 	{"work_prs", "comments", "INTEGER NOT NULL DEFAULT 0"},
@@ -181,6 +184,11 @@ func (s *Store) migrate() error {
 		if err := addColumn(db, c.table, c.name, c.decl); err != nil {
 			return fmt.Errorf("adding %s.%s: %w", c.table, c.name, err)
 		}
+	}
+	// Plain works from before output folders ran in their output folder:
+	// it stays both.
+	if _, err := db.Exec(`UPDATE works SET output = folder WHERE plain = 1 AND output = '' AND folder NOT LIKE '%/work/' || id`); err != nil {
+		return fmt.Errorf("keeping plain works' folders: %w", err)
 	}
 	// A round that was holding when the daemon stopped never finishes; the
 	// agent's next try starts a new one.
@@ -397,8 +405,8 @@ func (s *Store) Insert(w api.Work) (api.Work, error) {
 // Get returns one work with its tickets and repos.
 func (s *Store) Get(id string) (api.Work, error) {
 	var w api.Work
-	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, status_detail, error, created_at, completed_at, parent_id, handoff, ticket_space, pinned, auto_approve, plain FROM works WHERE id = ?`, id).
-		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.StatusDetail, &w.Error, &w.Created, &w.Completed, &w.ParentID, &w.Handoff, &w.TicketSpace, &w.Pinned, &w.AutoApprove, &w.Plain)
+	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, status_detail, error, created_at, completed_at, parent_id, handoff, ticket_space, pinned, auto_approve, plain, output FROM works WHERE id = ?`, id).
+		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.StatusDetail, &w.Error, &w.Created, &w.Completed, &w.ParentID, &w.Handoff, &w.TicketSpace, &w.Pinned, &w.AutoApprove, &w.Plain, &w.Output)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.Work{}, ErrNotFound
 	}
@@ -705,6 +713,11 @@ func (s *Store) Transcript(id string) (string, error) {
 // SetSummary changes a work's summary.
 func (s *Store) SetSummary(id, summary string) error {
 	return s.exec(`UPDATE works SET summary = ? WHERE id = ?`, summary, id)
+}
+
+// SetOutput records a plain work's output folder.
+func (s *Store) SetOutput(id, dir string) error {
+	return s.exec(`UPDATE works SET output = ? WHERE id = ?`, dir, id)
 }
 
 // SetError records the last refresh problem ("" clears it) and reports

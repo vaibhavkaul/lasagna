@@ -203,6 +203,12 @@ func (c *Client) SetSummary(id, summary string) (api.Work, error) {
 	return w, c.do("PATCH", "/works/"+url.PathEscape(id), api.Patch{Summary: summary}, &w)
 }
 
+// OutputFolder makes a plain work's output folder, or returns it.
+func (c *Client) OutputFolder(id, name string) (api.Work, error) {
+	var w api.Work
+	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/output", api.OutputFolder{Name: name}, &w)
+}
+
 // AddRepo makes a worktree of a repo inside the work.
 func (c *Client) AddRepo(id, repo string) (api.Work, error) {
 	var w api.Work

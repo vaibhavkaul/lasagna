@@ -85,10 +85,13 @@ type Work struct {
 	WorkflowAsks []WorkflowRun `json:"workflow_asks,omitempty"`
 	// Pair is the teammate pairing on the work, when one is.
 	Pair *WorkPair `json:"pair,omitempty"`
-	// Plain is set on a work made in a plain folder of the user's (Your
-	// Lasagna's Repos off): it has no work dir, no repos or worktrees, and
-	// completing it leaves its folder.
+	// Plain is set on a work made without repos (Your Lasagna's Repos
+	// off): no work dir, no repos or worktrees.
 	Plain bool `json:"plain,omitempty"`
+	// Output is a plain work's output folder, in the user's Your Lasagna
+	// folder, made the first time it saves something to keep. Completing
+	// the work never removes it.
+	Output string `json:"output,omitempty"`
 }
 
 // BuildBox is where a work's heavy commands run: a cloud machine at a
@@ -412,9 +415,13 @@ type CreateWork struct {
 	// Plain makes the work in a plain folder rather than with the work
 	// dir's repos; unset follows Your Lasagna's Repos switch.
 	Plain *bool `json:"plain,omitempty"`
-	// Folder is where a plain work's own folder is made; empty takes Your
-	// Lasagna's folder.
-	Folder string `json:"folder,omitempty"`
+}
+
+// OutputFolder is POST /works/{id}/output: a plain work's output folder,
+// made if it isn't yet. Name names it, and the work when it has no name
+// yet; it is needed then.
+type OutputFolder struct {
+	Name string `json:"name,omitempty"`
 }
 
 // Patch is the body of PATCH /works/{id}.

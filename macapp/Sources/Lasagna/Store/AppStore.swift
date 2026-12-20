@@ -1643,6 +1643,12 @@ final class AppStore {
         NSWorkspace.shared.open(URL(fileURLWithPath: f))
     }
 
+    /// Shows a plain work's output folder in Finder.
+    func showOutput(_ w: Work) {
+        guard let f = w.output, !f.isEmpty, !w.isRemote else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: f)])
+    }
+
     func open(_ url: String) {
         SafeURL.open(url)
     }

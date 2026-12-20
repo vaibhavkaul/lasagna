@@ -209,6 +209,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /works/{id}/commands", guard(s.remoteOr(answerRaw, s.commandsHandler)))
 	mux.HandleFunc("POST /works/{id}/repos", guard(s.remoteOr(answerWork, s.addRepoHandler)))
 	mux.HandleFunc("POST /works/{id}/tickets", guard(s.remoteOr(answerWork, s.linkTicketHandler)))
+	mux.HandleFunc("POST /works/{id}/output", guard(s.outputHandler))
 	mux.HandleFunc("POST /works/{id}/tickets/new", guard(s.newTicketHandler))
 	mux.HandleFunc("POST /works/{id}/prs", guard(s.openPRHandler))
 	mux.HandleFunc("POST /works/{id}/box/prepare", guard(s.boxPrepareHandler))
@@ -451,13 +452,6 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	if summary == "" {
 		return api.Work{}, badRequest("a work needs a summary")
 	}
-	root := use.Folder
-	if f := strings.TrimSpace(req.Folder); plain && f != "" {
-		if !filepath.IsAbs(f) {
-			return api.Work{}, badRequestf("save in %q: it needs a full path", f)
-		}
-		root = f
-	}
 	if req.ParentID != "" {
 		if _, err := s.Store.Get(req.ParentID); err != nil {
 			return api.Work{}, fmt.Errorf("parent work %s: %w", req.ParentID, err)
@@ -531,14 +525,10 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 		}
 		id = work.NewID()
 	}
+	// A plain work runs here too; its output folder is made the first
+	// time it saves something to keep (OutputFolder).
 	folder := filepath.Join(s.StateDir, "work", id)
-	var err error
-	if plain {
-		folder, err = plainFolder(root, summary)
-	} else {
-		err = os.MkdirAll(folder, 0o755)
-	}
-	if err != nil {
+	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return api.Work{}, err
 	}
 	command := req.Command
@@ -557,13 +547,13 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	}
 	if _, err := s.Store.Insert(api.Work{ID: id, Summary: summary, Folder: folder, Session: id, Status: status,
 		ParentID: req.ParentID, Handoff: strings.TrimSpace(req.Handoff), TicketSpace: ticketSpace, Plain: plain}); err != nil {
-		_ = removeFolder(api.Work{Folder: folder, Plain: plain})
+		_ = s.removeFolder(api.Work{Folder: folder})
 		return api.Work{}, err
 	}
 	// From here a failure takes the half-made work away again.
 	fail := func(err error) (api.Work, error) {
 		s.forgetPair(id)
-		s.abandon(api.Work{ID: id, Session: id, Folder: folder, Plain: plain})
+		s.abandon(api.Work{ID: id, Session: id, Folder: folder})
 		return api.Work{}, err
 	}
 	for _, t := range tickets {
@@ -644,7 +634,7 @@ func (s *Server) takePlanMode(id string) bool {
 func (s *Server) abandon(w api.Work) {
 	_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
 	_ = s.Store.Delete(w.ID)
-	_ = removeFolder(w)
+	_ = s.removeFolder(w)
 	s.emit(api.Event{Type: "removed", ID: w.ID})
 }
 

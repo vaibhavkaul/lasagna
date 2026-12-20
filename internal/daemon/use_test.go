@@ -9,45 +9,55 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/api"
 )
 
-// In Everyday mode a new work runs in a plain folder of its own under
-// ~/Documents/Lasagna, and removing it leaves what the user made there.
-// A blank one is "New work", in new-work, then new-work-2.
-func TestEverydayWorkRunsInAPlainFolder(t *testing.T) {
+// An Everyday work runs in Lasagna's scratch space and makes its output
+// folder in ~/Documents/Lasagna only when it first saves something, named
+// for the work (a blank one has to be named then). Removing the work takes
+// the scratch folder and leaves the output folder.
+func TestEverydayWorkSavesToItsOutputFolder(t *testing.T) {
 	c, _, srv := startServer(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	if _, err := srv.SetUse(api.SetUse{Mode: api.UseEveryday}); err != nil {
 		t.Fatal(err)
 	}
+	docs := filepath.Join(home, "Documents", "Lasagna")
 	w, err := c.Create(api.CreateWork{Summary: "Research team offsites", Command: "sh"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(home, "Documents", "Lasagna", "research-team-offsites")
-	if w.Folder != want || !w.Plain {
-		t.Fatalf("folder = %s plain = %v, want %s, plain", w.Folder, w.Plain, want)
+	if !w.Plain || w.Output != "" || !strings.HasPrefix(w.Folder, srv.StateDir) {
+		t.Fatalf("work = plain %v output %q folder %s, want plain scratch with no output yet", w.Plain, w.Output, w.Folder)
 	}
-	md, err := os.ReadFile(filepath.Join(w.Folder, "CLAUDE.md"))
-	if err != nil || !strings.Contains(string(md), "plain folder") || strings.Contains(string(md), "worktree") {
-		t.Fatalf("CLAUDE.md: %v\n%s", err, md)
+	if _, err := os.Stat(docs); !os.IsNotExist(err) {
+		t.Fatalf("starting a work made %s: %v", docs, err)
 	}
-	os.WriteFile(filepath.Join(w.Folder, "notes.md"), []byte("venues\n"), 0o644)
+	if md, _ := os.ReadFile(filepath.Join(w.Folder, "CLAUDE.md")); !strings.Contains(string(md), "output_folder") {
+		t.Fatalf("CLAUDE.md doesn't ask for the output folder:\n%s", md)
+	}
+	if w, err = srv.OutputFolder(w.ID, api.OutputFolder{}); err != nil || w.Output != filepath.Join(docs, "research-team-offsites") {
+		t.Fatalf("output = %q, %v", w.Output, err)
+	}
+	os.WriteFile(filepath.Join(w.Output, "offsites.md"), []byte("venues\n"), 0o644)
+
+	blank, err := c.Create(api.CreateWork{Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.OutputFolder(blank.ID, api.OutputFolder{}); err == nil {
+		t.Fatal("a work with no name got an output folder without one")
+	}
+	if blank, err = srv.OutputFolder(blank.ID, api.OutputFolder{Name: "Research team offsites"}); err != nil ||
+		blank.Summary != "Research team offsites" || blank.Output != filepath.Join(docs, "research-team-offsites-2") {
+		t.Fatalf("named blank work = %q in %q, %v", blank.Summary, blank.Output, err)
+	}
+
 	if err := c.Delete(w.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(w.Folder, "notes.md")); err != nil {
-		t.Fatalf("the user's file went with the work: %v", err)
+	if _, err := os.Stat(w.Folder); !os.IsNotExist(err) {
+		t.Fatalf("scratch folder stayed: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(w.Folder, "CLAUDE.md")); !os.IsNotExist(err) {
-		t.Fatalf("Lasagna's CLAUDE.md stayed: %v", err)
-	}
-	for _, name := range []string{"new-work", "new-work-2"} {
-		b, err := c.Create(api.CreateWork{Command: "sh"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if b.Summary != "New work" || filepath.Base(b.Folder) != name {
-			t.Fatalf("blank work = %q in %s, want New work in %s", b.Summary, b.Folder, name)
-		}
+	if _, err := os.Stat(filepath.Join(w.Output, "offsites.md")); err != nil {
+		t.Fatalf("the saved file went with the work: %v", err)
 	}
 }

@@ -15,7 +15,7 @@ struct YourLasagnaSettings: View {
 
     private static let switches: [(key: WritableKeyPath<UseShow, Bool>, title: String, about: String)] = [
         (\.results, "Results and sources panel", "Docs, sources and linked items beside a work."),
-        (\.repos, "Repos in New work", "Off: works start in a folder of their own, without repos."),
+        (\.repos, "Repos in New work", "Off: works start without repos and save what they make in your folder."),
         (\.changes, "Code changes", "The diff and changed files on a work."),
         (\.prs, "Pull requests", "The PR button and PR card on a work."),
         (\.branches, "Branches and worktrees", "The branch on a work and in the list of works."),
@@ -61,7 +61,7 @@ struct YourLasagnaSettings: View {
                     }
                 }
             }
-            Section("New works start in") {
+            Section(use.show.repos ? "New works start in" : "New works save in") {
                 if use.show.repos {
                     Text("Your repos: each work picks the repo it needs and gets a worktree of its own.")
                 } else {
@@ -69,7 +69,7 @@ struct YourLasagnaSettings: View {
                         Button("Choose…") { chooseFolder() }
                     } label: {
                         Text((use.folder as NSString).abbreviatingWithTildeInPath).font(Theme.mono).textSelection(.enabled)
-                        Text("Each work gets a folder of its own here, made when it starts.")
+                        Text("Each work gets a folder here, named for it, the first time it saves something.")
                     }
                 }
             }

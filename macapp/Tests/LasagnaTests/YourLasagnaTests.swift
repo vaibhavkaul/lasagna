@@ -37,12 +37,9 @@ final class YourLasagnaTests: XCTestCase {
         d.space = "OPS"
         XCTAssertFalse(d.canCreate)
         d.everyday = true
-        d.saveIn = "/Users/sam/Notes"
         XCTAssertTrue(d.canCreate)
         let r = d.request(buildBoxes: [])
         XCTAssertEqual(r.createWork, CreateWork(summary: "", jiraSpace: nil, hold: nil, node: nil, helpers: nil, buildBox: nil,
-                                                planMode: nil, pair: nil, folder: "/Users/sam/Notes"))
-        XCTAssertEqual(UseInfo.folderName(""), "new-work")
-        XCTAssertEqual(UseInfo.folderName("Research team offsites!"), "research-team-offsites")
+                                                planMode: nil, pair: nil))
     }
 }

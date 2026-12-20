@@ -145,7 +145,7 @@ const MODES: [string, string, string][] = [
 ];
 const SWITCHES: [keyof Use.UseShow, string, string][] = [
   ['results', 'Results and sources panel', 'Docs, sources and linked items beside a work.'],
-  ['repos', 'Repos in New work', 'Off: works start in a folder of their own, without repos.'],
+  ['repos', 'Repos in New work', 'Off: works start without repos and save what they make in your folder.'],
   ['changes', 'Code changes', 'The diff and changed files on a work.'],
   ['prs', 'Pull requests', 'The PR button and PR card on a work.'],
   ['branches', 'Branches and worktrees', 'The branch on a work and in the list of works.'],
@@ -187,14 +187,14 @@ function UseSettings() {
         ))}
       </div>
       <div class="set-sub">
-        <div class="set-sh">New works start in</div>
+        <div class="set-sh">{u.show.repos ? 'New works start in' : 'New works save in'}</div>
         {u.show.repos ? <div class="small muted">Your repos: each work picks the repo it needs and gets a worktree of its own.</div> : (
           <form class="row" onSubmit={(e: Event) => { e.preventDefault(); set({ folder }); }}>
             <input class="field grow mono" value={folder} onInput={(e: any) => setFolder(e.target.value)} aria-label="Folder for new works" />
             <button class="btn" type="submit" disabled={folder === u.folder}>Save</button>
           </form>
         )}
-        {!u.show.repos && <div class="small muted">Each work gets a folder of its own here, made when it starts.</div>}
+        {!u.show.repos && <div class="small muted">Each work gets a folder here, named for it, the first time it saves something.</div>}
       </div>
       <div class="set-sub">
         <div class="set-sh">New work suggests</div>

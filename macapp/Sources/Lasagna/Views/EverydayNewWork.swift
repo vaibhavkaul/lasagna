@@ -122,32 +122,19 @@ struct EverydayNewWork: View {
         }
     }
 
-    /// Where the work's folder goes: Your Lasagna's folder unless changed
-    /// here, with the folder this work will get.
+    /// Where works save: Your Lasagna's folder, set in Settings.
     @ViewBuilder private var saveIn: some View {
-        if draft.node.isEmpty {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Save in").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
-                    let root = draft.saveIn ?? store.use.folder
-                    Text(((root as NSString).appendingPathComponent(UseInfo.folderName(draft.summary)) as NSString).abbreviatingWithTildeInPath)
-                        .font(Theme.mono).foregroundStyle(Palette.muted).lineLimit(1).truncationMode(.middle)
-                }
-                Spacer()
-                Button("Change…") { chooseFolder() }.buttonStyle(LasagnaButton())
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Save in").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
+            if draft.node.isEmpty {
+                Text((store.use.folder as NSString).abbreviatingWithTildeInPath)
+                    .font(Theme.mono).foregroundStyle(Palette.text2).lineLimit(1).truncationMode(.middle)
+                Text("Each work gets a folder here, named for it, the first time it saves something. Change it in Settings > Your Lasagna.")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("On \(draft.node), in its own Lasagna folder.").font(.ui(size: 12)).foregroundStyle(Palette.muted)
             }
-        } else {
-            Text("Saved on \(draft.node), in its own Lasagna folder.").font(.ui(size: 12)).foregroundStyle(Palette.muted)
         }
-    }
-
-    private func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.prompt = "Choose"
-        panel.directoryURL = URL(fileURLWithPath: draft.saveIn ?? store.use.folder)
-        if panel.runModal() == .OK, let url = panel.url { draft.saveIn = url.path }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

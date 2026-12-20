@@ -13,14 +13,13 @@ struct NewWorkRequest {
     var buildBox: BuildBox?
     var planMode: Bool
     var pair: String?
-    var folder: String?
 
     /// The body of POST /works. With images the work is held until they
     /// are attached.
     var createWork: CreateWork {
         CreateWork(summary: summary, jiraSpace: jiraSpace.isEmpty ? nil : jiraSpace,
                    hold: images.isEmpty ? nil : true, node: node, helpers: helpers, buildBox: buildBox,
-                   planMode: planMode ? true : nil, pair: pair, folder: folder)
+                   planMode: planMode ? true : nil, pair: pair)
     }
 }
 
@@ -51,9 +50,6 @@ final class NewWorkDraft {
     /// Everyday work (Your Lasagna): an empty summary starts a blank work,
     /// and there is no Plan mode, pair, helpers switch, build box or Jira.
     var everyday = false
-    /// Everyday's Save in: where the work's folder is made; nil is Your
-    /// Lasagna's folder.
-    var saveIn: String?
     var busy = false
     var error: String?
 
@@ -112,7 +108,7 @@ final class NewWorkDraft {
     func request(buildBoxes: [Machine], forcePlan: Bool = false) -> NewWorkRequest {
         if everyday {
             return NewWorkRequest(summary: trimmedSummary, jiraSpace: "", node: node.isEmpty ? nil : node, images: images,
-                                  helpers: nil, buildBox: nil, planMode: false, pair: nil, folder: node.isEmpty ? saveIn : nil)
+                                  helpers: nil, buildBox: nil, planMode: false, pair: nil)
         }
         let box = node.isEmpty ? buildBoxes.first { $0.cloud?.id == buildBox } : nil
         return NewWorkRequest(
@@ -123,8 +119,7 @@ final class NewWorkDraft {
             helpers: helpers?.tool("brigade")?.installed == true ? useHelpers : nil,
             buildBox: box?.cloud.map { BuildBox(provider: $0.provider, id: $0.id, name: box?.name) },
             planMode: planMode || forcePlan,
-            pair: node.isEmpty && !pair.isEmpty ? pair : nil,
-            folder: nil)
+            pair: node.isEmpty && !pair.isEmpty ? pair : nil)
     }
 
     /// Makes the work. It remembers the Plan mode choice for the repo, and

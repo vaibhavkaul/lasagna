@@ -130,6 +130,19 @@ struct DetailsPanel: View, Equatable {
                         Text(AutoApproveMenu.describe(work))
                     }
                 }
+                if let out = work.output, !out.isEmpty {
+                    section("Saved in") {
+                        HStack(spacing: 7) {
+                            Image(systemName: "folder").font(.ui(size: 11)).foregroundStyle(Palette.muted).frame(width: 12)
+                            Text((out as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
+                                .textSelection(.enabled).help(out)
+                        }
+                        if !work.isRemote {
+                            Button("Show in Finder") { store.showOutput(work) }
+                                .buttonStyle(.link)
+                        }
+                    }
+                }
                 section("Run on") {
                     HStack(spacing: 7) {
                         Image(systemName: work.isRemote ? "desktopcomputer" : "laptopcomputer")

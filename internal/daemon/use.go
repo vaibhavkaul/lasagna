@@ -127,9 +127,8 @@ func (s *Server) SetUse(req api.SetUse) (api.Use, error) {
 	return u, nil
 }
 
-// plainFolder makes the folder a new work without repos runs in: one named
-// for its summary inside root, made on demand, numbered when the name is
-// taken (new-work, new-work-2).
+// plainFolder makes a folder named for summary inside root, numbered when
+// the name is taken (new-work, new-work-2).
 func plainFolder(root, summary string) (string, error) {
 	name := work.Slug(summary, 40)
 	if name == "" {
@@ -145,18 +144,61 @@ func plainFolder(root, summary string) (string, error) {
 	return dir, os.MkdirAll(dir, 0o755)
 }
 
-// lasagnaFiles are the files Lasagna writes into a work's folder. A plain
-// work's folder is the user's, so completing it takes only these away.
+// OutputFolder is a plain work's output folder: where it saves what the
+// user keeps. The first call makes it in Your Lasagna's folder, named for
+// the work (name, else its summary); a work with no name yet needs name,
+// which then names the work too. Later calls return the same folder.
+func (s *Server) OutputFolder(id string, req api.OutputFolder) (api.Work, error) {
+	s.changing.Lock()
+	w, err := s.Store.Get(id)
+	if err != nil {
+		s.changing.Unlock()
+		return api.Work{}, err
+	}
+	if w.Output != "" {
+		s.changing.Unlock()
+		return w, nil
+	}
+	if !w.Plain {
+		s.changing.Unlock()
+		return api.Work{}, badRequest("only works without repos have an output folder: save into the repo's worktree")
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" && w.Summary == work.BlankSummary {
+		s.changing.Unlock()
+		return api.Work{}, badRequest("this work has no name yet: pass name, a few words saying what it is")
+	}
+	if name == "" {
+		name = w.Summary
+	} else if w.Summary == work.BlankSummary {
+		if err := s.Store.SetSummary(id, name); err != nil {
+			s.changing.Unlock()
+			return api.Work{}, err
+		}
+	}
+	dir, err := plainFolder(s.Use().Folder, name)
+	if err == nil {
+		err = s.Store.SetOutput(id, dir)
+	}
+	s.changing.Unlock()
+	if err != nil {
+		return api.Work{}, err
+	}
+	return s.changed(id)
+}
+
+// lasagnaFiles are the files Lasagna writes into a work's folder.
 var lasagnaFiles = []string{"CLAUDE.md", work.HelpersNote, work.MovedNote, work.ReviewersNote, work.PairNote, noHelpers}
 
-// removeFolder takes a work's folder away: all of it when Lasagna made it
-// in its state, else only Lasagna's own files, and the folder if that
-// leaves it empty.
-func removeFolder(w api.Work) error {
+// removeFolder takes a work's folder away. Only folders in Lasagna's own
+// state go whole; any other (a plain work's from before output folders,
+// which is also its output folder) keeps everything but Lasagna's own
+// files. An output folder is never touched.
+func (s *Server) removeFolder(w api.Work) error {
 	if w.Folder == "" {
 		return nil
 	}
-	if !w.Plain {
+	if rel, err := filepath.Rel(filepath.Join(s.StateDir, "work"), w.Folder); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
 		return os.RemoveAll(w.Folder)
 	}
 	for _, f := range lasagnaFiles {
@@ -164,6 +206,15 @@ func removeFolder(w api.Work) error {
 	}
 	_ = os.Remove(w.Folder)
 	return nil
+}
+
+func (s *Server) outputHandler(w http.ResponseWriter, r *http.Request) {
+	var req api.OutputFolder
+	if !decode(w, r, &req) {
+		return
+	}
+	wk, err := s.OutputFolder(r.PathValue("id"), req)
+	reply(w, http.StatusOK, wk, err)
 }
 
 func (s *Server) useHandler(w http.ResponseWriter, _ *http.Request) {

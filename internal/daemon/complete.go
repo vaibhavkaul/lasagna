@@ -75,7 +75,7 @@ func (s *Server) Complete(id string, discard bool) (api.Work, []api.Unsaved, err
 		// being discarded), so -D loses nothing that wasn't chosen.
 		_ = exec.Command("git", "-C", r.Path, "branch", "-D", r.Branch).Run()
 	}
-	if err := removeFolder(w); err != nil {
+	if err := s.removeFolder(w); err != nil {
 		return w, nil, err
 	}
 	if err := s.Store.MarkCompleted(id, time.Now().Unix()); err != nil {

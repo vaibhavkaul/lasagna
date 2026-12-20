@@ -24,6 +24,7 @@ type Backend interface {
 	Get(id string) (api.Work, error)
 	Repos() ([]work.RepoRef, error)
 	SetSummary(id, summary string) (api.Work, error)
+	OutputFolder(id, name string) (api.Work, error)
 	LinkTicket(id string, req api.LinkTicket) (api.Work, error)
 	CreateTicket(id string, req api.NewTicket) (api.NewTicketResult, error)
 	AddLink(id string, req api.AddLink) (api.Work, error)
@@ -102,6 +103,10 @@ type empty struct{}
 
 type summaryIn struct {
 	Summary string `json:"summary" jsonschema:"the new one-line summary of the work"`
+}
+
+type outputIn struct {
+	Name string `json:"name,omitempty" jsonschema:"a few words naming the work, for its folder; needed only while the work has no name yet"`
 }
 
 type keyIn struct {
@@ -239,6 +244,16 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 				return nil, nil, err
 			}
 			return result(map[string]string{"summary": w.Summary})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "output_folder", Annotations: readOnly,
+		Description: "The folder to save what the user should keep (docs, notes, drafts) for this work, which has no repos. The first call makes it in the user's documents, named for the work; later calls return the same path. Call it before saving any such file."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in outputIn) (*mcp.CallToolResult, any, error) {
+			w, err := backend(ctx).OutputFolder(workID, in.Name)
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(map[string]string{"folder": w.Output})
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "ticket_link", Annotations: readOnly,

@@ -404,7 +404,7 @@ function WorkRow({ w, sel, age, onPick, onMenu }: any) {
       onContextMenu={(e: any) => { e.preventDefault(); onMenu(e.clientX, e.clientY); }}>
       <div class="l1">
         {first ? <Fragment><Badge name={first} /><span class="repo">{repoLine(w)}</span></Fragment>
-          : w.plain ? <span class="faint">▭ {(w.folder || '').split('/').pop()}</span>
+          : w.plain ? <span class="faint">{w.output ? '▭ ' + w.output.split('/').pop() : ''}</span>
           : <span class="faint">{w.node || 'No repo yet'}</span>}
         <span class="grow" />
         {w.pair && <span class="pair-dot" title={'Pairing with ' + (w.pair.name || w.pair.login)} aria-label={'Pairing with ' + (w.pair.name || w.pair.login)}><PairFace p={w.pair} size={16} /></span>}
@@ -1842,6 +1842,7 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }
           );
         })}
       </Group>}
+      {w.output && <Group title="Saved in"><div class="line"><span class="faint">▭</span><span class="t mono" title={w.output}>{w.output}</span></div></Group>}
       <WhoReviews w={w} tms={tms} />
       {prsByRepo.length > 0 && <Group title="Pull requests">
         {prsByRepo.map(([repo, prs]) => (
@@ -2092,8 +2093,6 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
   // Everyday work (Your Lasagna): one box, empty starts a blank work, and
   // no Plan mode, pair, helpers, build box or Jira.
   const everyday = use.mode === 'everyday';
-  const [saveIn, setSaveIn] = useState(use.folder);
-  useEffect(() => { setSaveIn(use.folder); }, [use.folder]);
   useEffect(() => { api('/workflows/catalog').then((c: any) => setRepos(c?.repos || [])).catch(() => {}); }, []);
   const planKey = planRepoKey(summary, repos);
   const [planMode, setPlanMode] = useState(() => planChoice(''));
@@ -2132,7 +2131,7 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
         const m = !node && box ? boxes.find((x: any) => x.cloud.id === box) : null;
         // Made held so the images are there before the agent starts.
         const w = await api('/works', { method: 'POST', body: everyday ? {
-          summary: summary.trim(), hold: true, node: node || undefined, folder: !node && saveIn.trim() !== use.folder ? saveIn.trim() : undefined,
+          summary: summary.trim(), hold: true, node: node || undefined,
         } : {
           summary: summary.trim(), jira_space: keys.length ? undefined : space.trim() || undefined, hold: true, node: node || undefined,
           helpers: brigade?.installed ? useHelpers : undefined,
@@ -2184,13 +2183,13 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
           </div>}
           <details>
             <summary class="small muted" style="cursor:pointer">More options</summary>
-            {node ? <div class="small muted" style="margin-top:8px">Saved on {node}, in its own Lasagna folder.</div> : (
-              <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">
-                <label class="lbl" for="nw-save">Save in</label>
-                <input id="nw-save" class="field mono" value={saveIn} onInput={(e: any) => setSaveIn(e.target.value)} />
-                <span class="small faint mono">{(saveIn.trim() || use.folder).replace(/\/+$/, '') + '/' + Use.folderName(summary)}</span>
-              </div>
-            )}
+            <div style="display:flex;flex-direction:column;gap:4px;margin-top:8px">
+              <span class="lbl">Save in</span>
+              {node ? <span class="small muted">On {node}, in its own Lasagna folder.</span> : <Fragment>
+                <span class="mono small">{use.folder}</span>
+                <span class="small muted">Each work gets a folder here, named for it, the first time it saves something. Change it in Settings, Your Lasagna.</span>
+              </Fragment>}
+            </div>
           </details>
           <div class="acts">
             <button type="button" class="btn" onClick={onClose}>Cancel</button>

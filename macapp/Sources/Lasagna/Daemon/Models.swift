@@ -47,8 +47,10 @@ struct Work: Codable, Identifiable, Hashable {
     var workflowAsks: [WorkflowRun]?
     /// The teammate pairing on it, when one is.
     var pair: WorkPair?
-    /// Made in a plain folder of the user's, without repos.
+    /// Made without repos (Everyday work).
     var plain: Bool?
+    /// A plain work's output folder, once it has saved something to keep.
+    var output: String?
 
     var isPinned: Bool { pinned ?? false }
     var isRemote: Bool { node != nil && node != "" }
@@ -525,8 +527,6 @@ struct CreateWork: Codable, Equatable {
     var planMode: Bool?
     /// A teammate (a login) to pair with from the start.
     var pair: String?
-    /// Where a plain work's folder is made; nil takes Your Lasagna's.
-    var folder: String?
 }
 
 /// Where a work's heavy commands run: a cloud machine at a provider. An
