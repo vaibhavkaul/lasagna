@@ -40,14 +40,12 @@ struct WorkRow: View {
                     Text(Self.repoLine(work))
                         .lineLimit(1)
                         .foregroundStyle(selectedText ?? Palette.muted)
-                } else if work.plain == true {
-                    if let out = work.output, !out.isEmpty {
-                        Image(systemName: "folder").font(.ui(size: 10, weight: .medium)).foregroundStyle(selectedText ?? Palette.faint)
-                        Text((out as NSString).lastPathComponent)
-                            .lineLimit(1)
-                            .foregroundStyle(selectedText ?? Palette.muted)
-                    }
-                } else {
+                } else if let out = work.output, !out.isEmpty {
+                    Image(systemName: "folder").font(.ui(size: 10, weight: .medium)).foregroundStyle(selectedText ?? Palette.faint)
+                    Text((out as NSString).lastPathComponent)
+                        .lineLimit(1)
+                        .foregroundStyle(selectedText ?? Palette.muted)
+                } else if work.plain != true {
                     Text(work.isRemote ? (work.node ?? "") : "No repo yet")
                         .foregroundStyle(selectedText ?? Palette.faint)
                 }

@@ -91,20 +91,20 @@ func ClaudeMD(w api.Work) string {
 	fmt.Fprintf(&b, "# Lasagna work %s\n\n", w.ID)
 	b.WriteString("You are the lead agent for one piece of work in Lasagna. Its summary: " + w.Summary + "\n\n")
 	if w.Plain {
-		switch {
-		case w.Output == w.Folder:
-			b.WriteString("- This work runs in a plain folder of the user's, " + w.Folder + ", with no repos. Save what you make for it (docs, notes, drafts) in this folder.\n")
-		case w.Output != "":
-			b.WriteString("- This work has no repos. Save what the user should keep (docs, notes, drafts) in its output folder, " + w.Output + ". This folder, " + w.Folder + ", is scratch space that goes when the work is completed.\n")
-		default:
-			b.WriteString("- This work has no repos. This folder, " + w.Folder + ", is scratch space that goes when the work is completed: never leave anything the user should keep here.\n")
-			b.WriteString("- As soon as you know what the work is about (usually from the user's first message), name it with `work_set_summary`, in a few plain words.\n")
-			b.WriteString("- Before saving any file meant for the user (a doc, notes, a draft), call the lasagna `output_folder` tool. It makes this work's folder in the user's documents, named for the work, and gives you its path; save those files there.\n")
-		}
 		b.WriteString("- Call the lasagna `work_get` tool to see the work: its tickets, docs, and the screenshots attached to it.\n")
 	} else {
 		b.WriteString("- Call the lasagna `work_get` tool to see the work: its tickets, the repos it touches, their branches and worktrees, PRs, docs, and the screenshots attached to it.\n")
 		b.WriteString("- You can read every repo of the work dir. Edits never go to a repo's main checkout: the first time you edit one, Lasagna makes this work's worktree of that repo in this folder, on the work's branch, and tells you the path to edit instead. Run git (commit, push) inside those worktrees too.\n")
+	}
+	switch {
+	case w.Output != "" && w.Output == w.Folder:
+		b.WriteString("- This work runs in a plain folder of the user's, " + w.Folder + ". Save what you make for it (docs, notes, drafts) in this folder.\n")
+	case w.Output != "":
+		b.WriteString("- Save what the user should keep outside a repo (docs, notes, drafts) in this work's output folder, " + w.Output + ". This folder, " + w.Folder + ", is scratch space that goes when the work is completed.\n")
+	default:
+		b.WriteString("- This folder, " + w.Folder + ", is scratch space that goes when the work is completed: never leave anything the user should keep here.\n")
+		b.WriteString("- As soon as you know what the work is about (usually from the user's first message), name it with `work_set_summary`, in a few plain words.\n")
+		b.WriteString("- Before saving any file meant for the user outside a repo (a doc, notes, a draft), call the lasagna `output_folder` tool. It makes this work's folder in the user's documents, named for the work, and gives you its path; save those files there.\n")
 	}
 	b.WriteString("- Tickets: `ticket_link` links an existing ticket; `ticket_create` creates one in a Jira space and links it. Keep the summary current with `work_set_summary` when the work becomes clearer.\n")
 	if !w.Plain {

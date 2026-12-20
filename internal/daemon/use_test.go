@@ -9,24 +9,21 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/api"
 )
 
-// An Everyday work runs in Lasagna's scratch space and makes its output
-// folder in ~/Documents/Lasagna only when it first saves something, named
-// for the work (a blank one has to be named then). Removing the work takes
-// the scratch folder and leaves the output folder.
-func TestEverydayWorkSavesToItsOutputFolder(t *testing.T) {
+// A work, Developer's too, runs in Lasagna's scratch space and makes its
+// output folder in ~/Documents/Lasagna only when it first saves something,
+// named for the work (a blank one has to be named then). Removing the
+// work takes the scratch folder and leaves the output folder.
+func TestWorkSavesToItsOutputFolder(t *testing.T) {
 	c, _, srv := startServer(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	if _, err := srv.SetUse(api.SetUse{Mode: api.UseEveryday}); err != nil {
-		t.Fatal(err)
-	}
 	docs := filepath.Join(home, "Documents", "Lasagna")
 	w, err := c.Create(api.CreateWork{Summary: "Research team offsites", Command: "sh"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !w.Plain || w.Output != "" || !strings.HasPrefix(w.Folder, srv.StateDir) {
-		t.Fatalf("work = plain %v output %q folder %s, want plain scratch with no output yet", w.Plain, w.Output, w.Folder)
+	if w.Plain || w.Output != "" || !strings.HasPrefix(w.Folder, srv.StateDir) {
+		t.Fatalf("work = plain %v output %q folder %s, want a Developer work in scratch with no output yet", w.Plain, w.Output, w.Folder)
 	}
 	if _, err := os.Stat(docs); !os.IsNotExist(err) {
 		t.Fatalf("starting a work made %s: %v", docs, err)

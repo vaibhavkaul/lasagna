@@ -46,7 +46,7 @@ func (s *Server) Complete(id string, discard bool) (api.Work, []api.Unsaved, err
 	return w, unsaved, err
 }
 
-// complete is Complete that also moves the plain work's files named in
+// complete is Complete that also moves the work's files named in
 // trash to the Trash; trashErr says which of them couldn't go (they stay).
 func (s *Server) complete(id string, discard bool, trash []string) (_ api.Work, _ []api.Unsaved, trashErr, _ error) {
 	s.changing.Lock()
@@ -82,10 +82,8 @@ func (s *Server) complete(id string, discard bool, trash []string) (_ api.Work, 
 		// being discarded), so -D loses nothing that wasn't chosen.
 		_ = exec.Command("git", "-C", r.Path, "branch", "-D", r.Branch).Run()
 	}
-	if w.Plain {
-		if trashErr, err = s.keepFiles(&w, trash); err != nil {
-			return w, nil, nil, err
-		}
+	if trashErr, err = s.keepFiles(&w, trash); err != nil {
+		return w, nil, nil, err
 	}
 	if err := s.removeFolder(w); err != nil {
 		return w, nil, trashErr, err

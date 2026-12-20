@@ -28,16 +28,15 @@ final class YourLasagnaTests: XCTestCase {
         XCTAssertEqual(WorkKind.start(kinds[1], summary: "Research venues", kinds: kinds), "Write a doc about venues")
     }
 
-    /// Everyday New work starts with an empty box, and sends no Plan mode,
-    /// pair or Jira whatever the draft held.
+    /// New work starts with an empty box in either mode; Everyday sends no
+    /// Plan mode, pair or Jira whatever the draft held.
     @MainActor func testEverydayStartsBlank() {
         let d = NewWorkDraft()
         d.setPlanMode(true)
         d.pair = "dortiz"
         d.space = "OPS"
-        XCTAssertFalse(d.canCreate)
-        d.everyday = true
         XCTAssertTrue(d.canCreate)
+        d.everyday = true
         let r = d.request(buildBoxes: [])
         XCTAssertEqual(r.createWork, CreateWork(summary: "", jiraSpace: nil, hold: nil, node: nil, helpers: nil, buildBox: nil,
                                                 planMode: nil, pair: nil))

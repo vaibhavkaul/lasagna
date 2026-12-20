@@ -2,9 +2,12 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// ⌘N: a new work. Ticket keys in the summary are linked; without one, a
-/// Jira space makes a ticket. Run on picks this Mac or a joined one. The
-/// Quick new work panel makes works through the same NewWorkDraft.
+/// ⌘N: a new work. One box says what's needed, or is left empty to just
+/// start; files go into the box and ticket keys in it are linked. Run on
+/// shows when another machine is there. Developer (Your Lasagna) adds Plan
+/// mode, a pair and helpers, and under More options the build box and a
+/// Jira space for a new ticket. The Quick new work panel makes works
+/// through the same NewWorkDraft.
 struct NewWorkSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -17,7 +20,8 @@ struct NewWorkSheet: View {
     var previewPair: String?
     /// Set by the snapshot test: the Run on choice.
     var previewNode: String?
-    @FocusState private var summaryFocused: Bool
+    @FocusState private var focused: Bool
+    @State private var more = false
 
     init(previewHelpers: Helpers? = nil, previewPlanMode: Bool? = nil, previewPair: String? = nil, previewNode: String? = nil,
          planMemory: PlanModeMemory = PlanModeMemory()) {
@@ -32,124 +36,71 @@ struct NewWorkSheet: View {
     static func keys(_ s: String) -> [String] { NewWorkDraft.keys(s) }
 
     var body: some View {
-        if store.use.isEveryday {
-            EverydayNewWork(draft: draft, start: create, cancel: { dismiss() })
-                .task { await store.refreshMachines() }
-                .onAppear {
-                    draft.everyday = true
-                    if let n = previewNode { draft.node = n }
-                }
-        } else {
-            developer
-        }
-    }
-
-    /// The sheet as a developer has it.
-    @ViewBuilder private var developer: some View {
         @Bindable var draft = draft
-        let keys = draft.keys
-        VStack(alignment: .leading, spacing: 16) {
+        let developer = !store.use.isEveryday
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 LasagnaMark()
                 Text("New work").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
             }
-            VStack(alignment: .leading, spacing: 8) {
-                TextField("", text: $draft.summary, prompt: Text("What's the work? Ticket keys like B2B-123 are linked.").foregroundStyle(Palette.faint), axis: .vertical)
-                    .lineLimit(3...8)
-                    .lasagnaField()
-                    .focused($summaryFocused)
-                    .onKeyPress(characters: ["v"], phases: .down) { press in
-                        guard press.modifiers.contains(.command), let pasted = Attachments.pasted() else { return .ignored }
-                        Task { draft.images += await Attachments.load(pasted) }
-                        return .handled
+            TextField("", text: $draft.summary,
+                      prompt: Text("What do you need? Describe it, or leave it empty and just start.").foregroundStyle(Palette.faint),
+                      axis: .vertical)
+                .lineLimit(5...10)
+                .lasagnaField()
+                .focused($focused)
+                .onKeyPress(.return, phases: .down) { press in
+                    if press.modifiers.contains(.shift) {
+                        draft.summary += "\n"
+                    } else {
+                        create()
                     }
-                if let kinds = store.use.kinds, !kinds.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(kinds, id: \.self) { k in
-                            Chip(title: k.label, on: draft.summary.hasPrefix(k.prompt)) {
-                                draft.summary = WorkKind.start(k, summary: draft.summary, kinds: kinds)
-                                summaryFocused = true
-                            }
-                        }
-                    }
+                    return .handled
                 }
-                if !keys.isEmpty {
-                    HStack(spacing: 6) {
-                        Text("Links").font(.ui(size: 12)).foregroundStyle(Palette.muted)
-                        ForEach(keys, id: \.self) { k in
-                            Label(k, systemImage: "ticket")
-                                .font(.ui(size: 12, weight: .medium))
-                                .foregroundStyle(Palette.text2)
-                                .padding(.horizontal, 8).frame(height: 22)
-                                .background(Palette.raised, in: Pill())
-                        }
-                    }
-                } else {
-                    TextField("", text: $draft.space, prompt: Text("Jira space for a new ticket (optional)").foregroundStyle(Palette.faint))
-                        .lasagnaField()
+                .onKeyPress(characters: ["v"], phases: .down) { press in
+                    guard press.modifiers.contains(.command), let pasted = Attachments.pasted() else { return .ignored }
+                    Task { draft.images += await Attachments.load(pasted) }
+                    return .handled
                 }
-            }
-            if !store.nodes.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    SectionLabel(text: "Run on")
-                    // Many machines scroll sideways rather than squeeze their names.
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: 6) {
-                            RoomChip(hint: store.roomHint(node: "")) {
-                                Chip(title: "This Mac", symbol: "laptopcomputer", on: draft.node.isEmpty) { draft.node = "" }
-                            }
-                            ForEach(store.nodes) { n in
-                                let box = store.cloudMachine(named: n.name)
-                                let asleep = !n.connected && box?.isAsleep == true
-                                RoomChip(hint: n.connected ? store.roomHint(node: n.name) : asleep ? RoomHint(note: "asleep") : RoomHint(nil)) {
-                                    Chip(title: n.connected || asleep ? n.name : "\(n.name) (offline)", symbol: box != nil ? "cloud" : "desktopcomputer",
-                                         on: draft.node == n.name) { draft.node = n.name }
-                                        .disabled(!n.connected && !asleep)
-                                }
-                            }
-                        }
-                        .fixedSize()
-                    }
-                    if let box = store.cloudMachine(named: draft.node) {
-                        CloudRunsOnLine(name: draft.node, box: box, asleep: !(store.nodes.first { $0.name == draft.node }?.connected ?? false))
-                    }
+                .dropDestination(for: URL.self) { urls, _ in
+                    let files = urls.filter(Attachments.accepts)
+                    guard !files.isEmpty else { return false }
+                    Task { draft.images += await Attachments.load(files) }
+                    return true
+                }
+            chips
+            if Self.picksMachine(store) { runOn }
+            if developer {
+                if let h = draft.helpers ?? previewHelpers, h.tool("brigade")?.installed == true {
+                    HelpersToggle(helpers: h, on: $draft.useHelpers)
+                }
+                PlanModeToggle(on: Binding(get: { draft.planMode }, set: { draft.setPlanMode($0) }))
+                if draft.node.isEmpty && store.hasTakePeople {
+                    PairPicker(repo: draft.repo(in: store.catalog.repos), login: $draft.pair)
                 }
             }
-            if draft.node.isEmpty && !store.buildBoxes.isEmpty {
-                BuildsRunOnPicker(boxes: store.buildBoxes, chosen: $draft.buildBox)
-            }
-            if let h = draft.helpers ?? previewHelpers, h.tool("brigade")?.installed == true {
-                HelpersToggle(helpers: h, on: $draft.useHelpers)
-            }
-            PlanModeToggle(on: Binding(get: { draft.planMode }, set: { draft.setPlanMode($0) }))
-            if draft.node.isEmpty && store.hasTakePeople {
-                PairPicker(repo: planRepo, login: $draft.pair)
-            }
-            HStack(spacing: 8) {
-                Image(systemName: "photo.on.rectangle.angled").foregroundStyle(Palette.muted)
-                Text(draft.images.isEmpty ? "Paste or drop screenshots" : "\(draft.images.count) image\(draft.images.count == 1 ? "" : "s") attached")
-                    .foregroundStyle(draft.images.isEmpty ? Palette.muted : Palette.text2)
-                if !draft.images.isEmpty {
-                    Button("Clear") { draft.images = [] }.buttonStyle(.plain).foregroundStyle(Palette.primary)
+            DisclosureGroup("More options", isExpanded: $more) {
+                VStack(alignment: .leading, spacing: 12) {
+                    saveIn
+                    if developer && draft.node.isEmpty && !store.buildBoxes.isEmpty {
+                        BuildsRunOnPicker(boxes: store.buildBoxes, chosen: $draft.buildBox)
+                    }
+                    if developer && draft.keys.isEmpty {
+                        TextField("", text: $draft.space, prompt: Text("Jira space for a new ticket (optional)").foregroundStyle(Palette.faint))
+                            .lasagnaField()
+                    }
                 }
+                .padding(.top, 8)
             }
             .font(.ui(size: 13))
-            .frame(maxWidth: .infinity, minHeight: 52)
-            .background(RoundedRectangle(cornerRadius: Theme.r(12), style: .continuous)
-                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(Palette.input))
-            .dropDestination(for: URL.self) { urls, _ in
-                let files = urls.filter(Attachments.accepts)
-                guard !files.isEmpty else { return false }
-                Task { draft.images += await Attachments.load(files) }
-                return true
-            }
+            .foregroundStyle(Palette.muted)
             if let error = draft.error { ErrorText(error) }
             HStack(spacing: 8) {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .buttonStyle(LasagnaButton())
                     .keyboardShortcut(.cancelAction)
-                Button(draft.busy ? (store.wakingMachines.contains(draft.node) ? "Waking…" : "Creating…") : "Create") { create() }
+                Button(draft.busy ? (store.wakingMachines.contains(draft.node) ? "Waking…" : "Starting…") : "Start") { create() }
                     .buttonStyle(LasagnaButton(kind: .primary))
                     .keyboardShortcut(.defaultAction)
                     .disabled(!draft.canCreate)
@@ -159,17 +110,113 @@ struct NewWorkSheet: View {
         .frame(width: 520)
         .background(Palette.card)
         .task { await store.refreshMachines() }
-        .task(id: draft.node) { await loadHelpers() }
+        .task(id: draft.node) { if developer { await loadHelpers() } }
         .onAppear {
-            draft.space = store.client.config.lastJiraSpace
-            summaryFocused = true
-            if let p = previewPlanMode { draft.presetPlanMode(p) } else { draft.followPlanMemory(repos: store.catalog.repos) }
+            draft.everyday = !developer
+            if developer {
+                draft.space = store.client.config.lastJiraSpace
+                // A Jira space makes a ticket: it shows rather than hides.
+                more = !draft.space.isEmpty
+            }
+            focused = true
+            if let p = previewPlanMode { draft.presetPlanMode(p) } else if developer { draft.followPlanMemory(repos: store.catalog.repos) }
             if let p = previewPair { draft.pair = p }
             if let n = previewNode { draft.node = n }
         }
         .onChange(of: draft.summary) {
-            if previewPlanMode == nil { draft.followPlanMemory(repos: store.catalog.repos) }
+            if previewPlanMode == nil && developer { draft.followPlanMemory(repos: store.catalog.repos) }
         }
+    }
+
+    /// Run on shows when another machine is connected, or a cloud one is
+    /// asleep and can be woken.
+    static func picksMachine(_ store: AppStore) -> Bool {
+        store.nodes.contains { $0.connected || store.cloudMachine(named: $0.name)?.isAsleep == true }
+    }
+
+    /// This Mac and the machines a work can run on, with their room.
+    @ViewBuilder private var runOn: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionLabel(text: "Run on")
+            // Many machines scroll sideways rather than squeeze their names.
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 6) {
+                    RoomChip(hint: store.roomHint(node: "")) {
+                        Chip(title: "This Mac", symbol: "laptopcomputer", on: draft.node.isEmpty) { draft.node = "" }
+                    }
+                    ForEach(store.nodes) { n in
+                        let box = store.cloudMachine(named: n.name)
+                        let asleep = !n.connected && box?.isAsleep == true
+                        if n.connected || asleep {
+                            RoomChip(hint: n.connected ? store.roomHint(node: n.name) : RoomHint(note: "asleep")) {
+                                Chip(title: n.name, symbol: box != nil ? "cloud" : "desktopcomputer",
+                                     on: draft.node == n.name) { draft.node = n.name }
+                            }
+                        }
+                    }
+                }
+                .fixedSize()
+            }
+            if let box = store.cloudMachine(named: draft.node) {
+                CloudRunsOnLine(name: draft.node, box: box, asleep: !(store.nodes.first { $0.name == draft.node }?.connected ?? false))
+            }
+        }
+    }
+
+    /// Attached files, ticket keys, and the kinds of work to start from.
+    @ViewBuilder private var chips: some View {
+        let kinds = store.use.kinds ?? []
+        let keys = draft.keys
+        if !draft.images.isEmpty || !keys.isEmpty {
+            FlowLayout(spacing: 6, lineSpacing: 6) {
+                ForEach(Array(draft.images.enumerated()), id: \.offset) { i, img in
+                    HStack(spacing: 5) {
+                        Image(systemName: "paperclip").font(.ui(size: 10))
+                        Text(img.name).lineLimit(1)
+                        Button { draft.images.remove(at: i) } label: {
+                            Image(systemName: "xmark").font(.ui(size: 9, weight: .bold))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Remove \(img.name)")
+                    }
+                    .font(.ui(size: 12)).foregroundStyle(Palette.text2)
+                    .padding(.horizontal, 8).frame(height: 22)
+                    .background(Palette.raised, in: Pill())
+                }
+                ForEach(keys, id: \.self) { k in
+                    Label(k, systemImage: "ticket")
+                        .font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.text2)
+                        .padding(.horizontal, 8).frame(height: 22)
+                        .background(Palette.raised, in: Pill())
+                }
+            }
+        }
+        if !kinds.isEmpty {
+            FlowLayout(spacing: 6, lineSpacing: 6) {
+                ForEach(kinds, id: \.self) { k in
+                    Chip(title: k.label, on: draft.summary.hasPrefix(k.prompt)) {
+                        draft.summary = WorkKind.start(k, summary: draft.summary, kinds: kinds)
+                        focused = true
+                    }
+                }
+            }
+        }
+    }
+
+    /// Where works save: Your Lasagna's folder, set in Settings.
+    @ViewBuilder private var saveIn: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Save in").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
+            if draft.node.isEmpty {
+                Text((store.use.folder as NSString).abbreviatingWithTildeInPath)
+                    .font(Theme.mono).foregroundStyle(Palette.text2).lineLimit(1).truncationMode(.middle)
+                Text("Each work gets a folder here, named for it, the first time it saves something. Change it in Settings > Your Lasagna.")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("On \(draft.node), in its own Lasagna folder.").font(.ui(size: 12)).foregroundStyle(Palette.muted)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Asks the chosen machine for its helpers; the toggle starts at its
@@ -182,10 +229,8 @@ struct NewWorkSheet: View {
         await draft.loadHelpers(store.client)
     }
 
-    /// The repo the summary names, whose Plan mode choice it follows.
-    private var planRepo: String? { draft.repo(in: store.catalog.repos) }
-
     private func create() {
+        guard draft.canCreate else { return }
         let node = draft.node
         let waking = store.cloudMachine(named: node)?.isAsleep == true && !(store.nodes.first { $0.name == node }?.connected ?? true)
         if waking { store.wakingMachines.insert(node) }

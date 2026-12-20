@@ -404,7 +404,8 @@ function WorkRow({ w, sel, age, onPick, onMenu }: any) {
       onContextMenu={(e: any) => { e.preventDefault(); onMenu(e.clientX, e.clientY); }}>
       <div class="l1">
         {first ? <Fragment><Badge name={first} /><span class="repo">{repoLine(w)}</span></Fragment>
-          : w.plain ? <span class="faint">{w.output ? '▭ ' + w.output.split('/').pop() : ''}</span>
+          : w.output ? <span class="faint">{'▭ ' + w.output.split('/').pop()}</span>
+          : w.plain ? null
           : <span class="faint">{w.node || 'No repo yet'}</span>}
         <span class="grow" />
         {w.pair && <span class="pair-dot" title={'Pairing with ' + (w.pair.name || w.pair.login)} aria-label={'Pairing with ' + (w.pair.name || w.pair.login)}><PairFace p={w.pair} size={16} /></span>}
@@ -2090,8 +2091,8 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
   const [repos, setRepos] = useState<string[]>([]);
   const [pair, setPair] = useState('');
   const use = Use.useUse();
-  // Everyday work (Your Lasagna): one box, empty starts a blank work, and
-  // no Plan mode, pair, helpers, build box or Jira.
+  // Everyday work (Your Lasagna) has no Plan mode, pair, helpers, build
+  // box or Jira space; an empty box starts a blank work in either mode.
   const everyday = use.mode === 'everyday';
   useEffect(() => { api('/workflows/catalog').then((c: any) => setRepos(c?.repos || [])).catch(() => {}); }, []);
   const planKey = planRepoKey(summary, repos);
@@ -2112,8 +2113,6 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
     const imgs = [...(list || [])].filter((f) => f.type.startsWith('image/'));
     if (imgs.length) setFiles((cur) => [...cur, ...imgs]);
   };
-  const urls = useMemo(() => files.map((f) => URL.createObjectURL(f)), [files]);
-  useEffect(() => () => urls.forEach((u) => URL.revokeObjectURL(u)), [urls]);
   const keys = [...new Set((summary.match(/\b[A-Z][A-Z0-9]+-\d+\b/g) || []))];
   // Once the work is made, a failed upload or start is tried again on its
   // own: Create doesn't make a second work.
@@ -2122,11 +2121,11 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
   const uploaded = useRef(new Set<File>());
   const make = async (e: Event) => {
     e.preventDefault();
-    if ((!summary.trim() && !everyday) || going.current) return;
+    if (going.current) return;
     going.current = true; setBusy(true);
     try {
       if (!made.current) {
-        ls.set('space', space.trim());
+        if (!everyday) ls.set('space', space.trim());
         if (!everyday) rememberPlan(planKey, planMode);
         const m = !node && box ? boxes.find((x: any) => x.cloud.id === box) : null;
         // Made held so the images are there before the agent starts.
@@ -2151,89 +2150,36 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
     } catch (err) { fail(err); going.current = false; setBusy(false); }
   };
   const names = (helpers?.roster || []).map((a: any) => a.name).filter((n: string) => helperAllowed(n, helpers?.allowed));
-  if (everyday) {
-    const online = nodes.filter((n: any) => n.connected);
-    return (
-      <Sheet title="New work" onClose={onClose}>
-        <form onSubmit={make} style="display:flex;flex-direction:column;gap:12px">
-          <h2><Mark /> New work</h2>
-          <label for="nw-sum" class="sr">What do you need?</label>
-          <textarea id="nw-sum" class={'field' + (over ? ' over' : '')} rows={5} value={summary} autoFocus enterkeyhint="go"
-            placeholder="What do you need? Describe it, or leave it empty and just start."
-            onInput={(e: any) => setSummary(e.target.value)}
-            onKeyDown={(e: any) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) make(e); }}
-            onPaste={(e: any) => add(e.clipboardData?.files)}
-            onDragOver={(e: any) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
-            onDrop={(e: any) => { e.preventDefault(); setOver(false); add(e.dataTransfer?.files); }} />
-          {(files.length > 0 || keys.length > 0) && <div class="chips">
-            {files.map((f, i) => <span key={i} class="tag" style="margin:0">⎘ {f.name}
-              <button type="button" class="icon" style="width:18px;height:18px" aria-label={'Remove ' + f.name} onClick={() => setFiles(files.filter((_, j) => j !== i))}>×</button></span>)}
-            {keys.map((k) => <span key={k} class="tag" style="margin:0">▭ {k}</span>)}
-          </div>}
-          {use.kinds?.length > 0 && <div class="chips" role="group" aria-label="Kind of work">
-            {use.kinds.map((k) => <button type="button" key={k.label} class={summary.startsWith(k.prompt) ? 'on' : ''}
-              onClick={() => { setSummary(Use.startWith(k, summary, use.kinds)); document.getElementById('nw-sum')?.focus(); }}>{k.label}</button>)}
-          </div>}
-          {online.length > 0 && <div style="display:flex;flex-direction:column;gap:6px">
-            <span class="lbl">Run on</span>
-            <div class="chips">
-              <button type="button" class={node === '' ? 'on' : ''} onClick={() => setNode('')}>▭ {host}</button>
-              {online.map((n: any) => <button type="button" key={n.id} class={node === n.name ? 'on' : ''} onClick={() => setNode(n.name)}>▣ {n.name}</button>)}
-            </div>
-          </div>}
-          <details>
-            <summary class="small muted" style="cursor:pointer">More options</summary>
-            <div style="display:flex;flex-direction:column;gap:4px;margin-top:8px">
-              <span class="lbl">Save in</span>
-              {node ? <span class="small muted">On {node}, in its own Lasagna folder.</span> : <Fragment>
-                <span class="mono small">{use.folder}</span>
-                <span class="small muted">Each work gets a folder here, named for it, the first time it saves something. Change it in Settings, Your Lasagna.</span>
-              </Fragment>}
-            </div>
-          </details>
-          <div class="acts">
-            <button type="button" class="btn" onClick={onClose}>Cancel</button>
-            <button class="btn primary" type="submit" disabled={busy}>{busy ? 'Starting…' : made.current ? 'Try again' : 'Start'}</button>
-          </div>
-        </form>
-      </Sheet>
-    );
-  }
+  const online = nodes.filter((n: any) => n.connected);
   return (
     <Sheet title="New work" onClose={onClose}>
-      <form onSubmit={make} onPaste={(e: any) => add(e.clipboardData?.files)} style="display:flex;flex-direction:column;gap:14px">
+      <form onSubmit={make} style="display:flex;flex-direction:column;gap:12px">
         <h2><Mark /> New work</h2>
-        <label for="nw-sum" class="sr">What's the work?</label>
-        <textarea id="nw-sum" class="field" rows={4} value={summary} placeholder="What's the work? Ticket keys like WEB-142 are linked." onInput={(e: any) => setSummary(e.target.value)} autoFocus
-          onKeyDown={(e: any) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) make(e); }} enterkeyhint="enter" />
+        <label for="nw-sum" class="sr">What do you need?</label>
+        <textarea id="nw-sum" class={'field' + (over ? ' over' : '')} rows={5} value={summary} autoFocus enterkeyhint="go"
+          placeholder="What do you need? Describe it, or leave it empty and just start."
+          onInput={(e: any) => setSummary(e.target.value)}
+          onKeyDown={(e: any) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) make(e); }}
+          onPaste={(e: any) => add(e.clipboardData?.files)}
+          onDragOver={(e: any) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
+          onDrop={(e: any) => { e.preventDefault(); setOver(false); add(e.dataTransfer?.files); }} />
+        {(files.length > 0 || keys.length > 0) && <div class="chips">
+          {files.map((f, i) => <span key={i} class="tag" style="margin:0">⎘ {f.name}
+            <button type="button" class="icon" style="width:18px;height:18px" aria-label={'Remove ' + f.name} onClick={() => setFiles(files.filter((_, j) => j !== i))}>×</button></span>)}
+          {keys.map((k) => <span key={k} class="tag" style="margin:0">▭ {k}</span>)}
+        </div>}
         {use.kinds?.length > 0 && <div class="chips" role="group" aria-label="Kind of work">
           {use.kinds.map((k) => <button type="button" key={k.label} class={summary.startsWith(k.prompt) ? 'on' : ''}
             onClick={() => { setSummary(Use.startWith(k, summary, use.kinds)); document.getElementById('nw-sum')?.focus(); }}>{k.label}</button>)}
         </div>}
-        {keys.length > 0 ? <div class="row small muted">Links {keys.map((k) => <span key={k} class="tag" style="margin:0">▭ {k}</span>)}</div> : <Fragment>
-          <label for="nw-space" class="sr">Jira space</label>
-          <input id="nw-space" class="field" value={space} onInput={(e: any) => setSpace(e.target.value.toUpperCase())} placeholder="Jira space for a new ticket (optional)" autocapitalize="characters" />
-        </Fragment>}
-        {nodes.length > 0 && <div style="display:flex;flex-direction:column;gap:6px">
+        {online.length > 0 && <div style="display:flex;flex-direction:column;gap:6px">
           <span class="lbl">Run on</span>
           <div class="chips">
             <RoomChip hint={hintFor('')}><button type="button" class={node === '' ? 'on' : ''} onClick={() => setNode('')}>▭ {host}</button></RoomChip>
-            {nodes.map((n: any) => (
-              <RoomChip key={n.id} hint={n.connected ? hintFor(n.name) : roomHint(null)}>
-                <button type="button" class={node === n.name ? 'on' : ''} disabled={!n.connected} onClick={() => setNode(n.name)}>▣ {n.connected ? n.name : `${n.name} (offline)`}</button>
-              </RoomChip>
-            ))}
+            {online.map((n: any) => <RoomChip key={n.id} hint={hintFor(n.name)}><button type="button" class={node === n.name ? 'on' : ''} onClick={() => setNode(n.name)}>▣ {n.name}</button></RoomChip>)}
           </div>
         </div>}
-        {!node && boxes.length > 0 && <div style="display:flex;flex-direction:column;gap:6px">
-          <span class="lbl">Builds run on</span>
-          <div class="chips">
-            <button type="button" class={box === '' ? 'on' : ''} onClick={() => setBox('')}>▭ {host}</button>
-            {boxes.map((m: any) => <button type="button" key={m.cloud.id} class={box === m.cloud.id ? 'on' : ''} onClick={() => setBox(m.cloud.id)}>▤ {m.name}</button>)}
-          </div>
-          <span class="small faint">{box ? 'Claude stays here; builds and tests run on the box, which wakes when needed.' : 'Claude runs everything here.'}</span>
-        </div>}
-        {brigade?.installed && (
+        {!everyday && brigade?.installed && (
           <div class="helpers-t">
             <span class="c-primary" aria-hidden="true">✦</span>
             <span class="grow"><div style="font-weight:500;font-size:13px">Helpers</div>
@@ -2241,29 +2187,39 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
             <Switch on={useHelpers} label="Helpers" onChange={setUseHelpers} />
           </div>
         )}
-        <div class="helpers-t">
+        {!everyday && <div class="helpers-t">
           <span class="grow"><div style="font-weight:600;font-size:13px">Plan mode</div>
             <div class="small muted">The agent starts in plan mode and shows you a plan before writing any code.</div></span>
           <Switch on={planMode} label="Plan mode" onChange={setPlanMode} />
-        </div>
-        {!node && pairPeople(tms, []).length > 0 && <PairPicker tms={tms} repo={planKey} login={pair} setLogin={setPair} />}
-        <div class={'drop' + (over ? ' over' : '')}
-          onDragOver={(e: any) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
-          onDrop={(e: any) => { e.preventDefault(); setOver(false); add(e.dataTransfer?.files); }}>
-          ▧ Paste or drop screenshots, or <label style="color:var(--primary);cursor:pointer">pick files<input type="file" accept="image/*" multiple class="sr" onChange={(e: any) => { add(e.target.files); e.target.value = ''; }} /></label>
-        </div>
-        {files.length > 0 && (
-          <div class="thumbs">{files.map((f, i) => (
-            <div key={i} style="position:relative">
-              <img src={urls[i]} alt={f.name} />
-              <button type="button" class="icon" style="position:absolute;top:-8px;right:-8px;width:22px;height:22px;background:var(--raised)" aria-label={'Remove ' + f.name}
-                onClick={() => setFiles(files.filter((_, j) => j !== i))}>×</button>
+        </div>}
+        {!everyday && !node && pairPeople(tms, []).length > 0 && <PairPicker tms={tms} repo={planKey} login={pair} setLogin={setPair} />}
+        <details open={!everyday && !!space}>
+          <summary class="small muted" style="cursor:pointer">More options</summary>
+          <div style="display:flex;flex-direction:column;gap:10px;margin-top:8px">
+            <div style="display:flex;flex-direction:column;gap:4px">
+              <span class="lbl">Save in</span>
+              {node ? <span class="small muted">On {node}, in its own Lasagna folder.</span> : <Fragment>
+                <span class="mono small">{use.folder}</span>
+                <span class="small muted">Each work gets a folder here, named for it, the first time it saves something. Change it in Settings, Your Lasagna.</span>
+              </Fragment>}
             </div>
-          ))}</div>
-        )}
+            {!everyday && !node && boxes.length > 0 && <div style="display:flex;flex-direction:column;gap:6px">
+              <span class="lbl">Builds run on</span>
+              <div class="chips">
+                <button type="button" class={box === '' ? 'on' : ''} onClick={() => setBox('')}>▭ {host}</button>
+                {boxes.map((m: any) => <button type="button" key={m.cloud.id} class={box === m.cloud.id ? 'on' : ''} onClick={() => setBox(m.cloud.id)}>▤ {m.name}</button>)}
+              </div>
+              <span class="small faint">{box ? 'Claude stays here; builds and tests run on the box, which wakes when needed.' : 'Claude runs everything here.'}</span>
+            </div>}
+            {!everyday && keys.length === 0 && <Fragment>
+              <label for="nw-space" class="sr">Jira space</label>
+              <input id="nw-space" class="field" value={space} onInput={(e: any) => setSpace(e.target.value.toUpperCase())} placeholder="Jira space for a new ticket (optional)" autocapitalize="characters" />
+            </Fragment>}
+          </div>
+        </details>
         <div class="acts">
           <button type="button" class="btn" onClick={onClose}>Cancel</button>
-          <button class="btn primary" type="submit" disabled={busy || !summary.trim()}>{busy ? 'Creating…' : made.current ? 'Try again' : 'Create'}</button>
+          <button class="btn primary" type="submit" disabled={busy}>{busy ? 'Starting…' : made.current ? 'Try again' : 'Start'}</button>
         </div>
       </form>
     </Sheet>
@@ -2317,11 +2273,11 @@ function Complete({ w, onClose }: any) {
   const [unsaved, setUnsaved] = useState<any[] | null>(null);
   const [busy, run] = useAction();
   useEffect(() => { api(wpath(w.id) + '/unsaved').then((u: any) => setUnsaved(u || [])).catch(() => setUnsaved([])); }, [w.id]);
-  // An Everyday work's files (null while loading): all kept unless ticked
+  // The work's files (null while loading): all kept unless ticked
   // for the Trash.
   const [files, setFiles] = useState<any[] | null>(null);
   const [trash, setTrash] = useState<string[]>([]);
-  useEffect(() => { if (w.plain) api(wpath(w.id) + '/output/files').then((f: any) => setFiles(f || [])).catch(() => setFiles([])); }, [w.id]);
+  useEffect(() => { api(wpath(w.id) + '/output/files').then((f: any) => setFiles(f || [])).catch(() => setFiles([])); }, [w.id]);
   const use = Use.useUse();
   const tick = (name: string, on: boolean) => setTrash((t) => (on ? [...t, name] : t.filter((x) => x !== name)));
   const go = (discard: boolean) => run(async () => {
@@ -2334,15 +2290,14 @@ function Complete({ w, onClose }: any) {
     <Sheet title="Complete this work?" onClose={onClose}>
       <h2>Complete this work?</h2>
       <div style="color:var(--text2)">{w.summary}</div>
-      {(!w.plain || (w.repos || []).length > 0) && (
+      {(w.repos || []).length > 0 && (
         <div class="surface" style="padding:12px;display:flex;flex-direction:column;gap:8px;font-size:13px;background:var(--canvas)">
           <span class="small muted">The agent stops, and these go:</span>
           {(w.repos || []).map((r: any) => <div class="line" key={r.name}><Badge name={r.name} /><span>{r.name} worktree</span>{r.branch && <span class="mono muted t">{r.branch}</span>}</div>)}
-          {!w.plain && <div class="line"><span class="faint" style="width:16px">▢</span>The work's folder and attachments</div>}
         </div>
       )}
-      {w.plain && files && files.length === 0 && <div style="color:var(--text2);font-size:13px">Nothing was saved by this work, so nothing is removed.</div>}
-      {w.plain && files && files.length > 0 && (
+      {files && files.length === 0 && <div style="color:var(--text2);font-size:13px">Nothing was saved by this work, so nothing is removed.</div>}
+      {files && files.length > 0 && (
         <div class="surface" style="padding:12px;display:flex;flex-direction:column;gap:6px;font-size:13px;background:var(--canvas)">
           <span class="small muted">Files from this work</span>
           <span class="small muted">{w.output ? <>Kept in <span class="mono">{w.output}</span></> : <>Kept in a new folder in <span class="mono">{use.folder}</span></>}</span>

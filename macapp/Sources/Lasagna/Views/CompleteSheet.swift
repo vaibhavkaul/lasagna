@@ -10,7 +10,7 @@ struct CompleteSheet: View {
     @State private var unsaved: [Unsaved]?
     @State private var busy = false
     @State private var error: String?
-    /// An Everyday work's files (nil while loading), and the ones ticked
+    /// The work's files (nil while loading), and the ones ticked
     /// for the Trash.
     @State private var files: [OutputFile]?
     @State private var trash: Set<String> = []
@@ -20,8 +20,7 @@ struct CompleteSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Complete this work?").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
             Text(w?.summary ?? workID).font(.ui(size: 14)).foregroundStyle(Palette.text2).lineLimit(3)
-            let plain = w?.plain == true
-            if !plain || !(w?.repos ?? []).isEmpty {
+            if !(w?.repos ?? []).isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("The agent stops, and these go:").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
                     ForEach(w?.repos ?? [], id: \.name) { r in
@@ -31,19 +30,13 @@ struct CompleteSheet: View {
                             if let b = r.branch { Text(b).font(Theme.mono).foregroundStyle(Palette.muted).lineLimit(1) }
                         }
                     }
-                    if !plain {
-                        HStack(spacing: 8) {
-                            Image(systemName: "folder").font(.ui(size: 11)).foregroundStyle(Palette.muted).frame(width: 16)
-                            Text("The work's folder and attachments").foregroundStyle(Palette.text)
-                        }
-                    }
                 }
                 .font(.ui(size: 13))
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .surface(Palette.canvas, radius: 12)
             }
-            if plain, let files {
+            if let files {
                 if files.isEmpty {
                     Text("Nothing was saved by this work, so nothing is removed.").font(.ui(size: 13)).foregroundStyle(Palette.text2)
                 } else {
@@ -89,9 +82,7 @@ struct CompleteSheet: View {
         .frame(width: 480)
         .background(Palette.card)
         .task {
-            if store.work(workID)?.plain == true {
-                files = (try? await store.client.outputFiles(workID)) ?? []
-            }
+            files = (try? await store.client.outputFiles(workID)) ?? []
             do {
                 unsaved = try await store.client.unsaved(workID)
             } catch {
@@ -133,7 +124,7 @@ struct CompleteSheet: View {
     }
 }
 
-/// Complete's list of an Everyday work's files: everything is kept unless
+/// Complete's list of a work's files: everything is kept unless
 /// ticked, and ticked files go to the Trash, where they can be put back.
 struct OutputKeepList: View {
     /// Where the kept files go, as a line.

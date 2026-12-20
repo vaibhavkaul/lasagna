@@ -47,9 +47,9 @@ struct Work: Codable, Identifiable, Hashable {
     var workflowAsks: [WorkflowRun]?
     /// The teammate pairing on it, when one is.
     var pair: WorkPair?
-    /// Made without repos (Everyday work).
+    /// Its agent isn't handed the repos (Repos was off when it was made).
     var plain: Bool?
-    /// A plain work's output folder, once it has saved something to keep.
+    /// A work's output folder, once it has saved something to keep.
     var output: String?
 
     var isPinned: Bool { pinned ?? false }

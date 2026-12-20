@@ -85,10 +85,10 @@ type Work struct {
 	WorkflowAsks []WorkflowRun `json:"workflow_asks,omitempty"`
 	// Pair is the teammate pairing on the work, when one is.
 	Pair *WorkPair `json:"pair,omitempty"`
-	// Plain is set on a work made without repos (Your Lasagna's Repos
-	// off): no work dir, no repos or worktrees.
+	// Plain is set on a work whose agent isn't handed the work dir's repos
+	// (Your Lasagna's Repos off when it was made).
 	Plain bool `json:"plain,omitempty"`
-	// Output is a plain work's output folder, in the user's Your Lasagna
+	// Output is a work's output folder, in the user's Your Lasagna
 	// folder, made the first time it saves something to keep. Completing
 	// the work never removes it.
 	Output string `json:"output,omitempty"`
@@ -412,8 +412,8 @@ type CreateWork struct {
 	// Pair starts the work paired with this teammate (a login). Only this
 	// machine's works can have a pair.
 	Pair string `json:"pair,omitempty"`
-	// Plain makes the work in a plain folder rather than with the work
-	// dir's repos; unset follows Your Lasagna's Repos switch.
+	// Plain keeps the work dir's repos from the work's agent; unset
+	// follows Your Lasagna's Repos switch.
 	Plain *bool `json:"plain,omitempty"`
 }
 

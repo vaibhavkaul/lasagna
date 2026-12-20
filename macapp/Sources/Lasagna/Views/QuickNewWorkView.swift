@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The Quick new work panel's content: a header, a large summary field,
-/// a row of frosted pills (repo, machine, Plan mode, pair, Jira) and the
+/// a row of frosted pills (machine; in Developer, Plan mode, pair, helpers) and the
 /// key hints. The glass behind it is AppKit's (QuickPanelController); this
 /// view draws the tint, the bright edge and the top highlight over it.
 struct QuickNewWorkView: View {
@@ -23,7 +23,7 @@ struct QuickNewWorkView: View {
                 .frame(height: editorHeight)
                 .overlay(alignment: .topLeading) {
                     if draft.summary.isEmpty {
-                        Text(draft.everyday ? "What do you need? Or press Return to just start." : "What should the agent do?")
+                        Text("What do you need? Or press Return to just start.")
                             .font(.system(size: QuickMetrics.fontSize))
                             .foregroundStyle(Palette.faint)
                             .allowsHitTesting(false)
@@ -156,12 +156,11 @@ extension View {
     func quickPill(on: Bool = false) -> some View { modifier(QuickGlass.PillLook(on: on)) }
 }
 
-/// The panel's pills: repo, machine, Plan mode, Pair with, Jira and the
+/// The panel's pills: machine, Plan mode, Pair with, Helpers and the
 /// pasted screenshots.
 struct QuickPills: View {
     @Environment(AppStore.self) private var store
     let model: QuickNewWork
-    @FocusState private var spaceFocused: Bool
 
     var body: some View {
         @Bindable var draft = model.draft
@@ -169,24 +168,7 @@ struct QuickPills: View {
         let repo = draft.repo(in: repos)
         FlowLayout(spacing: 8, lineSpacing: 8) {
             let everyday = draft.everyday
-            if store.use.show.repos && !everyday {
-            Menu {
-                Button { draft.pickedRepo = nil } label: {
-                    check(draft.pickedRepo == nil, "Detect from the summary")
-                }
-                if !repos.isEmpty { Divider() }
-                ForEach(repos, id: \.self) { r in
-                    Button { draft.pickedRepo = r } label: { check(draft.pickedRepo == r, r) }
-                }
-            } label: {
-                label("folder", repo ?? "No repo", chevron: true)
-                    .quickPill(on: draft.pickedRepo != nil)
-            }
-            .quickMenu()
-            .help("The repo: Plan mode and pairing follow it")
-            }
-
-            if !everyday || EverydayNewWork.picksMachine(store) {
+            if NewWorkSheet.picksMachine(store) {
             Menu {
                 Button { draft.node = "" } label: { check(draft.node.isEmpty, machineLine("This Mac", node: "")) }
                 ForEach(store.nodes) { n in
@@ -236,7 +218,13 @@ struct QuickPills: View {
                 .quickMenu()
             }
 
-            if !everyday { jira }
+            if !everyday, let h = draft.helpers, h.tool("brigade")?.installed == true {
+                Button { draft.useHelpers.toggle() } label: {
+                    label("sparkles", "Helpers").quickPill(on: draft.useHelpers)
+                }
+                .buttonStyle(.plain)
+                .help("Claude can hand tasks to other models")
+            }
 
             if !draft.images.isEmpty {
                 HStack(spacing: 6) {
@@ -252,39 +240,6 @@ struct QuickPills: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// Ticket keys in the summary are linked; without one, a Jira space
-    /// makes a ticket.
-    @ViewBuilder private var jira: some View {
-        @Bindable var draft = model.draft
-        let keys = draft.keys
-        if !keys.isEmpty {
-            ForEach(keys.prefix(2), id: \.self) { k in
-                label("ticket", k).quickPill()
-            }
-        } else if model.editingSpace {
-            HStack(spacing: 6) {
-                Image(systemName: "ticket").font(.ui(size: 11))
-                TextField("Jira space", text: $draft.space)
-                    .textFieldStyle(.plain)
-                    .frame(width: 90)
-                    .focused($spaceFocused)
-                    .onAppear { spaceFocused = true }
-                    .onSubmit {
-                        model.editingSpace = false
-                        model.focusSummary()
-                    }
-            }
-            .quickPill(on: true)
-        } else {
-            Button { model.editingSpace = true } label: {
-                let space = draft.space.trimmingCharacters(in: .whitespaces)
-                label("ticket", space.isEmpty ? "Jira ticket" : "New \(space) ticket").quickPill(on: !space.isEmpty)
-            }
-            .buttonStyle(.plain)
-            .help("A Jira space makes a ticket for the work; ticket keys in the summary are linked instead")
-        }
     }
 
     private func label(_ symbol: String, _ text: String, chevron: Bool = false) -> some View {

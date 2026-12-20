@@ -47,8 +47,8 @@ final class NewWorkDraft {
     var pair = ""
     /// The repo picked by hand; nil takes the one the summary names.
     var pickedRepo: String?
-    /// Everyday work (Your Lasagna): an empty summary starts a blank work,
-    /// and there is no Plan mode, pair, helpers switch, build box or Jira.
+    /// Everyday work (Your Lasagna): no Plan mode, pair, helpers switch,
+    /// build box or Jira space, which only Developer offers.
     var everyday = false
     var busy = false
     var error: String?
@@ -73,7 +73,8 @@ final class NewWorkDraft {
 
     var keys: [String] { Self.keys(summary) }
     var trimmedSummary: String { summary.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var canCreate: Bool { !busy && (everyday || !trimmedSummary.isEmpty) }
+    /// An empty summary starts a blank work.
+    var canCreate: Bool { !busy }
 
     /// The work's repo: the one picked, else the first the summary names.
     /// Plan mode and the pair hints follow it.

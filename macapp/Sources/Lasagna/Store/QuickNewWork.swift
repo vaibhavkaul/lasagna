@@ -52,8 +52,6 @@ struct WorkStartedToast: Equatable {
 @Observable
 final class QuickNewWork {
     let draft: NewWorkDraft
-    /// Whether the Jira space field is open in the pills row.
-    var editingSpace = false
     /// Bumped to put the cursor in the summary.
     private(set) var focusToken = 0
 
@@ -87,7 +85,6 @@ final class QuickNewWork {
     func opened() {
         guard let store else { return }
         draft.everyday = store.use.isEveryday
-        if draft.space.isEmpty { draft.space = store.client.config.lastJiraSpace }
         draft.followPlanMemory(repos: repos)
         focusSummary()
         Task {
@@ -103,7 +100,6 @@ final class QuickNewWork {
         case .newline:
             return false
         case .close:
-            editingSpace = false
             hide()
             return true
         case .start(let plan, let open):
@@ -129,7 +125,6 @@ final class QuickNewWork {
             return
         }
         draft.clear()
-        editingSpace = false
         hide()
         if open {
             reveal(w.id)

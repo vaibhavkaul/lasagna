@@ -145,7 +145,7 @@ func plainFolder(root, summary string) (string, error) {
 	return dir, os.MkdirAll(dir, 0o755)
 }
 
-// OutputFolder is a plain work's output folder: where it saves what the
+// OutputFolder is a work's output folder: where it saves what the
 // user keeps. The first call makes it in Your Lasagna's folder, named for
 // the work (name, else its summary); a work with no name yet needs name,
 // which then names the work too. Later calls return the same folder.
@@ -159,10 +159,6 @@ func (s *Server) OutputFolder(id string, req api.OutputFolder) (api.Work, error)
 	if w.Output != "" {
 		s.changing.Unlock()
 		return w, nil
-	}
-	if !w.Plain {
-		s.changing.Unlock()
-		return api.Work{}, badRequest("only works without repos have an output folder: save into the repo's worktree")
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" && w.Summary == work.BlankSummary {
@@ -192,7 +188,7 @@ func (s *Server) OutputFolder(id string, req api.OutputFolder) (api.Work, error)
 var lasagnaFiles = []string{"CLAUDE.md", work.HelpersNote, work.MovedNote, work.ReviewersNote, work.PairNote, noHelpers}
 
 // removeFolder takes a work's folder away. Only folders in Lasagna's own
-// state go whole; any other (a plain work's from before output folders,
+// state go whole; any other (a repo-less work's from before output folders,
 // which is also its output folder) keeps everything but Lasagna's own
 // files. An output folder is never touched.
 func (s *Server) removeFolder(w api.Work) error {
@@ -209,7 +205,7 @@ func (s *Server) removeFolder(w api.Work) error {
 	return nil
 }
 
-// userFile is one of a plain work's files the user may keep: where it is,
+// userFile is one of a work's files the user may keep: where it is,
 // and the name it has, or will have, in the work's output folder.
 type userFile struct {
 	api.OutputFile
@@ -217,7 +213,7 @@ type userFile struct {
 	scratch bool
 }
 
-// userFiles lists what is the user's in a plain work: its output folder,
+// userFiles lists what is the user's in a work: its output folder,
 // then whatever in its scratch folder Lasagna didn't write (attachments
 // one by one), each named as it will be in the output folder.
 func (s *Server) userFiles(w api.Work) []userFile {
@@ -247,9 +243,6 @@ func (s *Server) userFiles(w api.Work) []userFile {
 			})
 		}
 		files = append(files, f)
-	}
-	if !w.Plain {
-		return nil
 	}
 	own := map[string]bool{}
 	for _, f := range lasagnaFiles {
@@ -286,7 +279,7 @@ func (s *Server) userFiles(w api.Work) []userFile {
 	return files
 }
 
-// OutputFiles lists what completing a plain work keeps unless the user
+// OutputFiles lists what completing a work keeps unless the user
 // picks some for the Trash.
 func (s *Server) OutputFiles(id string) ([]api.OutputFile, error) {
 	w, err := s.Store.Get(id)
@@ -300,7 +293,7 @@ func (s *Server) OutputFiles(id string) ([]api.OutputFile, error) {
 	return files, nil
 }
 
-// keepFiles settles a plain work's files as it completes: the ones named in
+// keepFiles settles a work's files as it completes: the ones named in
 // trash go to the Trash, and the rest of its scratch folder's move into its
 // output folder, made now if it has none, so nothing of the user's goes
 // with the work. A file that can't be trashed is kept. err stops the

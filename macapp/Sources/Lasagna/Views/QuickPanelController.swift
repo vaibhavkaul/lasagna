@@ -135,7 +135,6 @@ final class QuickPanelController: NSObject, NSWindowDelegate {
         clickMonitor = nil
         guard let p = panel, p.isVisible else { return }
         p.orderOut(nil)
-        model.editingSpace = false
         // The panel doesn't activate Lasagna, so the app in front still is.
         // If Lasagna became active anyway, hand focus back.
         if NSApp.isActive, let prev = previous, !prev.isTerminated {

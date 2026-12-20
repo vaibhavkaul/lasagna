@@ -437,16 +437,15 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	cfg := s.config()
-	// Without repos (Your Lasagna's Repos off) the work runs in a plain
-	// folder of the user's; else in one in Lasagna's state, beside the
-	// work dir.
+	// Every work starts in Lasagna's scratch space; with Your Lasagna's
+	// Repos off its agent isn't handed the work dir's repos.
 	use := useOf(cfg.Use)
 	plain := !use.Show.Repos
 	if req.Plain != nil {
 		plain = *req.Plain
 	}
 	summary := strings.TrimSpace(req.Summary)
-	if summary == "" && plain {
+	if summary == "" {
 		// A blank work: its agent starts with nothing asked.
 		summary = work.BlankSummary
 	}
@@ -526,8 +525,9 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 		}
 		id = work.NewID()
 	}
-	// A plain work runs here too; its output folder is made the first
-	// time it saves something to keep (OutputFolder).
+	// Every work runs here; its output folder is made the first time it
+	// saves something to keep (OutputFolder), a repo's worktree the first
+	// time it edits one.
 	folder := filepath.Join(s.StateDir, "work", id)
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return api.Work{}, err

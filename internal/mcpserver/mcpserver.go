@@ -247,7 +247,7 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "output_folder", Annotations: readOnly,
-		Description: "The folder to save what the user should keep (docs, notes, drafts) for this work, which has no repos. The first call makes it in the user's documents, named for the work; later calls return the same path. Call it before saving any such file."},
+		Description: "The folder to save what the user should keep (docs, notes, drafts) outside a repo. The first call makes it in the user's documents, named for the work; later calls return the same path. Call it before saving any such file."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in outputIn) (*mcp.CallToolResult, any, error) {
 			w, err := backend(ctx).OutputFolder(workID, in.Name)
 			if err != nil {
