@@ -219,12 +219,15 @@ final class DaemonClient: @unchecked Sendable {
     }
 
     func commands(_ id: String) async throws -> [SlashCommand] { try await get(work(id) + "/commands") }
+    /// What a work's output folder holds, for Complete to list.
+    func outputFiles(_ id: String) async throws -> [OutputFile] { (try await get(work(id) + "/output/files") as [OutputFile]?) ?? [] }
     func unsaved(_ id: String) async throws -> [Unsaved] { (try await get(work(id) + "/unsaved") as [Unsaved]?) ?? [] }
 
     /// Completes a work. A work holding unsaved work is refused with 409
     /// unless discard.
-    func complete(_ id: String, discard: Bool) async throws -> Work {
-        try await call("POST", work(id) + "/complete", ["discard": discard])
+    func complete(_ id: String, discard: Bool, trash: [String] = []) async throws -> Work {
+        struct Body: Encodable { var discard: Bool; var trash: [String] }
+        return try await call("POST", work(id) + "/complete", Body(discard: discard, trash: trash))
     }
 
     func decide(_ approvalID: String, approve: Bool) async throws {

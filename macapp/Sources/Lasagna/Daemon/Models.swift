@@ -680,6 +680,14 @@ struct Unsaved: Codable, Hashable {
     var reason: String
 }
 
+/// One entry of a work's output folder.
+struct OutputFile: Codable, Hashable {
+    var name: String
+    var size: Int64
+    var modified: Int64
+    var dir: Bool?
+}
+
 struct CompleteRefused: Codable {
     var unsaved: [Unsaved]
 }

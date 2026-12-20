@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -206,6 +207,89 @@ func (s *Server) removeFolder(w api.Work) error {
 	}
 	_ = os.Remove(w.Folder)
 	return nil
+}
+
+// OutputFiles lists a work's output folder, by name: what completing it
+// keeps unless the user picks some for the Trash.
+func (s *Server) OutputFiles(id string) ([]api.OutputFile, error) {
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	files := []api.OutputFile{}
+	if w.Output == "" {
+		return files, nil
+	}
+	entries, err := os.ReadDir(w.Output)
+	if os.IsNotExist(err) {
+		return files, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		f := api.OutputFile{Name: e.Name(), Size: info.Size(), Modified: info.ModTime().Unix(), Dir: e.IsDir()}
+		if f.Dir {
+			f.Size = 0
+			_ = filepath.WalkDir(filepath.Join(w.Output, e.Name()), func(_ string, d os.DirEntry, err error) error {
+				if err == nil && !d.IsDir() {
+					if i, err := d.Info(); err == nil {
+						f.Size += i.Size()
+					}
+				}
+				return nil
+			})
+		}
+		files = append(files, f)
+	}
+	return files, nil
+}
+
+// trashOutput moves the named entries of an output folder to the user's
+// Trash (~/.Trash), where they can be put back, never deleting them; a
+// name already in the Trash gets a number. The folder goes too if that
+// leaves it empty.
+func trashOutput(dir string, names []string) error {
+	if dir == "" {
+		return badRequest("this work has no output folder")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	trash := filepath.Join(home, ".Trash")
+	if err := os.MkdirAll(trash, 0o700); err != nil {
+		return err
+	}
+	var errs []error
+	for _, name := range names {
+		if name == "" || name == "." || name == ".." || filepath.Base(name) != name {
+			errs = append(errs, fmt.Errorf("%q is not a file of the output folder", name))
+			continue
+		}
+		ext := filepath.Ext(name)
+		to := filepath.Join(trash, name)
+		for i := 2; ; i++ {
+			if _, err := os.Lstat(to); os.IsNotExist(err) {
+				break
+			}
+			to = filepath.Join(trash, fmt.Sprintf("%s %d%s", strings.TrimSuffix(name, ext), i, ext))
+		}
+		if err := os.Rename(filepath.Join(dir, name), to); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	_ = os.Remove(dir)
+	return errors.Join(errs...)
+}
+
+func (s *Server) outputFilesHandler(w http.ResponseWriter, r *http.Request) {
+	files, err := s.OutputFiles(r.PathValue("id"))
+	reply(w, http.StatusOK, files, err)
 }
 
 func (s *Server) outputHandler(w http.ResponseWriter, r *http.Request) {

@@ -206,6 +206,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("DELETE /works/{id}", guard(s.deleteHandler))
 	mux.HandleFunc("POST /works/{id}/complete", guard(s.remoteOr(answerWork, s.completeHandler)))
 	mux.HandleFunc("GET /works/{id}/unsaved", guard(s.remoteOr(answerRaw, s.unsavedHandler)))
+	mux.HandleFunc("GET /works/{id}/output/files", guard(s.remoteOr(answerRaw, s.outputFilesHandler)))
 	mux.HandleFunc("GET /works/{id}/commands", guard(s.remoteOr(answerRaw, s.commandsHandler)))
 	mux.HandleFunc("POST /works/{id}/repos", guard(s.remoteOr(answerWork, s.addRepoHandler)))
 	mux.HandleFunc("POST /works/{id}/tickets", guard(s.remoteOr(answerWork, s.linkTicketHandler)))

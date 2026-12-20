@@ -1010,6 +1010,18 @@ type Unsaved struct {
 // away unsaved work rather than refuse.
 type Complete struct {
 	Discard bool `json:"discard,omitempty"`
+	// Trash names files in the work's output folder to move to the Trash
+	// once it is completed. Everything else there is kept.
+	Trash []string `json:"trash,omitempty"`
+}
+
+// OutputFile is one entry of a work's output folder, from GET
+// /works/{id}/output/files.
+type OutputFile struct {
+	Name     string `json:"name"`
+	Size     int64  `json:"size"`
+	Modified int64  `json:"modified"`
+	Dir      bool   `json:"dir,omitempty"`
 }
 
 // CompleteRefused is the 409 answer when a work holds unsaved work.

@@ -300,6 +300,13 @@ func (c *Client) Complete(id string, discard bool) (api.Work, error) {
 	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/complete", api.Complete{Discard: discard}, &w)
 }
 
+// CompleteTrashing completes a work and moves the named files of its output
+// folder to the Trash.
+func (c *Client) CompleteTrashing(id string, trash []string) (api.Work, error) {
+	var w api.Work
+	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/complete", api.Complete{Trash: trash}, &w)
+}
+
 // Unsaved lists what completing a work would lose.
 func (c *Client) Unsaved(id string) ([]api.Unsaved, error) {
 	var out []api.Unsaved

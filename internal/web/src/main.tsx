@@ -2311,12 +2311,21 @@ function EditSummary({ w, onClose }: any) {
 
 // Completing asks first, says what goes, and is refused when a worktree
 // holds work saved nowhere else, unless the user discards it.
+const fileSize = (b: number) => (b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(0) + ' KB' : (b / 1048576).toFixed(1) + ' MB');
+
 function Complete({ w, onClose }: any) {
   const [unsaved, setUnsaved] = useState<any[] | null>(null);
   const [busy, run] = useAction();
   useEffect(() => { api(wpath(w.id) + '/unsaved').then((u: any) => setUnsaved(u || [])).catch(() => setUnsaved([])); }, [w.id]);
+  // An Everyday work's output folder: all kept unless ticked for the Trash.
+  const [files, setFiles] = useState<any[]>([]);
+  const [trash, setTrash] = useState<string[]>([]);
+  useEffect(() => { if (w.output) api(wpath(w.id) + '/output/files').then((f: any) => setFiles(f || [])).catch(() => {}); }, [w.id, w.output]);
+  const tick = (name: string, on: boolean) => setTrash((t) => (on ? [...t, name] : t.filter((x) => x !== name)));
   const go = (discard: boolean) => run(async () => {
-    try { await api(wpath(w.id) + '/complete', { method: 'POST', body: discard ? { discard: true } : {} }); showToast('Completed'); onClose(); }
+    const body: any = discard ? { discard: true } : {};
+    if (trash.length) body.trash = trash;
+    try { await api(wpath(w.id) + '/complete', { method: 'POST', body }); showToast('Completed'); onClose(); }
     catch (e: any) { if (e.status === 409 && e.json?.unsaved) setUnsaved(e.json.unsaved); else throw e; }
   });
   return (
@@ -2329,6 +2338,20 @@ function Complete({ w, onClose }: any) {
         <div class="line"><span class="faint" style="width:16px">▢</span>The work's folder and attachments</div>
       </div>
       <span class="small muted">Its summary, tickets, PRs and docs stay in History.</span>
+      {w.output && files.length > 0 && (
+        <div class="surface" style="padding:12px;display:flex;flex-direction:column;gap:6px;font-size:13px;background:var(--canvas)">
+          <span class="small muted">Kept in <span class="mono">{w.output}</span></span>
+          {files.slice(0, 12).map((f: any) => (
+            <label class="line" key={f.name} style="cursor:pointer">
+              <input type="checkbox" checked={trash.includes(f.name)} onChange={(e: any) => tick(f.name, e.target.checked)} />
+              <span class="t">{f.dir ? '▢ ' : ''}{f.name}</span><span class="grow" />
+              <span class="small muted">{fileSize(f.size)}</span><span class="small faint">{ago(f.modified)}</span>
+            </label>
+          ))}
+          {files.length > 12 && <span class="small muted">and {files.length - 12} more, kept</span>}
+          <span class={'small ' + (trash.length ? 'c-warning' : 'muted')}>{trash.length ? 'Ticked files go to the Trash, where you can put them back. The rest is kept.' : 'Everything here is kept. Tick files to move them to the Trash.'}</span>
+        </div>
+      )}
       {unsaved && unsaved.length > 0 && (
         <div style="background:color-mix(in srgb, var(--warning) 9%, transparent);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:6px">
           <b class="c-warning" style="font-size:13px">Not completed: this holds work saved nowhere else</b>
@@ -2339,7 +2362,7 @@ function Complete({ w, onClose }: any) {
       <div class="acts">
         <button class="btn" onClick={onClose}>Cancel</button>
         {unsaved && unsaved.length > 0 ? <button class="btn danger" disabled={busy} onClick={() => go(true)}>Discard and complete</button>
-          : <button class="btn primary" disabled={busy || unsaved === null} onClick={() => go(false)}>Complete</button>}
+          : <button class="btn primary" disabled={busy || unsaved === null} onClick={() => go(false)}>{trash.length ? `Complete and move ${trash.length} to Trash` : 'Complete'}</button>}
       </div>
     </Sheet>
   );

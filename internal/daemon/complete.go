@@ -119,6 +119,11 @@ func (s *Server) completeHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, api.CompleteRefused{Unsaved: unsaved})
 		return
 	}
+	if err == nil && len(req.Trash) > 0 {
+		if terr := trashOutput(wk.Output, req.Trash); terr != nil {
+			err = fmt.Errorf("completed, but not every file went to the Trash: %w", terr)
+		}
+	}
 	reply(w, http.StatusOK, wk, err)
 }
 
