@@ -31,6 +31,8 @@ var allowedTools = []string{
 	"mcp__lasagna__work_get",
 	"mcp__lasagna__work_set_summary",
 	"mcp__lasagna__output_folder",
+	"mcp__lasagna__server_add",
+	"mcp__lasagna__server_remove",
 	"mcp__lasagna__ticket_link",
 	"mcp__lasagna__attachments_list",
 	"mcp__lasagna__link_add",

@@ -59,6 +59,9 @@ type Server struct {
 	// ClaudeConfig is Claude Code's ~/.claude.json, where work folders are
 	// pre-trusted. Empty means the real one.
 	ClaudeConfig string
+	// FindPorts finds the TCP ports a work's processes listen on, for its
+	// Running list. Nil asks lsof.
+	FindPorts PortFinder
 	// ApprovalWait is how long an agent's request waits for the user's yes
 	// or no before its call returns, saying Lasagna does it once they
 	// approve. Zero means three minutes. The approval itself never expires.
@@ -236,6 +239,9 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("DELETE /works/{id}/linked-prs", guard(s.remoteOr(answerWork, s.unlinkPRHandler)))
 	mux.HandleFunc("DELETE /works/{id}/links/{n}", guard(s.remoteOr(answerWork, s.deleteLinkHandler)))
 	mux.HandleFunc("PATCH /works/{id}/links/{n}", guard(s.remoteOr(answerWork, s.renameLinkHandler)))
+	mux.HandleFunc("GET /works/{id}/servers", guard(s.remoteOr(answerRaw, s.serversHandler)))
+	mux.HandleFunc("POST /works/{id}/servers", guard(s.remoteOr(answerRaw, s.addServerHandler)))
+	mux.HandleFunc("DELETE /works/{id}/servers", guard(s.remoteOr(answerRaw, s.removeServerHandler)))
 	mux.HandleFunc("POST /hooks", guard(s.hookHandler))
 	mux.HandleFunc("GET /events", guard(s.eventsHandler))
 	// Other machines join and connect on the node listener

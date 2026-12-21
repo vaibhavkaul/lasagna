@@ -369,6 +369,25 @@ const (
 	SourceUser  = "user"
 )
 
+// WorkServer is something a work's agent runs that serves a web address:
+// named by the agent (server_add), or found listening in the work's
+// processes. GET /works/{id}/servers lists them.
+type WorkServer struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	// Up is whether something answers at its address now.
+	Up bool `json:"up"`
+	// Detected marks one found listening, not named by the agent; it goes
+	// when its process stops.
+	Detected bool `json:"detected,omitempty"`
+}
+
+// AddServer is the body of POST /works/{id}/servers.
+type AddServer struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
 // RenameLink is the body of PATCH /works/{id}/links/{n}: the user's name
 // for a doc; empty goes back to its own.
 type RenameLink struct {

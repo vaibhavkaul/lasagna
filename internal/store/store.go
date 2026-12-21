@@ -228,7 +228,57 @@ func (s *Store) migrate() error {
 	if err := s.nameLinks(); err != nil {
 		return fmt.Errorf("naming docs: %w", err)
 	}
+	if _, err := db.Exec(serversSchema); err != nil {
+		return fmt.Errorf("creating work_servers: %w", err)
+	}
 	return nil
+}
+
+// serversSchema holds what each work's agent said it runs at a web
+// address, by the address's normalized form.
+const serversSchema = `CREATE TABLE IF NOT EXISTS work_servers (
+	work_id TEXT NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+	norm    TEXT NOT NULL,
+	name    TEXT NOT NULL,
+	url     TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (work_id, norm)
+)`
+
+// AddServer records a server of the work, or renames it: one per address.
+func (s *Store) AddServer(id, norm, name, url string) error {
+	_, err := s.db.Exec(`INSERT INTO work_servers (work_id, norm, name, url, created_at) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (work_id, norm) DO UPDATE SET name = excluded.name, url = excluded.url`, id, norm, name, url, time.Now().Unix())
+	return err
+}
+
+// RemoveServer forgets the work's server with this address or name, and
+// says whether there was one.
+func (s *Store) RemoveServer(id, norm, name string) (bool, error) {
+	res, err := s.db.Exec(`DELETE FROM work_servers WHERE work_id = ? AND (norm = ? OR lower(name) = lower(?))`, id, norm, name)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// Servers lists the work's servers, oldest first.
+func (s *Store) Servers(id string) ([]api.WorkServer, error) {
+	rows, err := s.db.Query(`SELECT name, url FROM work_servers WHERE work_id = ? ORDER BY created_at, norm`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.WorkServer
+	for rows.Next() {
+		var v api.WorkServer
+		if err := rows.Scan(&v.Name, &v.URL); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
 }
 
 // nameLinks gives a doc stored under a generic name ("Claude artifact")
@@ -717,6 +767,9 @@ func (s *Store) MarkCompleted(id string, at int64) error {
 		return err
 	}
 	if _, err := s.db.Exec(`DELETE FROM work_attachments WHERE work_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM work_servers WHERE work_id = ?`, id); err != nil {
 		return err
 	}
 	return s.exec(`UPDATE works SET status = ?, status_detail = '', completed_at = ?, folder = '' WHERE id = ?`,

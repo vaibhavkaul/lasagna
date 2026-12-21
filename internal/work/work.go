@@ -111,6 +111,7 @@ func ClaudeMD(w api.Work) string {
 		b.WriteString("- PRs: commit in the repo's worktree, then open one PR per repo with the `pr_create` tool (it pushes the work's branch), with the ticket key at the start of the title. `gh pr create` is blocked. Lasagna finds PRs by branch, so there is nothing to link.\n")
 	}
 	b.WriteString("- " + LinkRule + "\n")
+	b.WriteString("- Whenever you start something that serves a web address (a dev server, an API, a local site), call the lasagna `server_add` tool with a short name and its URL, so the user sees it on the work; call `server_remove` when you stop it.\n")
 	b.WriteString("- Separate work: when the user asks to split off, queue or hand off something, call `work_create` with a clear summary and a self-contained handoff (what's known, files, links, open questions). It waits in their list of works; don't start it unless they ask.\n")
 	b.WriteString("- `ticket_create` and `pr_create` wait while Lasagna asks the user in its app. That is expected; if the user declines, don't look for a way around it.\n")
 	if w.BuildBox != nil {

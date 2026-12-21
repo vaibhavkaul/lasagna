@@ -211,6 +211,13 @@ final class DaemonClient: @unchecked Sendable {
         try await call("PATCH", work(id) + "/links/\(n)", ["title": title])
     }
 
+    func servers(_ id: String) async throws -> [WorkServer] { (try await get(work(id) + "/servers") as [WorkServer]?) ?? [] }
+
+    func removeServer(_ id: String, key: String) async throws -> [WorkServer] {
+        let q = key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+?"))) ?? key
+        return try JSON.decoder.decode([WorkServer].self, from: try await send(request("DELETE", work(id) + "/servers?key=" + q)))
+    }
+
     func deleteLink(_ id: String, n: Int) async throws -> Work {
         try JSON.decoder.decode(Work.self, from: try await send(request("DELETE", work(id) + "/links/\(n)")))
     }

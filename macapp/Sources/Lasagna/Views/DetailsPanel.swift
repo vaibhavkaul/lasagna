@@ -84,6 +84,7 @@ struct DetailsPanel: View, Equatable {
                 if !work.isRemote, let list = store.reviewers[work.id]?.reviewers, !list.isEmpty {
                     ReviewersSection(work: work, list: list)
                 }
+                RunningSection(work: work)
                 section("Docs") {
                     if (work.links ?? []).isEmpty && (work.attachments ?? []).isEmpty { none }
                     ForEach(work.links ?? [], id: \.n) { l in
@@ -313,6 +314,68 @@ struct PRRow: View {
             }
             Divider()
             Button("Remove from Work", action: remove).disabled(!canRemove)
+        }
+    }
+}
+
+/// "Running" in the details panel: what the work runs at web addresses,
+/// named by its agent or found listening in its processes, each with
+/// whether it answers. Checked every ten seconds while shown; hidden when
+/// there is nothing.
+struct RunningSection: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+    @State private var servers: [WorkServer] = []
+
+    var body: some View {
+        Group {
+            if !servers.isEmpty {
+                VStack(alignment: .leading, spacing: 7) {
+                    SectionLabel(text: "Running").padding(.leading, 4)
+                    VStack(alignment: .leading, spacing: 9) {
+                        ForEach(servers, id: \.url) { row($0) }
+                    }
+                    .font(.ui(size: 13))
+                    .foregroundStyle(Palette.text)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .surface(Palette.card, radius: 12)
+                }
+            }
+        }
+        .task(id: work.id) {
+            servers = []
+            while !Task.isCancelled {
+                if let list = try? await store.client.servers(work.id) { servers = list }
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
+    }
+
+    private func row(_ s: WorkServer) -> some View {
+        Button { store.open(s.url) } label: {
+            HStack(spacing: 7) {
+                StatusDot(color: s.up ? Palette.success : Palette.faint, size: 7).frame(width: 12)
+                Text(s.name).lineLimit(1).foregroundStyle(s.up ? Palette.text : Palette.muted)
+                Text(s.up ? s.url : "\(s.url) · not running")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1).truncationMode(.middle)
+                if work.isRemote, let node = work.node {
+                    Text("on \(node)").font(.ui(size: 12)).foregroundStyle(Palette.faint).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(work.isRemote ? "Runs on \(work.node ?? "the other machine"): this opens the address here" : s.url)
+        .contextMenu {
+            Button("Copy URL") { Pasteboard.copy(s.url) }
+            if s.detected != true {
+                Button("Remove") {
+                    Task { if let list = try? await store.client.removeServer(work.id, key: s.url) { servers = list } }
+                }
+                .disabled(work.isOffline)
+            }
         }
     }
 }

@@ -1801,6 +1801,37 @@ function Group({ title, children }: any) {
   return <div class="group"><h4>{title}</h4><div class="surface">{children}</div></div>;
 }
 
+// "Running": what the work runs at web addresses, named by its agent or
+// found listening in its processes, each with whether it answers. Checked
+// every ten seconds while shown; hidden when there is nothing.
+function Running({ w }: { w: any }) {
+  const [list, setList] = useState<any[]>([]);
+  useEffect(() => {
+    setList([]);
+    let gone = false;
+    const load = () => api(wpath(w.id) + '/servers').then((l: any) => { if (!gone) setList(l || []); }).catch(() => {});
+    load();
+    const t = setInterval(load, 10000);
+    return () => { gone = true; clearInterval(t); };
+  }, [w.id]);
+  if (!list.length) return null;
+  const remove = (key: string) => api(wpath(w.id) + '/servers?key=' + enc(key), { method: 'DELETE' }).then((l: any) => setList(l || [])).catch(fail);
+  return (
+    <Group title="Running">
+      {list.map((s: any) => (
+        <div class="line" key={s.url}>
+          <span class="dot" style={`background:${s.up ? 'var(--success)' : 'var(--faint)'};width:7px;height:7px;flex:none`} aria-label={s.up ? 'running' : 'not running'} />
+          <a class="t grow" href={safeHref(s.url)} target="_blank" rel="noopener" style={`color:var(${s.up ? '--text' : '--muted'})`}
+            title={w.node ? `Runs on ${w.node}: this opens the address here` : s.url}>
+            {s.name} <span class="small muted">{s.url}{s.up ? '' : ' · not running'}{w.node ? ' · on ' + w.node : ''}</span></a>
+          <button class="icon" style="width:20px;height:20px" aria-label={'Copy ' + s.url} title="Copy URL" onClick={() => copyText(s.url, true)}>⧉</button>
+          {!s.detected && !w.offline && <button class="icon" style="width:20px;height:20px" aria-label={'Remove ' + s.name} onClick={() => remove(s.url)}>×</button>}
+        </div>
+      ))}
+    </Group>
+  );
+}
+
 // A doc's mark: small marks drawn here in each service's colour (Claude
 // artifacts, Confluence, Google Docs, Sheets and Slides), else a link.
 function DocMark({ kind, url }: { kind: string; url: string }) {
@@ -1892,6 +1923,7 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }
           </div>
         ))}
       </Group>}
+      <Running w={w} />
       <Group title="Docs">
         {(w.links || []).length === 0 && (w.attachments || []).length === 0 && <span class="faint">None yet</span>}
         {(w.links || []).map((l: any) => (

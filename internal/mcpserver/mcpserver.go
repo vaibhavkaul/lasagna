@@ -25,6 +25,8 @@ type Backend interface {
 	Repos() ([]work.RepoRef, error)
 	SetSummary(id, summary string) (api.Work, error)
 	OutputFolder(id, name string) (api.Work, error)
+	AddServer(id, name, url string) ([]api.WorkServer, error)
+	RemoveServer(id, key string) ([]api.WorkServer, error)
 	LinkTicket(id string, req api.LinkTicket) (api.Work, error)
 	CreateTicket(id string, req api.NewTicket) (api.NewTicketResult, error)
 	AddLink(id string, req api.AddLink) (api.Work, error)
@@ -107,6 +109,15 @@ type summaryIn struct {
 
 type outputIn struct {
 	Name string `json:"name,omitempty" jsonschema:"a few words naming the work, for its folder; needed only while the work has no name yet"`
+}
+
+type serverIn struct {
+	Name string `json:"name" jsonschema:"a short name for what runs there, such as Billing frontend"`
+	URL  string `json:"url" jsonschema:"its web address, such as http://localhost:5173"`
+}
+
+type serverOutIn struct {
+	Key string `json:"key" jsonschema:"the server's URL or name"`
 }
 
 type keyIn struct {
@@ -254,6 +265,26 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 				return nil, nil, err
 			}
 			return result(map[string]string{"folder": w.Output})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "server_add", Annotations: readOnly,
+		Description: "Show the user something this work runs at a web address (a dev server, an API, a local site): a short name and its URL. Call it whenever you start one; the same URL again renames it."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in serverIn) (*mcp.CallToolResult, any, error) {
+			list, err := backend(ctx).AddServer(workID, in.Name, in.URL)
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(list)
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "server_remove", Annotations: readOnly,
+		Description: "Take a server off this work's list, by its URL or name, when you stop it for good."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in serverOutIn) (*mcp.CallToolResult, any, error) {
+			list, err := backend(ctx).RemoveServer(workID, in.Key)
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(list)
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "ticket_link", Annotations: readOnly,

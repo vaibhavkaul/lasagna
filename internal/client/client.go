@@ -245,6 +245,24 @@ func (c *Client) RenameLink(id string, n int, title string) (api.Work, error) {
 	return w, c.do("PATCH", "/works/"+url.PathEscape(id)+"/links/"+strconv.Itoa(n), api.RenameLink{Title: title}, &w)
 }
 
+// Servers lists what a work runs at web addresses.
+func (c *Client) Servers(id string) ([]api.WorkServer, error) {
+	var out []api.WorkServer
+	return out, c.do("GET", "/works/"+url.PathEscape(id)+"/servers", nil, &out)
+}
+
+// AddServer records something a work runs at a web address.
+func (c *Client) AddServer(id, name, address string) ([]api.WorkServer, error) {
+	var out []api.WorkServer
+	return out, c.do("POST", "/works/"+url.PathEscape(id)+"/servers", api.AddServer{Name: name, URL: address}, &out)
+}
+
+// RemoveServer forgets one of a work's servers, by its address or name.
+func (c *Client) RemoveServer(id, key string) ([]api.WorkServer, error) {
+	var out []api.WorkServer
+	return out, c.do("DELETE", "/works/"+url.PathEscape(id)+"/servers?key="+url.QueryEscape(key), nil, &out)
+}
+
 // DeleteLink forgets link n of a work.
 func (c *Client) DeleteLink(id string, n int) (api.Work, error) {
 	var w api.Work

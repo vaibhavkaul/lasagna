@@ -688,6 +688,15 @@ struct OutputFile: Codable, Hashable {
     var dir: Bool?
 }
 
+/// Something a work runs at a web address: named by its agent, or found
+/// listening in its processes.
+struct WorkServer: Codable, Hashable {
+    var name: String
+    var url: String
+    var up: Bool
+    var detected: Bool?
+}
+
 struct CompleteRefused: Codable {
     var unsaved: [Unsaved]
 }

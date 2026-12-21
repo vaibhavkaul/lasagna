@@ -1,12 +1,15 @@
 package daemon_test
 
 import (
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/daemon"
 )
 
 // A work, Developer's too, runs in Lasagna's scratch space and makes its
@@ -87,5 +90,46 @@ func TestCompleteKeepsScratchFilesUnlessPicked(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(done.Output, "agenda.md")); done.Output == "" || err != nil {
 		t.Fatalf("agenda.md wasn't kept in %q: %v", done.Output, err)
+	}
+}
+
+// A work's servers: the agent names them (the same address again renames
+// one), a named one covers a port found listening, the rest found show by
+// their command, and each says whether it answers.
+func TestWorkServers(t *testing.T) {
+	c, _, srv := startServer(t)
+	up, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer up.Close()
+	gone, _ := net.Listen("tcp", "127.0.0.1:0")
+	downPort := gone.Addr().(*net.TCPAddr).Port
+	gone.Close()
+	upPort := up.Addr().(*net.TCPAddr).Port
+	srv.FindPorts = func([]int) []daemon.Listen {
+		return []daemon.Listen{{Port: upPort, Command: "node"}, {Port: downPort, Command: "java"}}
+	}
+	w, err := c.Create(api.CreateWork{Summary: "Run the billing app", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fe := fmt.Sprintf("http://localhost:%d", upPort)
+	if _, err := c.AddServer(w.ID, "Billing FE", fe); err != nil {
+		t.Fatal(err)
+	}
+	list, err := c.AddServer(w.ID, "Billing frontend", fe+"/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].Name != "Billing frontend" || !list[0].Up || list[0].Detected ||
+		list[1].Name != "java" || list[1].URL != fmt.Sprintf("http://localhost:%d", downPort) || list[1].Up || !list[1].Detected {
+		t.Fatalf("servers = %+v", list)
+	}
+	if _, err := c.AddServer(w.ID, "Files", "file:///tmp"); err == nil {
+		t.Fatal("a server that isn't a web address was taken")
+	}
+	if list, err = c.RemoveServer(w.ID, "billing frontend"); err != nil || len(list) != 2 || list[0].Name != "node" || !list[0].Detected {
+		t.Fatalf("after remove = %+v %v", list, err)
 	}
 }
