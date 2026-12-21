@@ -32,6 +32,11 @@ struct WorkView: View {
                     .padding(.horizontal, 12)
                     .padding(.bottom, 12)
                 }
+                if work.movingTo != nil {
+                    MovingCard(work: work)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 12)
+                }
             } else {
                 ChatView(work: work)
                     .environment(\.buildBoxName, work.buildBox?.title)
@@ -48,6 +53,9 @@ struct WorkView: View {
                     }
                     ForEach(work.approvals ?? []) { a in
                         ApprovalCard(approval: a)
+                    }
+                    if work.movingTo != nil {
+                        MovingCard(work: work)
                     }
                     if work.status == Status.queued {
                         QueuedCard(work: work)

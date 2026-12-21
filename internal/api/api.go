@@ -92,6 +92,9 @@ type Work struct {
 	// folder, made the first time it saves something to keep. Completing
 	// the work never removes it.
 	Output string `json:"output,omitempty"`
+	// MovingTo is the machine the work moves to once its agent's turn
+	// ends: a move its agent asked for and the user approved.
+	MovingTo string `json:"moving_to,omitempty"`
 }
 
 // BuildBox is where a work's heavy commands run: a cloud machine at a
@@ -193,6 +196,9 @@ const RemoteSep = ":"
 const (
 	ApprovalTicket = "ticket_create"
 	ApprovalPR     = "pr_create"
+	// ApprovalMove is a work's agent asking to move the work to another
+	// machine (Machine). It is always asked: no Approvals setting skips it.
+	ApprovalMove = "work_move"
 )
 
 // Approval is something a work's agent asked to do that other people will
@@ -214,6 +220,9 @@ type Approval struct {
 	Space string `json:"space,omitempty"`
 	Title string `json:"title,omitempty"`
 	Draft bool   `json:"draft,omitempty"`
+	// Machine is where a move (ApprovalMove) takes the work; its Title is
+	// the agent's reason, if it gave one.
+	Machine string `json:"machine,omitempty"`
 	// Later says the agent's call stopped waiting: on Approve, Lasagna
 	// opens the PR or makes the ticket itself.
 	Later bool `json:"later,omitempty"`
@@ -1166,6 +1175,24 @@ type BranchConflict struct {
 type MoveCheck struct {
 	Machine   string           `json:"machine"`
 	Conflicts []BranchConflict `json:"conflicts,omitempty"`
+	// Missing are the work's repos the machine doesn't have (sent by a
+	// machine with FeatureAgentMove; an older one doesn't say).
+	Missing []string `json:"missing,omitempty"`
+}
+
+// AgentMove is POST /works/{id}/move/agent: a work's agent asks to move
+// its own work to the machine named, for a reason. Empty Machine lists the
+// machines it could go to. On a joined machine it goes to the main as the
+// "work.move.ask" request, with ID set to the work's id there.
+type AgentMove struct {
+	ID      string `json:"id,omitempty"`
+	Machine string `json:"machine,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// AgentMoved is the answer to AgentMove: what to tell the agent.
+type AgentMoved struct {
+	Say string `json:"say"`
 }
 
 // MoveCheckRequest is the "work.move.check" request: the moving work's
@@ -1316,6 +1343,9 @@ const (
 	// FeatureMoveReplace: "work.move.check" says which branches would stop
 	// a move to it, and "work.move.in" may replace them.
 	FeatureMoveReplace = "move-replace"
+	// FeatureAgentMove: "work.move.check" says which repos the machine
+	// lacks (MoveCheck.Missing).
+	FeatureAgentMove = "agent-move"
 )
 
 // NodeUpdate is an update of a joined machine started from the main: its

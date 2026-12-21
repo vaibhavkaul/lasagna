@@ -23,8 +23,8 @@ import (
 )
 
 // What a work's lead agent may call through Lasagna without Claude Code
-// asking. Creating a ticket and opening a PR are seen by other people, so
-// Lasagna itself holds them for the user's yes in its UI (Ask): that
+// asking. Creating a ticket and opening a PR are seen by other people, and
+// moving the work changes where it runs, so Lasagna itself holds them for the user's yes in its UI (Ask): that
 // holds in every Claude permission mode, auto included, and Claude asking
 // as well would only ask twice.
 var allowedTools = []string{
@@ -40,6 +40,7 @@ var allowedTools = []string{
 	"mcp__lasagna__work_create",
 	"mcp__lasagna__ticket_create",
 	"mcp__lasagna__pr_create",
+	"mcp__lasagna__work_move",
 	"mcp__lasagna__box_read",
 	"mcp__lasagna__box_find",
 	"mcp__lasagna__box_grep",

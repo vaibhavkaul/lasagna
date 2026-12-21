@@ -831,6 +831,21 @@ func (c *Client) MoveCheck(id, machine string) (api.MoveCheck, error) {
 	return out, err
 }
 
+// AgentMove is POST /works/{id}/move/agent: the work's agent asks to move
+// it to the named machine (empty lists the machines). It waits for the
+// user's answer, as OpenPR does.
+func (c *Client) AgentMove(id string, req api.AgentMove) (api.AgentMoved, error) {
+	var out api.AgentMoved
+	err := c.doLong(http.MethodPost, "/works/"+url.PathEscape(id)+"/move/agent", req, &out)
+	return out, err
+}
+
+// CancelMove is POST /works/{id}/move/cancel: an approved move waiting for
+// the work's agent to finish its turn doesn't happen.
+func (c *Client) CancelMove(id string) error {
+	return c.do(http.MethodPost, "/works/"+url.PathEscape(id)+"/move/cancel", nil, nil)
+}
+
 // Workflows lists the rules, each with its latest firing.
 func (c *Client) Workflows() (api.WorkflowList, error) {
 	var l api.WorkflowList

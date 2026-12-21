@@ -15,7 +15,7 @@ import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammat
 import * as Look from './theme';
 import * as Use from './use';
 import { workFromHash, workFromLocation, workHash, keepWork } from './route';
-import { ApprovalBar, ApprovalCard, ApproveBadge, autoApproveItems } from './approvals';
+import { ApprovalBar, ApprovalCard, ApproveBadge, MovingCard, autoApproveItems } from './approvals';
 import {
   PairTabs, PairTab, PairChatCard, MentionList, PairPicker, PairFace, mentionsFor, pairBlocker, pairPeople, startPair, endPair,
   askPair, unreadFor, type Pairing,
@@ -1871,7 +1871,9 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }
   };
   const prsByRepo = useMemo(() => {
     const m = new Map<string, any[]>();
-    for (const p of allPRs(w)) { const k = p.repo || 'linked'; m.set(k, [...(m.get(k) || []), p]); }
+    // By the repo's short name, so a linked PR (owner/name) joins its
+    // repo's group instead of making a second one.
+    for (const p of allPRs(w)) { const k = prRepo(p) || 'linked'; m.set(k, [...(m.get(k) || []), p]); }
     return [...m.entries()];
   }, [w]);
   const parent = w.parent_id ? works.find((x: Work) => x.id === w.parent_id) : null;
@@ -2880,6 +2882,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
                     : <PromptCard w={w} p={prompt} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} />)}
                   {!prompt && round && <PlanCard w={w} p={null} round={round} tms={tms} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} onBig={() => setSheet({ kind: 'plan' })} />}
                   {(w.approvals || []).map((a: any) => <ApprovalCard key={a.id} a={a} ro={ro} />)}
+                  {w.moving_to && <MovingCard w={w} />}
                   {w.status === 'queued' && <QueuedCard w={w} onStart={() => startWork(w)} />}
                   {w.status === 'ended' && <button class="btn" style="align-self:center" onClick={resume}>Resume the agent</button>}
                   <Composer key={w.id} w={w} blocked={!!prompt} models={models} onTerminal={() => setTerm(true)} tms={tms} onAsked={asked} />

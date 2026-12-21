@@ -1,8 +1,9 @@
-// Lasagna's own approvals (a PR or ticket an agent wants to make): the bar
-// across the top of the app while any work has one waiting, whichever work
-// is shown, and the card over a work's composer. They wait until answered;
-// they don't expire. As the Mac app's ApprovalBar and ApprovalCard.
-import { h } from 'preact';
+// Lasagna's own approvals (a PR or ticket an agent wants to make, or its
+// work it wants to move to another machine): the bar across the top of the
+// app while any work has one waiting, whichever work is shown, and the card
+// over a work's composer. They wait until answered; they don't expire. As
+// the Mac app's ApprovalBar and ApprovalCard.
+import { h, Fragment } from 'preact';
 import { useState } from 'preact/hooks';
 import { api, enc, fail, wpath } from './common';
 import { approvalVerb, approvalPlace, approvalTitle, pendingApprovals } from './logic';
@@ -54,8 +55,13 @@ export function ApprovalCard({ a, ro }: { a: any; ro: boolean }) {
   return (
     <div class="surface pcard" role="group" aria-label="Approval needed">
       <span class="lab">APPROVAL NEEDED</span>
-      <div class="ttl">{a.kind === 'pr_create' ? (a.draft ? 'Open a draft pull request' : 'Open a pull request') : 'Create a ticket'}</div>
-      <div style="font-size:13px;color:var(--text2);overflow-wrap:anywhere">{a.summary}</div>
+      <div class="ttl">{approvalHead(a)}</div>
+      {a.kind === 'work_move' ? (
+        <Fragment>
+          {a.title && <div style="font-size:13px;color:var(--text2);overflow-wrap:anywhere">{a.title}</div>}
+          <div class="small muted">Its agent stops when it finishes this turn, then the work moves with its branches to {a.machine}.</div>
+        </Fragment>
+      ) : <div style="font-size:13px;color:var(--text2);overflow-wrap:anywhere">{a.summary}</div>}
       {a.detail && <div class="cmd">{a.detail}</div>}
       {a.later && <div class="small muted">The agent moved on. Approve and Lasagna does it, then tells the agent.</div>}
       {ro ? <div class="small muted">Answer it once that machine is back.</div> : (
@@ -64,6 +70,31 @@ export function ApprovalCard({ a, ro }: { a: any; ro: boolean }) {
           <button class="btn danger" disabled={busy[a.id]} onClick={() => decide(a.id, false)}>Decline</button>
         </div>
       )}
+    </div>
+  );
+}
+
+// The card's title: what approving does.
+function approvalHead(a: any) {
+  if (a.kind === 'pr_create') return a.draft ? 'Open a draft pull request' : 'Open a pull request';
+  if (a.kind === 'work_move') return 'Move this work to ' + a.machine;
+  return 'Create a ticket';
+}
+
+// An approved move waiting for the agent's turn to end, over the composer,
+// with Cancel.
+export function MovingCard({ w }: { w: any }) {
+  const [busy, setBusy] = useState(false);
+  const cancel = async () => {
+    setBusy(true);
+    try { await api(wpath(w.id) + '/move/cancel', { method: 'POST', body: {} }); } catch (e) { fail(e); }
+    setBusy(false);
+  };
+  return (
+    <div class="surface queued" role="status">
+      <span aria-hidden="true" class="muted">⇢</span>
+      <span class="grow"><b>Moving to {w.moving_to} after this turn</b><div class="small muted">It moves once its agent finishes its turn. Until then you can cancel.</div></span>
+      <button class="btn quiet" disabled={busy} onClick={cancel}>Cancel move</button>
     </div>
   );
 }

@@ -131,6 +131,10 @@ func (s *Server) SetApprovalSettings(req api.ApprovalSettings) (api.ApprovalSett
 // the work's own setting first, then Settings > Approvals with its repos
 // (for a PR) or Jira spaces (for a ticket). scope is the repo or space.
 func (s *Server) autoApproves(w api.Work, kind, scope string, draft bool) bool {
+	if kind == api.ApprovalMove {
+		// Moving a work is always the user's call.
+		return false
+	}
 	switch w.AutoApprove {
 	case api.AutoOff:
 		return false

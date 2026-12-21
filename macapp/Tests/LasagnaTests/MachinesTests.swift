@@ -89,6 +89,10 @@ final class MachinesTests: XCTestCase {
         XCTAssertEqual(WorkRow.secondLine(w), "#1 · #2 · #3")
         w.repos = [WorkRepo(name: "api")]
         XCTAssertEqual(w.repoNames, ["api"])
+        // A linked PR (owner/name) joins its repo's group with the work's own PRs.
+        w.repos = [WorkRepo(name: "web", prs: [PR(number: 4, url: "https://github.com/acme/web/pull/4")])]
+        w.linkedPrs = [PR(repo: "acme/web", number: 5, url: "https://github.com/acme/web/pull/5")]
+        XCTAssertEqual(DetailsPanel.byRepo(w.allPRs).map { $0.repo }, ["web"])
     }
 
     private func stats(room: Int) -> MachineStats {
