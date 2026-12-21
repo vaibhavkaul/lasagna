@@ -84,6 +84,7 @@ struct SheetContent: View {
         case .complete(let id): CompleteSheet(workID: id)
         case .history: HistoryView()
         case .addLink(let id): AddLinkSheet(workID: id)
+        case .renameLink(let id, let n): RenameLinkSheet(workID: id, n: n)
         case .diff(let id): DiffSheet(workID: id)
         case .plan(let id): PlanSheet(workID: id)
         case .ship(let id): ShipSheet(workID: id)
@@ -99,7 +100,7 @@ extension SheetKind {
         switch self {
         case .newWork, .history: return nil
         case .complete(let id), .addLink(let id), .diff(let id), .plan(let id), .ship(let id): return id
-        case .move(let id, _): return id
+        case .move(let id, _), .renameLink(let id, _): return id
         case .phone(let id): return id
         }
     }

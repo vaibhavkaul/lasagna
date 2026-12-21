@@ -73,6 +73,55 @@ func Capture(tool string, input, response any) []Found {
 	return found
 }
 
+// Generic says whether title is no real name for the doc at u: empty, or
+// only what its address gives ("Claude artifact", "Confluence page").
+func Generic(u, title string) bool {
+	title = strings.TrimSpace(title)
+	return title == "" || title == Title(u)
+}
+
+// Learn finds the names of docs in a read-only call's response, such as
+// an artifact tool reading or listing artifacts: each object with a doc's
+// url and a title. Nothing is added from them; they only name docs a work
+// already has.
+func Learn(tool string, input, response any) []Found {
+	if publishes(tool, input) || localTools[tool] {
+		return nil
+	}
+	var found []Found
+	var walk func(v any, depth int)
+	walk = func(v any, depth int) {
+		if depth > 8 {
+			return
+		}
+		switch x := v.(type) {
+		case string:
+			t := strings.TrimSpace(x)
+			if strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
+				var inner any
+				if len(t) <= scanLimit && json.Unmarshal([]byte(t), &inner) == nil {
+					walk(inner, depth+1)
+				}
+			}
+		case []any:
+			for _, e := range x {
+				walk(e, depth+1)
+			}
+		case map[string]any:
+			u, _ := x["url"].(string)
+			t, _ := x["title"].(string)
+			if Kind(u) != api.LinkOther && !Generic(u, t) {
+				found = append(found, Found{URL: u, Title: strings.TrimSpace(t), Kind: Kind(u)})
+			}
+			for _, e := range x {
+				walk(e, depth+1)
+			}
+		}
+	}
+	walk(response, 0)
+	return found
+}
+
 // publishes decides whether a tool call can have made a doc.
 func publishes(tool string, input any) bool {
 	switch {

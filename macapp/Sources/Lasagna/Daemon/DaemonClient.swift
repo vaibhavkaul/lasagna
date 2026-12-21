@@ -207,6 +207,10 @@ final class DaemonClient: @unchecked Sendable {
         try await call("POST", work(id) + "/links", ["url": url, "title": title])
     }
 
+    func renameLink(_ id: String, n: Int, title: String) async throws -> Work {
+        try await call("PATCH", work(id) + "/links/\(n)", ["title": title])
+    }
+
     func deleteLink(_ id: String, n: Int) async throws -> Work {
         try JSON.decoder.decode(Work.self, from: try await send(request("DELETE", work(id) + "/links/\(n)")))
     }

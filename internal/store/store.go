@@ -168,6 +168,8 @@ var columns = []struct{ table, name, decl string }{
 	// it joins again.
 	{"nodes", "cert_serial", "TEXT NOT NULL DEFAULT ''"},
 	{"nodes", "prev_serial", "TEXT NOT NULL DEFAULT ''"},
+	// A doc the user renamed keeps their name.
+	{"work_links", "named", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 // migrate makes the tables, brings an older database's up to date, and
@@ -223,7 +225,104 @@ func (s *Store) migrate() error {
 	if err := s.moveLinks(); err != nil {
 		return fmt.Errorf("moving PR and ticket links: %w", err)
 	}
+	if err := s.nameLinks(); err != nil {
+		return fmt.Errorf("naming docs: %w", err)
+	}
 	return nil
+}
+
+// nameLinks gives a doc stored under a generic name ("Claude artifact")
+// the real name another work has for it.
+func (s *Store) nameLinks() error {
+	rows, err := s.db.Query(`SELECT DISTINCT norm, url, title FROM work_links WHERE named = 0`)
+	if err != nil {
+		return err
+	}
+	var generic []string
+	for rows.Next() {
+		var norm, u, title string
+		if err := rows.Scan(&norm, &u, &title); err != nil {
+			rows.Close()
+			return err
+		}
+		if doclinks.Generic(u, title) {
+			generic = append(generic, norm)
+		}
+	}
+	rows.Close()
+	for _, norm := range generic {
+		if t := s.realTitle(norm); t != "" {
+			if _, err := s.NameLinks(norm, t); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// realTitle is a real name some work has for the doc, if any.
+func (s *Store) realTitle(norm string) string {
+	rows, err := s.db.Query(`SELECT url, title FROM work_links WHERE norm = ? ORDER BY named DESC, updated_at DESC`, norm)
+	if err != nil {
+		return ""
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var u, t string
+		if rows.Scan(&u, &t) == nil && !doclinks.Generic(u, t) {
+			return t
+		}
+	}
+	return ""
+}
+
+// NameLinks gives every work's copy of the doc that still has a generic
+// name this title, and says which works changed. A name the user gave
+// stays.
+func (s *Store) NameLinks(norm, title string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT work_id, url, title FROM work_links WHERE norm = ? AND named = 0`, norm)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id, u, t string
+		if err := rows.Scan(&id, &u, &t); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if doclinks.Generic(u, t) && t != title {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	for _, id := range ids {
+		if _, err := s.db.Exec(`UPDATE work_links SET title = ?, updated_at = ? WHERE work_id = ? AND norm = ?`, title, time.Now().Unix(), id, norm); err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
+}
+
+// RenameLink names link n of the work as the user wants; capture never
+// changes it again. An empty title goes back to the doc's own.
+func (s *Store) RenameLink(id string, n int, title string) error {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		var u, norm string
+		if err := s.db.QueryRow(`SELECT url, norm FROM work_links WHERE work_id = ? AND n = ?`, id, n).Scan(&u, &norm); err != nil {
+			return err
+		}
+		if _, err := s.db.Exec(`UPDATE work_links SET named = 0 WHERE work_id = ? AND n = ?`, id, n); err != nil {
+			return err
+		}
+		title = s.realTitle(norm)
+		if title == "" {
+			title = doclinks.Title(u)
+		}
+		return s.exec(`UPDATE work_links SET title = ?, updated_at = ? WHERE work_id = ? AND n = ?`, title, time.Now().Unix(), id, n)
+	}
+	return s.exec(`UPDATE work_links SET title = ?, named = 1, updated_at = ? WHERE work_id = ? AND n = ?`, title, time.Now().Unix(), id, n)
 }
 
 // moveLinks turns docs that are really pull requests or Jira issues into
@@ -555,8 +654,15 @@ func (s *Store) BuildBoxWorks(boxID string) ([]string, error) {
 // It reports whether anything changed.
 func (s *Store) UpsertLink(id, norm string, l api.Link) (bool, error) {
 	now := time.Now().Unix()
+	if doclinks.Generic(l.URL, l.Title) {
+		// Another work may know the doc's real name.
+		if t := s.realTitle(norm); t != "" {
+			l.Title = t
+		}
+	}
 	var title string
-	err := s.db.QueryRow(`SELECT title FROM work_links WHERE work_id = ? AND norm = ?`, id, norm).Scan(&title)
+	var named bool
+	err := s.db.QueryRow(`SELECT title, named FROM work_links WHERE work_id = ? AND norm = ?`, id, norm).Scan(&title, &named)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		_, err = s.db.Exec(`INSERT INTO work_links (work_id, n, url, norm, title, kind, source, created_at, updated_at)
@@ -566,7 +672,8 @@ func (s *Store) UpsertLink(id, norm string, l api.Link) (bool, error) {
 	case err != nil:
 		return false, err
 	}
-	if l.Title == "" || l.Title == title {
+	// The user's name stays, and a generic one never replaces a real one.
+	if named || l.Title == title || doclinks.Generic(l.URL, l.Title) {
 		return false, nil
 	}
 	_, err = s.db.Exec(`UPDATE work_links SET title = ?, updated_at = ? WHERE work_id = ? AND norm = ?`, l.Title, now, id, norm)

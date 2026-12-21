@@ -414,6 +414,7 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("GET /works/{id}/attachments/{n}", s.attachmentFileHandler)
 	mux.HandleFunc("POST /works/{id}/links", s.addLinkHandler)
 	mux.HandleFunc("DELETE /works/{id}/links/{n}", s.deleteLinkHandler)
+	mux.HandleFunc("PATCH /works/{id}/links/{n}", s.renameLinkHandler)
 	mux.HandleFunc("POST /works/{id}/linked-prs", s.linkPRHandler)
 	mux.HandleFunc("DELETE /works/{id}/linked-prs", s.unlinkPRHandler)
 	mux.HandleFunc("GET /works/{id}/approvals", s.approvalsHandler)

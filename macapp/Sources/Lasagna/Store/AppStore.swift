@@ -335,6 +335,8 @@ enum SheetKind: Identifiable, Equatable {
     case complete(String)
     case history
     case addLink(String)
+    /// Renaming a work's doc, by its number.
+    case renameLink(String, Int)
     case diff(String)
     /// A work's plan, big.
     case plan(String)
@@ -350,6 +352,7 @@ enum SheetKind: Identifiable, Equatable {
         case .complete(let id): return "complete-" + id
         case .history: return "history"
         case .addLink(let id): return "link-" + id
+        case .renameLink(let id, let n): return "rename-link-\(id)-\(n)"
         case .diff(let id): return "diff-" + id
         case .plan(let id): return "plan-" + id
         case .ship(let id): return "ship-" + id
@@ -1472,6 +1475,10 @@ final class AppStore {
             let w = try await self.client.unlinkPR(id, url: pr.url)
             self.mutate { $0.applyAnswer(w) }
         }
+    }
+
+    func renameLink(_ id: String, n: Int, title: String) {
+        run { _ = try await self.client.renameLink(id, n: n, title: title) }
     }
 
     func removeLink(_ id: String, _ link: Link) {

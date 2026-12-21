@@ -369,6 +369,12 @@ const (
 	SourceUser  = "user"
 )
 
+// RenameLink is the body of PATCH /works/{id}/links/{n}: the user's name
+// for a doc; empty goes back to its own.
+type RenameLink struct {
+	Title string `json:"title"`
+}
+
 // AddLink is the body of POST /works/{id}/links.
 type AddLink struct {
 	URL    string `json:"url"`

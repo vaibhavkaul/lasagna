@@ -89,7 +89,7 @@ struct DetailsPanel: View, Equatable {
                     ForEach(work.links ?? [], id: \.n) { l in
                         Button { store.open(l.url) } label: {
                             HStack(spacing: 7) {
-                                Image(systemName: Self.linkIcon(l.kind)).font(.ui(size: 11)).foregroundStyle(Palette.muted).frame(width: 12)
+                                DocIcon(kind: l.kind, url: l.url)
                                 Text(l.title.nonEmpty ?? l.url).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
@@ -98,6 +98,8 @@ struct DetailsPanel: View, Equatable {
                         .buttonStyle(.plain)
                         .help(l.url)
                         .contextMenu {
+                            Button("Rename…") { store.sheet = .renameLink(work.id, l.n) }
+                                .disabled(work.isOffline)
                             Button("Remove") { store.removeLink(work.id, l) }
                                 .disabled(work.isOffline)
                         }
@@ -265,14 +267,6 @@ struct DetailsPanel: View, Equatable {
         }
     }
 
-    static func linkIcon(_ kind: String?) -> String {
-        switch kind {
-        case "artifact": return "sparkles.rectangle.stack"
-        case "wiki": return "book"
-        case "doc": return "doc.text"
-        default: return "link"
-        }
-    }
 }
 
 /// A PR in the details panel: Return or a click opens it; the × that

@@ -293,6 +293,41 @@ struct AddLinkSheet: View {
     }
 }
 
+/// Rename… on a doc: the user's name for it, which capture keeps. Empty
+/// goes back to the doc's own name.
+struct RenameLinkSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let workID: String
+    let n: Int
+    @State private var title = ""
+
+    var body: some View {
+        let link = store.work(workID)?.links?.first { $0.n == n }
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Rename doc").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+            TextField("", text: $title, prompt: Text("Its own name").foregroundStyle(Palette.faint)).lasagnaField()
+            if let link { Text(link.url).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1).truncationMode(.middle) }
+            HStack(spacing: 8) {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(LasagnaButton())
+                    .keyboardShortcut(.cancelAction)
+                Button("Rename") {
+                    store.renameLink(workID, n: n, title: title.trimmingCharacters(in: .whitespaces))
+                    dismiss()
+                }
+                .buttonStyle(LasagnaButton(kind: .primary))
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 440)
+        .background(Palette.card)
+        .onAppear { title = link?.title ?? "" }
+    }
+}
+
 /// A choice in a row of choices: "This Mac", "mini".
 struct Chip: View {
     let title: String

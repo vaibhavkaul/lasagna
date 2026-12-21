@@ -22,6 +22,14 @@ func (s *Server) captureLinks(h api.Hook) {
 	if tool == "" {
 		return
 	}
+	// A read that names docs (an artifact read or listed) names the ones
+	// the works have under a generic name.
+	for _, f := range doclinks.Learn(tool, h.Payload["tool_input"], h.Payload["tool_response"]) {
+		ids, _ := s.Store.NameLinks(doclinks.Normalize(f.URL), f.Title)
+		for _, id := range ids {
+			_, _ = s.publishWork(id)
+		}
+	}
 	found := doclinks.Capture(tool, h.Payload["tool_input"], h.Payload["tool_response"])
 	changed, prs := false, false
 	for _, f := range found {
@@ -96,6 +104,28 @@ func (s *Server) AddLink(id string, req api.AddLink) (api.Work, error) {
 		return api.Work{}, err
 	}
 	return s.publishWork(id)
+}
+
+// RenameLink names one of the work's docs as the user wants.
+func (s *Server) RenameLink(id string, n int, title string) (api.Work, error) {
+	if err := s.Store.RenameLink(id, n, title); err != nil {
+		return api.Work{}, err
+	}
+	return s.publishWork(id)
+}
+
+func (s *Server) renameLinkHandler(w http.ResponseWriter, r *http.Request) {
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil {
+		http.Error(w, "bad link number", http.StatusBadRequest)
+		return
+	}
+	var req api.RenameLink
+	if !decode(w, r, &req) {
+		return
+	}
+	wk, err := s.RenameLink(r.PathValue("id"), n, req.Title)
+	reply(w, http.StatusOK, wk, err)
 }
 
 // DeleteLink forgets one of the work's links.

@@ -1801,10 +1801,43 @@ function Group({ title, children }: any) {
   return <div class="group"><h4>{title}</h4><div class="surface">{children}</div></div>;
 }
 
+// A doc's mark: small marks drawn here in each service's colour (Claude
+// artifacts, Confluence, Google Docs, Sheets and Slides), else a link.
+function DocMark({ kind, url }: { kind: string; url: string }) {
+  const svg = (body: any) => <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style="flex:none">{body}</svg>;
+  if (kind === 'artifact') {
+    const rays = Array.from({ length: 10 }, (_, i) => {
+      const a = (i / 10) * 2 * Math.PI, r = i % 2 ? 4.2 : 5.7;
+      return <line key={i} x1={6 + Math.cos(a) * 1.4} y1={6 + Math.sin(a) * 1.4} x2={6 + Math.cos(a) * r} y2={6 + Math.sin(a) * r} />;
+    });
+    return svg(<g stroke="#D97857" stroke-width="1.7" stroke-linecap="round">{rays}</g>);
+  }
+  if (kind === 'wiki') {
+    return svg(<g fill="none" stroke="#176AD8" stroke-width="2.4" stroke-linecap="round">
+      <path d="M1.2 4.6 Q5.4 0.6 10.8 2.4" /><path d="M10.8 7.4 Q6.6 11.4 1.2 9.6" /></g>);
+  }
+  if (kind === 'doc') {
+    const sheet = url.includes('/spreadsheets/'), slide = url.includes('/presentation/');
+    const fill = sheet ? '#0F9E59' : slide ? '#F4B400' : '#4285F4';
+    const marks = slide ? <rect x="3.6" y="4.3" width="4.8" height="3.6" fill="none" />
+      : sheet ? <g fill="none"><rect x="3.6" y="3.6" width="4.8" height="5" /><path d="M6 3.6v5M3.6 6.1h4.8" /></g>
+      : <path d="M3.6 3.8h4.8M3.6 6h4.8M3.6 8.2h2.4" />;
+    return svg(<g><rect x="1.3" y="0" width="9.4" height="12" rx="1.6" fill={fill} /><g stroke="#fff" stroke-width="1" stroke-linecap="round">{marks}</g></g>);
+  }
+  return <span class="faint" style="width:12px" aria-hidden="true">↗</span>;
+}
+
 function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }: any) {
   const id = w.id;
   const ro = !!w.offline;
   const done = w.status === 'completed' || ro;
+  // The doc being renamed, by number; 0 is none.
+  const [naming, setNaming] = useState(0);
+  const rename = (n: number, title: string) => {
+    setNaming(0);
+    const l = (w.links || []).find((x: any) => x.n === n);
+    if (l && title.trim() !== (l.title || '')) api(wpath(id) + '/links/' + n, { method: 'PATCH', body: { title: title.trim() } }).catch(fail);
+  };
   const prsByRepo = useMemo(() => {
     const m = new Map<string, any[]>();
     for (const p of allPRs(w)) { const k = p.repo || 'linked'; m.set(k, [...(m.get(k) || []), p]); }
@@ -1863,8 +1896,12 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }
         {(w.links || []).length === 0 && (w.attachments || []).length === 0 && <span class="faint">None yet</span>}
         {(w.links || []).map((l: any) => (
           <div class="line" key={l.n}>
-            <span class="faint" style="width:12px" aria-hidden="true">{({ artifact: '✦', wiki: '❡', doc: '▤' } as Record<string, string>)[l.kind] || '↗'}</span>
-            <a class="t grow" href={safeHref(l.url)} target="_blank" rel="noopener" style="color:var(--text)">{l.title || l.url}</a>
+            <DocMark kind={l.kind} url={l.url} />
+            {naming === l.n ? <input class="field grow" style="padding:2px 6px" autoFocus defaultValue={l.title} aria-label="Name"
+              onKeyDown={(e: any) => { if (e.key === 'Enter') rename(l.n, e.target.value); if (e.key === 'Escape') setNaming(0); }}
+              onBlur={(e: any) => rename(l.n, e.target.value)} />
+              : <a class="t grow" href={safeHref(l.url)} target="_blank" rel="noopener" style="color:var(--text)">{l.title || l.url}</a>}
+            {!done && naming !== l.n && <button class="icon" style="width:20px;height:20px" aria-label={'Rename ' + (l.title || l.url)} title="Rename" onClick={() => setNaming(l.n)}>✎</button>}
             {!done && <button class="icon" style="width:20px;height:20px" aria-label={'Remove ' + (l.title || l.url)} onClick={() => api(wpath(id) + '/links/' + l.n, { method: 'DELETE' }).catch(fail)}>×</button>}
           </div>
         ))}
