@@ -88,7 +88,7 @@ func (s *Server) MoveOut(id, from string) (api.MoveBundle, error) {
 	b := api.MoveBundle{ID: w.ID, From: from, Summary: w.Summary, Tickets: w.Tickets, Links: w.Links,
 		LinkedPRs: w.LinkedPRs, Pinned: w.Pinned, AutoApprove: w.AutoApprove, BuildBox: w.BuildBox, Folder: w.Folder, Queued: w.Status == api.StatusQueued}
 	for _, r := range w.Repos {
-		b.Repos = append(b.Repos, api.MoveRepo{Name: r.Name, Branch: r.Branch, Worktree: r.Worktree})
+		b.Repos = append(b.Repos, api.MoveRepo{Name: r.Name, Branch: r.Branch, Worktree: r.Worktree, Origin: originOf(r.Path)})
 	}
 	if md, err := os.ReadFile(filepath.Join(w.Folder, "CLAUDE.md")); err == nil {
 		b.ClaudeMD = string(md)
@@ -105,8 +105,7 @@ func (s *Server) MoveOut(id, from string) (api.MoveBundle, error) {
 // branch's tip is kept on a backup branch and the branch replaced. Any
 // later failure undoes the work (the backups stay).
 func (s *Server) MoveIn(b api.MoveBundle) (api.Moved, error) {
-	w, backups, err := s.moveIn(b, false)
-	return api.Moved{Work: w, Backups: backups}, err
+	return s.moveIn(b, false)
 }
 
 // moveInFromNode is MoveIn for a work coming to this machine from a joined
@@ -117,27 +116,44 @@ func (s *Server) MoveIn(b api.MoveBundle) (api.Moved, error) {
 func (s *Server) moveInFromNode(b api.MoveBundle) (api.Moved, error) {
 	b.AutoApprove = ""
 	b.BuildBox = nil
-	w, backups, err := s.moveIn(b, true)
-	return api.Moved{Work: w, Backups: backups}, err
+	return s.moveIn(b, true)
 }
 
-func (s *Server) moveIn(b api.MoveBundle, fromNode bool) (api.Work, []api.BranchBackup, error) {
-	cfg := s.config()
+// moveIn is MoveIn. A repo this machine lacks is cloned from the origin
+// the bundle names; one that uses git-crypt then stays locked until its
+// key comes (the main offers it), so its files stay encrypted meanwhile.
+func (s *Server) moveIn(b api.MoveBundle, fromNode bool) (api.Moved, error) {
+	w, backups, cloned, err := s.moveInRepos(b, fromNode)
+	return api.Moved{Work: w, Backups: backups, Cloned: cloned}, err
+}
+
+func (s *Server) moveInRepos(b api.MoveBundle, fromNode bool) (api.Work, []api.BranchBackup, []string, error) {
 	repos := map[string]worktree.Repo{}
+	fresh := map[string]bool{}
+	var cloned []string
 	for _, r := range b.Repos {
-		ref, ok := cfg.Repo(r.Name)
-		if !ok {
-			return api.Work{}, nil, badRequestf("this machine has no repo %s; clone it into the work dir and run `lasagna setup` there", r.Name)
+		ref, isNew, err := s.repoFor(r.Name, r.Origin)
+		if err != nil {
+			return api.Work{}, nil, cloned, err
+		}
+		if isNew {
+			cloned = append(cloned, r.Name)
+			fresh[r.Name] = true
 		}
 		repo, err := worktree.Open(ref.Path)
 		if err != nil {
-			return api.Work{}, nil, err
+			return api.Work{}, nil, cloned, err
 		}
-		if err := repo.Check(); err != nil {
-			return api.Work{}, nil, err
+		if err := repo.Check(); err != nil && !fresh[r.Name] {
+			return api.Work{}, nil, cloned, err
 		}
 		repos[r.Name] = repo
 	}
+	w, backups, err := s.moveInWork(b, fromNode, repos, fresh)
+	return w, backups, cloned, err
+}
+
+func (s *Server) moveInWork(b api.MoveBundle, fromNode bool, repos map[string]worktree.Repo, fresh map[string]bool) (api.Work, []api.BranchBackup, error) {
 	conflicts, err := s.branchConflicts(b.Repos)
 	if err != nil {
 		return api.Work{}, nil, err
@@ -186,7 +202,11 @@ func (s *Server) moveIn(b api.MoveBundle, fromNode bool) (api.Work, []api.Branch
 			return undo(err)
 		}
 		path := filepath.Join(w.Folder, r.Name)
-		if _, err := repo.Create(r.Branch, path); err != nil {
+		create := repo.Create
+		if fresh[r.Name] {
+			create = repo.CreateLocked
+		}
+		if _, err := create(r.Branch, path); err != nil {
 			return undo(err)
 		}
 		made = append(made, path)
@@ -630,6 +650,9 @@ func (s *Server) Move(id, to string, replace bool) (api.Moved, error) {
 	}
 	if err != nil {
 		return moved, fmt.Errorf("it's on %s now, but completing it on %s failed: %w", target.name, from.name, err)
+	}
+	if target.node != nil && len(moved.Cloned) > 0 {
+		s.offerSecrets(moved.ID, target.name, moved.Cloned)
 	}
 	return moved, nil
 }

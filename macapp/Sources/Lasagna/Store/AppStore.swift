@@ -525,12 +525,16 @@ final class AppStore {
     /// back: their works say "waking".
     var wakingMachines: Set<String> = []
     /// What the New machine wizard chose for a Lasagna machine still coming
-    /// up, by box id: sent when its Repos and Claude setup stages wait.
+    /// up, by box id: sent when its Claude setup stage waits.
     var machinePlans: [String: MachinePlan] = [:]
     var completedCount = 0
     var search = ""
     /// Settings > Your Lasagna, as the daemon last said.
     var use = UseInfo.initial
+    /// The first-run question was put off until the app opens again.
+    var welcomeLater = false
+    /// The first-run question shows: the daemon asks, nothing else is up.
+    var showsWelcome: Bool { use.ask != nil && !welcomeLater && !daemonDown && sheet == nil }
     /// The main window's chat-or-terminal, summary editing and details
     /// panel. Each pop-out has a pane of its own.
     let main = WorkPane()
@@ -878,8 +882,8 @@ final class AppStore {
     }
 
     /// Changes Your Lasagna; every UI on the machine follows.
-    func setUse(mode: String? = nil, show: UseShow? = nil, folder: String? = nil) async throws {
-        use = try await client.setUse(mode: mode, show: show, folder: folder)
+    func setUse(mode: String? = nil, show: UseShow? = nil, folder: String? = nil, codeFolder: String? = nil) async throws {
+        use = try await client.setUse(mode: mode, show: show, folder: folder, codeFolder: codeFolder)
     }
 
     /// Changes the machine's look; every UI on it follows.

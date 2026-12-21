@@ -407,6 +407,7 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("GET /works/{id}/unsaved", s.unsavedHandler)
 	mux.HandleFunc("GET /works/{id}/output/files", s.outputFilesHandler)
 	mux.HandleFunc("POST /works/{id}/repos", s.addRepoHandler)
+	mux.HandleFunc("POST /works/{id}/repo-secrets", s.repoSecretsHandler)
 	mux.HandleFunc("POST /works/{id}/tickets", s.linkTicketHandler)
 	mux.HandleFunc("POST /works/{id}/start", s.startHandler)
 	mux.HandleFunc("POST /works/{id}/resume", s.resumeHandler)

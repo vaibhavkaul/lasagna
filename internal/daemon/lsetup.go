@@ -8,9 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -18,115 +15,12 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/claudesetup"
 	"github.com/vaibhavkaul/lasagna/internal/cloud"
-	"github.com/vaibhavkaul/lasagna/internal/worktree"
 )
 
-// The Repos, Claude setup and Check stages of a Lasagna machine. Repos are
-// cloned from the Mac checkout's origin (over the box's own GitHub
-// sign-in); a git-crypt key or a .env file goes along only when it's
-// chosen, one by one. The Claude setup copies the items ticked from the
-// Mac's ~/.claude. Check runs setup's checks on the box without a
-// terminal.
-
-var (
-	safeRepo = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
-	envFile  = regexp.MustCompile(`^\.env[A-Za-z0-9._-]*$`)
-	scpLike  = regexp.MustCompile(`^(?:ssh://)?git@([^:/]+)[:/](.+)$`)
-)
-
-// httpsOrigin turns a git origin into an https URL the box can clone with
-// its gh sign-in (git@github.com:org/repo.git -> https://github.com/org/repo.git).
-func httpsOrigin(origin string) string {
-	if m := scpLike.FindStringSubmatch(origin); m != nil {
-		return "https://" + m[1] + "/" + m[2]
-	}
-	return origin
-}
-
-// RepoOptions lists this Mac's repos for a machine's Repos stage.
-func (s *Server) RepoOptions() []api.RepoOption {
-	out := []api.RepoOption{}
-	for _, r := range s.Repos() {
-		o := api.RepoOption{Name: r.Name}
-		if b, err := exec.Command("git", "-C", r.Path, "remote", "get-url", "origin").Output(); err == nil {
-			o.Origin = strings.TrimSpace(string(b))
-		}
-		if repo, err := worktree.Open(r.Path); err == nil && repo.UsesGitCrypt() {
-			o.GitCrypt, o.Unlocked = true, repo.Unlocked()
-		}
-		entries, _ := os.ReadDir(r.Path)
-		for _, e := range entries {
-			if e.Type().IsRegular() && envFile.MatchString(e.Name()) {
-				o.EnvFiles = append(o.EnvFiles, e.Name())
-			}
-		}
-		out = append(out, o)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
-}
-
-func (s *Server) repoOptionsHandler(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.RepoOptions())
-}
-
-// CloneRepos is the Repos stage: each chosen repo cloned (or left as it
-// is when it's there), trusted with mise, unlocked with its git-crypt key
-// when that was chosen, and given the .env files chosen. The box's Lasagna
-// config is then refreshed so its works can use them. An empty list
-// finishes the stage with none.
-func (s *Server) CloneRepos(ctx context.Context, provider, id string, req api.MachineRepos) (api.MachineSetup, error) {
-	p, _, err := s.findMachine(provider, id)
-	if err != nil {
-		return api.MachineSetup{}, err
-	}
-	if err := s.needConnected(id); err != nil {
-		return api.MachineSetup{}, err
-	}
-	paths := map[string]string{}
-	for _, r := range s.Repos() {
-		paths[r.Name] = r.Path
-	}
-	for _, r := range req.Repos {
-		if !safeRepo.MatchString(r.Name) || paths[r.Name] == "" {
-			return api.MachineSetup{}, badRequestf("no repo %q in this Mac's work dir", r.Name)
-		}
-		for _, f := range r.EnvFiles {
-			if !envFile.MatchString(f) {
-				return api.MachineSetup{}, badRequestf("%q isn't a .env file", f)
-			}
-		}
-	}
-	if len(req.Repos) > 0 {
-		if gh, _ := s.probeSignIn(ctx, p, id); !gh {
-			return api.MachineSetup{}, badRequest("sign it in to GitHub first: the repos are cloned with its own sign-in")
-		}
-	}
-	s.setStage(id, api.StageRepos, func(st *api.MachineStage) { st.State, st.Error = api.StageRunning, "" })
-	var done []string
-	for i, r := range req.Repos {
-		s.setStage(id, api.StageRepos, func(st *api.MachineStage) {
-			st.Step = fmt.Sprintf("%d/%d cloning %s", i+1, len(req.Repos), r.Name)
-		})
-		if err := s.cloneRepo(ctx, p, id, paths[r.Name], r); err != nil {
-			return s.machineSetup(provider, id), s.failStage(id, api.StageRepos, fmt.Errorf("%s: %w", r.Name, err), "")
-		}
-		done = append(done, r.Name)
-	}
-	if len(done) > 0 {
-		// The box's config lists the repos its works can use.
-		_, _ = s.boxSSH(ctx, p, id, `lasagna setup "$HOME/`+cloud.MachineWorkdir+`" </dev/null >/dev/null 2>&1; true`, nil)
-	}
-	s.updateMachine(id, func(m *machineRecord) { m.Repos = mergeNames(m.Repos, done) })
-	s.setStage(id, api.StageRepos, func(st *api.MachineStage) {
-		st.State, st.Step, st.Detail = api.StageDone, "", fmt.Sprintf("%d repos", len(done))
-		if len(done) > 0 {
-			st.Detail = strings.Join(done, ", ")
-		}
-	})
-	s.kickMachine(id)
-	return s.machineSetup(provider, id), nil
-}
+// The Claude setup and Check stages of a Lasagna machine. The Claude
+// setup copies the items ticked from the Mac's ~/.claude. Check runs
+// setup's checks on the box without a terminal. Repos aren't chosen up
+// front: each is cloned there when a work first needs it.
 
 func mergeNames(a, b []string) []string {
 	seen := map[string]bool{}
@@ -139,68 +33,6 @@ func mergeNames(a, b []string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-func (s *Server) cloneRepo(ctx context.Context, p cloud.Provider, id, path string, r api.MachineRepo) error {
-	b, err := exec.Command("git", "-C", path, "remote", "get-url", "origin").Output()
-	origin := strings.TrimSpace(string(b))
-	if err != nil || origin == "" {
-		return badRequest("its checkout on this Mac has no origin to clone from")
-	}
-	dir := `"$HOME/` + cloud.MachineWorkdir + `/` + r.Name + `"`
-	clone := `mkdir -p "$HOME/` + cloud.MachineWorkdir + `" && if [ -d ` + dir + `/.git ]; then echo present; else git clone -q ` +
-		shellQuote(httpsOrigin(origin)) + ` ` + dir + `; fi && cd ` + dir +
-		` && { [ -f mise.toml ] || [ -f .mise.toml ] || [ -f .tool-versions ]; } && mise trust -q >/dev/null 2>&1; true`
-	if out, err := s.boxSSH(ctx, p, id, clone, nil); err != nil {
-		return fmt.Errorf("git clone failed: %s", tail(out, 4))
-	}
-	if r.GitCryptKey {
-		key, err := exportGitCryptKey(path)
-		if err != nil {
-			return err
-		}
-		unlock := `umask 077 && mkdir -p "$HOME/.lasagna/keys" && k="$HOME/.lasagna/keys/` + r.Name + `.key" && cat > "$k" && ` +
-			`cd ` + dir + ` && { git-crypt unlock "$k"; rc=$?; rm -f "$k"; exit $rc; }`
-		if out, err := s.boxSSH(ctx, p, id, unlock, bytes.NewReader(key)); err != nil {
-			return fmt.Errorf("git-crypt unlock failed: %s", tail(out, 4))
-		}
-	}
-	for _, f := range r.EnvFiles {
-		body, err := os.ReadFile(filepath.Join(path, f))
-		if err != nil {
-			return err
-		}
-		if _, err := s.boxSSH(ctx, p, id, `umask 077 && cat > `+dir+`/`+f, bytes.NewReader(body)); err != nil {
-			return fmt.Errorf("copying %s failed", f)
-		}
-	}
-	return nil
-}
-
-// exportGitCryptKey reads a repo's git-crypt key on this Mac, through a
-// file only this user can read, removed at once.
-func exportGitCryptKey(path string) ([]byte, error) {
-	dir, err := os.MkdirTemp("", "lasagna-key-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(dir)
-	f := filepath.Join(dir, "key")
-	cmd := exec.Command("git-crypt", "export-key", f)
-	cmd.Dir = path
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("git-crypt export-key: %s", strings.TrimSpace(string(out)))
-	}
-	return os.ReadFile(f)
-}
-
-func (s *Server) machineReposHandler(w http.ResponseWriter, r *http.Request) {
-	var req api.MachineRepos
-	if !decode(w, r, &req) {
-		return
-	}
-	out, err := s.CloneRepos(r.Context(), r.PathValue("provider"), r.PathValue("id"), req)
-	reply(w, http.StatusOK, out, err)
 }
 
 // ---- Claude setup ----

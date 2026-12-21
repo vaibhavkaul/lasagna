@@ -27,6 +27,8 @@ type fake struct {
 	asked []api.AskPair
 }
 
+func (f *fake) AddRepo(string, string) (api.Work, error) { return f.w, nil }
+
 func (f *fake) AgentMove(string, api.AgentMove) (api.AgentMoved, error) {
 	return api.AgentMoved{}, nil
 }
@@ -134,7 +136,7 @@ func TestTools(t *testing.T) {
 	for _, tl := range tools.Tools {
 		names = append(names, tl.Name)
 	}
-	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || !strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") || len(names) != 17 {
+	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || !strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") || len(names) != 18 {
 		t.Fatalf("tools = %s", got)
 	}
 	// The link tools tell the agent to link what it touches without being asked.

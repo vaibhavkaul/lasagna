@@ -84,7 +84,7 @@ type RepoRef struct {
 
 // ClaudeMD is the work folder's CLAUDE.md: a short pointer. What the work
 // is (its tickets, repos, PRs and images) comes from the lasagna tools, so
-// nothing here goes stale, and the work dir's own CLAUDE.md is loaded
+// nothing here goes stale, and the code folder's own CLAUDE.md is loaded
 // directly through --add-dir.
 func ClaudeMD(w api.Work) string {
 	var b strings.Builder
@@ -94,7 +94,7 @@ func ClaudeMD(w api.Work) string {
 		b.WriteString("- Call the lasagna `work_get` tool to see the work: its tickets, docs, and the screenshots attached to it.\n")
 	} else {
 		b.WriteString("- Call the lasagna `work_get` tool to see the work: its tickets, the repos it touches, their branches and worktrees, PRs, docs, and the screenshots attached to it.\n")
-		b.WriteString("- You can read every repo of the work dir. Edits never go to a repo's main checkout: the first time you edit one, Lasagna makes this work's worktree of that repo in this folder, on the work's branch, and tells you the path to edit instead. Run git (commit, push) inside those worktrees too.\n")
+		b.WriteString("- You can read the user's code. Edits never go to a repo's main checkout: the first time you edit one, Lasagna makes this work's worktree of that repo in this folder, on the work's branch, and tells you the path to edit instead. Run git (commit, push) inside those worktrees too. `repo_add` gives you a worktree of a repo by name, cloning it first when this machine doesn't have it.\n")
 	}
 	switch {
 	case w.Output != "" && w.Output == w.Folder:

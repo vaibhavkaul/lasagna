@@ -156,8 +156,7 @@ struct LasagnaMachineCard: View {
     let machine: Machine
     let box: CloudBox
     var live = true
-    /// Set by snapshots: what the Repos and Claude setup steps list.
-    var previewRepos: [RepoOption]?
+    /// Set by snapshots: what the Claude setup step lists.
     var previewClaude: [ClaudeItem]?
     @State private var confirmDestroy = false
     @State private var confirmSleep = false
@@ -186,10 +185,6 @@ struct LasagnaMachineCard: View {
                 if needsSignIn(setup) {
                     MachineSignInSection(name: machine.name, box: box, signIns: setup.signin,
                                          expired: setup.stage(StageName.signIn)?.state == StageState.done, live: live)
-                }
-                if setup.stage(StageName.repos)?.state == StageState.waiting {
-                    MachineReposStep(name: machine.name, box: box, live: live, options: previewRepos,
-                                     plan: store.machinePlans[box.id]?.repos)
                 }
                 if setup.stage(StageName.claude)?.state == StageState.waiting {
                     ClaudeSetupStep(name: machine.name, box: box, live: live, items: previewClaude,
@@ -358,7 +353,6 @@ struct LasagnaMachineCard: View {
                  : "Through an ssh tunnel this Mac opens" + (s.transportUp || box.isAsleep ? "" : " (down: \(s.transportError ?? "reconnecting"))"))
             fact("Signed in", "GitHub " + (s.signin.github.account ?? (s.signin.github.isSignedIn ? "yes" : "no"))
                  + " · Claude " + (s.signin.claude.account ?? (s.signin.claude.isSignedIn ? "yes" : "no")))
-            if let r = s.repos, !r.isEmpty { fact("Repos", r.joined(separator: ", ")) }
             if let c = s.claude, !c.isEmpty { fact("Claude setup", "\(c.count) item\(c.count == 1 ? "" : "s") copied") }
         }
         .font(.ui(size: 12))

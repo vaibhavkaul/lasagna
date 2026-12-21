@@ -81,11 +81,11 @@ func install(t *testing.T, answer *string, prepare ...func(home string)) (string
 func TestInstallOffersSetupAtATerminal(t *testing.T) {
 	yes := "\nfirst-setup-answer\n"
 	out, mark := install(t, &yes)
-	if !strings.Contains(out, "Installed lasagna v9.9.9") || !strings.Contains(out, "Run lasagna setup now in") {
+	if !strings.Contains(out, "Installed lasagna v9.9.9") || !strings.Contains(out, "Check this machine now with lasagna setup?") {
 		t.Fatalf("output:\n%s", out)
 	}
 	if !strings.Contains(mark, "/workdir read:first-setup-answer") {
-		t.Fatalf("setup didn't run in the current folder with the terminal: %q", mark)
+		t.Fatalf("setup didn't run with the terminal: %q", mark)
 	}
 	// ~/.local/bin isn't on this PATH, so the script says how to add it.
 	if !strings.Contains(out, "is not on your PATH") || !strings.Contains(out, ".zshrc") {
@@ -100,7 +100,7 @@ func TestInstallSkipsSetupWhenDeclinedOrNoTerminal(t *testing.T) {
 		if mark != "" {
 			t.Fatalf("%s: setup ran: %q", name, mark)
 		}
-		if !strings.Contains(out, "Next: cd into the folder that holds your repos and run: lasagna setup") {
+		if !strings.Contains(out, "Next: run lasagna to start it") {
 			t.Fatalf("%s: no next step:\n%s", name, out)
 		}
 	}
@@ -144,7 +144,7 @@ func TestInstallSkipsSetupWhenAlreadySetUp(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if mark != "" || strings.Contains(out, "Run lasagna setup now") || !strings.Contains(out, "Already set up") {
+	if mark != "" || strings.Contains(out, "Check this machine now") || !strings.Contains(out, "Already set up") {
 		t.Fatalf("setup offered on a set-up machine (mark %q):\n%s", mark, out)
 	}
 }

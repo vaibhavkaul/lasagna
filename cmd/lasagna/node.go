@@ -54,7 +54,7 @@ func runNode(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Println("On the other machine, once `lasagna setup` has run there, run:")
+		fmt.Println("On the other machine, once Lasagna is installed there, run:")
 		fmt.Println()
 		fmt.Println("  " + inv.Command)
 		fmt.Println()

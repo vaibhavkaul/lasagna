@@ -8,7 +8,7 @@ struct YourLasagnaSettings: View {
     @Environment(AppStore.self) private var store
     @State private var error: String?
 
-    private static let modes: [(id: String, symbol: String, about: String)] = [
+    static let modes: [(id: String, symbol: String, about: String)] = [
         (UseInfo.everyday, "doc.text.magnifyingglass", "Research, docs, tickets and answers. Code tools stay out of the way."),
         (UseInfo.developer, "chevron.left.forwardslash.chevron.right", "Everything: repos, code changes, pull requests, branches and the terminal."),
     ]
@@ -73,6 +73,22 @@ struct YourLasagnaSettings: View {
                     }
                 }
             }
+            if use.mode == UseInfo.developer {
+                Section {
+                    LabeledContent {
+                        Button("Choose…") { chooseCodeFolder() }
+                    } label: {
+                        if let code = use.codeFolder, !code.isEmpty {
+                            Text((code as NSString).abbreviatingWithTildeInPath).font(Theme.mono).textSelection(.enabled)
+                        } else {
+                            Text("Not chosen yet").foregroundStyle(.secondary)
+                        }
+                        Text("Repos a work needs are cloned here, and agents can read it. Lasagna learns each repo the first time a work edits in it.")
+                    }
+                } header: {
+                    Text("Where your code lives")
+                }
+            }
             Section("New work suggests") {
                 let kinds = use.kinds ?? []
                 if kinds.isEmpty {
@@ -108,10 +124,31 @@ struct YourLasagnaSettings: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         save { try await store.setUse(folder: url.path) }
     }
+
+    private func chooseCodeFolder() {
+        guard let path = pickCodeFolder(store.use) else { return }
+        save { try await store.setUse(codeFolder: path) }
+    }
+}
+
+/// Asks for the folder where the code lives, starting at the current one
+/// or the daemon's suggestion; nil when cancelled.
+@MainActor
+func pickCodeFolder(_ use: UseInfo) -> String? {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.canCreateDirectories = true
+    panel.prompt = "Choose"
+    panel.message = "Where does your code live?"
+    let start = [use.codeFolder, use.codeSuggest].compactMap { $0 }.first { !$0.isEmpty }
+    panel.directoryURL = URL(fileURLWithPath: start ?? NSHomeDirectory())
+    guard panel.runModal() == .OK, let url = panel.url else { return nil }
+    return url.path
 }
 
 /// A mode to pick: its icon, name and what it is for.
-private struct ModeCard: View {
+struct ModeCard: View {
     let title: String
     let symbol: String
     let about: String

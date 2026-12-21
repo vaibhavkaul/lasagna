@@ -25,7 +25,7 @@ extension SampleData {
         machine: MachineSetup(provider: "daytona", id: "sb-7", name: "zesty-orzo", stages: stages(done: 6), node: "n3",
                               connected: false, transport: "relay", transportUp: false, sleepMinutes: 30, canSleep: true,
                               asleep: true, lastBusy: Int64(now - 40 * 60), signin: signedIn,
-                              repos: ["billing-service", "web"], claude: ["claude-md", "skills", "permissions", "plugins"])))
+                              claude: ["claude-md", "skills", "permissions", "plugins"])))
 
     static let alDente = Machine(name: "al-dente", kind: "lasagna", version: "v0.4.0", online: true, cloud: CloudBox(
         id: "i-0a1b2c3d4e5f60718", provider: "aws", state: "running", phase: "ready", vcpu: 4, memoryGib: 16, diskGib: 50,
@@ -46,15 +46,15 @@ extension SampleData {
                         machine: MachineSetup(provider: "ssh", id: "devbox", name: "devbox", stages: stages(done: 6), node: "n4",
                                               connected: true, transport: "tunnel", transportUp: true, systemd: true,
                                               sleepMinutes: 0, canSleep: false, asleep: false, signin: signedIn,
-                                              repos: ["api"], claude: ["claude-md"])))
+                                              claude: ["claude-md"])))
 
     static let farfalle = Machine(name: "tangy-farfalle", kind: "lasagna", version: "v0.4.0", online: true, cloud: CloudBox(
         id: "sb-9", provider: "daytona", state: "running", phase: "ready", vcpu: 2, memoryGib: 4, diskGib: 20,
         pricePerHour: 0.17, stoppedPerHour: 0.00162, costSoFar: 0.03, createdAt: Int64(now - 900), role: MachineRole.machine,
         machine: MachineSetup(provider: "daytona", id: "sb-9", name: "tangy-farfalle",
-                              stages: stages(done: 3, then: StageState.failed, step: "cloning web",
-                                             error: "git clone web failed: Repository not found. Is GitHub signed in as someone who can see acme/web?",
-                                             log: "Cloning into '/root/work/api'...\ndone.\nCloning into '/root/work/web'...\nremote: Repository not found.\nfatal: repository 'https://github.com/acme/web.git/' not found"),
+                              stages: stages(done: 3, then: StageState.failed, step: "installing plugins",
+                                             error: "Installing the plugin review-kit failed: its marketplace couldn't be reached.",
+                                             log: "Installing plugin review-kit...\nfatal: unable to access 'https://github.com/acme/claude-plugins.git/': Could not resolve host"),
                               node: "n6", connected: true, transport: "relay", transportUp: true, sleepMinutes: 30, canSleep: true,
                               asleep: false, signin: signedIn)))
 
@@ -121,12 +121,6 @@ extension SampleData {
         SSHHostOption(alias: "old-ci", host: "198.51.100.20", port: 22, reachable: false),
     ]
 
-    static let repoOptions = [
-        RepoOption(name: "billing-service", origin: "github.com/acme/billing-service", gitCrypt: true, unlocked: true, envFiles: [".env"]),
-        RepoOption(name: "web", origin: "github.com/acme/web", envFiles: [".env.local"]),
-        RepoOption(name: "api", origin: "github.com/acme/api", gitCrypt: true, unlocked: false),
-    ]
-
     static let claudeItems = [
         ClaudeItem(id: "claude-md", kind: ClaudeKind.claudeMD, name: "CLAUDE.md", detail: "~/.claude/CLAUDE.md, 4 KB", default: true),
         ClaudeItem(id: "skills", kind: ClaudeKind.skill, name: "Skills, agents and commands", detail: "6 skills, 2 agents, 3 commands", default: true),
@@ -145,7 +139,7 @@ extension SampleData {
 
     /// The wizard's sample answers.
     static let wizardPreview = NewMachinePreview(profiles: awsProfiles, identity: awsIdentity, perms: awsPerms, vpcs: awsVPCs,
-                                                 hosts: sshHosts, repoOptions: repoOptions, claude: claudeItems)
+                                                 hosts: sshHosts, claude: claudeItems)
 
     /// The wizard at a step, for a Lasagna machine at a provider.
     static func machineDraft(_ step: NewMachineDraft.Step, provider: String = "daytona") -> NewMachineDraft {
@@ -153,8 +147,6 @@ extension SampleData {
         d.provider = provider
         d.role = MachineRole.machine
         d.name = provider == "aws" ? "al-dente" : "zesty-orzo"
-        d.repoChoices = ["billing-service": RepoChoice(on: true, gitCryptKey: true, envFiles: [".env"]), "web": RepoChoice(on: true)]
-        d.takeRepoChoices()
         d.claude = ClaudeSetupChecklist.defaults(claudeItems)
         if provider == "aws" {
             d.aws = AWSSettings(profile: "experiments", region: "us-east-1", ssm: true, tags: ["cost-center": "platform", "owner": "dana"])

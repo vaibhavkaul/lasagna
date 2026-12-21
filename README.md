@@ -38,7 +38,6 @@ You've got five things on the go: a bug, two PRs waiting on review, a ticket nob
 You need macOS or Linux with [Claude Code](https://claude.com/product/claude-code), `git`, `tmux` 3.4+ and the GitHub CLI `gh`, logged in. Setup checks all of it and helps fix what's missing.
 
 ```sh
-cd ~/code/my-work-dir      # the folder that holds your repos
 curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
 lasagna setup
 ```
@@ -64,31 +63,25 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 
 ## Getting started
 
-1. **Go to your work dir**, the folder that holds your repos side by side:
-
-   ```sh
-   cd ~/code/my-work-dir      # e.g. api/, web/, billing-service/
-   ```
-
-2. **Install.** One binary goes to `~/.local/bin/lasagna`, and on a Mac the app goes to `~/Applications`:
+1. **Install.** One binary goes to `~/.local/bin/lasagna`, and on a Mac the app goes to `~/Applications`:
 
    ```sh
    curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
    ```
 
-3. **Set up.** The installer offers to run this; run it again any time to re-check:
+2. **Check the machine.** The installer offers to run this; run it again any time to re-check:
 
    ```sh
    lasagna setup
    ```
 
-   It finds your repos, checks Claude, `gh`, tmux and git, makes sure each repo's mise config is trusted and any git-crypt repo is unlocked, and works out how to reach Jira. It writes `~/.lasagna/config.yaml` and never touches your Claude settings.
+   It checks Claude, `gh`, tmux and git, makes sure each repo Lasagna knows has its mise config trusted and any git-crypt repo unlocked, and works out how to reach Jira. It never touches your Claude settings.
 
-4. **Launch.** On a Mac, open **Lasagna** from Applications or Spotlight, or run `lasagna` (or `lasagna app`). Elsewhere, `lasagna` starts the daemon and prints the web UI's link.
+3. **Launch.** On a Mac, open **Lasagna** from Applications or Spotlight, or run `lasagna` (or `lasagna app`). Elsewhere, `lasagna` starts the daemon and prints the web UI's link. The first time, the app asks how you use Lasagna: **Everyday work** starts right away; **Developer** asks where your code lives. Lasagna doesn't scan that folder: it learns each repo the first time a work edits in it, and clones repos a work needs there. Change it later in Settings > Your Lasagna.
 
-5. **Start your first work.** ⌘N in the app (or **New work** in the web UI), say what the work is, press Enter. A Claude starts on it straight away.
+4. **Start your first work.** ⌘N in the app (or **New work** in the web UI), say what the work is, press Enter. A Claude starts on it straight away.
 
-6. **Add more machines (optional).** Got another Mac? Join it in two commands: see [More machines](#more-machines).
+5. **Add more machines (optional).** Got another Mac? Join it in two commands: see [More machines](#more-machines).
 
 ## The Mac app
 
@@ -345,7 +338,7 @@ Settings > Machines (⇧⌘M) lists your **Lasagna machines** (this Mac and ever
 To add one, set it up while you're sitting at it, then join it to your main Mac:
 
 ```sh
-# on the new Mac: install and set up, so its own Claude, gh and repos work
+# on the new Mac: install and check it, so its own Claude and gh work
 curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
 lasagna setup
 
@@ -377,7 +370,7 @@ The part after the dot pins your main Mac's own certificate: the new Mac checks 
 
 A Lasagna machine doesn't have to be a Mac. It can be a box at Daytona, an EC2 instance in your AWS account, or any host in your `~/.ssh/config`, and this Mac sets it up for you.
 
-In the app, **New machine…** in Settings > Machines asks where it comes from and what it's for (a build box, or a Lasagna machine that runs agents). AWS goes through a profile in `~/.aws` (SSO, keys, a role or a credential helper; **Set up SSO…** and **Paste access keys…** write one for you), checks with dry runs what that access may do, and asks for the network, size, image and tags. A box you can SSH to is picked from `~/.ssh/config`, with whether it answers. Then you choose the repos to clone (each git-crypt key and `.env` file only if you tick it) and the parts of your Claude setup to bring. The machine's page shows each stage as it runs, with Retry when one fails, and cards for its GitHub and Claude sign-ins: a device code to copy, a link and a code to paste back, or a token. The same cards come back if a sign-in there runs out. **Make it a Lasagna machine…** on a build box's page, and **Add a sandbox you made**, start from a box you already have.
+In the app, **New machine…** in Settings > Machines asks where it comes from and what it's for (a build box, or a Lasagna machine that runs agents). AWS goes through a profile in `~/.aws` (SSO, keys, a role or a credential helper; **Set up SSO…** and **Paste access keys…** write one for you), checks with dry runs what that access may do, and asks for the network, size, image and tags. A box you can SSH to is picked from `~/.ssh/config`, with whether it answers. Then you choose the parts of your Claude setup to bring. You don't pick repos: a new machine starts as a base (Lasagna, Claude Code, its GitHub sign-in and the secure connection back), and each repo is cloned there when a work first needs it. The machine's page shows each stage as it runs, with Retry when one fails, and cards for its GitHub and Claude sign-ins: a device code to copy, a link and a code to paste back, or a token. The same cards come back if a sign-in there runs out. **Make it a Lasagna machine…** on a build box's page, and **Add a sandbox you made**, start from a box you already have.
 
 From the command line:
 
@@ -388,7 +381,9 @@ lasagna machine add-ssh devbox                    # a host from ~/.ssh/config, o
 lasagna machine status <name> --wait
 ```
 
-It goes through Install (tmux, git, gh, Claude Code, this Mac's Lasagna version, what its repos need), Connect (its daemon joins this Mac, back over ssh, so the box never needs a public address), Sign in, Repos, Claude setup and Check, and each step can be run again. Signing in is yours to do: `lasagna machine signin <name> github` prints GitHub's device code, and `... claude` a link whose code you send back with `lasagna machine claude-code`. A token works too (`--token-file`). Repos are cloned from their origins; a repo's git-crypt key and each `.env` file go along only when you pick them, and so do parts of `~/.claude` (skills, agents, commands, plugins, permissions, MCP servers, hooks; ones holding a secret or a Mac path are never picked for you).
+It goes through Install (tmux, git, gh, Claude Code, this Mac's Lasagna version), Connect (its daemon joins this Mac, back over ssh, so the box never needs a public address), Sign in, Claude setup and Check, and each step can be run again. Signing in is yours to do: `lasagna machine signin <name> github` prints GitHub's device code, and `... claude` a link whose code you send back with `lasagna machine claude-code`. A token works too (`--token-file`). Parts of `~/.claude` go along only when you pick them (skills, agents, commands, plugins, permissions, MCP servers, hooks; ones holding a secret or a Mac path are never picked for you).
+
+When a work moves to a machine without one of its repos, or its agent asks for one with `repo_add`, the machine clones it from its origin into its code folder (`~/work` on a cloud machine) with its own GitHub sign-in, installs the tools the repo's mise config names, and the work carries on. If this Mac's copy has `.env` files or a git-crypt key, the work then asks you whether to copy them there; nothing goes until you say yes. A machine with no GitHub sign-in is fine until it needs a repo.
 
 A box sleeps 30 minutes after its last work goes idle (`lasagna machine sleep-after <name> <minutes>`) and stays up while any agent there is working or waiting on you. Opening or messaging one of its works, approving there, or starting a new one on it wakes it. `lasagna machine destroy <name>` signs it out of GitHub and Claude before deleting the box. The daemon API for this is in [docs/cloud-machines.md](docs/cloud-machines.md).
 
@@ -459,7 +454,7 @@ The choice is one per machine (`appearance.theme` and `appearance.mode` in `~/.l
 
 ## What the agent can do
 
-Each work's Claude can read your whole work dir, including its `CLAUDE.md`, and has a few Lasagna tools:
+Each work's Claude can read the folder where your code lives, including its `CLAUDE.md`, and has a few Lasagna tools:
 
 | Tool | Does |
 | --- | --- |
@@ -468,6 +463,7 @@ Each work's Claude can read your whole work dir, including its `CLAUDE.md`, and 
 | `ticket_link`, `ticket_create` | Links a ticket, or asks you to OK a new one |
 | `pr_create`, `pr_link` | Opens a PR after your OK, or links an existing one |
 | `link_add` | Adds a doc the automatic linking missed |
+| `repo_add` | Gets a worktree of a repo by name, cloning it first on a machine that doesn't have it |
 | `attachments_list` | Lists your screenshots |
 | `work_create` | Spins off a new work with a hand-off note |
 | `work_move` | Moves the work to another of your machines when you ask it to, after your OK on the main machine (never auto-approved); the move starts once the agent ends its turn |

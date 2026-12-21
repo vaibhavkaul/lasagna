@@ -1,9 +1,8 @@
 import Foundation
 
-/// What the New machine wizard chose for a Lasagna machine's Repos and
-/// Claude setup stages, which can only run once it's connected.
+/// What the New machine wizard chose for a Lasagna machine's Claude setup
+/// stage, which can only run once it's connected.
 struct MachinePlan: Hashable {
-    var repos: MachineRepos?
     var claude: [String]?
 }
 

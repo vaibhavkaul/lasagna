@@ -196,11 +196,77 @@ function UseSettings() {
         )}
         {!u.show.repos && <div class="small muted">Each work gets a folder here, named for it, the first time it saves something.</div>}
       </div>
+      {u.mode === 'developer' && <CodeFolder u={u} />}
       <div class="set-sub">
         <div class="set-sh">New work suggests</div>
         <div class="small muted">{u.kinds?.length ? u.kinds.map((k) => k.label).join(' · ') : 'Nothing: you describe each work yourself.'}</div>
       </div>
     </div>
+  );
+}
+
+// Where your code lives: a folder on the daemon's machine, typed, since a
+// browser can't pick one there. Lasagna clones repos into it and agents
+// can read it; it isn't scanned.
+function CodeFolder({ u, onSaved }: { u: Use.Use; onSaved?: () => void }) {
+  const [code, setCode] = useState(u.code_folder || u.code_suggest || '');
+  const [err, setErr] = useState('');
+  useEffect(() => { setCode(u.code_folder || u.code_suggest || ''); }, [u.code_folder]);
+  const save = async (e: Event) => {
+    e.preventDefault(); setErr('');
+    try { await Use.change({ mode: 'developer', code_folder: code }); onSaved?.(); } catch (x: any) { setErr(x.message || String(x)); }
+  };
+  return (
+    <div class="set-sub">
+      <div class="set-sh">Where your code lives</div>
+      <form class="row" onSubmit={save}>
+        <input class="field grow mono" value={code} placeholder="~/code" onInput={(e: any) => setCode(e.target.value)} aria-label="Where your code lives" />
+        <button class="btn primary" type="submit" disabled={!code.trim() || code === u.code_folder}>Save</button>
+      </form>
+      {err ? <div class="small c-danger">{err}</div>
+        : <div class="small muted">A folder on the machine Lasagna runs on. Repos a work needs are cloned here, and agents can read it. Lasagna learns each repo the first time a work edits in it.</div>}
+    </div>
+  );
+}
+
+// Welcome is the first-run question, independent of where Lasagna was
+// started: Everyday work starts at once; Developer asks where the code
+// lives. Developer without a code folder is asked that again on opening.
+export function Welcome() {
+  const u = Use.useUse();
+  const [later, setLater] = useState(false);
+  const [dev, setDev] = useState(false);
+  if (!u.ask || later) return null;
+  const askCode = dev || u.ask === 'code';
+  return (
+    <Sheet title="Welcome to Lasagna" onClose={() => setLater(true)}>
+      <div class="set-pad set-stack">
+        {askCode ? (
+          <Fragment>
+            <div class="set-sh" style="font-size:17px">Where does your code live?</div>
+            <CodeFolder u={u} />
+            <div class="row" style="justify-content:flex-end">
+              {u.ask === 'mode' && <button class="btn quiet" onClick={() => setDev(false)}>Back</button>}
+              <button class="btn quiet" onClick={() => setLater(true)}>Later</button>
+            </div>
+          </Fragment>
+        ) : (
+          <Fragment>
+            <div class="set-sh" style="font-size:17px">How will you use Lasagna?</div>
+            <div class="themes" role="radiogroup" aria-label="Mode">
+              {MODES.map(([k, icon, about]) => (
+                <button key={k} role="radio" aria-checked={false} class="theme-opt"
+                  onClick={() => (k === 'developer' ? setDev(true) : Use.change({ mode: k }).catch(fail))}>
+                  <span aria-hidden="true">{icon}</span>
+                  <span class="grow"><b>{Use.title(k)}</b><small class="muted">{about}</small></span>
+                </button>
+              ))}
+            </div>
+            <div class="small muted">You can change this later in Settings, Your Lasagna.</div>
+          </Fragment>
+        )}
+      </div>
+    </Sheet>
   );
 }
 
@@ -797,7 +863,7 @@ function NewBoxWizard({ providers, reloadProviders, done }: any) {
         {step === 1 && <Fragment>
           <div class="wz-q">Which repos will you build there?</div>
           {repoList === null ? <span class="spin" /> : repoList.length === 0
-            ? <div class="small muted">No repos found in the work dir. Run lasagna setup in it first.</div>
+            ? <div class="small muted">No repos yet. Lasagna learns each repo the first time a work edits in it.</div>
             : <div class="checks">{repoList.map((r: any) => (
               <label key={r.name} class="check-row"><input type="checkbox" checked={repos.includes(r.name)}
                 onChange={(e: any) => setRepos(e.target.checked ? [...repos, r.name] : repos.filter((x) => x !== r.name))} /><Badge name={r.name} />{r.name}</label>
@@ -1206,7 +1272,7 @@ function ApprovalsSettings() {
       <div class="small muted">Before-PR review-profile rules still run first: auto-approve only skips the yes or no. Each auto-approved action leaves a card in the work's chat.</div>
       <div class="set-sub">
         <div class="set-sh">Auto-approve PRs only in these repos</div>
-        {all.length === 0 && <div class="small muted">No repos yet: run lasagna setup.</div>}
+        {all.length === 0 && <div class="small muted">No repos yet. Lasagna learns each repo the first time a work edits in it.</div>}
         <div class="checks">
           {all.map((name) => (
             <label key={name} class="check-row">

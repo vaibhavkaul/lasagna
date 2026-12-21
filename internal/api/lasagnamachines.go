@@ -16,13 +16,12 @@ const (
 	StageInstall = "install"
 	StageConnect = "connect"
 	StageSignIn  = "signin"
-	StageRepos   = "repos"
 	StageClaude  = "claude"
 	StageCheck   = "check"
 )
 
 // MachineStages is the stages in order.
-var MachineStages = []string{StageInstall, StageConnect, StageSignIn, StageRepos, StageClaude, StageCheck}
+var MachineStages = []string{StageInstall, StageConnect, StageSignIn, StageClaude, StageCheck}
 
 // Stage states.
 const (
@@ -90,9 +89,7 @@ type MachineSetup struct {
 	LastBusy int64 `json:"last_busy,omitempty"`
 	// SignIn is the sign-ins as last seen.
 	SignIn MachineSignIns `json:"signin"`
-	// Repos is the repos cloned there; Claude the Claude setup items
-	// copied.
-	Repos  []string `json:"repos,omitempty"`
+	// Claude is the Claude setup items copied.
 	Claude []string `json:"claude,omitempty"`
 	// Checks are the setup checks' results from the Check stage.
 	Checks []MachineCheck `json:"checks,omitempty"`
@@ -219,32 +216,29 @@ type SignInCode struct {
 	Code string `json:"code"`
 }
 
-// RepoOption is GET /machines/repo-options: a repo in this Mac's work dir
-// that can be cloned on a machine, with the secrets it could take along.
-type RepoOption struct {
+// RepoSecrets is POST /works/{id}/repo-secrets on a joined machine: a
+// repo's git-crypt key and .env files from the main, which the user said
+// yes to copying after the repo was cloned there for the work.
+type RepoSecrets struct {
+	Repo string `json:"repo"`
+	// GitCryptKey is the exported key, unlocked with there.
+	GitCryptKey []byte `json:"git_crypt_key,omitempty"`
+	// Env are the .env files by name.
+	Env map[string]string `json:"env,omitempty"`
+}
+
+// RepoCloned is a joined machine's "repo.cloned" request: it cloned Repo
+// for its work Work, so the main can offer the repo's secrets.
+type RepoCloned struct {
+	Work string `json:"work"`
+	Repo string `json:"repo"`
+}
+
+// RepoOrigin is the "repo.origin" request and answer: where the main
+// clones the repo Name from.
+type RepoOrigin struct {
 	Name   string `json:"name"`
 	Origin string `json:"origin,omitempty"`
-	// GitCrypt says it uses git-crypt; Unlocked whether it is unlocked
-	// here (its key can be copied only then).
-	GitCrypt bool `json:"git_crypt,omitempty"`
-	Unlocked bool `json:"unlocked,omitempty"`
-	// EnvFiles are the .env files at its top, never ticked by default.
-	EnvFiles []string `json:"env_files,omitempty"`
-}
-
-// MachineRepos is POST .../machine/repos: the repos to clone, each with
-// the secrets chosen for it. An empty list finishes the stage with none.
-type MachineRepos struct {
-	Repos []MachineRepo `json:"repos"`
-}
-
-// MachineRepo is one repo to clone on a machine.
-type MachineRepo struct {
-	Name string `json:"name"`
-	// GitCryptKey copies the repo's git-crypt key and unlocks it there.
-	GitCryptKey bool `json:"git_crypt_key,omitempty"`
-	// EnvFiles are the .env files to copy, by name.
-	EnvFiles []string `json:"env_files,omitempty"`
 }
 
 // Kinds of Claude setup item.

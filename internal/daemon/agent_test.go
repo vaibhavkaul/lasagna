@@ -106,15 +106,13 @@ func TestClaudeStartsWithToolsSettingsAndWorkdir(t *testing.T) {
 }
 
 // An edit to a file in a repo's main checkout makes the work's worktree of
-// that repo and is refused with the path to edit instead. Other edits, and
-// git commands that only read, are left alone.
+// that repo and is refused with the path to edit instead; a checkout
+// Lasagna hadn't seen is registered then. Other edits, and git commands
+// that only read, are left alone.
 func TestGuardRedirectsEditsAndGitWrites(t *testing.T) {
 	c, sock := start(t)
 	dir := stateDir[c.Base]
 	repo := gitRepo(t, t.TempDir(), "tb")
-	if err := setup.Save(dir, setup.Config{Workdir: filepath.Dir(repo), Repos: []setup.Repo{{Name: "tb", Path: repo}}}); err != nil {
-		t.Fatal(err)
-	}
 	w, err := c.Create(api.CreateWork{Summary: "B2B-1 speed up login", Command: "sh"})
 	if err != nil {
 		t.Fatal(err)
@@ -137,6 +135,9 @@ func TestGuardRedirectsEditsAndGitWrites(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(repo, "src", "a.txt")); err == nil {
 		t.Fatal("the main checkout was written to")
+	}
+	if cfg, _ := setup.Load(dir); len(cfg.Repos) != 1 || cfg.Repos[0].Path != repo {
+		t.Fatalf("repos learned = %+v", cfg.Repos)
 	}
 
 	for name, g := range map[string]api.Guard{

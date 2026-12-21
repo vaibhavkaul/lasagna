@@ -31,8 +31,6 @@ Cloud Lasagna machines: boxes at a provider, or hosts from ~/.ssh/config, that a
   signin <name> github|claude [--token-file F] [--api-key]
                                        start a sign-in on it: prints GitHub's code or Claude's link
   claude-code <name> <code>            the code Claude's sign-in page showed
-  repos <name> [--git-crypt R]... [--env R:.env]... [repo...]
-                                       clone repos there (none: skip the stage)
   claude-setup <name> [--list | --defaults | item...]
                                        copy parts of ~/.claude there (none: skip the stage)
   check <name>                         run the setup checks there
@@ -197,29 +195,6 @@ func runMachine(args []string) error {
 		}
 		fmt.Printf("claude: %s %s\n", si.State, si.Account)
 		return nil
-	case "repos":
-		fs := flag.NewFlagSet("repos", flag.ContinueOnError)
-		var crypt, envs multi
-		fs.Var(&crypt, "git-crypt", "copy this repo's git-crypt key and unlock it there (repeat)")
-		fs.Var(&envs, "env", "copy repo:.env-file there (repeat)")
-		names, err := parseMixed(fs, rest)
-		if err != nil {
-			return err
-		}
-		req := api.MachineRepos{Repos: []api.MachineRepo{}}
-		for _, n := range names {
-			r := api.MachineRepo{Name: n}
-			for _, x := range crypt {
-				r.GitCryptKey = r.GitCryptKey || x == n
-			}
-			for _, e := range envs {
-				if repo, file, ok := strings.Cut(e, ":"); ok && repo == n {
-					r.EnvFiles = append(r.EnvFiles, file)
-				}
-			}
-			req.Repos = append(req.Repos, r)
-		}
-		return printSetup(c.CloneRepos(provider, id, req))
 	case "claude-setup":
 		fs := flag.NewFlagSet("claude-setup", flag.ContinueOnError)
 		list := fs.Bool("list", false, "only list what could be copied")
@@ -281,11 +256,6 @@ func runMachine(args []string) error {
 	fmt.Print(machineUsage)
 	return fmt.Errorf("unknown machine command %q", sub)
 }
-
-type multi []string
-
-func (m *multi) String() string     { return strings.Join(*m, ",") }
-func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 
 // parseMixed parses flags that may come before or after the positional
 // arguments.

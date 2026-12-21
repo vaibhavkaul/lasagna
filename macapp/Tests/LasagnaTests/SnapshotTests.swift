@@ -371,7 +371,7 @@ final class SnapshotTests: XCTestCase {
             change(&m.cloud!.machine!)
             return AnyView(ScrollView {
                 LasagnaMachineCard(machine: m, box: m.cloud!, live: false,
-                                   previewRepos: SampleData.repoOptions, previewClaude: SampleData.claudeItems)
+                                   previewClaude: SampleData.claudeItems)
                     .padding(20)
             }
             .background(Palette.card).environment(SampleData.cloudStore()))
@@ -432,7 +432,6 @@ final class SnapshotTests: XCTestCase {
             ("new-machine-aws-account", wizard(account), sheet),
             ("new-machine-aws-where", wizard(awsWhere), sheet),
             ("new-machine-ssh-host", wizard(SampleData.machineDraft(.host, provider: "ssh")), sheet),
-            ("new-machine-machine-repos", wizard(SampleData.machineDraft(.repos)), sheet),
             ("new-machine-claude", wizard(SampleData.machineDraft(.claude)), sheet),
             ("new-machine-machine-review", wizard(SampleData.machineDraft(.review)), sheet),
             ("new-machine-aws-review", wizard(SampleData.machineDraft(.review, provider: "aws")), sheet),

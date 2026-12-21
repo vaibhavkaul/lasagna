@@ -32,7 +32,7 @@ import (
 // ~/.ssh/config, that agents run on. Its record (<home>/boxes/<id>.json)
 // gets the role "machine" and the stages that bring it up: Install (the
 // build box bootstrap plus tmux, gh, Claude Code and Lasagna), Connect (its
-// daemon, a tunnel or relay back to this one, and a join), Sign in, Repos,
+// daemon, a tunnel or relay back to this one, and a join), Sign in,
 // Claude setup and Check. Each stage is safe to run again; the runner goes
 // through them in order and stops at the first that needs the person.
 
@@ -52,7 +52,6 @@ type machineRecord struct {
 	Asleep       bool               `json:"asleep,omitempty"`
 	// WokeAt is when it last woke (Unix seconds).
 	WokeAt int64              `json:"woke_at,omitempty"`
-	Repos  []string           `json:"repos,omitempty"`
 	Claude []string           `json:"claude,omitempty"`
 	Checks []api.MachineCheck `json:"checks,omitempty"`
 	// SignIn is the sign-ins as last seen on the box.
@@ -481,7 +480,7 @@ func (s *Server) runMachine(id string) {
 			if !s.machineSignedIn(id) {
 				return
 			}
-		case api.StageRepos, api.StageClaude:
+		case api.StageClaude:
 			if st.State != api.StageDone {
 				s.setStage(id, name, func(st *api.MachineStage) { st.State = api.StageWaiting })
 				return
@@ -827,7 +826,7 @@ func (s *Server) machineSetup(provider, id string) api.MachineSetup {
 	out.SleepMinutes, out.Asleep, out.LastBusy = m.SleepMinutes, m.Asleep, m.LastBusy
 	out.CanSleep = provider != cloud.SSHProviderName
 	out.SignIn = s.signInView(id, m.SignIn)
-	out.Repos, out.Claude, out.Checks = m.Repos, m.Claude, m.Checks
+	out.Claude, out.Checks = m.Claude, m.Checks
 	return out
 }
 
@@ -908,7 +907,6 @@ func (s *Server) machineRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) 
 	mux.HandleFunc("GET /machines/adoptable", guard(s.adoptableHandler))
 	mux.HandleFunc("GET /machines/ssh-hosts", guard(s.sshHostsHandler))
 	mux.HandleFunc("POST /machines/ssh-hosts/hostkey", guard(s.sshHostKeyHandler))
-	mux.HandleFunc("GET /machines/repo-options", guard(s.repoOptionsHandler))
 	mux.HandleFunc("GET /machines/claude-setup", guard(s.claudeInventoryHandler))
 	base := "/machines/cloud/{provider}/{id}/machine"
 	mux.HandleFunc("GET "+base, guard(s.machineSetupHandler))
@@ -920,7 +918,6 @@ func (s *Server) machineRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) 
 	mux.HandleFunc("POST "+base+"/signin/github", guard(s.signInHandler("github")))
 	mux.HandleFunc("POST "+base+"/signin/claude", guard(s.signInHandler("claude")))
 	mux.HandleFunc("POST "+base+"/signin/claude/code", guard(s.claudeCodeHandler))
-	mux.HandleFunc("POST "+base+"/repos", guard(s.machineReposHandler))
 	mux.HandleFunc("POST "+base+"/claude-setup", guard(s.machineClaudeHandler))
 	mux.HandleFunc("POST "+base+"/check", guard(s.machineCheckHandler))
 	mux.HandleFunc("POST "+base+"/check/fix", guard(s.machineFixHandler))
