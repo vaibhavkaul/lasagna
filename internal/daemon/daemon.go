@@ -1292,6 +1292,9 @@ func (s *Server) Hook(h api.Hook) error {
 		s.captureCommit(h)
 		s.capturePlan(h)
 	}
+	if h.Event == "UserPromptSubmit" {
+		s.planPrompt(h)
+	}
 	status, detail := StatusOf(h)
 	if status == "" {
 		return nil
