@@ -635,13 +635,9 @@ final class SnapshotTests: XCTestCase {
             return r
         }
         let quickStore = SampleData.withTeammates(SampleData.store())
-        let quick = QuickNewWork(store: quickStore, draft: NewWorkDraft(planMemory: PlanModeMemory(defaults: {
-            let d = UserDefaults(suiteName: "readme-quick-new-work")!
-            d.removePersistentDomain(forName: "readme-quick-new-work")
-            return d
-        }())))
+        let quick = QuickNewWork(store: quickStore, draft: NewWorkDraft())
         quick.draft.summary = "Add retries with backoff to the billing-service webhook client, and a test for the 503 case"
-        quick.draft.setPlanMode(true)
+        quick.draft.planMode = true
         quick.draft.pair = "dortiz"
         quick.draft.images = [("screenshot.png", Data())]
         let phone = WebStatus(enabled: true, listening: "0.0.0.0:7433", addresses: [
@@ -808,11 +804,9 @@ final class SnapshotTests: XCTestCase {
         _ = NSApplication.shared
         ThemeFixture.use("lasagna")
         let store = SampleData.withTeammates(SampleData.store())
-        let d = UserDefaults(suiteName: "quick-new-work-snapshots")!
-        d.removePersistentDomain(forName: "quick-new-work-snapshots")
-        let model = QuickNewWork(store: store, draft: NewWorkDraft(planMemory: PlanModeMemory(defaults: d)))
+        let model = QuickNewWork(store: store, draft: NewWorkDraft())
         model.draft.summary = "Add retries with backoff to the billing-service webhook client, and a test for the 503 case"
-        model.draft.setPlanMode(true)
+        model.draft.planMode = true
         model.draft.pair = "dortiz"
         model.draft.images = [("screenshot.png", Data())]
         let toast = WorkStartedToast(workID: "w-1", planning: true,

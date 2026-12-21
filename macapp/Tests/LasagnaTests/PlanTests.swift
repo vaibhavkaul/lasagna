@@ -62,22 +62,8 @@ final class PlanTests: XCTestCase {
         XCTAssertEqual(out?["text"] as? String, "Use the job queue")
     }
 
-    /// New work's Plan mode follows the last choice for the repo the
-    /// summary names, else the last choice anywhere, and is sent.
-    func testPlanModeRememberedPerRepo() throws {
-        let d = try XCTUnwrap(UserDefaults(suiteName: "plan-mode-test"))
-        d.removePersistentDomain(forName: "plan-mode-test")
-        let m = PlanModeMemory(defaults: d)
-        let repos = ["billing-service", "api"]
-        let billing = PlanModeMemory.repo(in: "Retry failed invoice webhooks in billing-service", repos: repos)
-        XCTAssertEqual(billing, "billing-service")
-        XCTAssertFalse(m.on(for: billing))
-        m.set(true, for: billing)
-        m.set(false, for: "api")
-        XCTAssertTrue(m.on(for: billing))
-        XCTAssertFalse(m.on(for: PlanModeMemory.repo(in: "Rate limit the API export", repos: repos)))
-        XCTAssertFalse(m.on(for: nil))
-
+    /// New work's Plan mode is sent with the work.
+    func testPlanModeIsSent() throws {
         let req = CreateWork(summary: "x", planMode: true)
         let out = try JSONSerialization.jsonObject(with: JSON.encoder.encode(req)) as? [String: Any]
         XCTAssertEqual(out?["plan_mode"] as? Bool, true)

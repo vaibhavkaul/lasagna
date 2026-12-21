@@ -32,7 +32,7 @@ final class YourLasagnaTests: XCTestCase {
     /// Plan mode, pair or Jira whatever the draft held.
     @MainActor func testEverydayStartsBlank() {
         let d = NewWorkDraft()
-        d.setPlanMode(true)
+        d.planMode = true
         d.pair = "dortiz"
         d.space = "OPS"
         XCTAssertTrue(d.canCreate)

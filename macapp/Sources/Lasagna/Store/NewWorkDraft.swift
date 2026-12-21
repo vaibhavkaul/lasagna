@@ -39,25 +39,16 @@ final class NewWorkDraft {
     /// The chosen machine's helpers, and whether this work uses them.
     var helpers: Helpers?
     var useHelpers = true
-    /// Plan mode: the agent starts with a plan. It follows what was last
-    /// chosen for the work's repo, until switched by hand.
-    private(set) var planMode = false
-    private(set) var planTouched = false
+    /// Plan mode: the work's Claude starts in plan mode. Off for each new
+    /// work.
+    var planMode = false
     /// The teammate to pair with, by login; "" is no one.
     var pair = ""
-    /// The repo picked by hand; nil takes the one the summary names.
-    var pickedRepo: String?
     /// Everyday work (Your Lasagna): no Plan mode, pair, helpers switch,
     /// build box or Jira space, which only Developer offers.
     var everyday = false
     var busy = false
     var error: String?
-
-    @ObservationIgnored var planMemory: PlanModeMemory
-
-    init(planMemory: PlanModeMemory = PlanModeMemory()) {
-        self.planMemory = planMemory
-    }
 
     static let keyPattern = try! NSRegularExpression(pattern: #"\b[A-Z][A-Z0-9]+-[0-9]+\b"#)
 
@@ -75,28 +66,6 @@ final class NewWorkDraft {
     var trimmedSummary: String { summary.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// An empty summary starts a blank work.
     var canCreate: Bool { !busy }
-
-    /// The work's repo: the one picked, else the first the summary names.
-    /// Plan mode and the pair hints follow it.
-    func repo(in repos: [String]) -> String? {
-        pickedRepo ?? PlanModeMemory.repo(in: summary, repos: repos)
-    }
-
-    /// Plan mode switched by hand: it stops following the repo's choice.
-    func setPlanMode(_ on: Bool) {
-        planMode = on
-        planTouched = true
-    }
-
-    /// Plan mode as last chosen for the work's repo, unless switched here.
-    func followPlanMemory(repos: [String]) {
-        if !planTouched { planMode = planMemory.on(for: repo(in: repos)) }
-    }
-
-    /// Starts the switch at a value without counting as a choice (previews).
-    func presetPlanMode(_ on: Bool) {
-        planMode = on
-    }
 
     /// Asks the chosen machine for its helpers; the switch starts at its
     /// default.
@@ -123,12 +92,11 @@ final class NewWorkDraft {
             pair: node.isEmpty && !pair.isEmpty ? pair : nil)
     }
 
-    /// Makes the work. It remembers the Plan mode choice for the repo, and
-    /// on failure keeps the draft with the reason in error.
+    /// Makes the work. On failure it keeps the draft with the reason in
+    /// error.
     @discardableResult
     func create(in store: AppStore, forcePlan: Bool = false) async -> Work? {
         guard canCreate else { return nil }
-        if !everyday { planMemory.set(planMode, for: repo(in: store.catalog.repos)) }
         busy = true
         error = nil
         defer { busy = false }
@@ -145,8 +113,7 @@ final class NewWorkDraft {
         summary = ""
         images = []
         pair = ""
-        pickedRepo = nil
-        planTouched = false
+        planMode = false
         error = nil
     }
 }

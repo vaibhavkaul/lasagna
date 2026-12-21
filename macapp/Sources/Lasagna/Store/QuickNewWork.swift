@@ -39,7 +39,7 @@ struct WorkStartedToast: Equatable {
     var workID: String
     var planning: Bool
     var summary: String
-    /// "repo · machine", or just the machine.
+    /// The machine it runs on.
     var detail: String
 
     var title: String { planning ? "Work started · planning first" : "Work started" }
@@ -75,17 +75,14 @@ final class QuickNewWork {
         reveal = { [weak store] id in store?.reveal(id) }
     }
 
-    var repos: [String] { store?.catalog.repos ?? [] }
-
     /// Puts the cursor back in the summary.
     func focusSummary() { focusToken += 1 }
 
     /// The panel opened: the draft as it was, with fresh machines and
-    /// helpers, Plan mode following the repo, and the cursor in place.
+    /// helpers, and the cursor in place.
     func opened() {
         guard let store else { return }
         draft.everyday = store.use.isEveryday
-        draft.followPlanMemory(repos: repos)
         focusSummary()
         Task {
             await store.refreshMachines()
@@ -135,12 +132,8 @@ final class QuickNewWork {
         }
     }
 
-    /// "repo · machine" for the toast.
-    var detail: String {
-        let machine = draft.node.isEmpty ? "This Mac" : draft.node
-        if draft.everyday { return machine }
-        return [draft.repo(in: repos), machine].compactMap { $0 }.joined(separator: " · ")
-    }
+    /// The machine, for the toast.
+    var detail: String { draft.node.isEmpty ? "This Mac" : draft.node }
 
     /// Images pasted into the summary: attached as the sheet does.
     func pasteImage() -> Bool {

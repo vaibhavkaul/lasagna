@@ -58,8 +58,6 @@ struct QuickNewWorkView: View {
                 .onAppear { onHeight(g.size.height) }
                 .onChange(of: g.size.height) { onHeight(g.size.height) }
         })
-        .onChange(of: draft.pickedRepo) { draft.followPlanMemory(repos: model.repos) }
-        .onChange(of: draft.summary) { draft.followPlanMemory(repos: model.repos) }
     }
 
     private var header: some View {
@@ -164,8 +162,6 @@ struct QuickPills: View {
 
     var body: some View {
         @Bindable var draft = model.draft
-        let repos = model.repos
-        let repo = draft.repo(in: repos)
         FlowLayout(spacing: 8, lineSpacing: 8) {
             let everyday = draft.everyday
             if NewWorkSheet.picksMachine(store) {
@@ -194,7 +190,7 @@ struct QuickPills: View {
             }
 
             if !everyday {
-            Button { draft.setPlanMode(!draft.planMode) } label: {
+            Button { draft.planMode.toggle() } label: {
                 label("list.bullet.clipboard", "Plan mode").quickPill(on: draft.planMode)
             }
             .buttonStyle(.plain)
@@ -202,14 +198,12 @@ struct QuickPills: View {
             }
 
             if !everyday && draft.node.isEmpty && store.hasTakePeople {
-                let people = store.pairPeople(repos: repo.map { [$0] } ?? [])
-                let picked = people.first { $0.teammate.login == draft.pair }?.teammate
+                let people = store.pairPeople
+                let picked = people.first { $0.login == draft.pair }
                 Menu {
                     Button { draft.pair = "" } label: { check(draft.pair.isEmpty, "No one") }
-                    ForEach(people, id: \.teammate.login) { p in
-                        Button { draft.pair = p.teammate.login } label: {
-                            check(draft.pair == p.teammate.login, p.hint.map { "\(Teammate.profile(p.teammate.display)) · \($0)" } ?? Teammate.profile(p.teammate.display))
-                        }
+                    ForEach(people, id: \.login) { t in
+                        Button { draft.pair = t.login } label: { check(draft.pair == t.login, Teammate.profile(t.display)) }
                     }
                 } label: {
                     label(TeammateSymbol.name, picked.map { "Pair with \(Teammate.profile($0.firstName))" } ?? "Pair with", chevron: true)

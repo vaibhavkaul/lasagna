@@ -2057,24 +2057,6 @@ function RoomChip({ hint, children }: any) {
   );
 }
 
-// Plan mode's last choice, per repo: the first of the machine's repos the
-// summary names, else "" (any). Works add repos as they go, so the summary
-// is the only hint of one.
-function planRepoKey(summary: string, repos: string[]) {
-  const low = summary.toLowerCase();
-  return repos.find((r) => new RegExp('(^|[^a-z0-9_-])' + r.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^a-z0-9_-])').test(low)) || '';
-}
-function planChoices(): Record<string, boolean> {
-  try { return JSON.parse(ls.get('planMode') || '{}') || {}; } catch { return {}; }
-}
-function planChoice(repo: string) {
-  const c = planChoices();
-  return repo in c ? !!c[repo] : !!c[''];
-}
-function rememberPlan(repo: string, on: boolean) {
-  ls.set('planMode', JSON.stringify({ ...planChoices(), [repo]: on, '': on }));
-}
-
 // Whether a helper is allowed: an empty list allows all.
 const helperAllowed = (name: string, list?: string[]) => !(list || []).length || (list || []).includes(name);
 
@@ -2088,17 +2070,13 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
   const [box, setBox] = useState('');
   const [helpers, setHelpers] = useState<any>(null);
   const [useHelpers, setUseHelpers] = useState(true);
-  const [repos, setRepos] = useState<string[]>([]);
   const [pair, setPair] = useState('');
   const use = Use.useUse();
   // Everyday work (Your Lasagna) has no Plan mode, pair, helpers, build
   // box or Jira space; an empty box starts a blank work in either mode.
   const everyday = use.mode === 'everyday';
-  useEffect(() => { api('/workflows/catalog').then((c: any) => setRepos(c?.repos || [])).catch(() => {}); }, []);
-  const planKey = planRepoKey(summary, repos);
-  const [planMode, setPlanMode] = useState(() => planChoice(''));
-  // The last choice for the repo the summary names, else for any.
-  useEffect(() => { setPlanMode(planChoice(planKey)); }, [planKey]);
+  // Plan mode is the work's own: off for each new work.
+  const [planMode, setPlanMode] = useState(false);
   const boxes = buildBoxes(machines);
   const hintFor = (name: string) => roomHint((name ? machines.find((m: any) => m.name === name) : machines.find((m: any) => m.this))?.stats);
   // The chosen machine's helpers; the switch starts at its default.
@@ -2126,7 +2104,6 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
     try {
       if (!made.current) {
         if (!everyday) ls.set('space', space.trim());
-        if (!everyday) rememberPlan(planKey, planMode);
         const m = !node && box ? boxes.find((x: any) => x.cloud.id === box) : null;
         // Made held so the images are there before the agent starts.
         const w = await api('/works', { method: 'POST', body: everyday ? {
@@ -2192,7 +2169,7 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
             <div class="small muted">The agent starts in plan mode and shows you a plan before writing any code.</div></span>
           <Switch on={planMode} label="Plan mode" onChange={setPlanMode} />
         </div>}
-        {!everyday && !node && pairPeople(tms, []).length > 0 && <PairPicker tms={tms} repo={planKey} login={pair} setLogin={setPair} />}
+        {!everyday && !node && pairPeople(tms).length > 0 && <PairPicker tms={tms} login={pair} setLogin={setPair} />}
         <details open={!everyday && !!space}>
           <summary class="small muted" style="cursor:pointer">More options</summary>
           <div style="display:flex;flex-direction:column;gap:10px;margin-top:8px">
@@ -2681,11 +2658,11 @@ function Main({ onLogout }: { onLogout: () => void }) {
   const pairItems = (x: Work): any[] => {
     const why = pairBlocker(x, tms);
     if (why) return [{ label: `Pair with (${why})`, disabled: true, run: () => {} }];
-    const people = pairPeople(tms, repoNames(x)).filter((p) => p.t.login.toLowerCase() !== (x.pair?.login || '').toLowerCase()).slice(0, 8);
+    const people = pairPeople(tms).filter((t) => t.login.toLowerCase() !== (x.pair?.login || '').toLowerCase()).slice(0, 8);
     return [
       { label: 'Pair with', heading: true },
-      ...people.map(({ t, hint }) => ({
-        label: profileOf(t.name || t.login) + (hint ? ' · ' + hint : ''), disabled: !!x.offline,
+      ...people.map((t) => ({
+        label: profileOf(t.name || t.login), disabled: !!x.offline,
         run: async () => { await startPair(x.id, t.login, onPair(x.id)); ls.set('rightTab.' + x.id, 'pair'); pick(x.id); setDetails(true); window.dispatchEvent(new CustomEvent('lasagna:show-pair', { detail: x.id })); },
       })),
       ...(x.pair ? [{ label: `End pairing with ${profileOf(firstName(x.pair))}`, run: () => endPair(x.id, onPair(x.id)), disabled: !!x.offline }] : []),

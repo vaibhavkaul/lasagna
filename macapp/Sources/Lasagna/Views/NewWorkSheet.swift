@@ -23,10 +23,9 @@ struct NewWorkSheet: View {
     @FocusState private var focused: Bool
     @State private var more = false
 
-    init(previewHelpers: Helpers? = nil, previewPlanMode: Bool? = nil, previewPair: String? = nil, previewNode: String? = nil,
-         planMemory: PlanModeMemory = PlanModeMemory()) {
+    init(previewHelpers: Helpers? = nil, previewPlanMode: Bool? = nil, previewPair: String? = nil, previewNode: String? = nil) {
         self.previewNode = previewNode
-        _draft = State(initialValue: NewWorkDraft(planMemory: planMemory))
+        _draft = State(initialValue: NewWorkDraft())
         self.previewHelpers = previewHelpers
         self.previewPlanMode = previewPlanMode
         self.previewPair = previewPair
@@ -74,9 +73,9 @@ struct NewWorkSheet: View {
                 if let h = draft.helpers ?? previewHelpers, h.tool("brigade")?.installed == true {
                     HelpersToggle(helpers: h, on: $draft.useHelpers)
                 }
-                PlanModeToggle(on: Binding(get: { draft.planMode }, set: { draft.setPlanMode($0) }))
+                PlanModeToggle(on: $draft.planMode)
                 if draft.node.isEmpty && store.hasTakePeople {
-                    PairPicker(repo: draft.repo(in: store.catalog.repos), login: $draft.pair)
+                    PairPicker(login: $draft.pair)
                 }
             }
             DisclosureGroup("More options", isExpanded: $more) {
@@ -119,12 +118,9 @@ struct NewWorkSheet: View {
                 more = !draft.space.isEmpty
             }
             focused = true
-            if let p = previewPlanMode { draft.presetPlanMode(p) } else if developer { draft.followPlanMemory(repos: store.catalog.repos) }
+            if let p = previewPlanMode { draft.planMode = p }
             if let p = previewPair { draft.pair = p }
             if let n = previewNode { draft.node = n }
-        }
-        .onChange(of: draft.summary) {
-            if previewPlanMode == nil && developer { draft.followPlanMemory(repos: store.catalog.repos) }
         }
     }
 
