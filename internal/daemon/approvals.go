@@ -37,6 +37,7 @@ type approvalAction struct {
 	PR     *api.NewPR     `json:"pr,omitempty"`
 	Files  []string       `json:"files,omitempty"`
 	Ticket *api.NewTicket `json:"ticket,omitempty"`
+	Move   *api.AgentMove `json:"move,omitempty"`
 }
 
 type pendingApproval struct {
@@ -52,19 +53,21 @@ type pendingApproval struct {
 // what will happen. It returns nil once approved. This is Lasagna's own check,
 // so it holds whatever permission mode Claude runs in.
 func (s *Server) Ask(workID, kind, summary, detail string) error {
-	return s.ask(api.Approval{Work: workID, Kind: kind, Summary: summary, Detail: detail}, approvalAction{})
+	_, err := s.ask(api.Approval{Work: workID, Kind: kind, Summary: summary, Detail: detail}, approvalAction{})
+	return err
 }
 
 // ask holds an approval for the user. Answered while the agent's call
 // waits, it returns nil or ErrDeclined. Unanswered when the wait runs out,
 // it returns ErrWaiting and stays pending (in the store, so a restart
 // keeps it): Approve then does act, and the agent is told how it went.
-func (s *Server) ask(a api.Approval, act approvalAction) error {
+// The approval is returned as it was asked, with its id.
+func (s *Server) ask(a api.Approval, act approvalAction) (api.Approval, error) {
 	a.Created, a.State = time.Now().Unix(), api.ApprovalPending
 	req, _ := json.Marshal(act)
 	a, err := s.Store.AddApproval(a, string(req))
 	if err != nil {
-		return err
+		return a, err
 	}
 	p := &pendingApproval{a: a, act: act, done: make(chan bool, 1)}
 	// amu is held across the status write and the approval going in, and
@@ -113,7 +116,7 @@ func (s *Server) ask(a api.Approval, act approvalAction) error {
 	s.amu.Unlock()
 	s.approvalsChanged(a.Work)
 	if !answered {
-		return ErrWaiting
+		return a, ErrWaiting
 	}
 	state := api.ApprovalApproved
 	if !approved {
@@ -121,9 +124,9 @@ func (s *Server) ask(a api.Approval, act approvalAction) error {
 	}
 	_ = s.Store.FinishApproval(a.ID, state, "", "", time.Now().Unix())
 	if !approved {
-		return ErrDeclined
+		return a, ErrDeclined
 	}
-	return nil
+	return a, nil
 }
 
 // settleLocked sets a work's status once one of its approvals is answered:
@@ -170,6 +173,9 @@ func (s *Server) ResumeApprovals() {
 		p := &pendingApproval{a: st.Approval}
 		p.a.Later = true
 		_ = json.Unmarshal([]byte(st.Request), &p.act)
+		if p.act.Move != nil {
+			p.a.Machine = p.act.Move.Machine
+		}
 		s.approvals[p.a.ID] = p
 		works[p.a.Work] = true
 	}
@@ -249,6 +255,10 @@ func (s *Server) Decide(id string, approve bool) error {
 	s.later.Add(1)
 	go func() {
 		defer s.later.Done()
+		if p.act.Move != nil {
+			s.carryOutMove(p.a, *p.act.Move, approve)
+			return
+		}
 		s.carryOut(p.a, p.act, approve)
 	}()
 	return nil
@@ -420,6 +430,7 @@ func (s *Server) decorateAll(works []api.Work, pending map[string][]api.Approval
 	rules, here := s.activeRules(), s.hereName()
 	for i := range works {
 		works[i].Approvals = pending[works[i].ID]
+		works[i].MovingTo = s.movingTo(works[i].ID)
 		s.wfDecorate(&works[i], rules, here)
 		s.pairDecorate(&works[i])
 	}
@@ -428,6 +439,11 @@ func (s *Server) decorateAll(works []api.Work, pending map[string][]api.Approval
 // approvalsChanged sends the work out so panes redraw its approvals. The
 // status that goes with them was set where they changed, under amu.
 func (s *Server) approvalsChanged(workID string) {
+	if isRemote(workID) {
+		// A move the main asks about for a joined machine's work.
+		s.republishRemote(workID)
+		return
+	}
 	if w, err := s.Store.Get(workID); err == nil {
 		s.publish("updated", w)
 	}
@@ -462,7 +478,7 @@ func (s *Server) AskedCreateTicket(id string, req api.NewTicket) (api.NewTicketR
 		s.autoApproved(a, outcome, url)
 		return res, err
 	}
-	if err := s.ask(a, approvalAction{Ticket: &req}); err != nil {
+	if _, err := s.ask(a, approvalAction{Ticket: &req}); err != nil {
 		if errors.Is(err, ErrWaiting) {
 			return api.NewTicketResult{Work: s.decorate(w), Waiting: err.Error()}, nil
 		}
@@ -591,7 +607,7 @@ func (s *Server) OpenPR(id string, req api.NewPR) (api.OpenedPR, error) {
 		s.autoApproved(a, outcome, pr.URL)
 		return pr, err
 	}
-	if err := s.ask(a, approvalAction{PR: &req, Files: files}); err != nil {
+	if _, err := s.ask(a, approvalAction{PR: &req, Files: files}); err != nil {
 		if errors.Is(err, ErrWaiting) {
 			return api.OpenedPR{Repo: repo.Name, Waiting: err.Error()}, nil
 		}

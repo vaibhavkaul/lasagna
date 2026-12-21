@@ -14,7 +14,7 @@ import { WorkflowsSheet, WorkflowCard } from './workflows';
 import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, takeBlocker, Avatar, possessive, profileOf, profilesOf } from './teammates';
 import * as Look from './theme';
 import { workFromHash, workFromLocation, workHash, keepWork } from './route';
-import { ApprovalBar, ApprovalCard, ApproveBadge, autoApproveItems } from './approvals';
+import { ApprovalBar, ApprovalCard, ApproveBadge, MovingCard, autoApproveItems } from './approvals';
 import {
   PairTabs, PairTab, PairChatCard, MentionList, PairPicker, PairFace, mentionsFor, pairBlocker, pairPeople, startPair, endPair,
   askPair, unreadFor, type Pairing,
@@ -2767,6 +2767,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
                     : <PromptCard w={w} p={prompt} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} />)}
                   {!prompt && round && <PlanCard w={w} p={null} round={round} tms={tms} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} onBig={() => setSheet({ kind: 'plan' })} />}
                   {(w.approvals || []).map((a: any) => <ApprovalCard key={a.id} a={a} ro={ro} />)}
+                  {w.moving_to && <MovingCard w={w} />}
                   {w.status === 'queued' && <QueuedCard w={w} onStart={() => startWork(w)} />}
                   {w.status === 'ended' && <button class="btn" style="align-self:center" onClick={resume}>Resume the agent</button>}
                   <Composer key={w.id} w={w} blocked={!!prompt} models={models} onTerminal={() => setTerm(true)} tms={tms} onAsked={asked} />

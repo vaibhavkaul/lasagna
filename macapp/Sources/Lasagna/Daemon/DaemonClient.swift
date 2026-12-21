@@ -231,6 +231,12 @@ final class DaemonClient: @unchecked Sendable {
         try await callNoResult("POST", "/approvals/" + Self.escape(approvalID), ["approve": approve])
     }
 
+    /// Stops an approved move that waits for the work's agent to finish
+    /// its turn.
+    func cancelMove(_ id: String) async throws {
+        try await callNoResult("POST", work(id) + "/move/cancel", [String: String]())
+    }
+
     /// Types text into the work's agent as one paste, then Enter. A work on
     /// a sleeping Lasagna machine wakes it first, and the message waits for
     /// its agent's prompt, so this may take a few minutes.

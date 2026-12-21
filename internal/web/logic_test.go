@@ -83,9 +83,11 @@ eq(mentionRoute('@Dana', undefined, people), { login: 'dana-q', question: '' }, 
 
 const pr = { id: 'ap-2', work: 'w-d4f0', kind: 'pr_create', summary: 'Open a PR', repo: 'billing-service', title: 'Retry webhooks', draft: true, created: 20 };
 const tk = { id: 'ap-1', work: 'w-77aa', kind: 'ticket_create', summary: 'Create WEB ticket: Fix login', space: 'WEB', created: 10 };
+const mv = { id: 'ap-3', work: 'w-d4f0', kind: 'work_move', summary: 'Move this work to mini', machine: 'mini', created: 30 };
 eq(approvalVerb(pr) + approvalPlace(pr), 'open a draft PR in billing-service', 'PR approval');
 eq(approvalVerb(tk) + approvalPlace(tk), 'create a ticket in Jira WEB', 'ticket approval');
 eq(approvalTitle({ ...tk, title: '' }), 'Create WEB ticket: Fix login', 'title falls back to the summary');
+eq(approvalVerb(mv) + approvalPlace(mv), 'move this work to mini', 'move approval');
 eq(pendingApprovals([{ id: 'w-d4f0', approvals: [pr] }, { id: 'w-77aa', offline: true, approvals: [tk] }]).map((x) => [x.workId, x.offline]),
   [['w-77aa', true], ['w-d4f0', false]], 'oldest first');
 eq(autoApproveText('on') + '|' + autoApproveText('') , 'Auto-approve on for this work|As in Settings › Approvals', 'auto-approve text');
