@@ -1,10 +1,8 @@
 import AppKit
 import SwiftUI
 
-// The steps of a Lasagna machine's setup that need the person: the GitHub
-// and Claude sign-ins (cards with a code or a link, never a terminal), the
-// repos to clone with the secrets chosen for each, and the parts of the
-// Claude setup to copy.
+// The step of a Lasagna machine's setup that needs the person: the GitHub
+// and Claude sign-ins (cards with a code or a link, never a terminal).
 
 // MARK: - Sign-in cards
 
@@ -319,121 +317,5 @@ struct TokenSheet: View {
         .padding(22)
         .frame(width: 460)
         .background(Palette.card)
-    }
-}
-
-// MARK: - Claude setup
-
-/// What's in ~/.claude on this Mac, to copy to a machine: the safe parts
-/// ticked, anything with a secret or a path on this Mac unticked and saying
-/// why, hooks that call Mac paths named as skipped.
-struct ClaudeSetupChecklist: View {
-    let items: [ClaudeItem]
-    @Binding var chosen: Set<String>
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(items) { it in
-                row(it)
-                if it.id != items.last?.id { Divider().overlay(Palette.border) }
-            }
-        }
-        .surface(Palette.canvas, radius: 10)
-    }
-
-    /// A hook that runs a path on this Mac can't work there: it's named,
-    /// not offered.
-    static func skipped(_ it: ClaudeItem) -> Bool { it.kind == ClaudeKind.hook && it.macPath == true }
-
-    private func row(_ it: ClaudeItem) -> some View {
-        let skip = Self.skipped(it)
-        let on = Binding(get: { chosen.contains(it.id) }, set: { v in if v { chosen.insert(it.id) } else { chosen.remove(it.id) } })
-        return HStack(alignment: .top, spacing: 10) {
-            Toggle("", isOn: on).toggleStyle(.checkbox).labelsHidden().disabled(skip).padding(.top, 1)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(it.name).font(.ui(size: 13, weight: .medium)).foregroundStyle(skip ? Palette.muted : Palette.text)
-                if let d = note(it) {
-                    Text(d).font(.ui(size: 12))
-                        .foregroundStyle(it.hasSecret == true || it.macPath == true ? Palette.warning : Palette.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 8)
-            chip(it)
-        }
-        .padding(.horizontal, 12).padding(.vertical, 9)
-    }
-
-    private func note(_ it: ClaudeItem) -> String? {
-        if Self.skipped(it) { return (it.detail.map { $0 + ". " } ?? "") + "Left off: those paths don't exist on the box." }
-        if it.hasSecret == true { return (it.detail.map { $0 + ". " } ?? "") + "It carries a secret. Tick to copy it to the box." }
-        if it.macPath == true { return (it.detail.map { $0 + ". " } ?? "") + "It names a path on this Mac. Tick to copy it anyway." }
-        return it.detail
-    }
-
-    @ViewBuilder private func chip(_ it: ClaudeItem) -> some View {
-        if Self.skipped(it) {
-            TagChip(text: "skipped")
-        } else if it.hasSecret == true {
-            TagChip(text: "secret", color: Palette.warning)
-        } else if it.macPath == true {
-            TagChip(text: "Mac path", color: Palette.warning)
-        } else if it.kind == ClaudeKind.plugin {
-            TagChip(text: "reinstall", color: Palette.success)
-        } else {
-            TagChip(text: "copy", color: Palette.success)
-        }
-    }
-
-    /// The ids ticked to begin with: the daemon's defaults.
-    static func defaults(_ items: [ClaudeItem]) -> Set<String> { Set(items.filter { $0.default && !skipped($0) }.map(\.id)) }
-}
-
-/// The Claude setup stage on a machine's page: tick, then Copy.
-struct ClaudeSetupStep: View {
-    @Environment(AppStore.self) private var store
-    let name: String
-    let box: CloudBox
-    var live = true
-    var items: [ClaudeItem]?
-    var plan: [String]?
-    @State private var list: [ClaudeItem] = []
-    @State private var chosen: Set<String> = []
-    @State private var action = ActionState()
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Bring your Claude setup to \(name)").font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
-            ClaudeSetupChecklist(items: list, chosen: $chosen)
-            Text("Plugins are installed from their marketplaces, not copied.")
-                .font(.ui(size: 12)).foregroundStyle(Palette.faint)
-            if let error = action.error { ErrorText(error) }
-            HStack(spacing: 8) {
-                Button(chosen.isEmpty ? "Copy nothing" : "Copy \(chosen.count) item\(chosen.count == 1 ? "" : "s")") { copy(Array(chosen).sorted()) }
-                    .buttonStyle(LasagnaButton(kind: .primary))
-                    .disabled(action.busy)
-                if action.busy { ProgressView().controlSize(.small) }
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .surface(Palette.card, radius: 12)
-        .task {
-            if let items { list = items } else if live, let inv = try? await store.client.claudeInventory() { list = inv.items }
-            chosen = ClaudeSetupChecklist.defaults(list)
-            if let plan {
-                chosen = Set(plan)
-                if live { copy(plan) }
-            }
-        }
-    }
-
-    private func copy(_ ids: [String]) {
-        guard live else { return }
-        action.run {
-            _ = try await store.client.copyClaude(box.provider, box.id, items: ids)
-            store.machinePlans[box.id]?.claude = nil
-            await store.refreshMachines()
-        }
     }
 }

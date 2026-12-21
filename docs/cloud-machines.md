@@ -9,14 +9,13 @@ This page lists the main daemon's endpoints for the Settings > Machines UI. Type
 
 ## Stages
 
-A machine goes through five stages, in order. Each is safe to run again, and `POST .../resume` picks up at the first one that isn't done.
+A machine goes through four stages, in order. Each is safe to run again, and `POST .../resume` picks up at the first one that isn't done.
 
 | Stage | What it does | Waits for the person |
 | --- | --- | --- |
 | `install` | apt tools (git, gh, curl, git-crypt, socat), tmux 3.4 or newer (from backports, or built from source on older images such as Ubuntu 22.04), Claude Code, and Lasagna at this Mac's version | no |
 | `connect` | starts the box's daemon (a systemd unit where it can, which leaves the agents' tmux running when the daemon restarts), opens the way back to this Mac, and joins it as a node | no |
 | `signin` | GitHub and Claude on the box | yes, until both are signed in |
-| `claude` | copies the chosen parts of `~/.claude` | yes, until `POST .../claude-setup` |
 | `check` | runs `lasagna setup --checks-json --cloud` there | only when a required check fails |
 
 No repos are chosen up front. A machine's code folder is `~/work`. When a work moves there and the machine lacks one of its repos, `work.move.in` clones it from the origin the move carries (over https with the box's `gh` sign-in when it has one), runs `mise trust` and `mise install` when the repo has a mise config, and registers it; a git-crypt repo stays locked until its key comes. A work's agent asking for a repo the machine lacks (`repo_add`) gets the origin from the main with the `repo.origin` request and clones it the same way, then tells the main with `repo.cloned`. Either way the main then asks the user, on the work, whether to copy that repo's `.env` files and git-crypt key from the main's checkout (approval kind `repo_secrets`). Approved, they go in the body of `POST /works/{id}/repo-secrets` to the machine, which unlocks the checkout, decrypts the work's worktree and writes the `.env` files to both. Machines advertise this with the `clone-repos` feature; a work can't move to an older one that lacks a repo.
@@ -38,7 +37,6 @@ Connect joins the box with an invite sent on the ssh session's stdin (never on a
 | `GET /machines/ssh-hosts` | | `[]SSHHostOption`: aliases in `~/.ssh/config` as `ssh -G` resolves them, `added` when already a machine, `reachable` from a 3-second dial of each host's port (left out for one behind a proxy) |
 | `POST /machines/ssh-hosts/hostkey` | `{alias}` | `SSHHostKey`: the `key` the host shows now (fetched through the person's own ssh setup, proxies too, into a throwaway known_hosts), its `type` and SHA256 `fingerprint`, `pinned` when Lasagna already pins that key, `changed` when it pins a different one. Nothing is pinned |
 | `POST /machines/lasagna` | `MakeMachine`: `provider` and one of `id`, `alias` or `new` (`{name, vcpu, memory_gib}`), optional `sleep_minutes`; for an SSH host, `host_key` (the confirmed key from `.../hostkey`), which may be left out only when Lasagna already pins a key for it | `MachineSetup`; the stages start in the background |
-| `GET /machines/claude-setup` | | `ClaudeInventory`: `items` with `id`, `kind`, `name`, `detail`, `has_secret`, `mac_path`, `default`, `size` |
 | `GET /machines/cloud/{p}/{id}/machine` | | `MachineSetup` |
 | `POST .../machine/resume` | | `MachineSetup`; failed stages go back to pending and run again |
 | `POST .../machine/wake` | | `MachineSetup` once the box runs, its daemon is up and it has rejoined |
@@ -48,7 +46,6 @@ Connect joins the box with an invite sent on the ssh session's stdin (never on a
 | `POST .../machine/signin/github` | empty, or `{token}` | `SignIn`: `state` `waiting` with the device `code` and `url`, or `signed-in` |
 | `POST .../machine/signin/claude` | empty, or `{token}` (a `CLAUDE_CODE_OAUTH_TOKEN`), or `{token, token_kind: "api_key"}` | `SignIn`: `waiting` with the `url` to open, or `signed-in`. A token also reaches tmux sessions already open on the box, and idle agents there are restarted to pick it up |
 | `POST .../machine/signin/claude/code` | `{code}`: the code Claude's page showed | `SignIn` once Claude has it |
-| `POST .../machine/claude-setup` | `CopyClaude`: `items: [id...]`; empty skips the stage | `MachineSetup` |
 | `POST .../machine/check` | | `MachineSetup` with `checks` (`name`, `ok`, `optional`, `detail`, `fix`) |
 | `POST .../machine/check/fix` | `{name}` | `MachineSetup` after the fix and a re-check |
 | `DELETE /machines/cloud/{p}/{id}` | | the existing destroy: it signs the box out of gh and claude first; an SSH host is only forgotten |
@@ -63,7 +60,7 @@ Every ssh connection to a box, Mutagen's too, uses Lasagna's own known_hosts fil
 
 A box showing a different key from the one pinned fails with an error saying its identity changed; Lasagna never re-trusts a key by itself. Re-adding the host, after checking the new fingerprint, replaces the pin.
 
-Tokens, codes, git-crypt keys and `.env` contents go to the box only. They are never logged or returned. Nothing secret is copied unless it is chosen: `.env` files one by one, a git-crypt key per repo, and Claude items with `has_secret` are never ticked by default (nor `mac_path` ones, which name paths on this Mac).
+Tokens, codes, git-crypt keys and `.env` contents go to the box only. They are never logged or returned. Nothing secret is copied unless you approve it: a repo's `.env` files and git-crypt key go only after its `repo_secrets` approval.
 
 ## Sleep and wake
 

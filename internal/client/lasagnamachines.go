@@ -38,12 +38,6 @@ func (c *Client) SSHHostKey(alias string) (api.SSHHostKey, error) {
 	return out, c.doLong(http.MethodPost, "/machines/ssh-hosts/hostkey", api.SSHHostKeyRequest{Alias: alias}, &out)
 }
 
-// ClaudeInventory is GET /machines/claude-setup.
-func (c *Client) ClaudeInventory() (api.ClaudeInventory, error) {
-	var out api.ClaudeInventory
-	return out, c.do(http.MethodGet, "/machines/claude-setup", nil, &out)
-}
-
 // MachineSetup is GET .../machine.
 func (c *Client) MachineSetup(provider, id string) (api.MachineSetup, error) {
 	var out api.MachineSetup
@@ -100,15 +94,6 @@ func (c *Client) StartSignIn(provider, id, tool string, req api.StartSignIn) (ap
 func (c *Client) SendClaudeCode(provider, id, code string) (api.SignIn, error) {
 	var out api.SignIn
 	return out, c.doLong(http.MethodPost, machinePath(provider, id)+"/signin/claude/code", api.SignInCode{Code: code}, &out)
-}
-
-// CopyClaude is POST .../machine/claude-setup.
-func (c *Client) CopyClaude(provider, id string, items []string) (api.MachineSetup, error) {
-	var out api.MachineSetup
-	if items == nil {
-		items = []string{}
-	}
-	return out, c.doLong(http.MethodPost, machinePath(provider, id)+"/claude-setup", api.CopyClaude{Items: items}, &out)
 }
 
 // CheckMachine is POST .../machine/check.

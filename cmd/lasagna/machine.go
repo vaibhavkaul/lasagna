@@ -31,8 +31,6 @@ Cloud Lasagna machines: boxes at a provider, or hosts from ~/.ssh/config, that a
   signin <name> github|claude [--token-file F] [--api-key]
                                        start a sign-in on it: prints GitHub's code or Claude's link
   claude-code <name> <code>            the code Claude's sign-in page showed
-  claude-setup <name> [--list | --defaults | item...]
-                                       copy parts of ~/.claude there (none: skip the stage)
   check <name>                         run the setup checks there
   fix <name> <check>                   run a failing check's fix there
   wake <name>                          start it and reconnect
@@ -195,36 +193,6 @@ func runMachine(args []string) error {
 		}
 		fmt.Printf("claude: %s %s\n", si.State, si.Account)
 		return nil
-	case "claude-setup":
-		fs := flag.NewFlagSet("claude-setup", flag.ContinueOnError)
-		list := fs.Bool("list", false, "only list what could be copied")
-		defaults := fs.Bool("defaults", false, "copy the items ticked by default")
-		items, err := parseMixed(fs, rest)
-		if err != nil {
-			return err
-		}
-		if *list || *defaults {
-			inv, err := c.ClaudeInventory()
-			if err != nil {
-				return err
-			}
-			if *list {
-				for _, it := range inv.Items {
-					tick := " "
-					if it.Default {
-						tick = "x"
-					}
-					fmt.Printf("[%s] %-40s %s\n", tick, it.ID, it.Detail)
-				}
-				return nil
-			}
-			for _, it := range inv.Items {
-				if it.Default {
-					items = append(items, it.ID)
-				}
-			}
-		}
-		return printSetup(c.CopyClaude(provider, id, items))
 	case "check":
 		return printSetup(c.CheckMachine(provider, id))
 	case "fix":

@@ -1,11 +1,5 @@
 import Foundation
 
-/// What the New machine wizard chose for a Lasagna machine's Claude setup
-/// stage, which can only run once it's connected.
-struct MachinePlan: Hashable {
-    var claude: [String]?
-}
-
 extension AppStore {
     /// The cloud Lasagna machine a joined machine is, by name.
     func cloudMachine(named name: String?) -> CloudBox? {

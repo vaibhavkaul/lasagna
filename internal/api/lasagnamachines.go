@@ -16,19 +16,17 @@ const (
 	StageInstall = "install"
 	StageConnect = "connect"
 	StageSignIn  = "signin"
-	StageClaude  = "claude"
 	StageCheck   = "check"
 )
 
 // MachineStages is the stages in order.
-var MachineStages = []string{StageInstall, StageConnect, StageSignIn, StageClaude, StageCheck}
+var MachineStages = []string{StageInstall, StageConnect, StageSignIn, StageCheck}
 
 // Stage states.
 const (
 	StagePending = "pending"
 	StageRunning = "running"
-	// StageWaiting is a stage that needs the person: a sign-in to approve,
-	// repos or Claude setup to choose.
+	// StageWaiting is a stage that needs the person: a sign-in to approve.
 	StageWaiting = "waiting"
 	StageDone    = "done"
 	StageFailed  = "failed"
@@ -89,8 +87,6 @@ type MachineSetup struct {
 	LastBusy int64 `json:"last_busy,omitempty"`
 	// SignIn is the sign-ins as last seen.
 	SignIn MachineSignIns `json:"signin"`
-	// Claude is the Claude setup items copied.
-	Claude []string `json:"claude,omitempty"`
 	// Checks are the setup checks' results from the Check stage.
 	Checks []MachineCheck `json:"checks,omitempty"`
 }
@@ -239,46 +235,6 @@ type RepoCloned struct {
 type RepoOrigin struct {
 	Name   string `json:"name"`
 	Origin string `json:"origin,omitempty"`
-}
-
-// Kinds of Claude setup item.
-const (
-	ClaudeMD          = "claude-md"
-	ClaudeSkill       = "skill"
-	ClaudeAgent       = "agent"
-	ClaudeCommand     = "command"
-	ClaudePlugin      = "plugin"
-	ClaudePermissions = "permissions"
-	ClaudeMCP         = "mcp"
-	ClaudeHook        = "hook"
-)
-
-// ClaudeItem is one thing in ~/.claude on this Mac that a machine can get.
-// Default says it's ticked to begin with: never when it has a secret or
-// points at a path on this Mac.
-type ClaudeItem struct {
-	ID     string `json:"id"`
-	Kind   string `json:"kind"`
-	Name   string `json:"name"`
-	Detail string `json:"detail,omitempty"`
-	// HasSecret says it carries a secret (an MCP server's env or headers);
-	// MacPath that it runs or names a path on this Mac.
-	HasSecret bool `json:"has_secret,omitempty"`
-	MacPath   bool `json:"mac_path,omitempty"`
-	Default   bool `json:"default"`
-	// Size is the bytes copied, for files.
-	Size int64 `json:"size,omitempty"`
-}
-
-// ClaudeInventory is GET /machines/claude-setup.
-type ClaudeInventory struct {
-	Items []ClaudeItem `json:"items"`
-}
-
-// CopyClaude is POST .../machine/claude-setup: the item ids to copy. An
-// empty list finishes the stage with nothing copied.
-type CopyClaude struct {
-	Items []string `json:"items"`
 }
 
 // MachineCheck is one setup check run on the machine. Optional ones (Jira,

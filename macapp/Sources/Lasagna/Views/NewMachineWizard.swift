@@ -5,7 +5,7 @@ import SwiftUI
 /// and what each step needs before it can go on.
 struct NewMachineDraft: Equatable {
     enum Step: Int, CaseIterable {
-        case provider, purpose, access, account, host, repos, needs, claude, size, review
+        case provider, purpose, access, account, host, repos, needs, size, review
 
         var title: String {
             switch self {
@@ -16,7 +16,6 @@ struct NewMachineDraft: Equatable {
             case .host: "Host"
             case .repos: "Repos"
             case .needs: "Needs"
-            case .claude: "Claude setup"
             case .size: "Size"
             case .review: "Review"
             }
@@ -38,8 +37,6 @@ struct NewMachineDraft: Equatable {
     var name = ""
     var autoStopMinutes = 60
     var sleepMinutes = 30
-    /// The ~/.claude items to copy to a Lasagna machine.
-    var claude: Set<String> = []
     /// AWS: the profile and where its machines go, and whether the account
     /// check found nothing blocking.
     var aws = AWSSettings(profile: "")
@@ -58,13 +55,13 @@ struct NewMachineDraft: Equatable {
 
     /// The steps for these choices: AWS asks which access and checks the
     /// account, SSH asks which host. A build box asks which repos it
-    /// builds and what they need; a machine gets Claude setup instead, and
-    /// clones each repo when a work first needs it there.
+    /// builds and what they need; a machine clones each repo when a work
+    /// first needs it there.
     var steps: [Step] {
-        if isSSH { return [.provider, .host, .claude, .review] }
+        if isSSH { return [.provider, .host, .review] }
         var s: [Step] = [.provider, .purpose]
         if isAWS { s += [.access, .account] }
-        s += isMachine ? [.claude] : [.repos, .needs]
+        if !isMachine { s += [.repos, .needs] }
         s += [.size, .review]
         return s
     }
@@ -90,7 +87,7 @@ struct NewMachineDraft: Equatable {
         case .account: return awsChecked
         case .host: return sshHost != nil && sshHostKey?.alias == sshHost && sshKeyConfirmed
         case .repos: return !repos.isEmpty
-        case .needs, .claude: return true
+        case .needs: return true
         case .size: return vcpu >= 1 && memoryGib >= 1
         case .review: return isSSH || !name.trimmingCharacters(in: .whitespaces).isEmpty || !isMachine
         }
@@ -122,11 +119,6 @@ struct NewMachineDraft: Equatable {
         if isSSH { return MakeMachine(provider: "ssh", alias: sshHost, hostKey: sshKeyConfirmed ? sshHostKey?.key : nil) }
         return MakeMachine(provider: provider ?? "", new: request(), sleepMinutes: sleepMinutes)
     }
-
-    /// What the Claude setup stage runs once it's connected.
-    var plan: MachinePlan {
-        MachinePlan(claude: claude.sorted())
-    }
 }
 
 /// Sample answers for the wizard's steps in previews and snapshots.
@@ -136,13 +128,12 @@ struct NewMachinePreview {
     var perms: AWSPermReport?
     var vpcs: [AWSVPC] = []
     var hosts: [SSHHostOption] = []
-    var claude: [ClaudeItem] = []
 }
 
 /// + New machine: where it comes from (Daytona, AWS or a box you can SSH
 /// to), what it's for (a build box or a Lasagna machine), AWS's access and
-/// account check or the SSH host, the repos, what they need or the Claude
-/// setup to bring, how big, and a review with the price, then Create.
+/// account check or the SSH host, a build box's repos and what they need,
+/// how big, and a review with the price, then Create.
 struct NewMachineWizard: View {
     @Environment(AppStore.self) private var store
     @State var draft: NewMachineDraft
@@ -154,7 +145,6 @@ struct NewMachineWizard: View {
     @State private var perms: AWSPermReport?
     @State private var vpcs: [AWSVPC] = []
     @State private var hosts: [SSHHostOption] = []
-    @State private var claudeItems: [ClaudeItem] = []
     @State private var loading = false
     @State private var keyLoading = false
     @State private var keyError: String?
@@ -179,7 +169,6 @@ struct NewMachineWizard: View {
             _perms = State(initialValue: p.perms)
             _vpcs = State(initialValue: p.vpcs)
             _hosts = State(initialValue: p.hosts)
-            _claudeItems = State(initialValue: p.claude)
         }
         self.live = live
         self.done = done
@@ -202,7 +191,6 @@ struct NewMachineWizard: View {
                 case .host: hostStep
                 case .repos: reposStep
                 case .needs: needsStep
-                case .claude: claudeStep
                 case .size: sizeStep
                 case .review: reviewStep
                 }
@@ -412,19 +400,6 @@ struct NewMachineWizard: View {
         }
     }
 
-    // Claude setup: the parts of ~/.claude to bring.
-    @ViewBuilder private var claudeStep: some View {
-        Text("Bring your Claude setup").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
-        Text("Safe parts are ticked. Anything with a secret or a path on this Mac says so and stays off until you tick it.")
-            .font(.ui(size: 12)).foregroundStyle(Palette.muted)
-            .fixedSize(horizontal: false, vertical: true)
-        ScrollView {
-            ClaudeSetupChecklist(items: claudeItems, chosen: $draft.claude)
-        }
-        Text("Copied once it's connected. Plugins are installed from their marketplaces, not copied.")
-            .font(.ui(size: 12)).foregroundStyle(Palette.faint)
-    }
-
     // Size: CPU and memory, within the provider's limits, with a price;
     // AWS adds the network, image and tags.
     @ViewBuilder private var sizeStep: some View {
@@ -468,9 +443,7 @@ struct NewMachineWizard: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 reviewRow("Where", whereText)
-                if draft.isMachine {
-                    reviewRow("Claude setup", draft.claude.isEmpty ? "" : "\(draft.claude.count) item\(draft.claude.count == 1 ? "" : "s")")
-                } else {
+                if !draft.isMachine {
                     reviewRow("Installs", draft.request().needs.map { $0.name + ($0.version.map { " \($0)" } ?? "") }.joined(separator: ", "))
                 }
                 if !draft.isSSH {
@@ -559,11 +532,6 @@ struct NewMachineWizard: View {
             loading = true
             if let h = try? await store.client.sshHosts() { hosts = h }
             loading = false
-        case .claude where claudeItems.isEmpty:
-            if let inv = try? await store.client.claudeInventory() {
-                claudeItems = inv.items
-                draft.claude = ClaudeSetupChecklist.defaults(inv.items)
-            }
         case .size where draft.isAWS && vpcs.isEmpty:
             if let v = try? await store.client.awsNetworks(profile: draft.aws.profile, region: draft.aws.region) { vpcs = v }
         default: break
@@ -679,7 +647,6 @@ struct NewMachineWizard: View {
                 if draft.isAWS { _ = try await store.client.setAWS(draft.aws) }
                 if draft.isMachine {
                     let setup = try await store.client.makeLasagnaMachine(draft.machineRequest())
-                    store.machinePlans[setup.id] = draft.plan
                     await store.refreshMachines()
                     done(store.machines.first { $0.cloud?.id == setup.id }?.cloud)
                 } else {

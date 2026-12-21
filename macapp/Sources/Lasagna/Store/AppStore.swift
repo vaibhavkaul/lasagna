@@ -524,9 +524,6 @@ final class AppStore {
     /// Cloud Lasagna machines being woken from here, by name, until they're
     /// back: their works say "waking".
     var wakingMachines: Set<String> = []
-    /// What the New machine wizard chose for a Lasagna machine still coming
-    /// up, by box id: sent when its Claude setup stage waits.
-    var machinePlans: [String: MachinePlan] = [:]
     var completedCount = 0
     var search = ""
     /// Settings > Your Lasagna, as the daemon last said.

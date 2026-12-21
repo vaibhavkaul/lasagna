@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 // A cloud Lasagna machine's page in Settings > Machines: what it is, the
-// stages that bring it up (with the sign-in cards, the repos and the Claude
-// setup when they wait on the person), sleeping and waking, and Destroy.
+// stages that bring it up (with the sign-in cards when they wait on the
+// person), sleeping and waking, and Destroy.
 
 /// "Daytona", "AWS" or "SSH", in the joined-machine colour.
 struct ProviderChip: View {
@@ -156,8 +156,6 @@ struct LasagnaMachineCard: View {
     let machine: Machine
     let box: CloudBox
     var live = true
-    /// Set by snapshots: what the Claude setup step lists.
-    var previewClaude: [ClaudeItem]?
     @State private var confirmDestroy = false
     @State private var confirmSleep = false
     @State private var action = ActionState()
@@ -185,10 +183,6 @@ struct LasagnaMachineCard: View {
                 if needsSignIn(setup) {
                     MachineSignInSection(name: machine.name, box: box, signIns: setup.signin,
                                          expired: setup.stage(StageName.signIn)?.state == StageState.done, live: live)
-                }
-                if setup.stage(StageName.claude)?.state == StageState.waiting {
-                    ClaudeSetupStep(name: machine.name, box: box, live: live, items: previewClaude,
-                                    plan: store.machinePlans[box.id]?.claude)
                 }
                 checks(setup)
                 if setup.ready { readyFacts(setup) }
@@ -311,11 +305,13 @@ struct LasagnaMachineCard: View {
     }
 
     /// The sign-in cards show while the stage waits, and again whenever a
-    /// sign-in on a machine that's up runs out.
+    /// sign-in on a machine that's up runs out. One not checked yet isn't
+    /// out.
     private func needsSignIn(_ s: MachineSetup) -> Bool {
         guard let st = s.stage(StageName.signIn) else { return false }
-        if st.state == StageState.waiting || st.state == StageState.running { return true }
-        return st.state == StageState.done && s.connected && (!s.signin.github.isSignedIn || !s.signin.claude.isSignedIn)
+        if st.state == StageState.waiting { return true }
+        let out = { (i: SignIn) in i.isKnown && !i.isSignedIn }
+        return st.state == StageState.done && s.connected && (out(s.signin.github) || out(s.signin.claude))
     }
 
     @ViewBuilder private func checks(_ s: MachineSetup) -> some View {
@@ -351,11 +347,15 @@ struct LasagnaMachineCard: View {
         VStack(alignment: .leading, spacing: 6) {
             fact("Reaches this Mac", s.transport == "relay" ? "Through a relay over the provider's SSH link"
                  : "Through an ssh tunnel this Mac opens" + (s.transportUp || box.isAsleep ? "" : " (down: \(s.transportError ?? "reconnecting"))"))
-            fact("Signed in", "GitHub " + (s.signin.github.account ?? (s.signin.github.isSignedIn ? "yes" : "no"))
-                 + " · Claude " + (s.signin.claude.account ?? (s.signin.claude.isSignedIn ? "yes" : "no")))
-            if let c = s.claude, !c.isEmpty { fact("Claude setup", "\(c.count) item\(c.count == 1 ? "" : "s") copied") }
+            fact("Signed in", "GitHub " + Self.signedIn(s.signin.github) + " · Claude " + Self.signedIn(s.signin.claude))
         }
         .font(.ui(size: 12))
+    }
+
+    /// Who a sign-in is, or yes, no, or checking… before the box was asked.
+    static func signedIn(_ i: SignIn) -> String {
+        guard i.isKnown else { return "checking…" }
+        return i.account ?? (i.isSignedIn ? "yes" : "no")
     }
 
     private func fact(_ k: String, _ v: String) -> some View {
@@ -471,7 +471,7 @@ struct MakeMachineSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 bullet("Lasagna installs itself, tmux, gh and Claude Code there, at this Mac's versions.")
                 bullet("It connects back to this Mac through the SSH link Lasagna already uses. Nothing is opened to the internet.")
-                bullet("You approve two sign-ins in this Mac's browser, then pick the repos and the parts of your Claude setup to copy.")
+                bullet("You approve two sign-ins in this Mac's browser. Repos are cloned there when a work needs them.")
                 if works > 0 {
                     bullet("It keeps building for its \(works == 1 ? "work" : "\(works) works").")
                 }
