@@ -644,22 +644,22 @@ export function TakeCard({ it, w }: { it: any; w: any }) {
 // "Who will review this" in a work's details.
 export function WhoReviews({ w, tms }: { w: any; tms: Teammate[] | null }) {
   const [rv, setRv] = useState<any>(null);
-  const [adding, setAdding] = useState(false);
   const load = () => api(wpath(w.id) + '/reviewers').then(setRv).catch(() => setRv(null));
   useEffect(() => { if (tms && tms.length) load(); }, [w.id, w.offline, (tms || []).length, (tms || []).map((t) => t.updated).join()]);
-  if (!tms || tms.length === 0) return null;
+  // "Ask to review…" in the work's menu adds one.
+  useEffect(() => {
+    const on = (e: any) => { if (e.detail === w.id) load(); };
+    window.addEventListener('lasagna:reviewers', on);
+    return () => window.removeEventListener('lasagna:reviewers', on);
+  }, [w.id]);
+  if (!tms || tms.length === 0 || !rv?.reviewers?.length) return null;
   const set = async (login: string, remove: boolean) => {
-    try { setRv(await api(wpath(w.id) + '/reviewers', { method: 'POST', body: { login, remove } })); setAdding(false); } catch (e) { fail(e); }
+    try { setRv(await api(wpath(w.id) + '/reviewers', { method: 'POST', body: { login, remove } })); } catch (e) { fail(e); }
   };
-  const have = new Set((rv?.reviewers || []).map((r: any) => r.login.toLowerCase()));
-  const others = tms.filter((t) => !have.has(t.login.toLowerCase()));
-  const done = w.status === 'completed' || !!rv?.note;
+  const done = w.status === 'completed' || !!rv.note;
   return (
     <div class="group"><h4>Who will review this</h4><div class="surface">
-      {rv === null && <span class="faint">…</span>}
-      {rv?.note && <span class="faint small">{rv.note}</span>}
-      {rv && !rv.note && rv.reviewers.length === 0 && <span class="faint small">No one yet. People with a review profile whose areas this work changes show here.</span>}
-      {(rv?.reviewers || []).map((r: any) => {
+      {rv.reviewers.map((r: any) => {
         const t = tms.find((x) => x.login.toLowerCase() === r.login.toLowerCase()) || r;
         return (
           <div class="line" key={r.login}>
@@ -670,12 +670,6 @@ export function WhoReviews({ w, tms }: { w: any; tms: Teammate[] | null }) {
           </div>
         );
       })}
-      {!done && others.length > 0 && (adding ? (
-        <select class="tm-in" autoFocus onChange={(e: any) => e.target.value && set(e.target.value, false)} onBlur={() => setAdding(false)}>
-          <option value="">Choose a review profile</option>
-          {others.map((t) => <option key={t.login} value={t.login}>{display(t)} (@{t.login})</option>)}
-        </select>
-      ) : <button class="line" style="border:0;background:none;cursor:pointer;color:var(--muted);padding:0" onClick={() => setAdding(true)}><span style="width:12px">+</span>Add reviewer</button>)}
       <div class="small faint">Their review profiles (simulated) are in the agent's instructions, so it plans and writes with them in mind. It is told never to @mention them or speak for them.</div>
     </div></div>
   );

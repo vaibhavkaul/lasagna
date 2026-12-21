@@ -81,8 +81,8 @@ struct DetailsPanel: View, Equatable {
                     }
                 }
                 }
-                if !work.isRemote {
-                    ReviewersSection(work: work)
+                if !work.isRemote, let list = store.reviewers[work.id]?.reviewers, !list.isEmpty {
+                    ReviewersSection(work: work, list: list)
                 }
                 section("Docs") {
                     if (work.links ?? []).isEmpty && (work.attachments ?? []).isEmpty { none }
@@ -184,6 +184,7 @@ struct DetailsPanel: View, Equatable {
         .scrollIndicators(.never)
         .padding(.top, top)
         .background(Palette.canvas)
+        .task(id: work.id) { if !work.isRemote { await store.loadReviewers(work.id) } }
     }
 
     private var none: some View {

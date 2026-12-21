@@ -14,7 +14,6 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/gitdiff"
 	"github.com/vaibhavkaul/lasagna/internal/store"
-	"github.com/vaibhavkaul/lasagna/internal/teammates"
 )
 
 // Teammates' takes on a joined machine's works. The teammates live on the
@@ -153,71 +152,6 @@ func (s *Server) tellWork(id, msg, source string, refs ...string) error {
 	}
 	_, err := s.nodeAPI(context.Background(), id, "POST", "/works/{id}/send", "", Send{Text: msg, Enter: true})
 	return err
-}
-
-// remoteChanged is what a joined machine's work changed in each repo, as
-// owner/name and paths, from its diff there.
-func (s *Server) remoteChanged(w api.Work) []teammates.Changed {
-	d, err := s.workDiff(context.Background(), w)
-	if err != nil {
-		return nil
-	}
-	var out []teammates.Changed
-	for _, rd := range d.Repos {
-		repo := s.remoteRepo(w, rd.Repo)
-		if repo == "" {
-			continue
-		}
-		var paths []string
-		for _, f := range rd.Files {
-			if len(paths) == 500 {
-				break
-			}
-			paths = append(paths, f.Path)
-		}
-		out = append(out, teammates.Changed{Repo: repo, Paths: paths})
-	}
-	return out
-}
-
-// remoteRepo is the owner/name of a joined machine's repo, known only by
-// its name here: from its PRs, else the teammates' repos, else a repo of
-// the same name on this machine.
-func (s *Server) remoteRepo(w api.Work, name string) string {
-	for _, r := range w.Repos {
-		if r.Name != name {
-			continue
-		}
-		for _, p := range r.PRs {
-			if repo, _, ok := prRef(p.URL); ok {
-				return repo
-			}
-		}
-	}
-	short := func(full string) string {
-		if i := strings.LastIndex(full, "/"); i >= 0 {
-			return full[i+1:]
-		}
-		return full
-	}
-	for _, t := range s.Teammates().Teammates {
-		for _, r := range t.Repos {
-			if strings.EqualFold(short(r), name) {
-				return r
-			}
-		}
-		for _, a := range t.Areas {
-			if strings.EqualFold(short(a.Repo), name) {
-				return a.Repo
-			}
-		}
-	}
-	for _, k := range s.knownRepos() {
-		if strings.EqualFold(k.Name, name) && k.Repo != "" {
-			return k.Repo
-		}
-	}
-	return ""
 }
 
 // sentNotes is the "Who will review this" last sent to each joined

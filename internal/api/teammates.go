@@ -145,9 +145,8 @@ type ProfileEdit struct {
 
 // Why a reviewer is on a work.
 const (
-	ReviewerSuggested = "suggested" // their areas match what the work changes
-	ReviewerAdded     = "added"     // the user added them
-	ReviewerPR        = "pr"        // asked for a review on the work's PR
+	ReviewerAdded = "added" // the user added them
+	ReviewerPR    = "pr"    // asked for a review on the work's PR
 )
 
 // WorkReviewer is a teammate likely to review a work, and why.
@@ -156,7 +155,7 @@ type WorkReviewer struct {
 	Name   string `json:"name,omitempty"`
 	Avatar bool   `json:"avatar,omitempty"`
 	Source string `json:"source"`
-	// Why is "owns billing/", "you added", "asked on the PR".
+	// Why is "you added" or "asked on the PR".
 	Why string `json:"why"`
 }
 

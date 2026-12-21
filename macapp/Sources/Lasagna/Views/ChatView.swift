@@ -209,6 +209,7 @@ struct WorkHeader: View, Equatable {
                 }
                 Menu("Get a review profile's take") { TakeMenuItems(work: work) }
                 PairMenuItems(work: work)
+                ReviewMenuItems(work: work)
                 Button("Open Folder in Finder") { store.openFolder(work) }
                     .disabled(work.isRemote || (work.folder ?? "").isEmpty)
                 Divider()

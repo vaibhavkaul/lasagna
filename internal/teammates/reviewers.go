@@ -8,83 +8,10 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/api"
 )
 
-// maxSuggested is the most reviewers suggested from ownership.
-const maxSuggested = 3
-
-// Changed is what a work changed in one repo (owner/name).
-type Changed struct {
-	Repo  string
-	Paths []string
-}
-
-// Suggest picks the teammates whose areas cover what a work changes: each
-// changed file under one of their areas in the same repo counts that
-// area's weight. A repo the work touches but hasn't changed yet counts
-// their areas there. The best few are suggested, with the area that won.
-func Suggest(tms []api.Teammate, changed []Changed) []api.WorkReviewer {
-	type scored struct {
-		t     api.Teammate
-		score int
-		why   string
-	}
-	var all []scored
-	for _, t := range tms {
-		best, bestN, score := "", 0, 0
-		for _, c := range changed {
-			for _, a := range t.Areas {
-				if !strings.EqualFold(a.Repo, c.Repo) {
-					continue
-				}
-				n := 0
-				if len(c.Paths) == 0 {
-					n = 1
-				}
-				for _, p := range c.Paths {
-					if strings.HasPrefix(p, a.Path) {
-						n++
-					}
-				}
-				if n == 0 {
-					continue
-				}
-				score += n * a.Count
-				if n*a.Count > bestN {
-					bestN = n * a.Count
-					if len(c.Paths) == 0 {
-						best = "reviews in " + repoName(c.Repo)
-					} else {
-						best = "owns " + a.Path
-					}
-				}
-			}
-		}
-		if score > 0 {
-			all = append(all, scored{t, score, best})
-		}
-	}
-	sort.SliceStable(all, func(i, j int) bool { return all[i].score > all[j].score })
-	out := []api.WorkReviewer{}
-	for _, s := range all {
-		if len(out) == maxSuggested {
-			break
-		}
-		out = append(out, api.WorkReviewer{Login: s.t.Login, Name: s.t.Name, Avatar: s.t.Avatar,
-			Source: api.ReviewerSuggested, Why: s.why})
-	}
-	return out
-}
-
-func repoName(r string) string {
-	if i := strings.LastIndex(r, "/"); i >= 0 {
-		return r[i+1:]
-	}
-	return r
-}
-
-// Reviewers puts a work's reviewers together: suggested ones the user
-// didn't take off, those asked on its PR, and those the user added.
-// how maps a login to "added" or "removed".
-func Reviewers(tms []api.Teammate, suggested []api.WorkReviewer, onPR []string, how map[string]string) api.WorkReviewers {
+// Reviewers puts a work's reviewers together: those asked on its PR the
+// user didn't take off, and those the user added. how maps a login to
+// "added" or "removed".
+func Reviewers(tms []api.Teammate, onPR []string, how map[string]string) api.WorkReviewers {
 	out := api.WorkReviewers{Reviewers: []api.WorkReviewer{}}
 	have := map[string]bool{}
 	add := func(r api.WorkReviewer) {
@@ -94,9 +21,6 @@ func Reviewers(tms []api.Teammate, suggested []api.WorkReviewer, onPR []string, 
 		}
 		have[k] = true
 		out.Reviewers = append(out.Reviewers, r)
-	}
-	for _, r := range suggested {
-		add(r)
 	}
 	for _, login := range onPR {
 		if t, ok := Find(tms, login); ok {

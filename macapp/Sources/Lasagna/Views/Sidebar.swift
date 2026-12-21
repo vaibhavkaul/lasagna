@@ -179,6 +179,7 @@ struct WorkMenu: View {
             .disabled(work.isRemote || (work.folder ?? "").isEmpty)
         Menu("Get a review profile's take") { TakeMenuItems(work: work) }
         PairMenuItems(work: work)
+        ReviewMenuItems(work: work)
         Divider()
         MoveMenuItems(work: work)
         Button("Complete…") { store.sheet = .complete(work.id) }

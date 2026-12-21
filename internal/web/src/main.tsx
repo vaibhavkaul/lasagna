@@ -2668,6 +2668,22 @@ function Main({ onLogout }: { onLogout: () => void }) {
       ...(x.pair ? [{ label: `End pairing with ${profileOf(firstName(x.pair))}`, run: () => endPair(x.id, onPair(x.id)), disabled: !!x.offline }] : []),
     ];
   };
+  // "Ask to review…", in Developer: teammates with a review profile.
+  const reviewItems = (x: Work): any[] => {
+    if (use.mode === 'everyday') return [];
+    const why = takeBlocker(x, nodes);
+    if (why) return [{ label: `Ask to review (${why})`, disabled: true, run: () => {} }];
+    const people = pairPeople(tms).slice(0, 8);
+    if (!people.length) return [];
+    return [
+      { label: 'Ask to review', heading: true },
+      ...people.map((t: any) => ({
+        label: profileOf(t.name || t.login),
+        run: () => api(wpath(x.id) + '/reviewers', { method: 'POST', body: { login: t.login, remove: false } })
+          .then(() => window.dispatchEvent(new CustomEvent('lasagna:reviewers', { detail: x.id }))).catch(fail),
+      })),
+    ];
+  };
   const pin = (x: Work) => api(wpath(x.id), { method: 'PATCH', body: { pinned: !x.pinned } }).catch(fail);
   // The other Lasagna machines a work can move to: online, not its own.
   const moveTargets = (x: Work) => {
@@ -2692,7 +2708,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
       ...(x.status === 'ended' ? [{ label: 'Resume agent', run: () => api(wpath(x.id) + '/resume', { method: 'POST' }).catch(fail), disabled: !!x.offline }] : []),
       ...(x.status === 'queued' ? [{ label: 'Start', run: () => startWork(x), disabled: !!x.offline }] : []),
       ...(x.status !== 'completed' ? ['-', ...autoApproveItems(x)] : []),
-      ...(x.status !== 'completed' ? ['-', ...pairItems(x)] : []),
+      ...(x.status !== 'completed' ? ['-', ...pairItems(x), ...reviewItems(x)] : []),
       ...(x.status !== 'completed' && moveTargets(x).length ? ['-', ...moveTargets(x).map((m) => ({
         label: `Move to ${m.this ? host : m.name}…`, run: () => setSheet({ kind: 'move', w: x, to: m.name, label: m.this ? host : m.name }), disabled: !movable(x),
       }))] : []),

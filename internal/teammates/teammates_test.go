@@ -356,19 +356,15 @@ func TestPickStageAndMessage(t *testing.T) {
 	}
 }
 
-func TestSuggestAndClaudeSection(t *testing.T) {
+func TestReviewersAndClaudeSection(t *testing.T) {
 	priya := api.Teammate{Login: "pshah", Name: "Priya Shah", Asks: []api.ProfileLine{{ID: "a-1", Text: "Names over comments"}},
 		Areas: []api.ProfileArea{{Repo: "acme/api", Path: "export/", Count: 30}}}
 	tms := []api.Teammate{dana(), priya}
-	got := Suggest(tms, []Changed{{Repo: "acme/billing-service", Paths: []string{"billing/retry.go", "README.md"}}})
-	if len(got) != 1 || got[0].Login != "dortiz" || got[0].Why != "owns billing/" {
-		t.Fatalf("suggested = %+v", got)
-	}
-	r := Reviewers(tms, got, nil, map[string]string{"pshah": "added"})
-	if len(r.Reviewers) != 2 || r.Reviewers[1].Why != "you added" {
+	r := Reviewers(tms, []string{"dortiz"}, map[string]string{"pshah": "added"})
+	if len(r.Reviewers) != 2 || r.Reviewers[0].Why != "asked on the PR" || r.Reviewers[1].Why != "you added" {
 		t.Fatalf("reviewers = %+v", r)
 	}
-	if off := Reviewers(tms, got, nil, map[string]string{"dortiz": "removed"}); len(off.Reviewers) != 0 {
+	if off := Reviewers(tms, []string{"dortiz"}, map[string]string{"dortiz": "removed"}); len(off.Reviewers) != 0 {
 		t.Fatalf("removed reviewer still shown: %+v", off)
 	}
 	md := ClaudeSection(tms, r)

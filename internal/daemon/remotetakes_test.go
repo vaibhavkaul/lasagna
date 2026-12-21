@@ -116,7 +116,7 @@ func TestTakeOnNodeWork(t *testing.T) {
 		t.Fatalf("the node's chat on the main: %+v %v", page.Items, err)
 	}
 
-	// Changes: the node's diff, and a reviewer from its paths.
+	// Changes: the node's diff, and a reviewer the user asks.
 	if err := os.MkdirAll(filepath.Join(repo, "api"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -129,12 +129,8 @@ func TestTakeOnNodeWork(t *testing.T) {
 	if err != nil || p.Stage != api.TakeChanges || len(p.Findings) != 1 || p.Findings[0].File != "api/handler.go" {
 		t.Fatalf("take on the changes: %+v %v", p, err)
 	}
-	wk, ok := findWork(main, id)
-	if rv := main.WorkReviewers(wk, false); !ok || len(rv.Reviewers) != 1 || rv.Reviewers[0].Why != "owns api/" {
-		t.Fatalf("reviewers of the node's work: %+v", rv)
-	}
-	if _, err := main.SetWorkReviewer(id, api.SetReviewer{Login: "dana"}); err != nil {
-		t.Fatal(err)
+	if rv, err := main.SetWorkReviewer(id, api.SetReviewer{Login: "dana"}); err != nil || len(rv.Reviewers) != 1 || rv.Reviewers[0].Why != "you added" {
+		t.Fatalf("reviewers of the node's work: %+v %v", rv, err)
 	}
 	if b, err := os.ReadFile(filepath.Join(folder, work.ReviewersNote)); err != nil || !strings.Contains(string(b), "Dana") {
 		t.Fatalf("reviewers note on the node: %q %v", b, err)
