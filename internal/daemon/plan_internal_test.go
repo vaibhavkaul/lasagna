@@ -165,6 +165,30 @@ func TestPlanHeldUntilStart(t *testing.T) {
 	}
 }
 
+// The user answers a held plan in the terminal: the agent's next
+// presentation goes through to Claude Code's own dialog, unanswered by
+// Lasagna, and the card no longer waits for Start.
+func TestPlanAnsweredInTerminal(t *testing.T) {
+	ws, w, got := planSetup(t, "", nil, nil)
+	if d := ws.guard(t, presentPlan("1. Retry every 5 minutes.")); d.Reason != workflows.PlanHeldReason {
+		t.Fatalf("the plan wasn't held: %+v", d)
+	}
+	ws.planRound(t, api.PlanReady)
+	if err := ws.Hook(api.Hook{Work: w.ID, Event: "UserPromptSubmit", Payload: map[string]any{"prompt": "go"}}); err != nil {
+		t.Fatal(err)
+	}
+	if d := ws.guard(t, presentPlan("1. Retry every 5 minutes.")); d.Decision != "" {
+		t.Fatalf("the plan was held after the user answered in the terminal: %+v", d)
+	}
+	if run := ws.planRound(t, api.PlanRevised); run.Planning.Held {
+		t.Fatalf("round = %+v", run.Planning)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if a := got(); len(a) != 0 {
+		t.Fatalf("Lasagna answered the dialog: %+v", a)
+	}
+}
+
 // Revise first: the plan is held back while the takes run and the agent
 // is told what they raised. One round: the revision goes to the user,
 // held, and is never sent back to the takes again.
