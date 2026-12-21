@@ -130,7 +130,7 @@ func concernChecks(concerns []PlanConcern) []teammates.CheckItem {
 
 // PlanHeldReason is the guard's answer to a plan it holds for the user:
 // nothing starts until they press Start.
-const PlanHeldReason = "Your plan is with the user now, in Lasagna. Stop here and wait: don't start the work, don't call ExitPlanMode again and don't try another way past this until they answer. Their answer comes as your next message: feedback to revise the plan, or word to present it again so it can start."
+const PlanHeldReason = "Your plan is with the user now, in Lasagna. Stop here and wait: don't start the work and don't try another way past this until they answer. Their answer comes as your next message: feedback to revise the plan, or word to present it again so it can start. If they answer you in the terminal instead (say, telling you to go ahead), call ExitPlanMode again with the plan, revised if they asked for changes: it goes through to them there."
 
 // PlanStartMessage is what the agent is told when the user presses Start
 // on a held plan: present it again, and it goes through.

@@ -441,6 +441,16 @@ func (s *Server) unwatchTurn(id string, wt *turnWatch) {
 	st.mu.Unlock()
 }
 
+// lasagnaTyped says whether a prompt that went in is the delivery the
+// work's sender is typing in.
+func (s *Server) lasagnaTyped(id, prompt string) bool {
+	st := s.dls()
+	st.mu.Lock()
+	wt := st.watch[id]
+	st.mu.Unlock()
+	return wt != nil && wt.key != "" && strings.Contains(normalText(prompt), wt.key)
+}
+
 // sawTurns checks a work's newly read chat items for the turn its sender
 // waits for. readChat calls it with every item it made or changed.
 func (s *Server) sawTurns(id string, items []api.ChatItem) {
