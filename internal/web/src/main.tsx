@@ -1800,7 +1800,9 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }
   const done = w.status === 'completed' || ro;
   const prsByRepo = useMemo(() => {
     const m = new Map<string, any[]>();
-    for (const p of allPRs(w)) { const k = p.repo || 'linked'; m.set(k, [...(m.get(k) || []), p]); }
+    // By the repo's short name, so a linked PR (owner/name) joins its
+    // repo's group instead of making a second one.
+    for (const p of allPRs(w)) { const k = prRepo(p) || 'linked'; m.set(k, [...(m.get(k) || []), p]); }
     return [...m.entries()];
   }, [w]);
   const parent = w.parent_id ? works.find((x: Work) => x.id === w.parent_id) : null;
