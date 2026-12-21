@@ -230,6 +230,7 @@ Turn on **Plan mode** when you start a work (the New work sheet, the web UI's fo
 - **Send feedback** types what you write, and any concerns you checked, into the agent. It revises the plan and presents it again, held again: the card shows it as **v2**, and so on.
 - **Get takes** asks review profiles for their take on the plan, there and then.
 - A held plan's card survives a Lasagna restart.
+- Rather answer in the terminal? Type there instead ("go", or what to change). The agent presents the plan again and Claude Code's own plan dialog shows in the terminal for you to answer; the card's buttons answer that dialog too. Once you answer from Lasagna again, plans wait on the card as before.
 
 The **Planning** trigger, **A plan is ready**, gets review profiles' takes on that plan. Say "when a plan is ready in billing-service, get Dana and Priya's take and show it with the plan".
 

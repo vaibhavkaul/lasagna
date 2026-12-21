@@ -29,6 +29,11 @@ import (
 //     that one through, and Lasagna answers Claude Code's plan dialog
 //     itself, the "manually approve edits" way (or in auto mode).
 //
+// The user can answer in the terminal instead: a prompt they type there
+// while the plan is held lets the agent's next presentations through to
+// Claude Code's own plan dialog, which they answer there (or on the card).
+// Holding comes back after a message Lasagna types in, or a card action.
+//
 // Plan rules: a rule waiting for "A plan is ready" gets the named
 // teammates' takes on that plan, side by side. Show (the default) runs
 // them on the held plan and they fill in on the card. Revise holds the
@@ -78,6 +83,9 @@ type planState struct {
 	// last is each work's plan as last presented, for a take got from
 	// the card with no round.
 	last map[string]string
+	// terminal is the works whose user answered a held plan in the
+	// terminal: their plans go through to Claude Code's dialog.
+	terminal map[string]bool
 	// take runs one teammate's take on a plan; respond answers the plan
 	// dialog; dialogUp says whether it is on screen. Tests swap them.
 	take     func(ctx context.Context, login, plan string) ([]api.PreReviewFinding, error)
@@ -92,7 +100,7 @@ var planStates sync.Map // *Server -> *planState
 var startWait = 30 * time.Second
 
 func (s *Server) ps() *planState {
-	v, _ := planStates.LoadOrStore(s, &planState{rounds: map[planKey]*planRound{}, last: map[string]string{}})
+	v, _ := planStates.LoadOrStore(s, &planState{rounds: map[planKey]*planRound{}, last: map[string]string{}, terminal: map[string]bool{}})
 	p := v.(*planState)
 	p.mu.Lock()
 	if p.take == nil {
@@ -236,6 +244,7 @@ func (s *Server) guardPlan(w api.Work, g api.Guard) (api.GuardDecision, bool) {
 	p := s.ps()
 	p.mu.Lock()
 	p.last[w.ID] = plan
+	terminal := p.terminal[w.ID]
 	start := ""
 	for _, rd := range p.workRounds(w.ID) {
 		if rd.run.Planning.Phase == api.PlanStarting {
@@ -247,6 +256,12 @@ func (s *Server) guardPlan(w api.Work, g api.Guard) (api.GuardDecision, bool) {
 		// Start was pressed: this presentation goes through, and Lasagna
 		// approves its dialog.
 		go s.answerStart(w, start == api.StartAuto)
+		return api.GuardDecision{}, false
+	}
+	if terminal {
+		// The user answers in the terminal: the plan goes to Claude
+		// Code's dialog, and the card follows it.
+		s.holdPlan(w, plan, false)
 		return api.GuardDecision{}, false
 	}
 	var holding, waiting []string
@@ -271,7 +286,7 @@ func (s *Server) guardPlan(w api.Work, g api.Guard) (api.GuardDecision, bool) {
 		_ = s.setStatus(w.ID, api.StatusWorking, "")
 		return api.GuardDecision{Decision: "deny", Reason: strings.Join(parts, " ")}, true
 	}
-	s.holdPlan(w, plan)
+	s.holdPlan(w, plan, true)
 	_ = s.setStatus(w.ID, api.StatusNeedsInput, api.PlanReadyDetail)
 	return api.GuardDecision{Decision: "deny", Reason: workflows.PlanHeldReason}, true
 }
@@ -289,8 +304,9 @@ func (p *planState) workRounds(workID string) []*planRound {
 
 // holdPlan holds a presented plan for the user: every open round of the
 // work takes it as its latest version, or, with none, Lasagna starts a
-// round of its own for the card.
-func (s *Server) holdPlan(w api.Work, plan string) {
+// round of its own for the card. Without held, the plan goes on to
+// Claude Code's dialog and only open rounds take it.
+func (s *Server) holdPlan(w api.Work, plan string, held bool) {
 	p := s.ps()
 	p.mu.Lock()
 	var changed []api.WorkflowRun
@@ -310,6 +326,9 @@ func (s *Server) holdPlan(w api.Work, plan string) {
 		p.mu.Unlock()
 		for _, run := range changed {
 			s.savePlanRun(run)
+		}
+		if !held {
+			return
 		}
 		run := api.WorkflowRun{Work: w.ID, WorkSummary: w.Summary, Trigger: api.TriggerPlanReady,
 			Why: "the agent presented a plan", State: api.RunDone, Created: time.Now().Unix(),
@@ -335,7 +354,7 @@ func (s *Server) holdPlan(w api.Work, plan string) {
 		if pr.Phase == api.PlanSent {
 			pr.Phase = api.PlanRevised
 		}
-		pr.Held = true
+		pr.Held = held
 		rd.run.Updated = time.Now().Unix()
 		changed = append(changed, rd.snap())
 	}
@@ -619,6 +638,7 @@ func (s *Server) forgetPlans(workID string) {
 		delete(p.rounds, k)
 	}
 	delete(p.last, workID)
+	delete(p.terminal, workID)
 	p.mu.Unlock()
 	for _, run := range ended {
 		s.savePlanRun(run)
@@ -644,6 +664,7 @@ func (s *Server) planHolding(workID string) bool {
 func (s *Server) planApproved(workID string) {
 	p := s.ps()
 	p.mu.Lock()
+	delete(p.terminal, workID)
 	var changed []api.WorkflowRun
 	for _, rd := range p.workRounds(workID) {
 		pr := rd.run.Planning
@@ -700,6 +721,40 @@ func (p *planState) settleAfter(rd *planRound) {
 func (s *Server) capturePlan(h api.Hook) {
 	if tool, _ := h.Payload["tool_name"].(string); tool == workflows.ExitPlanTool {
 		s.planApproved(h.Work)
+	}
+}
+
+// planPrompt sees a prompt go in. Typed by the user in the terminal while
+// a plan is held, it is their answer: the plan stops waiting on the card,
+// and the agent's next presentations go through to Claude Code's dialog.
+// A message Lasagna typed in holds plans again.
+func (s *Server) planPrompt(h api.Hook) {
+	prompt, _ := h.Payload["prompt"].(string)
+	p := s.ps()
+	if s.lasagnaTyped(h.Work, prompt) {
+		p.mu.Lock()
+		delete(p.terminal, h.Work)
+		p.mu.Unlock()
+		return
+	}
+	p.mu.Lock()
+	var runs []api.WorkflowRun
+	for _, rd := range p.workRounds(h.Work) {
+		pr := rd.run.Planning
+		if !pr.Held {
+			continue
+		}
+		pr.Held, pr.Phase = false, api.PlanSent
+		rd.run.Did = append(rd.run.Did, "Answered in the terminal")
+		rd.run.Updated = time.Now().Unix()
+		runs = append(runs, rd.snap())
+	}
+	if len(runs) > 0 {
+		p.terminal[h.Work] = true
+	}
+	p.mu.Unlock()
+	for _, run := range runs {
+		s.savePlanRun(run)
 	}
 }
 
@@ -766,6 +821,7 @@ func (s *Server) PlanAct(workID string, a api.PlanAction) (api.WorkflowRun, erro
 	}
 	p := s.ps()
 	p.mu.Lock()
+	delete(p.terminal, workID)
 	rd := p.openRound(workID, a.Run)
 	held := false
 	for _, r := range p.workRounds(workID) {
