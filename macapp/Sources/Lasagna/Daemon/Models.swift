@@ -85,7 +85,10 @@ struct Work: Codable, Identifiable, Hashable {
         }
         for p in linkedPrs ?? [] {
             if !out.contains(where: { $0.1.url == p.url }) {
-                out.append((p.repo ?? "linked", p))
+                // A linked PR names its repo as owner/name; its short name
+                // puts it in the same group as the work's own PRs there.
+                let short = p.repo.flatMap { $0.split(separator: "/").last.map(String.init) }
+                out.append((short ?? "linked", p))
             }
         }
         return out
