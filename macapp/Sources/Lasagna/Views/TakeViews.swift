@@ -163,7 +163,7 @@ struct TakeMenuItems: View {
             let first = people.filter { reviewers.contains($0.login) }
             let rest = people.filter { !reviewers.contains($0.login) }
             if !first.isEmpty {
-                Section("Likely reviewers") {
+                Section("Reviewers") {
                     ForEach(first) { t in TakePersonButton(work: work, teammate: t) }
                 }
             }
@@ -258,48 +258,21 @@ struct MessageTakeItems: View {
     }
 }
 
-/// "Who will review this" in the details panel: suggested from what the
-/// work changes, asked on its PR, or added by the user; each one's habits
-/// are in the agent's CLAUDE.md.
+/// "Who will review this" in the details panel: those the user asked, and
+/// those asked on its PR; each one's habits are in the agent's CLAUDE.md.
+/// It shows only when there is someone.
 struct ReviewersSection: View {
     @Environment(AppStore.self) private var store
     let work: Work
+    let list: [WorkReviewer]
 
     var body: some View {
-        let list = store.reviewers[work.id]?.reviewers ?? []
-        let others = store.teammates.filter { t in t.hasProfile && !list.contains(where: { $0.login == t.login }) }
         VStack(alignment: .leading, spacing: 7) {
             SectionLabel(text: "Who will review this").padding(.leading, 4)
             VStack(alignment: .leading, spacing: 9) {
-                if let note = store.reviewers[work.id]?.note, !note.isEmpty {
-                    Text(note).font(.ui(size: 12)).foregroundStyle(Palette.faint).fixedSize(horizontal: false, vertical: true)
-                } else if list.isEmpty {
-                    Text(store.teammates.isEmpty ? "Add review profiles to see who will likely review this." : "No one yet. Lasagna suggests reviewers once the work changes files they look after.")
-                        .font(.ui(size: 12)).foregroundStyle(Palette.faint).fixedSize(horizontal: false, vertical: true)
-                }
                 ForEach(list) { r in ReviewerRow(work: work, reviewer: r) }
-                HStack {
-                    if store.teammates.isEmpty {
-                        Button("Add a review profile…") { store.openTeammates() }
-                            .buttonStyle(LasagnaButton(kind: .quiet)).controlSize(.small)
-                    } else {
-                        Menu {
-                            ForEach(others) { t in Button(t.display) { store.setReviewer(work.id, t.login, remove: false) } }
-                        } label: {
-                            Label("Add reviewer", systemImage: "plus").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
-                        }
-                        .modifier(ThemedMenuStyle())
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .disabled(others.isEmpty || store.takeBlocker(work) != nil)
-                        .help(store.takeBlocker(work) ?? (others.isEmpty ? "Every review profile is on it already" : "Add someone with a review profile to this work's reviewers"))
-                    }
-                    Spacer()
-                }
-                if !list.isEmpty {
-                    Text("Their review profiles (simulated) are in the agent's instructions, so it plans and writes with them in mind. It is told never to @mention them or speak for them.")
-                        .font(.ui(size: 11)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
-                }
+                Text("Their review profiles (simulated) are in the agent's instructions, so it plans and writes with them in mind. It is told never to @mention them or speak for them.")
+                    .font(.ui(size: 11)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             }
             .font(.ui(size: 13))
             .foregroundStyle(Palette.text)
@@ -307,7 +280,27 @@ struct ReviewersSection: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .surface(Palette.card, radius: 12)
         }
-        .task(id: work.id) { await store.loadReviewers(work.id) }
+    }
+}
+
+/// "Ask to review…" for a work's menus, in Developer: the teammates with a
+/// review profile who aren't on its reviewers yet.
+struct ReviewMenuItems: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+
+    var body: some View {
+        if !store.use.isEveryday && !work.isRemote {
+            let on = Set((store.reviewers[work.id]?.reviewers ?? []).map(\.login))
+            let others = store.teammates.filter { $0.hasProfile && !on.contains($0.login) }
+            if let why = store.takeBlocker(work) {
+                Button("Ask to review (\(why))") {}.disabled(true)
+            } else if !others.isEmpty {
+                Menu("Ask to review…") {
+                    ForEach(others) { t in Button(Teammate.profile(t.display)) { store.setReviewer(work.id, t.login, remove: false) } }
+                }
+            }
+        }
     }
 }
 

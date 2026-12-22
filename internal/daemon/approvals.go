@@ -38,6 +38,9 @@ type approvalAction struct {
 	Files  []string       `json:"files,omitempty"`
 	Ticket *api.NewTicket `json:"ticket,omitempty"`
 	Move   *api.AgentMove `json:"move,omitempty"`
+	// Secrets is a repo's secrets the main offers to copy (no call waits
+	// on it).
+	Secrets *secretsAction `json:"secrets,omitempty"`
 }
 
 type pendingApproval struct {
@@ -129,6 +132,30 @@ func (s *Server) ask(a api.Approval, act approvalAction) (api.Approval, error) {
 	return a, nil
 }
 
+// hold asks the user about something no call waits on: approved, Decide
+// does it.
+func (s *Server) hold(a api.Approval, act approvalAction) (api.Approval, error) {
+	a.Created, a.State, a.Later = time.Now().Unix(), api.ApprovalPending, true
+	req, _ := json.Marshal(act)
+	a, err := s.Store.AddApproval(a, string(req))
+	if err != nil {
+		return a, err
+	}
+	s.amu.Lock()
+	shown := a.Detail
+	if pending := s.pendingLocked(a.Work); len(pending) > 0 {
+		shown = pending[0].Detail
+	}
+	_ = s.setStatus(a.Work, api.StatusNeedsInput, shown)
+	if s.approvals == nil {
+		s.approvals = map[string]*pendingApproval{}
+	}
+	s.approvals[a.ID] = &pendingApproval{a: a, act: act}
+	s.amu.Unlock()
+	s.approvalsChanged(a.Work)
+	return a, nil
+}
+
 // settleLocked sets a work's status once one of its approvals is answered:
 // the next one's detail while any wait, else working when the agent's call
 // carries on, or what its last hook said when it doesn't. amu is held.
@@ -175,6 +202,9 @@ func (s *Server) ResumeApprovals() {
 		_ = json.Unmarshal([]byte(st.Request), &p.act)
 		if p.act.Move != nil {
 			p.a.Machine = p.act.Move.Machine
+		}
+		if p.act.Secrets != nil {
+			p.a.Machine = p.act.Secrets.Node
 		}
 		s.approvals[p.a.ID] = p
 		works[p.a.Work] = true
@@ -257,6 +287,10 @@ func (s *Server) Decide(id string, approve bool) error {
 		defer s.later.Done()
 		if p.act.Move != nil {
 			s.carryOutMove(p.a, *p.act.Move, approve)
+			return
+		}
+		if p.act.Secrets != nil {
+			s.carryOutSecrets(p.a, *p.act.Secrets, approve)
 			return
 		}
 		s.carryOut(p.a, p.act, approve)

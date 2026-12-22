@@ -32,7 +32,9 @@ func withTmux(t *testing.T, srv *daemon.Server, name string) {
 // pushed and checked out there with what was committed, the work keeps
 // its summary, tickets, docs and pin, a fresh agent is told it moved, and
 // the copy it left is completed with its folder kept. Uncommitted changes
-// stop a move before anything happens.
+// stop a move before anything happens. The machine had no copy of the
+// repo: it clones it into its code folder, and the main offers to copy
+// the repo's .env there.
 func TestMoveWork(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
@@ -42,12 +44,13 @@ func TestMoveWork(t *testing.T) {
 	mainDir, nodeDir := t.TempDir(), t.TempDir()
 	stubs(t, mainDir)
 	repo := gitRepo(t, t.TempDir(), "tb")
-	nodeRepo := filepath.Join(t.TempDir(), "tb")
-	gitIn(t, filepath.Dir(repo), "clone", "-q", repo+"-origin", nodeRepo)
-	for dir, r := range map[string]string{mainDir: repo, nodeDir: nodeRepo} {
-		if err := setup.Save(dir, setup.Config{Workdir: filepath.Dir(r), Repos: []setup.Repo{{Name: "tb", Path: r}}}); err != nil {
-			t.Fatal(err)
-		}
+	os.WriteFile(filepath.Join(repo, ".env"), []byte("API_KEY=sample\n"), 0o600)
+	nodeCode := t.TempDir()
+	if err := setup.Save(mainDir, setup.Config{Workdir: filepath.Dir(repo), Repos: []setup.Repo{{Name: "tb", Path: repo}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := setup.Save(nodeDir, setup.Config{Workdir: nodeCode}); err != nil {
+		t.Fatal(err)
 	}
 	main := nodeDaemon(t, mainDir, "", nil)
 	node := nodeDaemon(t, nodeDir, "", nil)
@@ -75,6 +78,7 @@ func TestMoveWork(t *testing.T) {
 	}
 	tree := w.Repos[0].Worktree
 	os.WriteFile(filepath.Join(tree, "login.txt"), []byte("faster\n"), 0o644)
+	os.WriteFile(filepath.Join(tree, ".gitignore"), []byte(".env\n"), 0o644)
 	if _, err := c.MoveWork(w.ID, "mini", false); err == nil || !strings.Contains(err.Error(), "uncommitted changes in tb") {
 		t.Fatalf("a dirty work moved: %v", err)
 	}
@@ -94,6 +98,20 @@ func TestMoveWork(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(there.Repos[0].Worktree, "login.txt")); err != nil || string(b) != "faster\n" {
 		t.Fatalf("the commit didn't move: %q %v", b, err)
 	}
+	if cfg, _ := setup.Load(nodeDir); len(cfg.Repos) != 1 || cfg.Repos[0].Path != filepath.Join(nodeCode, "tb") {
+		t.Fatalf("not cloned into the code folder: %+v", cfg.Repos)
+	}
+	got, _ := c.Get(moved.ID)
+	if len(got.Approvals) != 1 || got.Approvals[0].Kind != api.ApprovalSecrets || got.Approvals[0].Repo != "tb" {
+		t.Fatalf("secrets offer: %+v", got.Approvals)
+	}
+	if err := c.Decide(got.Approvals[0].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the .env copied there", func() bool {
+		b, _ := os.ReadFile(filepath.Join(there.Repos[0].Worktree, ".env"))
+		return string(b) == "API_KEY=sample\n"
+	})
 	if md, _ := os.ReadFile(filepath.Join(there.Folder, "CLAUDE.md")); !strings.Contains(string(md), "## Moved from "+daemon.MachineName()) ||
 		!strings.Contains(string(md), tree+" -> "+there.Repos[0].Worktree) {
 		t.Fatalf("CLAUDE.md there:\n%s", md)

@@ -203,6 +203,12 @@ func (c *Client) SetSummary(id, summary string) (api.Work, error) {
 	return w, c.do("PATCH", "/works/"+url.PathEscape(id), api.Patch{Summary: summary}, &w)
 }
 
+// OutputFolder makes a plain work's output folder, or returns it.
+func (c *Client) OutputFolder(id, name string) (api.Work, error) {
+	var w api.Work
+	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/output", api.OutputFolder{Name: name}, &w)
+}
+
 // AddRepo makes a worktree of a repo inside the work.
 func (c *Client) AddRepo(id, repo string) (api.Work, error) {
 	var w api.Work
@@ -231,6 +237,30 @@ func (c *Client) LinkPR(id, prURL string) (api.Work, error) {
 func (c *Client) UnlinkPR(id, prURL string) (api.Work, error) {
 	var w api.Work
 	return w, c.do("DELETE", "/works/"+url.PathEscape(id)+"/linked-prs?url="+url.QueryEscape(prURL), nil, &w)
+}
+
+// RenameLink names link n of a work; empty goes back to its own name.
+func (c *Client) RenameLink(id string, n int, title string) (api.Work, error) {
+	var w api.Work
+	return w, c.do("PATCH", "/works/"+url.PathEscape(id)+"/links/"+strconv.Itoa(n), api.RenameLink{Title: title}, &w)
+}
+
+// Servers lists what a work runs at web addresses.
+func (c *Client) Servers(id string) ([]api.WorkServer, error) {
+	var out []api.WorkServer
+	return out, c.do("GET", "/works/"+url.PathEscape(id)+"/servers", nil, &out)
+}
+
+// AddServer records something a work runs at a web address.
+func (c *Client) AddServer(id, name, address string) ([]api.WorkServer, error) {
+	var out []api.WorkServer
+	return out, c.do("POST", "/works/"+url.PathEscape(id)+"/servers", api.AddServer{Name: name, URL: address}, &out)
+}
+
+// RemoveServer forgets one of a work's servers, by its address or name.
+func (c *Client) RemoveServer(id, key string) ([]api.WorkServer, error) {
+	var out []api.WorkServer
+	return out, c.do("DELETE", "/works/"+url.PathEscape(id)+"/servers?key="+url.QueryEscape(key), nil, &out)
 }
 
 // DeleteLink forgets link n of a work.
@@ -292,6 +322,13 @@ func (e *UnsavedError) Error() string {
 func (c *Client) Complete(id string, discard bool) (api.Work, error) {
 	var w api.Work
 	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/complete", api.Complete{Discard: discard}, &w)
+}
+
+// CompleteTrashing completes a work and moves the named files of its output
+// folder to the Trash.
+func (c *Client) CompleteTrashing(id string, trash []string) (api.Work, error) {
+	var w api.Work
+	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/complete", api.Complete{Trash: trash}, &w)
 }
 
 // Unsaved lists what completing a work would lose.

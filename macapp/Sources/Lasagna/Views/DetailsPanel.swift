@@ -49,6 +49,7 @@ struct DetailsPanel: View, Equatable {
                     }
                 }
                 }
+                if store.use.showsRepos(work) {
                 section("Repos") {
                     if (work.repos ?? []).isEmpty { none }
                     ForEach(work.repos ?? [], id: \.name) { r in
@@ -57,7 +58,7 @@ struct DetailsPanel: View, Equatable {
                                 RepoBadge(name: r.name)
                                 Text(r.name).font(.ui(size: 13, weight: .medium))
                             }
-                            if let b = r.branch, !b.isEmpty {
+                            if let b = r.branch, !b.isEmpty, store.use.show.branches {
                                 HStack(spacing: 5) {
                                     Image(systemName: "arrow.triangle.branch").font(.ui(size: 10))
                                     Text(b).font(Theme.mono).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
@@ -67,6 +68,7 @@ struct DetailsPanel: View, Equatable {
                             }
                         }
                     }
+                }
                 }
                 if !work.allPRs.isEmpty {
                 section("Pull requests") {
@@ -79,15 +81,16 @@ struct DetailsPanel: View, Equatable {
                     }
                 }
                 }
-                if !work.isRemote {
-                    ReviewersSection(work: work)
+                if !work.isRemote, let list = store.reviewers[work.id]?.reviewers, !list.isEmpty {
+                    ReviewersSection(work: work, list: list)
                 }
+                RunningSection(work: work)
                 section("Docs") {
                     if (work.links ?? []).isEmpty && (work.attachments ?? []).isEmpty { none }
                     ForEach(work.links ?? [], id: \.n) { l in
                         Button { store.open(l.url) } label: {
                             HStack(spacing: 7) {
-                                Image(systemName: Self.linkIcon(l.kind)).font(.ui(size: 11)).foregroundStyle(Palette.muted).frame(width: 12)
+                                DocIcon(kind: l.kind, url: l.url)
                                 Text(l.title.nonEmpty ?? l.url).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
@@ -96,6 +99,8 @@ struct DetailsPanel: View, Equatable {
                         .buttonStyle(.plain)
                         .help(l.url)
                         .contextMenu {
+                            Button("Rename…") { store.sheet = .renameLink(work.id, l.n) }
+                                .disabled(work.isOffline)
                             Button("Remove") { store.removeLink(work.id, l) }
                                 .disabled(work.isOffline)
                         }
@@ -126,6 +131,19 @@ struct DetailsPanel: View, Equatable {
                         Image(systemName: work.autoApprove == "on" ? "checkmark.seal" : "checkmark.shield")
                             .font(.ui(size: 11)).foregroundStyle(work.autoApprove == "on" ? Palette.success : Palette.muted).frame(width: 12)
                         Text(AutoApproveMenu.describe(work))
+                    }
+                }
+                if let out = work.output, !out.isEmpty {
+                    section("Saved in") {
+                        HStack(spacing: 7) {
+                            Image(systemName: "folder").font(.ui(size: 11)).foregroundStyle(Palette.muted).frame(width: 12)
+                            Text((out as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
+                                .textSelection(.enabled).help(out)
+                        }
+                        if !work.isRemote {
+                            Button("Show in Finder") { store.showOutput(work) }
+                                .buttonStyle(.link)
+                        }
                     }
                 }
                 section("Run on") {
@@ -169,6 +187,7 @@ struct DetailsPanel: View, Equatable {
         .scrollIndicators(.never)
         .padding(.top, top)
         .background(Palette.canvas)
+        .task(id: work.id) { if !work.isRemote { await store.loadReviewers(work.id) } }
     }
 
     private var none: some View {
@@ -249,14 +268,6 @@ struct DetailsPanel: View, Equatable {
         }
     }
 
-    static func linkIcon(_ kind: String?) -> String {
-        switch kind {
-        case "artifact": return "sparkles.rectangle.stack"
-        case "wiki": return "book"
-        case "doc": return "doc.text"
-        default: return "link"
-        }
-    }
 }
 
 /// A PR in the details panel: Return or a click opens it; the × that
@@ -303,6 +314,68 @@ struct PRRow: View {
             }
             Divider()
             Button("Remove from Work", action: remove).disabled(!canRemove)
+        }
+    }
+}
+
+/// "Running" in the details panel: what the work runs at web addresses,
+/// named by its agent or found listening in its processes, each with
+/// whether it answers. Checked every ten seconds while shown; hidden when
+/// there is nothing.
+struct RunningSection: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+    @State private var servers: [WorkServer] = []
+
+    var body: some View {
+        Group {
+            if !servers.isEmpty {
+                VStack(alignment: .leading, spacing: 7) {
+                    SectionLabel(text: "Running").padding(.leading, 4)
+                    VStack(alignment: .leading, spacing: 9) {
+                        ForEach(servers, id: \.url) { row($0) }
+                    }
+                    .font(.ui(size: 13))
+                    .foregroundStyle(Palette.text)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .surface(Palette.card, radius: 12)
+                }
+            }
+        }
+        .task(id: work.id) {
+            servers = []
+            while !Task.isCancelled {
+                if let list = try? await store.client.servers(work.id) { servers = list }
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
+    }
+
+    private func row(_ s: WorkServer) -> some View {
+        Button { store.open(s.url) } label: {
+            HStack(spacing: 7) {
+                StatusDot(color: s.up ? Palette.success : Palette.faint, size: 7).frame(width: 12)
+                Text(s.name).lineLimit(1).foregroundStyle(s.up ? Palette.text : Palette.muted)
+                Text(s.up ? s.url : "\(s.url) · not running")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1).truncationMode(.middle)
+                if work.isRemote, let node = work.node {
+                    Text("on \(node)").font(.ui(size: 12)).foregroundStyle(Palette.faint).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(work.isRemote ? "Runs on \(work.node ?? "the other machine"): this opens the address here" : s.url)
+        .contextMenu {
+            Button("Copy URL") { Pasteboard.copy(s.url) }
+            if s.detected != true {
+                Button("Remove") {
+                    Task { if let list = try? await store.client.removeServer(work.id, key: s.url) { servers = list } }
+                }
+                .disabled(work.isOffline)
+            }
         }
     }
 }

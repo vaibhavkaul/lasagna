@@ -277,6 +277,21 @@ final class SnapshotTests: XCTestCase {
             ("update-up-to-date", AnyView(UpdateWindow().environment(updateStore(.upToDate, latest: nil))), CGSize(width: 440, height: 140)),
             ("settings-updates", AnyView(Form { UpdateSettingsSection() }.formStyle(.grouped)
                 .environment(updateStore(.idle))), CGSize(width: 620, height: 400)),
+            ("your-lasagna", AnyView(YourLasagnaSettings().environment({
+                let s = SampleData.store()
+                s.use = .everydaySample
+                return s
+            }())), CGSize(width: 820, height: 760)),
+            ("everyday-main", AnyView(RootView().environment({
+                let s = SampleData.store()
+                s.use = .everydaySample
+                return s
+            }())), CGSize(width: 1360, height: 700)),
+            ("new-work-everyday", AnyView(NewWorkSheet().environment({
+                let s = SampleData.store()
+                s.use = .everydaySample
+                return s
+            }())), CGSize(width: 520, height: 460)),
             ("teammates-page", AnyView(RootView().environment({
                 let s = SampleData.withTeammates(SampleData.store())
                 s.showTeammates = true
@@ -343,7 +358,7 @@ final class SnapshotTests: XCTestCase {
     }
 
     /// Cloud Lasagna machines: their pages in Settings > Machines, the
-    /// sign-in cards, the repos and Claude setup steps, the New machine
+    /// sign-in cards, the New machine
     /// wizard's new steps, AWS's screens, the SSH host picker, and a
     /// sleeping machine in New work, the sidebar and the chat.
     func testRenderCloudMachines() throws {
@@ -357,8 +372,7 @@ final class SnapshotTests: XCTestCase {
             var m = m
             change(&m.cloud!.machine!)
             return AnyView(ScrollView {
-                LasagnaMachineCard(machine: m, box: m.cloud!, live: false,
-                                   previewRepos: SampleData.repoOptions, previewClaude: SampleData.claudeItems)
+                LasagnaMachineCard(machine: m, box: m.cloud!, live: false)
                     .padding(20)
             }
             .background(Palette.card).environment(SampleData.cloudStore()))
@@ -401,14 +415,6 @@ final class SnapshotTests: XCTestCase {
             ("machine-signin-expired", card(SampleData.devbox) { m in
                 m.signin.claude = SignIn(state: SignInState.signedOut)
             }, CGSize(width: 820, height: 900)),
-            ("machine-repos", card(SampleData.alDente) { m in
-                m.stages = SampleData.stages(done: 3)
-                m.signin = SampleData.signedIn
-            }, CGSize(width: 820, height: 1000)),
-            ("machine-claude-setup", card(SampleData.alDente) { m in
-                m.stages = SampleData.stages(done: 4)
-                m.signin = SampleData.signedIn
-            }, CGSize(width: 820, height: 1000)),
             ("make-machine", AnyView(MakeMachineSheet(name: "crispy-rigatoni", provider: "daytona", id: "sb-1", works: 1, live: false) { _ in }
                 .environment(cloud)), CGSize(width: 560, height: 520)),
             ("adopt-sandbox", AnyView(AdoptSandboxSheet(live: false, preview: SampleData.adoptable) { _ in }
@@ -419,8 +425,6 @@ final class SnapshotTests: XCTestCase {
             ("new-machine-aws-account", wizard(account), sheet),
             ("new-machine-aws-where", wizard(awsWhere), sheet),
             ("new-machine-ssh-host", wizard(SampleData.machineDraft(.host, provider: "ssh")), sheet),
-            ("new-machine-machine-repos", wizard(SampleData.machineDraft(.repos)), sheet),
-            ("new-machine-claude", wizard(SampleData.machineDraft(.claude)), sheet),
             ("new-machine-machine-review", wizard(SampleData.machineDraft(.review)), sheet),
             ("new-machine-aws-review", wizard(SampleData.machineDraft(.review, provider: "aws")), sheet),
             ("aws-sso", AnyView(AWSSSOSheet(live: false) { _ in }.environment(cloud)), CGSize(width: 520, height: 520)),
@@ -622,13 +626,9 @@ final class SnapshotTests: XCTestCase {
             return r
         }
         let quickStore = SampleData.withTeammates(SampleData.store())
-        let quick = QuickNewWork(store: quickStore, draft: NewWorkDraft(planMemory: PlanModeMemory(defaults: {
-            let d = UserDefaults(suiteName: "readme-quick-new-work")!
-            d.removePersistentDomain(forName: "readme-quick-new-work")
-            return d
-        }())))
+        let quick = QuickNewWork(store: quickStore, draft: NewWorkDraft())
         quick.draft.summary = "Add retries with backoff to the billing-service webhook client, and a test for the 503 case"
-        quick.draft.setPlanMode(true)
+        quick.draft.planMode = true
         quick.draft.pair = "dortiz"
         quick.draft.images = [("screenshot.png", Data())]
         let phone = WebStatus(enabled: true, listening: "0.0.0.0:7433", addresses: [
@@ -808,11 +808,9 @@ final class SnapshotTests: XCTestCase {
         _ = NSApplication.shared
         ThemeFixture.use("lasagna")
         let store = SampleData.withTeammates(SampleData.store())
-        let d = UserDefaults(suiteName: "quick-new-work-snapshots")!
-        d.removePersistentDomain(forName: "quick-new-work-snapshots")
-        let model = QuickNewWork(store: store, draft: NewWorkDraft(planMemory: PlanModeMemory(defaults: d)))
+        let model = QuickNewWork(store: store, draft: NewWorkDraft())
         model.draft.summary = "Add retries with backoff to the billing-service webhook client, and a test for the 503 case"
-        model.draft.setPlanMode(true)
+        model.draft.planMode = true
         model.draft.pair = "dortiz"
         model.draft.images = [("screenshot.png", Data())]
         let toast = WorkStartedToast(workID: "w-1", planning: true,

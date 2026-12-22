@@ -3,10 +3,11 @@ import SwiftUI
 
 /// ⌘,: the app's settings, and the daemon's web UI, machines and Jira.
 struct SettingsView: View {
-    @AppStorage(SettingsTab.key) private var tab = SettingsTab.general
+    @AppStorage(SettingsTab.key) private var tab = SettingsTab.yourLasagna
 
     var body: some View {
         TabView(selection: $tab) {
+            YourLasagnaSettings().tabItem { Label("Your Lasagna", systemImage: "square.stack.3d.up") }.tag(SettingsTab.yourLasagna)
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsTab.general)
             AppearanceSettings().tabItem { Label("Appearance", systemImage: "paintpalette") }.tag(SettingsTab.appearance)
             WebSettings().tabItem { Label("Web", systemImage: "globe") }.tag(SettingsTab.web)
@@ -22,6 +23,7 @@ struct SettingsView: View {
 /// The Settings tabs, remembered so ⇧⌘M can open Machines.
 enum SettingsTab {
     static let key = "settingsTab"
+    static let yourLasagna = "yourLasagna"
     static let general = "general"
     static let appearance = "appearance"
     static let web = "web"

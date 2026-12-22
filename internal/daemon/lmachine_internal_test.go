@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -220,6 +221,46 @@ func TestStartingWorksBlockedOnSignInDontKeepAMachineAwake(t *testing.T) {
 		if got := slices.Contains(box.calls, "stop"); got != c.sleeps {
 			t.Errorf("claude %s: stopped = %v (%v)", c.claude, got, box.calls)
 		}
+	}
+}
+
+// unreachableBox is a running box that ssh can't reach.
+type unreachableBox struct{ countingBox }
+
+func (unreachableBox) SSH(context.Context, string) (cloud.SSHLogin, error) {
+	return cloud.SSHLogin{}, errors.New("connection timed out")
+}
+
+// A sign-in probe that can't reach the box says nothing: a machine
+// signed in before stays signed in, and one that never was shows as
+// still checking, not signed out.
+func TestUnreachableSignInProbeKeepsWhatWasKnown(t *testing.T) {
+	s := &Server{StateDir: t.TempDir()}
+	old := newProvider
+	newProvider = func(string, string) cloud.Provider { return unreachableBox{} }
+	t.Cleanup(func() { newProvider = old })
+	if err := s.keys().Save("daytona", "sample-key"); err != nil {
+		t.Fatal(err)
+	}
+	m := newMachineRecord("zesty-orzo", 30)
+	m.stage(api.StageSignIn).State = api.StageDone
+	m.SignIn.GitHub, m.SignIn.Claude = api.SignIn{State: api.SignInDone}, api.SignIn{State: api.SignInDone}
+	s.saveBox("sb-1", boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: m})
+	if !s.machineSignedIn("sb-1") {
+		t.Fatal("a signed-in machine went back to waiting on a failed probe")
+	}
+	rec, _ := s.boxRecord("sb-1")
+	if in := rec.Machine.SignIn; in.Claude.State != api.SignInDone || in.GitHub.State != api.SignInDone {
+		t.Fatalf("sign-ins = %+v", in)
+	}
+
+	s.updateMachine("sb-1", func(m *machineRecord) { m.stage(api.StageSignIn).State = api.StagePending })
+	if s.machineSignedIn("sb-1") {
+		t.Fatal("a never signed-in machine counted as signed in")
+	}
+	rec, _ = s.boxRecord("sb-1")
+	if st := rec.Machine.stage(api.StageSignIn); st.State != api.StageRunning || st.Step != "checking the sign-ins" {
+		t.Fatalf("sign in = %+v", st)
 	}
 }
 

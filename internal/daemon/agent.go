@@ -30,6 +30,10 @@ import (
 var allowedTools = []string{
 	"mcp__lasagna__work_get",
 	"mcp__lasagna__work_set_summary",
+	"mcp__lasagna__output_folder",
+	"mcp__lasagna__server_add",
+	"mcp__lasagna__server_remove",
+	"mcp__lasagna__repo_add",
 	"mcp__lasagna__ticket_link",
 	"mcp__lasagna__attachments_list",
 	"mcp__lasagna__link_add",
@@ -205,7 +209,7 @@ func (s *Server) Guard(g api.Guard) (api.GuardDecision, error) {
 		if p == "" {
 			return api.GuardDecision{}, nil
 		}
-		repo, rel, ok := inCheckout(cfg, abs(p, g.Cwd))
+		repo, rel, ok := s.checkoutOf(cfg, abs(p, g.Cwd))
 		if !ok {
 			return api.GuardDecision{}, nil
 		}
@@ -243,7 +247,7 @@ func (s *Server) Guard(g api.Guard) (api.GuardDecision, error) {
 			} else if m := leadCd.FindStringSubmatch(cmd); m != nil {
 				dir = abs(unquote(m[1]), g.Cwd)
 			}
-			if repo, rel, ok := inCheckout(cfg, dir); ok {
+			if repo, rel, ok := s.checkoutOf(cfg, dir); ok {
 				target, err := s.worktreeFor(w, repo)
 				if err != nil {
 					return api.GuardDecision{}, err
@@ -281,6 +285,68 @@ func (s *Server) worktreeFor(w api.Work, repo setup.Repo) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("no worktree of %s after adding it", repo.Name)
+}
+
+// checkoutOf is inCheckout, and learns a main checkout Lasagna hasn't
+// seen yet: the first edit in a repo registers it.
+func (s *Server) checkoutOf(cfg setup.Config, path string) (setup.Repo, string, bool) {
+	if r, rel, ok := inCheckout(cfg, path); ok {
+		return r, rel, ok
+	}
+	root, ok := mainCheckout(path)
+	if !ok {
+		return setup.Repo{}, "", false
+	}
+	var repo setup.Repo
+	if err := s.updateConfig(true, func(c *setup.Config) error {
+		repo = learnRepo(c, root)
+		return nil
+	}); err != nil {
+		return setup.Repo{}, "", false
+	}
+	return inCheckout(setup.Config{Repos: []setup.Repo{repo}}, path)
+}
+
+// mainCheckout finds the main checkout (a .git directory, not a worktree's
+// .git file) that holds path. Like the old work dir scan, it skips hidden
+// folders, node_modules and the home folder itself.
+func mainCheckout(path string) (string, bool) {
+	home, _ := os.UserHomeDir()
+	for _, part := range strings.Split(filepath.Clean(path), string(filepath.Separator)) {
+		if strings.HasPrefix(part, ".") || part == "node_modules" {
+			return "", false
+		}
+	}
+	for d := filepath.Clean(path); ; d = filepath.Dir(d) {
+		if st, err := os.Stat(filepath.Join(d, ".git")); err == nil {
+			if !st.IsDir() || d == home {
+				return "", false
+			}
+			return d, true
+		}
+		if d == filepath.Dir(d) {
+			return "", false
+		}
+	}
+}
+
+// learnRepo adds the checkout at root to the config's repos (once) and
+// returns it. A name already used by another checkout gets a number.
+func learnRepo(c *setup.Config, root string) setup.Repo {
+	taken := map[string]bool{}
+	for _, r := range c.Repos {
+		if filepath.Clean(r.Path) == root {
+			return r
+		}
+		taken[r.Name] = true
+	}
+	name := filepath.Base(root)
+	for i := 2; taken[name]; i++ {
+		name = fmt.Sprintf("%s-%d", filepath.Base(root), i)
+	}
+	r := setup.Repo{Name: name, Path: root}
+	c.Repos = append(c.Repos, r)
+	return r
 }
 
 // inCheckout finds the work dir repo whose main checkout holds path, and

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -717,9 +718,16 @@ func (s *Server) cloudBox(p cloud.Provider, m cloud.Machine, provider string) ap
 	return box
 }
 
+// lastLists is each provider's last list that came back, per server.
+var lastLists sync.Map // *Server -> *sync.Map of provider -> []cloud.Machine
+
 // cloudMachines lists every configured provider's machines, each within a
-// few seconds; a provider that can't answer is left out.
+// few seconds. A provider that can't answer this time shows its last
+// list, so a slow answer doesn't make its machines vanish for a moment;
+// one that never answered is left out.
 func (s *Server) cloudMachines(ctx context.Context) []api.Machine {
+	v, _ := lastLists.LoadOrStore(s, &sync.Map{})
+	last := v.(*sync.Map)
 	var out []api.Machine
 	for _, kp := range knownProviders {
 		p := s.provider(kp.name)
@@ -730,7 +738,13 @@ func (s *Server) cloudMachines(ctx context.Context) []api.Machine {
 		list, err := p.List(cctx)
 		cancel()
 		if err != nil {
-			continue
+			kept, ok := last.Load(kp.name)
+			if !ok {
+				continue
+			}
+			list = slices.Clone(kept.([]cloud.Machine))
+		} else {
+			last.Store(kp.name, list)
 		}
 		sort.Slice(list, func(i, j int) bool { return list[i].CreatedAt.Before(list[j].CreatedAt) })
 		for _, m := range list {

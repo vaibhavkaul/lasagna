@@ -416,30 +416,42 @@ func (s *Server) tokenSignIn(ctx context.Context, p cloud.Provider, id, tool, to
 	return v, nil
 }
 
-// probeSignIn asks the box what's signed in and keeps it.
-func (s *Server) probeSignIn(ctx context.Context, p cloud.Provider, id string) (gh, claude bool) {
+// probeSignIn asks the box what's signed in and keeps it. ok is false
+// when the box couldn't be asked: what was known stays.
+func (s *Server) probeSignIn(ctx context.Context, p cloud.Provider, id string) (gh, claude, ok bool) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	out, err := s.boxSSH(ctx, p, id, signInProbe, nil)
 	if err != nil {
-		return false, false
+		return false, false, false
 	}
 	ghIn, clIn := readSignInProbe(out)
 	s.updateMachine(id, func(m *machineRecord) {
 		m.SignIn.GitHub, m.SignIn.Claude = ghIn, clIn
 	})
-	return ghIn.State == api.SignInDone, clIn.State == api.SignInDone
+	return ghIn.State == api.SignInDone, clIn.State == api.SignInDone, true
 }
 
 // machineSignedIn is the Sign in stage: done once the box is signed in to
-// both, else waiting on the person.
+// both, else waiting on the person. A probe that couldn't reach the box
+// says nothing: a stage done before stays done, and one that wasn't shows
+// as still checking rather than signed out.
 func (s *Server) machineSignedIn(id string) bool {
 	rec, _ := s.boxRecord(id)
 	p := s.machineProvider(rec.Provider)
 	if p == nil {
 		return false
 	}
-	gh, claude := s.probeSignIn(context.Background(), p, id)
+	gh, claude, ok := s.probeSignIn(context.Background(), p, id)
+	if !ok {
+		if rec.Machine.stage(api.StageSignIn).State == api.StageDone {
+			return true
+		}
+		s.setStage(id, api.StageSignIn, func(st *api.MachineStage) {
+			st.State, st.Step = api.StageRunning, "checking the sign-ins"
+		})
+		return false
+	}
 	if gh && claude {
 		s.setStage(id, api.StageSignIn, func(st *api.MachineStage) {
 			r, _ := s.boxRecord(id)

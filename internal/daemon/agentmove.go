@@ -166,8 +166,8 @@ func (s *Server) agentMoveCheck(ctx context.Context, id string, w api.Work, to s
 	if err != nil {
 		return badRequestf("can't move it to %s: %v", to, err)
 	}
-	if len(check.Missing) > 0 {
-		return badRequestf("can't move it to %s: that machine has no %s repo; clone it into the work dir there and run `lasagna setup` there, then try again",
+	if len(check.Missing) > 0 && !s.clonesRepos(to) {
+		return badRequestf("can't move it to %s: that machine has no %s repo and runs an older Lasagna that can't clone it; update it first",
 			to, strings.Join(check.Missing, ", "))
 	}
 	if err := conflictsStop(check.Conflicts, false); err != nil {
@@ -178,6 +178,16 @@ func (s *Server) agentMoveCheck(ctx context.Context, id string, w api.Work, to s
 		return badRequestf("can't move it to %s: %v. Only the user can replace that branch, with the Move button", to, err)
 	}
 	return nil
+}
+
+// clonesRepos reports whether the machine named clones the repos a work
+// moved to it needs (this machine always does).
+func (s *Server) clonesRepos(name string) bool {
+	if name == MachineName() {
+		return true
+	}
+	n, _, err := s.nodeNamed(name)
+	return err == nil && s.withLive(n).HasFeature(api.FeatureCloneRepos)
 }
 
 // moveUnsaved is what a work holds that isn't pushed, per repo, read on
@@ -265,7 +275,7 @@ func machinesText(machines []moveMachine, from string) string {
 		case !m.known:
 			line += ": online (runs an older Lasagna that doesn't say which repos it has)"
 		case len(m.missing) > 0:
-			line += ": online, but has no " + strings.Join(m.missing, ", ") + " repo"
+			line += ": online; it clones " + strings.Join(m.missing, ", ") + " when the work moves there"
 		default:
 			line += ": online, has this work's repos"
 		}

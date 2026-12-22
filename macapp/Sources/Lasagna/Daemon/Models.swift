@@ -47,6 +47,10 @@ struct Work: Codable, Identifiable, Hashable {
     var workflowAsks: [WorkflowRun]?
     /// The teammate pairing on it, when one is.
     var pair: WorkPair?
+    /// Its agent isn't handed the repos (Repos was off when it was made).
+    var plain: Bool?
+    /// A work's output folder, once it has saved something to keep.
+    var output: String?
     /// The machine it moves to once its agent's turn ends: a move its
     /// agent asked for and the user approved.
     var movingTo: String?
@@ -169,12 +173,16 @@ struct Approval: Codable, Hashable, Identifiable {
 
     var isPR: Bool { kind == ApprovalKind.pr }
     var isMove: Bool { kind == ApprovalKind.move }
+    var isSecrets: Bool { kind == ApprovalKind.secrets }
 }
 
 enum ApprovalKind {
     static let pr = "pr_create"
     static let ticket = "ticket_create"
     static let move = "work_move"
+    /// The main offering to copy a cloned repo's .env and git-crypt key
+    /// to the machine it was cloned on.
+    static let secrets = "repo_secrets"
 }
 
 enum ApprovalState {
@@ -246,7 +254,7 @@ struct NodeUpdate: Codable, Hashable {
 /// What an event on GET /events is about.
 enum EventType: String, Codable {
     case snapshot, created, updated, removed, status, chat, box, prompt
-    case nodes, update, workflows, workflow, teammates, pair, notify, appearance, delivery, areas
+    case nodes, update, workflows, workflow, teammates, pair, notify, appearance, delivery, use, areas
     /// A newer daemon's event, which the app skips.
     case unknown
 
@@ -268,6 +276,8 @@ struct Event: Codable {
     var boxActivity: BoxActivity?
     /// The machine's new mode and theme, on an "appearance" event.
     var appearance: AppearanceInfo?
+    /// The machine's new Your Lasagna setting, on a "use" event.
+    var use: UseInfo?
     /// What a workflow tells the user, on a "notify" event.
     var notice: Notice?
     /// The workflows' new list, on a "workflows" event.
@@ -686,6 +696,23 @@ struct Unsaved: Codable, Hashable {
     var repo: String
     var branch: String
     var reason: String
+}
+
+/// One entry of a work's output folder.
+struct OutputFile: Codable, Hashable {
+    var name: String
+    var size: Int64
+    var modified: Int64
+    var dir: Bool?
+}
+
+/// Something a work runs at a web address: named by its agent, or found
+/// listening in its processes.
+struct WorkServer: Codable, Hashable {
+    var name: String
+    var url: String
+    var up: Bool
+    var detected: Bool?
 }
 
 struct CompleteRefused: Codable {

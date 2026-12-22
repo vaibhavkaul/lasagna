@@ -347,8 +347,23 @@ func (s *Server) serveNodeConn(w http.ResponseWriter, r *http.Request, n api.Nod
 		case "event":
 			s.nodeEvent(n, nc, m)
 		case "req":
-			// The one thing a joined machine may ask: that the user be
-			// asked, here, to move one of its works.
+			// What a joined machine may ask: that the user be asked,
+			// here, to move one of its works; where a repo is cloned
+			// from; and that a repo it cloned for a work be offered its
+			// secrets.
+			if m.Method == "repo.origin" || m.Method == "repo.cloned" {
+				go func(m api.NodeMsg) {
+					res := api.NodeMsg{ID: m.ID, Type: "res"}
+					out, err := s.nodeAsksRepo(n, m.Method, m.Body)
+					if err != nil {
+						res.Error = err.Error()
+					} else {
+						res.Body, _ = json.Marshal(out)
+					}
+					_ = wsjson.Write(ctx, c, res)
+				}(m)
+				continue
+			}
 			if m.Method != "work.move.ask" {
 				_ = wsjson.Write(ctx, c, api.NodeMsg{ID: m.ID, Type: "res", Error: "unknown method " + m.Method})
 				continue

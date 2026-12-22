@@ -153,7 +153,7 @@ struct SidebarRow: View {
 
     private func row(_ w: Work) -> some View {
             WorkRow(work: w, lastActive: store.slot(id).lastActiveUntracked, selected: selected, inWindow: inWindow,
-                    cloud: WorkRow.cloudLine(w, store: store))
+                    cloud: WorkRow.cloudLine(w, store: store), branches: store.use.show.branches)
                 .onTapGesture {
                     // ⌘-click opens it in a window of its own;
                     // one already in its own window comes forward.
@@ -206,6 +206,7 @@ struct WorkMenu: View {
             .disabled(work.isRemote || (work.folder ?? "").isEmpty)
         Menu("Get a review profile's take") { TakeMenuItems(work: work) }
         PairMenuItems(work: work)
+        ReviewMenuItems(work: work)
         Divider()
         AreaMenuItems(work: work)
         Divider()

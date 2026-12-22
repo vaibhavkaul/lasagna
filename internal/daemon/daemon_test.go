@@ -246,7 +246,7 @@ func TestAddRepoAndSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.AddRepo(w.ID, "nope"); err == nil || !strings.Contains(err.Error(), "not a repo of the work dir") {
+	if _, err := c.AddRepo(w.ID, "nope"); err == nil || !strings.Contains(err.Error(), "doesn't know a repo called") {
 		t.Fatalf("unknown repo: err = %v", err)
 	}
 	w, err = c.AddRepo(w.ID, "tb")
@@ -364,6 +364,57 @@ func TestWorkLinks(t *testing.T) {
 	}
 	if len(got.Links) != 1 || got.Links[0].Title != "Runbook" {
 		t.Fatalf("links after delete = %+v", got.Links)
+	}
+}
+
+// A doc first seen without a name gets its real one from a read of it or
+// from another work; a generic name never replaces a real one, and the
+// user's name stays.
+func TestDocTitles(t *testing.T) {
+	c, sock := start(t)
+	a, _ := c.Create(api.CreateWork{Summary: "offsite", Command: "sh"})
+	b, _ := c.Create(api.CreateWork{Summary: "budget", Command: "sh"})
+	const u = "https://claude.ai/artifact/q1Offsite"
+	call := func(id, tool, input, response string) {
+		t.Helper()
+		payload := fmt.Sprintf(`{"hook_event_name":"PostToolUse","tool_name":%q,"tool_input":%s,"tool_response":%s}`, tool, input, response)
+		if err := hook.Send(context.Background(), sock, id, "PostToolUse", strings.NewReader(payload)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	title := func(id string) string {
+		t.Helper()
+		w, err := c.Get(id)
+		if err != nil || len(w.Links) != 1 {
+			t.Fatalf("links of %s = %+v %v", id, w.Links, err)
+		}
+		return w.Links[0].Title
+	}
+	republish := `{"slug":"q1Offsite","url":"` + u + `","version":"v2"}`
+	call(a.ID, "mcp__claude-artifacts__publish_version", `{"slug":"q1Offsite"}`, republish)
+	if got := title(a.ID); got != "Claude artifact" {
+		t.Fatalf("republished title = %q", got)
+	}
+	call(a.ID, "mcp__claude-artifacts__get_artifact", `{"slug":"q1Offsite"}`, `{"url":"`+u+`","title":"Team offsite plan"}`)
+	if got := title(a.ID); got != "Team offsite plan" {
+		t.Fatalf("title after a read = %q", got)
+	}
+	call(a.ID, "mcp__claude-artifacts__publish_version", `{"slug":"q1Offsite"}`, republish)
+	if got := title(a.ID); got != "Team offsite plan" {
+		t.Fatalf("a generic name replaced the real one: %q", got)
+	}
+	if _, err := c.AddLink(b.ID, api.AddLink{URL: u, Source: api.SourceAgent}); err != nil {
+		t.Fatal(err)
+	}
+	if got := title(b.ID); got != "Team offsite plan" {
+		t.Fatalf("title from the other work = %q", got)
+	}
+	if _, err := c.RenameLink(b.ID, 1, "Offsite"); err != nil {
+		t.Fatal(err)
+	}
+	call(b.ID, "mcp__claude-artifacts__publish_version", `{"slug":"q1Offsite","title":"Offsite v3"}`, `{"url":"`+u+`","title":"Offsite v3"}`)
+	if got := title(b.ID); got != "Offsite" {
+		t.Fatalf("capture renamed the user's name: %q", got)
 	}
 }
 

@@ -335,6 +335,8 @@ enum SheetKind: Identifiable, Equatable {
     case complete(String)
     case history
     case addLink(String)
+    /// Renaming a work's doc, by its number.
+    case renameLink(String, Int)
     case diff(String)
     /// A work's plan, big.
     case plan(String)
@@ -350,6 +352,7 @@ enum SheetKind: Identifiable, Equatable {
         case .complete(let id): return "complete-" + id
         case .history: return "history"
         case .addLink(let id): return "link-" + id
+        case .renameLink(let id, let n): return "rename-link-\(id)-\(n)"
         case .diff(let id): return "diff-" + id
         case .plan(let id): return "plan-" + id
         case .ship(let id): return "ship-" + id
@@ -523,11 +526,14 @@ final class AppStore {
     /// Cloud Lasagna machines being woken from here, by name, until they're
     /// back: their works say "waking".
     var wakingMachines: Set<String> = []
-    /// What the New machine wizard chose for a Lasagna machine still coming
-    /// up, by box id: sent when its Repos and Claude setup stages wait.
-    var machinePlans: [String: MachinePlan] = [:]
     var completedCount = 0
     var search = ""
+    /// Settings > Your Lasagna, as the daemon last said.
+    var use = UseInfo.initial
+    /// The first-run question was put off until the app opens again.
+    var welcomeLater = false
+    /// The first-run question shows: the daemon asks, nothing else is up.
+    var showsWelcome: Bool { use.ask != nil && !welcomeLater && !daemonDown && sheet == nil }
     /// The main window's chat-or-terminal, summary editing and details
     /// panel. Each pop-out has a pane of its own.
     let main = WorkPane()
@@ -888,6 +894,17 @@ final class AppStore {
         if let a = try? await client.appearance() { ThemeStore.shared.apply(a) }
     }
 
+    /// Reads Your Lasagna from the daemon. One from before the setting has
+    /// none, and the app stays as it was.
+    func loadUse() async {
+        if let u = try? await client.use() { use = u }
+    }
+
+    /// Changes Your Lasagna; every UI on the machine follows.
+    func setUse(mode: String? = nil, show: UseShow? = nil, folder: String? = nil, codeFolder: String? = nil) async throws {
+        use = try await client.setUse(mode: mode, show: show, folder: folder, codeFolder: codeFolder)
+    }
+
     /// Changes the machine's look; every UI on it follows.
     func setAppearance(mode: String? = nil, theme: String? = nil) async throws {
         ThemeStore.shared.apply(try await client.setAppearance(mode: mode, theme: theme))
@@ -905,6 +922,7 @@ final class AppStore {
             // Chats missed events while away: each loads again when opened.
             mutate { s in for id in s.chats.keys { s.chats[id]?.loaded = false } }
             Task { await loadAppearance() }
+            Task { await loadUse() }
             for id in [selectedID].compactMap({ $0 }) + popouts {
                 // Missed while away: load the chat again.
                 Task { await loadChat(id); await loadPrompt(id) }
@@ -1008,6 +1026,7 @@ final class AppStore {
         if ev.type == .notify, let n = ev.notice {
             notifier?.post(n, workTitle: n.work.flatMap { work($0)?.summary }, front: front, settings: settings)
         }
+        if ev.type == .use, let u = ev.use { use = u }
         if ev.type == .appearance, let a = ev.appearance {
             ThemeStore.shared.apply(a)
             if ThemeStore.shared.current == nil { Task { await loadAppearance() } }
@@ -1488,6 +1507,10 @@ final class AppStore {
         }
     }
 
+    func renameLink(_ id: String, n: Int, title: String) {
+        run { _ = try await self.client.renameLink(id, n: n, title: title) }
+    }
+
     func removeLink(_ id: String, _ link: Link) {
         run { _ = try await self.client.deleteLink(id, n: link.n) }
     }
@@ -1657,6 +1680,12 @@ final class AppStore {
     func openFolder(_ w: Work) {
         guard let f = w.folder, !f.isEmpty, !w.isRemote else { return }
         NSWorkspace.shared.open(URL(fileURLWithPath: f))
+    }
+
+    /// Shows a plain work's output folder in Finder.
+    func showOutput(_ w: Work) {
+        guard let f = w.output, !f.isEmpty, !w.isRemote else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: f)])
     }
 
     func open(_ url: String) {

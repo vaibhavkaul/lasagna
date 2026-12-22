@@ -160,9 +160,6 @@ func (s *Server) JoinMain(ctx context.Context, req api.JoinMain) (api.RemoteStat
 	if err != nil {
 		return s.RemoteStatus(), err
 	}
-	if _, err := setup.Load(s.StateDir); err != nil {
-		return s.RemoteStatus(), badRequest("this machine isn't set up yet: run `lasagna setup` first")
-	}
 	code, pin := nodetls.SplitInvite(req.Code)
 	if pin == "" {
 		return s.RemoteStatus(), badRequest("this invite has no certificate pin: the main machine runs a Lasagna from before encrypted node connections; update it there and make a new invite")
@@ -203,7 +200,7 @@ func (s *Server) JoinMain(ctx context.Context, req api.JoinMain) (api.RemoteStat
 		return s.RemoteStatus(), err
 	}
 	rem := setup.Remote{Main: host, NodeID: joined.NodeID, Name: name, Token: joined.Token, CA: pin, Socket: req.Socket}
-	if err := s.updateConfig(false, func(cfg *setup.Config) error {
+	if err := s.updateConfig(true, func(cfg *setup.Config) error {
 		cfg.Remote = rem
 		return nil
 	}); err != nil {

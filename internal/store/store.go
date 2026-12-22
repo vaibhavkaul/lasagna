@@ -144,6 +144,11 @@ var columns = []struct{ table, name, decl string }{
 	{"works", "pinned", "INTEGER NOT NULL DEFAULT 0"},
 	// A work's own Approvals setting: on, off, or '' for the settings.
 	{"works", "auto_approve", "TEXT NOT NULL DEFAULT ''"},
+	// A work made in a plain folder, without the work dir's repos.
+	{"works", "plain", "INTEGER NOT NULL DEFAULT 0"},
+	// A plain work's output folder, made the first time it saves
+	// something for the user to keep.
+	{"works", "output", "TEXT NOT NULL DEFAULT ''"},
 	{"work_tickets", "checked_at", "INTEGER NOT NULL DEFAULT 0"},
 	// A linked PR's comments and reviews, counted for workflows.
 	{"work_prs", "comments", "INTEGER NOT NULL DEFAULT 0"},
@@ -163,6 +168,8 @@ var columns = []struct{ table, name, decl string }{
 	// it joins again.
 	{"nodes", "cert_serial", "TEXT NOT NULL DEFAULT ''"},
 	{"nodes", "prev_serial", "TEXT NOT NULL DEFAULT ''"},
+	// A doc the user renamed keeps their name.
+	{"work_links", "named", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 // migrate makes the tables, brings an older database's up to date, and
@@ -179,6 +186,11 @@ func (s *Store) migrate() error {
 		if err := addColumn(db, c.table, c.name, c.decl); err != nil {
 			return fmt.Errorf("adding %s.%s: %w", c.table, c.name, err)
 		}
+	}
+	// Plain works from before output folders ran in their output folder:
+	// it stays both.
+	if _, err := db.Exec(`UPDATE works SET output = folder WHERE plain = 1 AND output = '' AND folder NOT LIKE '%/work/' || id`); err != nil {
+		return fmt.Errorf("keeping plain works' folders: %w", err)
 	}
 	// A round that was holding when the daemon stopped never finishes; the
 	// agent's next try starts a new one.
@@ -216,7 +228,154 @@ func (s *Store) migrate() error {
 	if err := s.moveLinks(); err != nil {
 		return fmt.Errorf("moving PR and ticket links: %w", err)
 	}
+	if err := s.nameLinks(); err != nil {
+		return fmt.Errorf("naming docs: %w", err)
+	}
+	if _, err := db.Exec(serversSchema); err != nil {
+		return fmt.Errorf("creating work_servers: %w", err)
+	}
 	return nil
+}
+
+// serversSchema holds what each work's agent said it runs at a web
+// address, by the address's normalized form.
+const serversSchema = `CREATE TABLE IF NOT EXISTS work_servers (
+	work_id TEXT NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+	norm    TEXT NOT NULL,
+	name    TEXT NOT NULL,
+	url     TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (work_id, norm)
+)`
+
+// AddServer records a server of the work, or renames it: one per address.
+func (s *Store) AddServer(id, norm, name, url string) error {
+	_, err := s.db.Exec(`INSERT INTO work_servers (work_id, norm, name, url, created_at) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (work_id, norm) DO UPDATE SET name = excluded.name, url = excluded.url`, id, norm, name, url, time.Now().Unix())
+	return err
+}
+
+// RemoveServer forgets the work's server with this address or name, and
+// says whether there was one.
+func (s *Store) RemoveServer(id, norm, name string) (bool, error) {
+	res, err := s.db.Exec(`DELETE FROM work_servers WHERE work_id = ? AND (norm = ? OR lower(name) = lower(?))`, id, norm, name)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// Servers lists the work's servers, oldest first.
+func (s *Store) Servers(id string) ([]api.WorkServer, error) {
+	rows, err := s.db.Query(`SELECT name, url FROM work_servers WHERE work_id = ? ORDER BY created_at, norm`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.WorkServer
+	for rows.Next() {
+		var v api.WorkServer
+		if err := rows.Scan(&v.Name, &v.URL); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// nameLinks gives a doc stored under a generic name ("Claude artifact")
+// the real name another work has for it.
+func (s *Store) nameLinks() error {
+	rows, err := s.db.Query(`SELECT DISTINCT norm, url, title FROM work_links WHERE named = 0`)
+	if err != nil {
+		return err
+	}
+	var generic []string
+	for rows.Next() {
+		var norm, u, title string
+		if err := rows.Scan(&norm, &u, &title); err != nil {
+			rows.Close()
+			return err
+		}
+		if doclinks.Generic(u, title) {
+			generic = append(generic, norm)
+		}
+	}
+	rows.Close()
+	for _, norm := range generic {
+		if t := s.realTitle(norm); t != "" {
+			if _, err := s.NameLinks(norm, t); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// realTitle is a real name some work has for the doc, if any.
+func (s *Store) realTitle(norm string) string {
+	rows, err := s.db.Query(`SELECT url, title FROM work_links WHERE norm = ? ORDER BY named DESC, updated_at DESC`, norm)
+	if err != nil {
+		return ""
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var u, t string
+		if rows.Scan(&u, &t) == nil && !doclinks.Generic(u, t) {
+			return t
+		}
+	}
+	return ""
+}
+
+// NameLinks gives every work's copy of the doc that still has a generic
+// name this title, and says which works changed. A name the user gave
+// stays.
+func (s *Store) NameLinks(norm, title string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT work_id, url, title FROM work_links WHERE norm = ? AND named = 0`, norm)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id, u, t string
+		if err := rows.Scan(&id, &u, &t); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if doclinks.Generic(u, t) && t != title {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	for _, id := range ids {
+		if _, err := s.db.Exec(`UPDATE work_links SET title = ?, updated_at = ? WHERE work_id = ? AND norm = ?`, title, time.Now().Unix(), id, norm); err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
+}
+
+// RenameLink names link n of the work as the user wants; capture never
+// changes it again. An empty title goes back to the doc's own.
+func (s *Store) RenameLink(id string, n int, title string) error {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		var u, norm string
+		if err := s.db.QueryRow(`SELECT url, norm FROM work_links WHERE work_id = ? AND n = ?`, id, n).Scan(&u, &norm); err != nil {
+			return err
+		}
+		if _, err := s.db.Exec(`UPDATE work_links SET named = 0 WHERE work_id = ? AND n = ?`, id, n); err != nil {
+			return err
+		}
+		title = s.realTitle(norm)
+		if title == "" {
+			title = doclinks.Title(u)
+		}
+		return s.exec(`UPDATE work_links SET title = ?, updated_at = ? WHERE work_id = ? AND n = ?`, title, time.Now().Unix(), id, n)
+	}
+	return s.exec(`UPDATE work_links SET title = ?, named = 1, updated_at = ? WHERE work_id = ? AND n = ?`, title, time.Now().Unix(), id, n)
 }
 
 // moveLinks turns docs that are really pull requests or Jira issues into
@@ -387,8 +546,8 @@ func (s *Store) Insert(w api.Work) (api.Work, error) {
 	if w.Status == "" {
 		w.Status = api.StatusStarting
 	}
-	_, err := s.db.Exec(`INSERT INTO works (id, summary, folder, session, status, created_at, parent_id, handoff, ticket_space) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		w.ID, w.Summary, w.Folder, w.Session, w.Status, w.Created, w.ParentID, w.Handoff, w.TicketSpace)
+	_, err := s.db.Exec(`INSERT INTO works (id, summary, folder, session, status, created_at, parent_id, handoff, ticket_space, plain) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		w.ID, w.Summary, w.Folder, w.Session, w.Status, w.Created, w.ParentID, w.Handoff, w.TicketSpace, w.Plain)
 	if err != nil {
 		return api.Work{}, err
 	}
@@ -398,8 +557,8 @@ func (s *Store) Insert(w api.Work) (api.Work, error) {
 // Get returns one work with its tickets and repos.
 func (s *Store) Get(id string) (api.Work, error) {
 	var w api.Work
-	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, status_detail, error, created_at, completed_at, parent_id, handoff, ticket_space, pinned, auto_approve FROM works WHERE id = ?`, id).
-		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.StatusDetail, &w.Error, &w.Created, &w.Completed, &w.ParentID, &w.Handoff, &w.TicketSpace, &w.Pinned, &w.AutoApprove)
+	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, status_detail, error, created_at, completed_at, parent_id, handoff, ticket_space, pinned, auto_approve, plain, output FROM works WHERE id = ?`, id).
+		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.StatusDetail, &w.Error, &w.Created, &w.Completed, &w.ParentID, &w.Handoff, &w.TicketSpace, &w.Pinned, &w.AutoApprove, &w.Plain, &w.Output)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.Work{}, ErrNotFound
 	}
@@ -548,8 +707,15 @@ func (s *Store) BuildBoxWorks(boxID string) ([]string, error) {
 // It reports whether anything changed.
 func (s *Store) UpsertLink(id, norm string, l api.Link) (bool, error) {
 	now := time.Now().Unix()
+	if doclinks.Generic(l.URL, l.Title) {
+		// Another work may know the doc's real name.
+		if t := s.realTitle(norm); t != "" {
+			l.Title = t
+		}
+	}
 	var title string
-	err := s.db.QueryRow(`SELECT title FROM work_links WHERE work_id = ? AND norm = ?`, id, norm).Scan(&title)
+	var named bool
+	err := s.db.QueryRow(`SELECT title, named FROM work_links WHERE work_id = ? AND norm = ?`, id, norm).Scan(&title, &named)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		_, err = s.db.Exec(`INSERT INTO work_links (work_id, n, url, norm, title, kind, source, created_at, updated_at)
@@ -559,7 +725,8 @@ func (s *Store) UpsertLink(id, norm string, l api.Link) (bool, error) {
 	case err != nil:
 		return false, err
 	}
-	if l.Title == "" || l.Title == title {
+	// The user's name stays, and a generic one never replaces a real one.
+	if named || l.Title == title || doclinks.Generic(l.URL, l.Title) {
 		return false, nil
 	}
 	_, err = s.db.Exec(`UPDATE work_links SET title = ?, updated_at = ? WHERE work_id = ? AND norm = ?`, l.Title, now, id, norm)
@@ -603,6 +770,9 @@ func (s *Store) MarkCompleted(id string, at int64) error {
 		return err
 	}
 	if _, err := s.db.Exec(`DELETE FROM work_attachments WHERE work_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM work_servers WHERE work_id = ?`, id); err != nil {
 		return err
 	}
 	return s.exec(`UPDATE works SET status = ?, status_detail = '', completed_at = ?, folder = '' WHERE id = ?`,
@@ -706,6 +876,11 @@ func (s *Store) Transcript(id string) (string, error) {
 // SetSummary changes a work's summary.
 func (s *Store) SetSummary(id, summary string) error {
 	return s.exec(`UPDATE works SET summary = ? WHERE id = ?`, summary, id)
+}
+
+// SetOutput records a plain work's output folder.
+func (s *Store) SetOutput(id, dir string) error {
+	return s.exec(`UPDATE works SET output = ? WHERE id = ?`, dir, id)
 }
 
 // SetError records the last refresh problem ("" clears it) and reports

@@ -8,11 +8,13 @@ enum ApprovalText {
         if a.isPR { return a.draft == true ? "open a draft PR" : "open a PR" }
         if a.kind == ApprovalKind.ticket { return "create a ticket" }
         if a.isMove { return "move this work" }
+        if a.isSecrets { return "copy secrets" }
         return "do something"
     }
 
     /// " in appian-server", " in Jira B2B" or " to mini", or "".
     static func place(_ a: Approval) -> String {
+        if a.isSecrets { return " of \(a.repo ?? "a repo") to \(a.machine ?? "another machine")" }
         if let r = a.repo, !r.isEmpty { return " in " + r }
         if let s = a.space, !s.isEmpty { return " in Jira " + s }
         if let m = a.machine, !m.isEmpty { return " to " + m }

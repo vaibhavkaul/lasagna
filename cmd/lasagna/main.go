@@ -43,9 +43,8 @@ var version = "dev"
 const usage = `lasagna
 
   lasagna                                  start the daemon if needed and open the Mac app, or on
-                                           other systems print the web UI's link (runs setup first
-                                           if this machine has none)
-  lasagna setup [workdir] [--depth 2]      find the repos in a work dir, check this machine, write the config
+                                           other systems print the web UI's link
+  lasagna setup [--code-folder dir]        check this machine and the repos Lasagna knows
   lasagna daemon [--addr 127.0.0.1:7433]   run this machine's daemon
   lasagna stop [--yes]                     end every agent, the daemon and the tmux server; works
                                            are kept, and opening one resumes its agent
@@ -337,33 +336,20 @@ func openUI() error {
 
 // runDefault is a bare `lasagna`: setup on a machine without a config (in
 // the current directory as the work dir), then a UI.
-func runDefault() error {
-	if _, err := setup.Load(config.Home()); errors.Is(err, os.ErrNotExist) {
-		fmt.Println("No Lasagna config yet: setting up with this directory as the work dir.")
-		if err := runSetup(nil); err != nil {
-			return err
-		}
-		fmt.Println()
-	}
-	return openUI()
-}
+func runDefault() error { return openUI() }
 
 func runSetup(args []string) error {
 	fs := flag.NewFlagSet("setup", flag.ExitOnError)
-	depth := fs.Int("depth", 2, "how many directory levels to look for repos")
-	checksJSON := fs.Bool("checks-json", false, "only run the checks, for the config's work dir, and print them as JSON (nothing is written)")
+	codeFolder := fs.String("code-folder", "", "save this as where your code lives (the apps ask otherwise)")
+	checksJSON := fs.Bool("checks-json", false, "only run the checks and print them as JSON (nothing is written)")
 	cloud := fs.Bool("cloud", false, "with --checks-json: this is a cloud Lasagna machine (Mutagen and Jira are optional)")
 	_ = fs.Parse(args)
-	dir := fs.Arg(0)
 	if *checksJSON {
-		return printChecks(dir, *depth, *cloud)
-	}
-	if dir == "" {
-		dir, _ = os.Getwd()
+		return printChecks(*cloud)
 	}
 	tty := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 	_, err := setup.Run(setup.Options{
-		Workdir: dir, Depth: *depth, Home: config.Home(),
+		CodeFolder: *codeFolder, Home: config.Home(),
 		In: os.Stdin, Out: os.Stdout, Interactive: tty,
 	})
 	return err
@@ -371,19 +357,9 @@ func runSetup(args []string) error {
 
 // printChecks runs setup's checks headless, as a Lasagna machine's Check
 // stage does over ssh, and prints them as JSON.
-func printChecks(dir string, depth int, cloud bool) error {
-	if dir == "" {
-		cfg, err := setup.Load(config.Home())
-		if err != nil {
-			return errors.New("no work dir: give one, or run `lasagna setup` first")
-		}
-		dir = cfg.Workdir
-	}
-	repos, err := setup.Discover(dir, depth)
-	if err != nil {
-		return err
-	}
-	checks := setup.ChecksWith(setup.Exec, repos, setup.CheckOptions{Cloud: cloud})
+func printChecks(cloud bool) error {
+	cfg, _ := setup.Load(config.Home())
+	checks := setup.ChecksWith(setup.Exec, cfg.Repos, setup.CheckOptions{Cloud: cloud})
 	out := make([]api.MachineCheck, 0, len(checks))
 	for _, c := range checks {
 		out = append(out, api.MachineCheck{Name: c.Name, OK: c.OK, Optional: c.Optional, Detail: c.Detail, Fix: c.Fix})
