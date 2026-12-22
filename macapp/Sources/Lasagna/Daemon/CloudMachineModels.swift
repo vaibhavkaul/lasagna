@@ -15,10 +15,8 @@ enum StageName {
     static let install = "install"
     static let connect = "connect"
     static let signIn = "signin"
-    static let repos = "repos"
-    static let claude = "claude"
     static let check = "check"
-    static let all = [install, connect, signIn, repos, claude, check]
+    static let all = [install, connect, signIn, check]
 }
 
 enum StageState {
@@ -64,8 +62,6 @@ struct MachineSetup: Codable, Hashable {
     var asleep: Bool
     var lastBusy: Int64?
     var signin: MachineSignIns
-    var repos: [String]?
-    var claude: [String]?
     var checks: [MachineCheck]?
 
     func stage(_ name: String) -> MachineStage? { stages.first { $0.name == name } }
@@ -104,6 +100,9 @@ struct SignIn: Codable, Hashable {
 
     var isSignedIn: Bool { state == SignInState.signedIn }
     var isWaiting: Bool { state == SignInState.waiting }
+    /// Whether the box has been asked yet: until then it's neither signed
+    /// in nor out.
+    var isKnown: Bool { [SignInState.signedOut, SignInState.waiting, SignInState.signedIn, SignInState.failed].contains(state) }
 }
 
 /// One setup check run on the machine. Optional ones don't hold it back.
@@ -172,58 +171,6 @@ struct SSHHostKey: Codable, Hashable {
     var fingerprint: String
     var pinned: Bool?
     var changed: Bool?
-}
-
-/// GET /machines/repo-options: a repo on this Mac, with the secrets it could
-/// take along to a machine.
-struct RepoOption: Codable, Hashable, Identifiable {
-    var name: String
-    var origin: String?
-    var gitCrypt: Bool?
-    var unlocked: Bool?
-    var envFiles: [String]?
-
-    var id: String { name }
-}
-
-/// POST .../machine/repos.
-struct MachineRepos: Codable, Hashable {
-    var repos: [MachineRepo]
-}
-
-struct MachineRepo: Codable, Hashable {
-    var name: String
-    var gitCryptKey: Bool?
-    var envFiles: [String]?
-}
-
-/// One thing in ~/.claude that a machine can get. default is never set for
-/// one with a secret or a path on this Mac.
-struct ClaudeItem: Codable, Hashable, Identifiable {
-    var id: String
-    var kind: String
-    var name: String
-    var detail: String?
-    var hasSecret: Bool?
-    var macPath: Bool?
-    var `default`: Bool
-    var size: Int64?
-}
-
-struct ClaudeInventory: Codable, Hashable {
-    var items: [ClaudeItem]
-}
-
-/// Kinds of Claude setup item.
-enum ClaudeKind {
-    static let claudeMD = "claude-md"
-    static let skill = "skill"
-    static let agent = "agent"
-    static let command = "command"
-    static let plugin = "plugin"
-    static let permissions = "permissions"
-    static let mcp = "mcp"
-    static let hook = "hook"
 }
 
 struct StartSignIn: Codable, Hashable {
@@ -348,8 +295,6 @@ extension DaemonClient {
     func sshHostKey(_ alias: String) async throws -> SSHHostKey {
         try await call("POST", "/machines/ssh-hosts/hostkey", ["alias": alias])
     }
-    func repoOptions() async throws -> [RepoOption] { (try await get("/machines/repo-options") as [RepoOption]?) ?? [] }
-    func claudeInventory() async throws -> ClaudeInventory { try await get("/machines/claude-setup") }
     func resumeMachine(_ provider: String, _ id: String) async throws -> MachineSetup {
         try await call("POST", machinePath(provider, id) + "/resume", [String: String]())
     }
@@ -381,12 +326,6 @@ extension DaemonClient {
         var r = request("POST", machinePath(provider, id) + "/signin/claude/code", body: try JSON.encoder.encode(["code": code]))
         r.timeoutInterval = 120
         return try JSON.decoder.decode(SignIn.self, from: try await send(r))
-    }
-    func cloneRepos(_ provider: String, _ id: String, _ req: MachineRepos) async throws -> MachineSetup {
-        try await call("POST", machinePath(provider, id) + "/repos", req)
-    }
-    func copyClaude(_ provider: String, _ id: String, items: [String]) async throws -> MachineSetup {
-        try await call("POST", machinePath(provider, id) + "/claude-setup", ["items": items])
     }
     func fixMachineCheck(_ provider: String, _ id: String, name: String) async throws -> MachineSetup {
         try await call("POST", machinePath(provider, id) + "/check/fix", ["name": name])
@@ -461,8 +400,6 @@ enum CloudMachineFormat {
         case StageName.install: return "Install Lasagna, tmux, git, gh and Claude Code"
         case StageName.connect: return "Connect back to this Mac"
         case StageName.signIn: return "Sign in to GitHub and Claude"
-        case StageName.repos: return "Clone your repos"
-        case StageName.claude: return "Copy your Claude setup"
         case StageName.check: return "Check it like lasagna setup would"
         default: return name.capitalized
         }
@@ -476,8 +413,6 @@ enum CloudMachineFormat {
             return transport == "relay" ? "Through the provider's SSH link, nothing opened to the internet"
                 : "An ssh tunnel this Mac opens, nothing opened to the internet"
         case StageName.signIn: return "Sign-ins of its own, approved in this Mac's browser"
-        case StageName.repos: return "The repos you pick, with the secrets you tick"
-        case StageName.claude: return "The parts of ~/.claude you tick"
         case StageName.check: return "Then it takes work"
         default: return ""
         }

@@ -356,7 +356,7 @@ final class SnapshotTests: XCTestCase {
     }
 
     /// Cloud Lasagna machines: their pages in Settings > Machines, the
-    /// sign-in cards, the repos and Claude setup steps, the New machine
+    /// sign-in cards, the New machine
     /// wizard's new steps, AWS's screens, the SSH host picker, and a
     /// sleeping machine in New work, the sidebar and the chat.
     func testRenderCloudMachines() throws {
@@ -370,8 +370,7 @@ final class SnapshotTests: XCTestCase {
             var m = m
             change(&m.cloud!.machine!)
             return AnyView(ScrollView {
-                LasagnaMachineCard(machine: m, box: m.cloud!, live: false,
-                                   previewRepos: SampleData.repoOptions, previewClaude: SampleData.claudeItems)
+                LasagnaMachineCard(machine: m, box: m.cloud!, live: false)
                     .padding(20)
             }
             .background(Palette.card).environment(SampleData.cloudStore()))
@@ -414,14 +413,6 @@ final class SnapshotTests: XCTestCase {
             ("machine-signin-expired", card(SampleData.devbox) { m in
                 m.signin.claude = SignIn(state: SignInState.signedOut)
             }, CGSize(width: 820, height: 900)),
-            ("machine-repos", card(SampleData.alDente) { m in
-                m.stages = SampleData.stages(done: 3)
-                m.signin = SampleData.signedIn
-            }, CGSize(width: 820, height: 1000)),
-            ("machine-claude-setup", card(SampleData.alDente) { m in
-                m.stages = SampleData.stages(done: 4)
-                m.signin = SampleData.signedIn
-            }, CGSize(width: 820, height: 1000)),
             ("make-machine", AnyView(MakeMachineSheet(name: "crispy-rigatoni", provider: "daytona", id: "sb-1", works: 1, live: false) { _ in }
                 .environment(cloud)), CGSize(width: 560, height: 520)),
             ("adopt-sandbox", AnyView(AdoptSandboxSheet(live: false, preview: SampleData.adoptable) { _ in }
@@ -432,8 +423,6 @@ final class SnapshotTests: XCTestCase {
             ("new-machine-aws-account", wizard(account), sheet),
             ("new-machine-aws-where", wizard(awsWhere), sheet),
             ("new-machine-ssh-host", wizard(SampleData.machineDraft(.host, provider: "ssh")), sheet),
-            ("new-machine-machine-repos", wizard(SampleData.machineDraft(.repos)), sheet),
-            ("new-machine-claude", wizard(SampleData.machineDraft(.claude)), sheet),
             ("new-machine-machine-review", wizard(SampleData.machineDraft(.review)), sheet),
             ("new-machine-aws-review", wizard(SampleData.machineDraft(.review, provider: "aws")), sheet),
             ("aws-sso", AnyView(AWSSSOSheet(live: false) { _ in }.environment(cloud)), CGSize(width: 520, height: 520)),

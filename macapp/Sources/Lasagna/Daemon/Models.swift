@@ -173,12 +173,16 @@ struct Approval: Codable, Hashable, Identifiable {
 
     var isPR: Bool { kind == ApprovalKind.pr }
     var isMove: Bool { kind == ApprovalKind.move }
+    var isSecrets: Bool { kind == ApprovalKind.secrets }
 }
 
 enum ApprovalKind {
     static let pr = "pr_create"
     static let ticket = "ticket_create"
     static let move = "work_move"
+    /// The main offering to copy a cloned repo's .env and git-crypt key
+    /// to the machine it was cloned on.
+    static let secrets = "repo_secrets"
 }
 
 enum ApprovalState {

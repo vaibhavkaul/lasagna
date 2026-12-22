@@ -140,11 +140,18 @@ func (r Repo) Check() error {
 // Create makes the worktree for key at path on branch key, reusing the
 // branch when it exists. It returns the branch.
 func (r Repo) Create(key, path string) (string, error) {
-	if !ValidKey.MatchString(key) {
-		return "", fmt.Errorf("invalid key %q", key)
-	}
 	if err := r.Check(); err != nil {
 		return "", err
+	}
+	return r.CreateLocked(key, path)
+}
+
+// CreateLocked is Create that lets a locked git-crypt repo through: its
+// encrypted files stay encrypted until Decrypt. A repo just cloned for a
+// work is made this way, before the user has sent its key.
+func (r Repo) CreateLocked(key, path string) (string, error) {
+	if !ValidKey.MatchString(key) {
+		return "", fmt.Errorf("invalid key %q", key)
 	}
 	if _, err := os.Stat(path); err == nil {
 		return "", fmt.Errorf("%s already exists", path)
@@ -181,6 +188,49 @@ func (r Repo) Create(key, path string) (string, error) {
 		}
 	}
 	return key, nil
+}
+
+// Decrypt gives a worktree made while the repo was locked the key the
+// repo has now, and checks its still encrypted files out again, decrypted.
+// Files changed since are left as they are.
+func (r Repo) Decrypt(path string) error {
+	if !r.Unlocked() {
+		return fmt.Errorf("%s %w", r.Name, ErrLocked)
+	}
+	wtGitDir, err := git(path, "rev-parse", "--path-format=absolute", "--git-dir")
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(wtGitDir, "git-crypt")); err != nil {
+		if err := exec.Command("cp", "-R", filepath.Join(r.CommonDir, "git-crypt"), filepath.Join(wtGitDir, "git-crypt")).Run(); err != nil {
+			return err
+		}
+	}
+	list, err := git(path, "ls-files", "-z")
+	if err != nil {
+		return err
+	}
+	var encrypted []string
+	for _, f := range strings.Split(list, "\x00") {
+		if f == "" {
+			continue
+		}
+		b := make([]byte, 10)
+		fh, err := os.Open(filepath.Join(path, f))
+		if err != nil {
+			continue
+		}
+		n, _ := fh.Read(b)
+		fh.Close()
+		if string(b[:n]) == "\x00GITCRYPT\x00" {
+			encrypted = append(encrypted, f)
+		}
+	}
+	if len(encrypted) == 0 {
+		return nil
+	}
+	_, err = git(path, append([]string{"checkout", "--"}, encrypted...)...)
+	return err
 }
 
 // FetchBranch brings branch from origin into a local branch of the same

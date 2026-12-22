@@ -26,6 +26,7 @@ type Backend interface {
 	SetSummary(id, summary string) (api.Work, error)
 	OutputFolder(id, name string) (api.Work, error)
 	AddServer(id, name, url string) ([]api.WorkServer, error)
+	AddRepo(id, repo string) (api.Work, error)
 	RemoveServer(id, key string) ([]api.WorkServer, error)
 	LinkTicket(id string, req api.LinkTicket) (api.Work, error)
 	CreateTicket(id string, req api.NewTicket) (api.NewTicketResult, error)
@@ -115,6 +116,10 @@ type outputIn struct {
 type serverIn struct {
 	Name string `json:"name" jsonschema:"a short name for what runs there, such as Billing frontend"`
 	URL  string `json:"url" jsonschema:"its web address, such as http://localhost:5173"`
+}
+
+type repoIn struct {
+	Repo string `json:"repo" jsonschema:"the repo's name, such as billing-api"`
 }
 
 type serverOutIn struct {
@@ -291,6 +296,16 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 				return nil, nil, err
 			}
 			return result(list)
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "repo_add", Annotations: readOnly,
+		Description: "Give this work a worktree of a repo, by name, when you need one you haven't edited yet. A repo this machine doesn't have is cloned from the main machine's copy into its code folder first."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in repoIn) (*mcp.CallToolResult, any, error) {
+			w, err := backend(ctx).AddRepo(workID, in.Repo)
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(w.Repos)
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "ticket_link", Annotations: readOnly,

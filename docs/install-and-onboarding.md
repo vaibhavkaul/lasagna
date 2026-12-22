@@ -4,14 +4,11 @@ One binary and two commands, with nothing installed into Claude Code. For what L
 
 ## Install
 
-Run it from the folder that holds your repos:
-
 ```sh
-cd ~/code/my-work-dir
 curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
 ```
 
-`install.sh` downloads the binary for your OS and CPU from the latest GitHub release into `~/.local/bin/lasagna`, and tells you how to add that folder to your `PATH` if it isn't there. At a terminal it then asks "Run lasagna setup now in <folder>?" and runs [setup](#setup) for you (it reads your answers from the terminal even under `curl | sh`). Say no, or run it from a script, and it prints the next step instead. If Lasagna is already set up it skips the question, and if its daemon is running it restarts it on the new binary.
+`install.sh` downloads the binary for your OS and CPU from the latest GitHub release into `~/.local/bin/lasagna`, and tells you how to add that folder to your `PATH` if it isn't there. At a terminal it then asks "Check this machine now with lasagna setup?" and runs [setup](#setup) for you (it reads your answers from the terminal even under `curl | sh`). Say no, or run it from a script, and it prints the next step instead. If Lasagna is already set up it skips the question, and if its daemon is running it restarts it on the new binary. It doesn't matter which folder you run it from.
 
 That's the whole install:
 
@@ -30,25 +27,27 @@ go install github.com/vaibhavkaul/lasagna/cmd/lasagna@latest
 ## Setup
 
 ```sh
-cd ~/code/my-work-dir     # the folder that holds your repos
 lasagna setup
 ```
 
-`lasagna setup [workdir]` does four things:
+`lasagna setup` checks the machine and doesn't look for repos:
 
-1. **Finds your repos.** It looks two levels down (`--depth` changes that) for main checkouts. It skips worktrees, bare repos, hidden folders, `node_modules` and checkouts inside other checkouts.
-2. **Checks the machine.**
+1. **Checks.**
    - tmux is 3.4 or newer, and git is installed.
    - Claude Code is installed and logged in (`claude auth status`, which makes no API call).
    - `gh` is logged in.
-   - For each repo: its mise config is trusted, and if it uses git-crypt, its main checkout is unlocked.
+   - For each repo Lasagna knows: its mise config is trusted, and if it uses git-crypt, its main checkout is unlocked.
    - Jira: `acli` logged in (`acli jira auth status`), else an Atlassian connector shown as connected by `claude mcp list` (which can take tens of seconds, so it runs only here, with a minute's limit). Either passes; with neither, the check fails and names both fixes.
-3. **Offers fixes.** At a terminal it offers to run the ones it can (`claude auth login`, `gh auth login`, `mise trust`) and checks again. The rest are printed with the exact command, for example `git-crypt unlock <key file>`.
-4. **Writes the config** to `~/.lasagna/config.yaml`: the work dir, its repos, and how Jira is reached (`jira.via`: `acli`, `connector` or `none`, with `jira.checked`). Settings you add yourself (below) survive running setup again.
+2. **Offers fixes.** At a terminal it offers to run the ones it can (`claude auth login`, `gh auth login`, `mise trust`) and checks again. The rest are printed with the exact command, for example `git-crypt unlock <key file>`.
+3. **Notes how Jira is reached** in `~/.lasagna/config.yaml` (`jira.via`: `acli`, `connector` or `none`, with `jira.checked`). Every other setting is kept.
 
 With `acli`, the daemon creates tickets and refreshes their status. With the connector, the agents do both with their own Atlassian tools and report tickets through `ticket_link`; the daemon never runs `claude mcp list` and doesn't refresh those tickets. Run setup again after connecting either.
 
-A bare `lasagna` on a machine with no config runs setup first, in the current folder. Then it starts the daemon and opens the Mac app, or on other systems prints the web UI's link.
+**Where your code lives.** The first time the Mac app or the web UI opens, it asks how you use Lasagna. Everyday work starts at once in `~/Documents/Lasagna`. Developer asks where your code lives (a folder picker on the Mac, a typed path on the web) and saves it as `workdir` in the config; change it later in Settings > Your Lasagna. A Developer without one is asked again the next time the app opens. None of this depends on the folder Lasagna was started from. On a machine without the apps, `lasagna setup --code-folder <dir>` saves it.
+
+**Repos are learned, not scanned.** The first time a work's agent edits inside a git checkout (or runs a git command that changes one), the guard registers that checkout as a repo and makes the work's worktree of it. It skips worktrees, hidden folders, `node_modules` and the home folder itself. A repo a work needs on a machine that lacks it is cloned into that machine's code folder; see [cloud-machines.md](cloud-machines.md).
+
+A bare `lasagna` starts the daemon and opens the Mac app, or on other systems prints the web UI's link.
 
 ### Config
 
@@ -79,8 +78,8 @@ The daemon checks for a new release once a day (unless that's turned off). The M
 
 The daemon starts each work's Claude with three flags, for that one process, so your own settings and other Claude sessions are untouched:
 
-- `--add-dir <work dir>`: it can read every repo, and the work dir's own `CLAUDE.md` is loaded.
-- `--mcp-config <state>/mcp/<work>.json`: Lasagna's tools (`work_get`, `work_set_summary`, `ticket_link`, `ticket_create`, `pr_create`, `pr_link`, `link_add`, `attachments_list`, `work_create`, `work_move`, and the read-only `box_read`, `box_find` and `box_grep`), served by `lasagna mcp` for that work.
+- `--add-dir <code folder>`, when one is set: it can read your code, and the folder's own `CLAUDE.md` is loaded.
+- `--mcp-config <state>/mcp/<work>.json`: Lasagna's tools (`work_get`, `work_set_summary`, `ticket_link`, `ticket_create`, `pr_create`, `pr_link`, `link_add`, `repo_add`, `attachments_list`, `work_create`, `work_move`, and the read-only `box_read`, `box_find` and `box_grep`), served by `lasagna mcp` for that work.
 - `--settings <state>/claude-settings.json`: hooks that report the agent's status (`lasagna hook <event>`), a guard that keeps edits out of main checkouts (`lasagna hook guard`), a hook that records the docs it publishes, and permissions that allow Lasagna's tools so Claude doesn't ask about them.
 
 Each work's folder is also added as trusted in `~/.claude.json`, so Claude starts without asking whether to trust it. Only folders under `~/.lasagna` are added, and `lasagna uninstall` removes exactly those.

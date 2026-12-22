@@ -13,38 +13,50 @@ import (
 
 // Options for one run of setup.
 type Options struct {
-	Workdir string
-	Depth   int
-	Home    string // state dir the config goes in
-	In      io.Reader
-	Out     io.Writer
+	// CodeFolder, when set, is saved as where your code lives (a machine
+	// set up without its apps, like a cloud machine, says it here).
+	CodeFolder string
+	Home       string // state dir the config goes in
+	In         io.Reader
+	Out        io.Writer
 	// Interactive offers to run fixes that need the person's terminal.
 	Interactive bool
 	Run         Runner
 }
 
-// Run is `lasagna setup`: find the repos, check the machine, offer fixes,
-// write the config. Failed checks don't stop it: the config is written and
-// the list says what still needs doing.
+// Run is `lasagna setup`: check the machine and the repos Lasagna knows,
+// offer fixes, and note how Jira is reached. It doesn't look for repos:
+// Lasagna learns each one the first time a work's agent edits in it.
+// Failed checks don't stop it: the config is written and the list says
+// what still needs doing.
 func Run(o Options) (Config, error) {
 	if o.Run == nil {
 		o.Run = Exec
 	}
-	if o.Depth == 0 {
-		o.Depth = 2
+	// Every other setting is kept: the joined main, helpers, theme,
+	// updates and the rest.
+	cfg := Config{}
+	if prev, err := Load(o.Home); err == nil {
+		cfg = prev
 	}
-	dir, err := filepath.Abs(o.Workdir)
-	if err != nil {
-		return Config{}, err
+	if o.CodeFolder != "" {
+		dir, err := filepath.Abs(o.CodeFolder)
+		if err != nil {
+			return Config{}, err
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return Config{}, err
+		}
+		cfg.Workdir = dir
+		if cfg.Use.Mode == "" {
+			cfg.Use.Mode = "developer"
+		}
 	}
-	repos, err := Discover(dir, o.Depth)
-	if err != nil {
-		return Config{}, err
+	repos := cfg.Repos
+	if cfg.Workdir != "" {
+		fmt.Fprintf(o.Out, "Your code lives in %s.\n", cfg.Workdir)
 	}
-	fmt.Fprintf(o.Out, "Work dir %s: %d repos\n", dir, len(repos))
-	for _, r := range repos {
-		fmt.Fprintf(o.Out, "  %s\n", r.Name)
-	}
+	fmt.Fprintf(o.Out, "Lasagna knows %d repos.\n", len(repos))
 
 	checks := Checks(o.Run, repos)
 	in := bufio.NewReader(o.In)
@@ -79,13 +91,6 @@ func Run(o Options) (Config, error) {
 		}
 	}
 
-	// A rerun refreshes the work dir and its repos and keeps every other
-	// setting: the joined main, helpers, theme, updates and the rest.
-	cfg := Config{}
-	if prev, err := Load(o.Home); err == nil {
-		cfg = prev
-	}
-	cfg.Workdir, cfg.Repos = dir, repos
 	for _, c := range checks {
 		if c.Name == "Jira" {
 			cfg.Jira.Via, cfg.Jira.Checked = c.Value, time.Now().UTC().Format(time.RFC3339)

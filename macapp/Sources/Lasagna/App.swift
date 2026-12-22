@@ -206,6 +206,9 @@ struct RootView: View {
         @Bindable var store = store
         VStack(spacing: 0) {
             content
+                .sheet(isPresented: Binding(get: { store.showsWelcome }, set: { if !$0 { store.welcomeLater = true } })) {
+                    WelcomeSheet()
+                }
         }
         .overlay {
             if store.showSwitcher && !store.daemonDown {

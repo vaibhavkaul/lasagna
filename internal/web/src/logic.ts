@@ -76,10 +76,12 @@ export function approvalVerb(a: ApprovalLike) {
   if (a.kind === 'pr_create') return a.draft ? 'open a draft PR' : 'open a PR';
   if (a.kind === 'ticket_create') return 'create a ticket';
   if (a.kind === 'work_move') return 'move this work';
+  if (a.kind === 'repo_secrets') return 'copy secrets';
   return 'do something';
 }
 // " in billing-service", " in Jira WEB" or " to mini", or "".
 export function approvalPlace(a: ApprovalLike) {
+  if (a.kind === 'repo_secrets') return ' of ' + a.repo + ' to ' + a.machine;
   if (a.repo) return ' in ' + a.repo;
   if (a.space) return ' in Jira ' + a.space;
   if (a.machine) return ' to ' + a.machine;

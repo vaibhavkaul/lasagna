@@ -7,7 +7,10 @@ import { api } from './common';
 
 export type UseShow = { results: boolean; repos: boolean; changes: boolean; prs: boolean; branches: boolean; terminal: boolean };
 export type WorkKind = { label: string; prompt: string };
-export type Use = { mode: string; show: UseShow; custom: boolean; folder: string; kinds: WorkKind[] };
+// code_folder is where your code lives; ask is what the apps ask on
+// opening ('mode' on first run, 'code' for Developer without a code
+// folder); code_suggest is a likely code folder to offer.
+export type Use = { mode: string; show: UseShow; custom: boolean; folder: string; kinds: WorkKind[]; code_folder?: string; ask?: string; code_suggest?: string };
 
 let state: Use = {
   mode: 'developer', custom: false, folder: '', kinds: [],
@@ -27,8 +30,8 @@ export const title = (mode: string) => (mode === 'everyday' ? 'Everyday work' : 
 export function load() { return api('/use').then(take).catch(() => {}); }
 export function onEvent(u: Use | undefined) { if (u) take(u); }
 // change picks a mode (resetting its switches), sets the switches, or sets
-// the folder.
-export async function change(req: { mode?: string; show?: UseShow; folder?: string }) { take(await api('/use', { method: 'PUT', body: req })); }
+// the folder or the code folder.
+export async function change(req: { mode?: string; show?: UseShow; folder?: string; code_folder?: string }) { take(await api('/use', { method: 'PUT', body: req })); }
 
 // useUse re-renders a component when the setting changes.
 export function useUse() {

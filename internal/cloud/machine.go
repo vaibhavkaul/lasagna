@@ -24,8 +24,8 @@ const MainPort = 7434
 // tunnel or relay listens on.
 const MainSocket = ".lasagna/main.sock"
 
-// MachineWorkdir is the machine's work dir, relative to its home: where
-// repos are cloned and `lasagna setup` looks.
+// MachineWorkdir is where the machine's code lives, relative to its home:
+// where repos are cloned for its works.
 const MachineWorkdir = "work"
 
 // LasagnaBin is where install.sh puts lasagna on the box.
@@ -115,9 +115,9 @@ tmux_ok || { echo "tmux is still older than 3.4" >&2; exit 1; }`
 const TmuxSourceVersion = "3.5a"
 
 // MachineSetup makes the box's Lasagna config when it has none (`lasagna
-// setup` on its work dir, without a terminal) and prints its version.
+// setup` with its code folder, without a terminal) and prints its version.
 const MachineSetup = `mkdir -p "$HOME/` + MachineWorkdir + `" && export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH" && ` +
-	`{ [ -f "$HOME/.lasagna/config.yaml" ] || ` + LasagnaBin + ` setup "$HOME/` + MachineWorkdir + `" </dev/null >/dev/null 2>&1; } && ` +
+	`{ [ -f "$HOME/.lasagna/config.yaml" ] || ` + LasagnaBin + ` setup --code-folder "$HOME/` + MachineWorkdir + `" </dev/null >/dev/null 2>&1; } && ` +
 	LasagnaBin + ` version`
 
 // DaemonScript keeps the box's daemon running: on a host with systemd (and

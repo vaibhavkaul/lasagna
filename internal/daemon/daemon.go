@@ -448,7 +448,7 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	cfg := s.config()
 	// Every work starts in Lasagna's scratch space; with Your Lasagna's
 	// Repos off its agent isn't handed the work dir's repos.
-	use := useOf(cfg.Use)
+	use := useOf(cfg)
 	plain := !use.Show.Repos
 	if req.Plain != nil {
 		plain = *req.Plain
@@ -995,8 +995,9 @@ func (s *Server) SetPinned(id string, pinned bool) (api.Work, error) {
 	return w, err
 }
 
-// AddRepo makes a worktree of one of the work dir's repos inside the work's
-// folder, on the work's branch.
+// AddRepo makes a worktree of one of the repos Lasagna knows inside the
+// work's folder, on the work's branch. On a joined machine, a repo only
+// the main has is cloned here first.
 func (s *Server) AddRepo(id, name string) (api.Work, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
@@ -1011,12 +1012,23 @@ func (s *Server) AddRepo(id, name string) (api.Work, error) {
 	}
 	cfg := s.config()
 	ref, ok := cfg.Repo(name)
+	cloned := false
+	if !ok {
+		// On a joined machine, a repo the main has is cloned here.
+		if origin := s.originFromMain(name); origin != "" {
+			ref, cloned, err = s.repoFor(name, origin)
+			if err != nil {
+				return api.Work{}, err
+			}
+			ok = true
+		}
+	}
 	if !ok {
 		var names []string
 		for _, r := range cfg.Repos {
 			names = append(names, r.Name)
 		}
-		return api.Work{}, badRequestf("%q is not a repo of the work dir (%s); run `lasagna setup` if it is new", name, strings.Join(names, ", "))
+		return api.Work{}, badRequestf("Lasagna doesn't know a repo called %q yet (it knows: %s). Edit a file in its checkout and Lasagna picks it up.", name, strings.Join(names, ", "))
 	}
 	repo, err := worktree.Open(ref.Path)
 	if err != nil {
@@ -1024,12 +1036,19 @@ func (s *Server) AddRepo(id, name string) (api.Work, error) {
 	}
 	branch := work.Branch(w)
 	path := filepath.Join(w.Folder, name)
-	if _, err := repo.Create(branch, path); err != nil {
+	create := repo.Create
+	if cloned {
+		create = repo.CreateLocked // its git-crypt key comes from the main
+	}
+	if _, err := create(branch, path); err != nil {
 		return api.Work{}, err
 	}
 	if err := s.Store.AddRepo(id, api.WorkRepo{Name: name, Path: repo.Root, Worktree: path, Branch: branch}); err != nil {
 		_ = repo.Remove(path)
 		return api.Work{}, err
+	}
+	if cloned {
+		s.clonedForWork(id, name)
 	}
 	return s.changed(id)
 }

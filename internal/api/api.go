@@ -199,6 +199,10 @@ const (
 	// ApprovalMove is a work's agent asking to move the work to another
 	// machine (Machine). It is always asked: no Approvals setting skips it.
 	ApprovalMove = "work_move"
+	// ApprovalSecrets is the main offering to copy a repo's git-crypt key
+	// and .env files (Repo) to the machine (Machine) it was just cloned
+	// on for the work.
+	ApprovalSecrets = "repo_secrets"
 )
 
 // Approval is something a work's agent asked to do that other people will
@@ -791,7 +795,23 @@ type Use struct {
 	Folder string `json:"folder"`
 	// Kinds are the kinds of work New work suggests.
 	Kinds []WorkKind `json:"kinds"`
+	// CodeFolder is where your code lives: where Lasagna looks for repos
+	// and clones new ones. Works' agents can read it.
+	CodeFolder string `json:"code_folder"`
+	// Ask is what the apps ask when they open: UseAskMode (first run:
+	// Everyday work or Developer), UseAskCode (Developer without a code
+	// folder), or nothing.
+	Ask string `json:"ask,omitempty"`
+	// CodeSuggest is a likely code folder to offer while none is set: the
+	// first of ~/code, ~/src, ~/Developer and ~/Projects that exists.
+	CodeSuggest string `json:"code_suggest,omitempty"`
 }
+
+// What the apps ask when they open (Use.Ask).
+const (
+	UseAskMode = "mode"
+	UseAskCode = "code"
+)
 
 // UseShow is what the apps show. A part that is off still shows on a work
 // that has it (a PR card on a work with a PR). Repos off also starts new
@@ -819,6 +839,8 @@ type SetUse struct {
 	Mode   string   `json:"mode,omitempty"`
 	Show   *UseShow `json:"show,omitempty"`
 	Folder *string  `json:"folder,omitempty"`
+	// CodeFolder must be a folder that exists; "" clears it.
+	CodeFolder *string `json:"code_folder,omitempty"`
 }
 
 // SetAppearance is PUT /appearance; an empty field is left as it is.
@@ -1214,6 +1236,8 @@ type BranchBackup struct {
 type Moved struct {
 	Work
 	Backups []BranchBackup `json:"backups,omitempty"`
+	// Cloned are the repos the target cloned for the work.
+	Cloned []string `json:"cloned,omitempty"`
 }
 
 // MoveBundle is what moves with a work from one machine to another: what
@@ -1246,6 +1270,8 @@ type MoveRepo struct {
 	Name     string `json:"name"`
 	Branch   string `json:"branch"`
 	Worktree string `json:"worktree,omitempty"`
+	// Origin is where a machine without the repo clones it from.
+	Origin string `json:"origin,omitempty"`
 }
 
 // MoveDone is the "work.move.done" request: the work that moved, and the
@@ -1346,6 +1372,9 @@ const (
 	// FeatureAgentMove: "work.move.check" says which repos the machine
 	// lacks (MoveCheck.Missing).
 	FeatureAgentMove = "agent-move"
+	// FeatureCloneRepos: "work.move.in" clones the repos the machine
+	// lacks, and it takes a repo's secrets at /works/{id}/repo-secrets.
+	FeatureCloneRepos = "clone-repos"
 )
 
 // NodeUpdate is an update of a joined machine started from the main: its

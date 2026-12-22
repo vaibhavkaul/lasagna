@@ -12,9 +12,19 @@ struct UseInfo: Codable, Equatable {
     var folder: String
     /// The kinds of work New work suggests.
     var kinds: [WorkKind]?
+    /// Where your code lives: repos are cloned here and agents can read
+    /// it. Empty until chosen.
+    var codeFolder: String?
+    /// What the app asks on opening: "mode" on first run, "code" for
+    /// Developer without a code folder.
+    var ask: String?
+    /// A likely code folder to offer while none is set.
+    var codeSuggest: String?
 
     static let everyday = "everyday"
     static let developer = "developer"
+    static let askMode = "mode"
+    static let askCode = "code"
 
     /// Until the daemon says otherwise: Developer, the app as it was.
     static let initial = UseInfo(mode: developer, show: UseShow(results: true, repos: true, changes: true, prs: true, branches: true, terminal: true),

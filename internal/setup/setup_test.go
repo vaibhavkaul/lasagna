@@ -20,31 +20,6 @@ func mkrepo(t *testing.T, path string) {
 	}
 }
 
-func TestDiscover(t *testing.T) {
-	w := t.TempDir()
-	mkrepo(t, filepath.Join(w, "api"))
-	mkrepo(t, filepath.Join(w, "org", "web"))              // depth 2
-	mkrepo(t, filepath.Join(w, "a", "b", "deep"))          // depth 3: too deep
-	mkrepo(t, filepath.Join(w, "api", "vendor", "nested")) // inside a checkout
-	mkrepo(t, filepath.Join(w, ".hidden", "x"))            // hidden
-	mkrepo(t, filepath.Join(w, "node_modules", "pkg"))     // node_modules
-	os.MkdirAll(filepath.Join(w, "api-wt"), 0o755)         // a worktree: .git is a file
-	os.WriteFile(filepath.Join(w, "api-wt", ".git"), []byte("gitdir: x\n"), 0o644)
-	os.Symlink(filepath.Join(w, "api"), filepath.Join(w, "link"))
-
-	repos, err := Discover(w, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, r := range repos {
-		names = append(names, r.Name)
-	}
-	if got := strings.Join(names, ","); got != "api,web" {
-		t.Fatalf("repos = %s, want api,web", got)
-	}
-}
-
 func TestChecks(t *testing.T) {
 	w := t.TempDir()
 	repo := filepath.Join(w, "svc")
@@ -153,12 +128,12 @@ func TestMutagenCheck(t *testing.T) {
 	}
 }
 
-// A rerun picks up a newly cloned repo and keeps every other setting.
+// A rerun keeps the repos Lasagna learned and every other setting, and
+// --code-folder sets where the code lives on a machine without apps.
 func TestRerunKeepsSettings(t *testing.T) {
 	w, home := t.TempDir(), t.TempDir()
-	mkrepo(t, filepath.Join(w, "api"))
 	off := false
-	prev := Config{Workdir: w, Repos: []Repo{{Name: "api", Path: filepath.Join(w, "api")}},
+	prev := Config{Repos: []Repo{{Name: "api", Path: filepath.Join(w, "api")}},
 		Remote:     Remote{Main: "http://main:7433", Name: "mini"},
 		Helpers:    Helpers{Enabled: &off},
 		Appearance: Appearance{Theme: "terminal"},
@@ -167,13 +142,12 @@ func TestRerunKeepsSettings(t *testing.T) {
 	if err := Save(home, prev); err != nil {
 		t.Fatal(err)
 	}
-	mkrepo(t, filepath.Join(w, "web"))
 	run := func(string, string, ...string) (string, error) { return "", errors.New("not here") }
-	cfg, err := Run(Options{Workdir: w, Home: home, In: strings.NewReader(""), Out: io.Discard, Run: run})
+	cfg, err := Run(Options{CodeFolder: w, Home: home, In: strings.NewReader(""), Out: io.Discard, Run: run})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Repos) != 2 || cfg.Remote.Main != prev.Remote.Main || cfg.HelpersOn() ||
+	if len(cfg.Repos) != 1 || cfg.Workdir != w || cfg.Use.Mode != "developer" || cfg.Remote.Main != prev.Remote.Main || cfg.HelpersOn() ||
 		cfg.Appearance.Theme != "terminal" || !cfg.Updates.AutoInstall ||
 		cfg.Approvals.PRs != "drafts" || len(cfg.Approvals.Repos) != 1 {
 		t.Fatalf("config after rerun: %+v", cfg)

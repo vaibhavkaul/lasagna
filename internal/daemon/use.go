@@ -59,8 +59,9 @@ func defaultUseFolder() string {
 }
 
 // useOf is the setting as the apps see it: the mode's preset with the
-// user's changes on it.
-func useOf(u setup.Use) api.Use {
+// user's changes on it, and the code folder.
+func useOf(cfg setup.Config) api.Use {
+	u := cfg.Use
 	mode := useMode(u.Mode)
 	show := usePresets[mode]
 	custom := false
@@ -73,12 +74,36 @@ func useOf(u setup.Use) api.Use {
 	if folder == "" {
 		folder = defaultUseFolder()
 	}
-	return api.Use{Mode: mode, Show: show, Custom: custom, Folder: folder, Kinds: useKinds[mode]}
+	out := api.Use{Mode: mode, Show: show, Custom: custom, Folder: folder, Kinds: useKinds[mode], CodeFolder: cfg.Workdir}
+	if cfg.Workdir == "" {
+		out.CodeSuggest = suggestCodeFolder()
+	}
+	if mode == api.UseDeveloper && cfg.Workdir == "" {
+		out.Ask = api.UseAskCode
+		if u.Mode == "" {
+			out.Ask = api.UseAskMode
+		}
+	}
+	return out
 }
 
 // applyUse changes the setting as req says. A mode resets the switches to
 // its preset; switches are kept as their differences from the preset.
-func applyUse(u *setup.Use, req api.SetUse) error {
+func applyUse(cfg *setup.Config, req api.SetUse) error {
+	u := &cfg.Use
+	if req.CodeFolder != nil {
+		f := expandHome(strings.TrimSpace(*req.CodeFolder))
+		if f != "" {
+			if !filepath.IsAbs(f) {
+				return badRequestf("the folder %q needs a full path", f)
+			}
+			if st, err := os.Stat(f); err != nil || !st.IsDir() {
+				return badRequestf("there is no folder at %s", f)
+			}
+			f = filepath.Clean(f)
+		}
+		cfg.Workdir = f
+	}
 	if req.Mode != "" {
 		if _, ok := usePresets[req.Mode]; !ok {
 			return badRequestf("unknown mode %q: everyday or developer", req.Mode)
@@ -99,11 +124,7 @@ func applyUse(u *setup.Use, req api.SetUse) error {
 		}
 	}
 	if req.Folder != nil {
-		f := strings.TrimSpace(*req.Folder)
-		if rest, ok := strings.CutPrefix(f, "~/"); ok {
-			home, _ := os.UserHomeDir()
-			f = filepath.Join(home, rest)
-		}
+		f := expandHome(strings.TrimSpace(*req.Folder))
 		if f != "" && !filepath.IsAbs(f) {
 			return badRequestf("the folder %q needs a full path", f)
 		}
@@ -115,12 +136,35 @@ func applyUse(u *setup.Use, req api.SetUse) error {
 	return nil
 }
 
+// suggestCodeFolder is the first usual code folder that exists, or "".
+func suggestCodeFolder() string {
+	home, _ := os.UserHomeDir()
+	for _, d := range []string{"code", "src", "Developer", "Projects"} {
+		if st, err := os.Stat(filepath.Join(home, d)); err == nil && st.IsDir() {
+			return filepath.Join(home, d)
+		}
+	}
+	return ""
+}
+
+// expandHome turns a leading ~ into the home folder.
+func expandHome(f string) string {
+	home, _ := os.UserHomeDir()
+	if f == "~" {
+		return home
+	}
+	if rest, ok := strings.CutPrefix(f, "~/"); ok {
+		return filepath.Join(home, rest)
+	}
+	return f
+}
+
 // Use is GET /use.
-func (s *Server) Use() api.Use { return useOf(s.config().Use) }
+func (s *Server) Use() api.Use { return useOf(s.config()) }
 
 // SetUse changes Your Lasagna and tells every client.
 func (s *Server) SetUse(req api.SetUse) (api.Use, error) {
-	if err := s.updateConfig(true, func(cfg *setup.Config) error { return applyUse(&cfg.Use, req) }); err != nil {
+	if err := s.updateConfig(true, func(cfg *setup.Config) error { return applyUse(cfg, req) }); err != nil {
 		return api.Use{}, err
 	}
 	u := s.Use()

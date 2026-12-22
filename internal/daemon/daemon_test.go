@@ -246,7 +246,7 @@ func TestAddRepoAndSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.AddRepo(w.ID, "nope"); err == nil || !strings.Contains(err.Error(), "not a repo of the work dir") {
+	if _, err := c.AddRepo(w.ID, "nope"); err == nil || !strings.Contains(err.Error(), "doesn't know a repo called") {
 		t.Fatalf("unknown repo: err = %v", err)
 	}
 	w, err = c.AddRepo(w.ID, "tb")
