@@ -59,6 +59,9 @@ type Server struct {
 	// ClaudeConfig is Claude Code's ~/.claude.json, where work folders are
 	// pre-trusted. Empty means the real one.
 	ClaudeConfig string
+	// FindPorts finds the TCP ports a work's processes listen on, for its
+	// Running list. Nil asks lsof.
+	FindPorts PortFinder
 	// ApprovalWait is how long an agent's request waits for the user's yes
 	// or no before its call returns, saying Lasagna does it once they
 	// approve. Zero means three minutes. The approval itself never expires.
@@ -206,9 +209,11 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("DELETE /works/{id}", guard(s.deleteHandler))
 	mux.HandleFunc("POST /works/{id}/complete", guard(s.remoteOr(answerWork, s.completeHandler)))
 	mux.HandleFunc("GET /works/{id}/unsaved", guard(s.remoteOr(answerRaw, s.unsavedHandler)))
+	mux.HandleFunc("GET /works/{id}/output/files", guard(s.remoteOr(answerRaw, s.outputFilesHandler)))
 	mux.HandleFunc("GET /works/{id}/commands", guard(s.remoteOr(answerRaw, s.commandsHandler)))
 	mux.HandleFunc("POST /works/{id}/repos", guard(s.remoteOr(answerWork, s.addRepoHandler)))
 	mux.HandleFunc("POST /works/{id}/tickets", guard(s.remoteOr(answerWork, s.linkTicketHandler)))
+	mux.HandleFunc("POST /works/{id}/output", guard(s.outputHandler))
 	mux.HandleFunc("POST /works/{id}/tickets/new", guard(s.newTicketHandler))
 	mux.HandleFunc("POST /works/{id}/prs", guard(s.openPRHandler))
 	mux.HandleFunc("POST /works/{id}/box/prepare", guard(s.boxPrepareHandler))
@@ -233,6 +238,10 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("POST /works/{id}/linked-prs", guard(s.remoteOr(answerWork, s.linkPRHandler)))
 	mux.HandleFunc("DELETE /works/{id}/linked-prs", guard(s.remoteOr(answerWork, s.unlinkPRHandler)))
 	mux.HandleFunc("DELETE /works/{id}/links/{n}", guard(s.remoteOr(answerWork, s.deleteLinkHandler)))
+	mux.HandleFunc("PATCH /works/{id}/links/{n}", guard(s.remoteOr(answerWork, s.renameLinkHandler)))
+	mux.HandleFunc("GET /works/{id}/servers", guard(s.remoteOr(answerRaw, s.serversHandler)))
+	mux.HandleFunc("POST /works/{id}/servers", guard(s.remoteOr(answerRaw, s.addServerHandler)))
+	mux.HandleFunc("DELETE /works/{id}/servers", guard(s.remoteOr(answerRaw, s.removeServerHandler)))
 	mux.HandleFunc("POST /hooks", guard(s.hookHandler))
 	mux.HandleFunc("GET /events", guard(s.eventsHandler))
 	// Other machines join and connect on the node listener
@@ -264,6 +273,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /providers/aws/networks", guard(s.awsNetworksHandler))
 	mux.HandleFunc("GET /appearance", guard(s.appearanceHandler))
 	mux.HandleFunc("PUT /appearance", guard(s.setAppearanceHandler))
+	mux.HandleFunc("GET /use", guard(s.useHandler))
+	mux.HandleFunc("PUT /use", guard(s.setUseHandler))
 	mux.HandleFunc("GET /settings/approvals", guard(s.approvalSettingsHandler))
 	mux.HandleFunc("PUT /settings/approvals", guard(s.setApprovalSettingsHandler))
 	mux.HandleFunc("GET /helpers", guard(s.helpersHandler))
@@ -434,7 +445,19 @@ func (s *Server) Create(req api.CreateWork) (api.Work, error) {
 func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
+	cfg := s.config()
+	// Every work starts in Lasagna's scratch space; with Your Lasagna's
+	// Repos off its agent isn't handed the work dir's repos.
+	use := useOf(cfg)
+	plain := !use.Show.Repos
+	if req.Plain != nil {
+		plain = *req.Plain
+	}
 	summary := strings.TrimSpace(req.Summary)
+	if summary == "" {
+		// A blank work: its agent starts with nothing asked.
+		summary = work.BlankSummary
+	}
 	if summary == "" {
 		return api.Work{}, badRequest("a work needs a summary")
 	}
@@ -443,7 +466,6 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 			return api.Work{}, fmt.Errorf("parent work %s: %w", req.ParentID, err)
 		}
 	}
-	cfg := s.config()
 	var mate api.Teammate
 	if req.Pair != "" {
 		if cfg.Remote.Main != "" {
@@ -512,6 +534,9 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 		}
 		id = work.NewID()
 	}
+	// Every work runs here; its output folder is made the first time it
+	// saves something to keep (OutputFolder), a repo's worktree the first
+	// time it edits one.
 	folder := filepath.Join(s.StateDir, "work", id)
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return api.Work{}, err
@@ -531,8 +556,8 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 		status = api.StatusQueued
 	}
 	if _, err := s.Store.Insert(api.Work{ID: id, Summary: summary, Folder: folder, Session: id, Status: status,
-		ParentID: req.ParentID, Handoff: strings.TrimSpace(req.Handoff), TicketSpace: ticketSpace}); err != nil {
-		_ = os.RemoveAll(folder)
+		ParentID: req.ParentID, Handoff: strings.TrimSpace(req.Handoff), TicketSpace: ticketSpace, Plain: plain}); err != nil {
+		_ = s.removeFolder(api.Work{Folder: folder})
 		return api.Work{}, err
 	}
 	// From here a failure takes the half-made work away again.
@@ -619,7 +644,7 @@ func (s *Server) takePlanMode(id string) bool {
 func (s *Server) abandon(w api.Work) {
 	_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
 	_ = s.Store.Delete(w.ID)
-	_ = os.RemoveAll(w.Folder)
+	_ = s.removeFolder(w)
 	s.emit(api.Event{Type: "removed", ID: w.ID})
 }
 
@@ -864,6 +889,9 @@ func (s *Server) start(w api.Work, command, prompt string) error {
 	}
 	if isClaude(command) {
 		workdir := s.config().Workdir
+		if w.Plain {
+			workdir = ""
+		}
 		flags, err := s.claudeFlags(w, workdir)
 		if err != nil {
 			return err
@@ -967,8 +995,9 @@ func (s *Server) SetPinned(id string, pinned bool) (api.Work, error) {
 	return w, err
 }
 
-// AddRepo makes a worktree of one of the work dir's repos inside the work's
-// folder, on the work's branch.
+// AddRepo makes a worktree of one of the repos Lasagna knows inside the
+// work's folder, on the work's branch. On a joined machine, a repo only
+// the main has is cloned here first.
 func (s *Server) AddRepo(id, name string) (api.Work, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
@@ -983,12 +1012,23 @@ func (s *Server) AddRepo(id, name string) (api.Work, error) {
 	}
 	cfg := s.config()
 	ref, ok := cfg.Repo(name)
+	cloned := false
+	if !ok {
+		// On a joined machine, a repo the main has is cloned here.
+		if origin := s.originFromMain(name); origin != "" {
+			ref, cloned, err = s.repoFor(name, origin)
+			if err != nil {
+				return api.Work{}, err
+			}
+			ok = true
+		}
+	}
 	if !ok {
 		var names []string
 		for _, r := range cfg.Repos {
 			names = append(names, r.Name)
 		}
-		return api.Work{}, badRequestf("%q is not a repo of the work dir (%s); run `lasagna setup` if it is new", name, strings.Join(names, ", "))
+		return api.Work{}, badRequestf("Lasagna doesn't know a repo called %q yet (it knows: %s). Edit a file in its checkout and Lasagna picks it up.", name, strings.Join(names, ", "))
 	}
 	repo, err := worktree.Open(ref.Path)
 	if err != nil {
@@ -996,12 +1036,19 @@ func (s *Server) AddRepo(id, name string) (api.Work, error) {
 	}
 	branch := work.Branch(w)
 	path := filepath.Join(w.Folder, name)
-	if _, err := repo.Create(branch, path); err != nil {
+	create := repo.Create
+	if cloned {
+		create = repo.CreateLocked // its git-crypt key comes from the main
+	}
+	if _, err := create(branch, path); err != nil {
 		return api.Work{}, err
 	}
 	if err := s.Store.AddRepo(id, api.WorkRepo{Name: name, Path: repo.Root, Worktree: path, Branch: branch}); err != nil {
 		_ = repo.Remove(path)
 		return api.Work{}, err
+	}
+	if cloned {
+		s.clonedForWork(id, name)
 	}
 	return s.changed(id)
 }

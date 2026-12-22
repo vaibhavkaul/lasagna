@@ -78,6 +78,7 @@ export function ApprovalCard({ a, ro }: { a: any; ro: boolean }) {
 function approvalHead(a: any) {
   if (a.kind === 'pr_create') return a.draft ? 'Open a draft pull request' : 'Open a pull request';
   if (a.kind === 'work_move') return 'Move this work to ' + a.machine;
+  if (a.kind === 'repo_secrets') return 'Copy ' + a.repo + "'s secrets to " + a.machine;
   return 'Create a ticket';
 }
 

@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +8,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -19,7 +17,6 @@ import (
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
-	"github.com/vaibhavkaul/lasagna/internal/gitdiff"
 	"github.com/vaibhavkaul/lasagna/internal/helpers"
 	"github.com/vaibhavkaul/lasagna/internal/links"
 	"github.com/vaibhavkaul/lasagna/internal/store"
@@ -485,47 +482,6 @@ func friendly(what string, err error) error {
 
 // ---- who will review a work ----
 
-// changed is what a work changed in each repo, as owner/name and paths.
-func (s *Server) changedFor(w api.Work) []teammates.Changed {
-	if isRemote(w.ID) {
-		return s.remoteChanged(w)
-	}
-	var out []teammates.Changed
-	for _, r := range w.Repos {
-		repo := s.ownerName(r.Path)
-		if repo == "" || r.Worktree == "" {
-			continue
-		}
-		out = append(out, teammates.Changed{Repo: repo, Paths: changedPaths(r.Worktree)})
-	}
-	return out
-}
-
-// changedPaths lists the files a worktree changed since its base,
-// committed or not, and new ones.
-func changedPaths(dir string) []string {
-	git := func(args ...string) []string {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-		var out bytes.Buffer
-		cmd.Stdout = &out
-		if cmd.Run() != nil {
-			return nil
-		}
-		return strings.Fields(out.String())
-	}
-	var paths []string
-	if base := gitdiff.Base(dir); base != "" {
-		paths = git("diff", "--name-only", base)
-	}
-	paths = append(paths, git("ls-files", "--others", "--exclude-standard")...)
-	if len(paths) > 500 {
-		paths = paths[:500]
-	}
-	return paths
-}
-
 // prReviewers are the reviewers asked on a work's open PRs, and the first
 // open PR, read at most every five minutes. fresh false uses what was read
 // last, without asking GitHub.
@@ -588,14 +544,15 @@ func (s *Server) prReviewers(w api.Work, fresh bool) prAsked {
 	return got
 }
 
-// WorkReviewers is who will likely review a work.
+// WorkReviewers is who will review a work: those the user asked, and
+// those asked on its PR.
 func (s *Server) WorkReviewers(w api.Work, fresh bool) api.WorkReviewers {
 	tms := s.Teammates().Teammates
 	if len(tms) == 0 {
 		return api.WorkReviewers{Reviewers: []api.WorkReviewer{}}
 	}
 	how, _ := s.Store.WorkReviewers(w.ID)
-	return teammates.Reviewers(tms, teammates.Suggest(tms, s.changedFor(w)), s.prReviewers(w, fresh).logins, how)
+	return teammates.Reviewers(tms, s.prReviewers(w, fresh).logins, how)
 }
 
 // SetWorkReviewer adds a teammate to a work's reviewers, or takes one off.

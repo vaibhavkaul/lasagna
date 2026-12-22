@@ -1,0 +1,260 @@
+package daemon
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"net"
+	"net/http"
+	"net/url"
+	"os/exec"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/doclinks"
+)
+
+// Listen is a TCP port a process listens on, and the process's command.
+type Listen struct {
+	Port    int
+	Command string
+}
+
+// PortFinder lists the TCP ports the given processes listen on.
+type PortFinder func(pids []int) []Listen
+
+// AddServer records something the work's agent runs at a web address, by
+// name; the same address again renames it.
+func (s *Server) AddServer(id string, req api.AddServer) ([]api.WorkServer, error) {
+	raw := strings.TrimSpace(req.URL)
+	if !isWebURL(raw) {
+		return nil, badRequest("a server needs an http or https address")
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = doclinks.Title(raw)
+	}
+	if _, err := s.Store.Get(id); err != nil {
+		return nil, err
+	}
+	if err := s.Store.AddServer(id, doclinks.Normalize(raw), name, raw); err != nil {
+		return nil, err
+	}
+	return s.Servers(id)
+}
+
+// RemoveServer forgets one of the work's servers, by its address or name.
+func (s *Server) RemoveServer(id, key string) ([]api.WorkServer, error) {
+	key = strings.TrimSpace(key)
+	ok, err := s.Store.RemoveServer(id, doclinks.Normalize(key), key)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, badRequestf("this work has no server %q", key)
+	}
+	return s.Servers(id)
+}
+
+// Servers lists what a work runs at web addresses: those its agent named,
+// then ports its processes listen on that none of those covers, each
+// with whether it answers now.
+func (s *Server) Servers(id string) ([]api.WorkServer, error) {
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.Store.Servers(id)
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []api.WorkServer{}
+	}
+	if w.Status != api.StatusCompleted && w.Session != "" {
+		find := s.FindPorts
+		if find == nil {
+			find = lsofPorts
+		}
+		covered := map[int]bool{}
+		for _, v := range out {
+			if p := localPort(v.URL); p > 0 {
+				covered[p] = true
+			}
+		}
+		for _, l := range find(s.sessionPIDs(w.Session)) {
+			if covered[l.Port] {
+				continue
+			}
+			covered[l.Port] = true
+			out = append(out, api.WorkServer{Name: l.Command, URL: "http://localhost:" + strconv.Itoa(l.Port), Detected: true})
+		}
+	}
+	var wg sync.WaitGroup
+	for i := range out {
+		wg.Add(1)
+		go func(v *api.WorkServer) {
+			defer wg.Done()
+			v.Up = answers(v.URL)
+		}(&out[i])
+	}
+	wg.Wait()
+	return out, nil
+}
+
+// localPort is the port of an address on this machine, else 0.
+func localPort(raw string) int {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return 0
+	}
+	switch u.Hostname() {
+	case "localhost", "127.0.0.1", "0.0.0.0", "::1", "::":
+	default:
+		return 0
+	}
+	p, _ := strconv.Atoi(hostPort(u))
+	return p
+}
+
+// hostPort is a URL's port, or its scheme's.
+func hostPort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	return "80"
+}
+
+// answers is whether something accepts a connection at the address now.
+func answers(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	c, err := net.DialTimeout("tcp", net.JoinHostPort(u.Hostname(), hostPort(u)), 400*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+// sessionPIDs are the processes of a work's tmux session: its panes'
+// and all their descendants.
+func (s *Server) sessionPIDs(session string) []int {
+	out, err := s.Tmux.Run("list-panes", "-s", "-t", "="+session, "-F", "#{pane_pid}")
+	if err != nil {
+		return nil
+	}
+	seen := map[int]bool{}
+	var pids []int
+	for _, f := range strings.Fields(out) {
+		if p, err := strconv.Atoi(f); err == nil && !seen[p] {
+			seen[p] = true
+			pids = append(pids, p)
+		}
+	}
+	if len(pids) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ps, err := exec.CommandContext(ctx, "ps", "-A", "-o", "pid=,ppid=").Output()
+	if err != nil {
+		return pids
+	}
+	children := map[int][]int{}
+	sc := bufio.NewScanner(bytes.NewReader(ps))
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) != 2 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(f[0])
+		ppid, err2 := strconv.Atoi(f[1])
+		if err1 == nil && err2 == nil {
+			children[ppid] = append(children[ppid], pid)
+		}
+	}
+	for i := 0; i < len(pids); i++ {
+		for _, c := range children[pids[i]] {
+			if !seen[c] {
+				seen[c] = true
+				pids = append(pids, c)
+			}
+		}
+	}
+	return pids
+}
+
+// lsofPorts asks lsof which TCP ports the processes listen on. Without
+// lsof it finds none.
+func lsofPorts(pids []int) []Listen {
+	if len(pids) == 0 {
+		return nil
+	}
+	list := make([]string, len(pids))
+	for i, p := range pids {
+		list[i] = strconv.Itoa(p)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, "lsof", "-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-p", strings.Join(list, ","), "-Fcn").Output()
+	return parseLsof(out)
+}
+
+// parseLsof reads lsof -F c,n output: a process's command, then the
+// addresses it listens on.
+func parseLsof(out []byte) []Listen {
+	var found []Listen
+	seen := map[int]bool{}
+	command := ""
+	for _, line := range strings.Split(string(out), "\n") {
+		if line == "" {
+			continue
+		}
+		switch line[0] {
+		case 'c':
+			command = line[1:]
+		case 'n':
+			i := strings.LastIndex(line, ":")
+			if i < 0 {
+				continue
+			}
+			p, err := strconv.Atoi(line[i+1:])
+			if err != nil || seen[p] {
+				continue
+			}
+			seen[p] = true
+			found = append(found, Listen{Port: p, Command: command})
+		}
+	}
+	sort.Slice(found, func(i, j int) bool { return found[i].Port < found[j].Port })
+	return found
+}
+
+func (s *Server) serversHandler(w http.ResponseWriter, r *http.Request) {
+	list, err := s.Servers(r.PathValue("id"))
+	reply(w, http.StatusOK, list, err)
+}
+
+func (s *Server) addServerHandler(w http.ResponseWriter, r *http.Request) {
+	var req api.AddServer
+	if !decode(w, r, &req) {
+		return
+	}
+	list, err := s.AddServer(r.PathValue("id"), req)
+	reply(w, http.StatusOK, list, err)
+}
+
+func (s *Server) removeServerHandler(w http.ResponseWriter, r *http.Request) {
+	list, err := s.RemoveServer(r.PathValue("id"), r.URL.Query().Get("key"))
+	reply(w, http.StatusOK, list, err)
+}

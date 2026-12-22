@@ -130,7 +130,7 @@ struct LasagnaCommands: Commands {
         CommandMenu("Work") {
             Button(pane.showTerminal ? "Show Chat" : "Show Terminal") { pane.showTerminal.toggle() }
                 .keyboardShortcut("t")
-                .disabled(current == nil)
+                .disabled(current == nil || !(store.use.show.terminal || pane.showTerminal))
             Button("Edit Summary") { pane.editingSummary = true }
                 .keyboardShortcut("e")
                 .disabled(current == nil || current?.isOffline == true)
@@ -180,6 +180,7 @@ struct LasagnaCommands: Commands {
                 .disabled(pane.isPopout)
             Button(pane.showDetails ? "Hide Details" : "Show Details") { pane.showDetails.toggle() }
                 .keyboardShortcut("0", modifiers: [.command, .option])
+                .disabled(!store.use.show.results)
             Divider()
             Button("Arrange Work Windows") { store.arrangeWorkWindows() }
                 .disabled(store.popouts.isEmpty)
@@ -205,6 +206,9 @@ struct RootView: View {
         @Bindable var store = store
         VStack(spacing: 0) {
             content
+                .sheet(isPresented: Binding(get: { store.showsWelcome }, set: { if !$0 { store.welcomeLater = true } })) {
+                    WelcomeSheet()
+                }
         }
         .overlay {
             if store.showSwitcher && !store.daemonDown {
@@ -267,7 +271,7 @@ struct RootView: View {
                 } else if let w = store.selected {
                     WorkView(work: w)
                         .id(w.id)
-                    if store.showDetails {
+                    if store.showDetails && store.use.show.results {
                         ResizeHandle(width: $store.detailsWidth, pane: .details, direction: -1)
                         RightPanel(work: w)
                             .equatable()
@@ -290,7 +294,7 @@ struct RootView: View {
                     // Over the work, clear of the sidebar.
                     ApprovalBar()
                         .padding(.leading, store.sidebarCollapsed ? 0 : store.sidebarWidth)
-                        .padding(.trailing, store.showDetails && store.selected != nil && !store.showWorkflows && !store.showTeammates
+                        .padding(.trailing, store.showDetails && store.use.show.results && store.selected != nil && !store.showWorkflows && !store.showTeammates
                                  ? store.detailsWidth : 0)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }

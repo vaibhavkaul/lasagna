@@ -207,6 +207,17 @@ final class DaemonClient: @unchecked Sendable {
         try await call("POST", work(id) + "/links", ["url": url, "title": title])
     }
 
+    func renameLink(_ id: String, n: Int, title: String) async throws -> Work {
+        try await call("PATCH", work(id) + "/links/\(n)", ["title": title])
+    }
+
+    func servers(_ id: String) async throws -> [WorkServer] { (try await get(work(id) + "/servers") as [WorkServer]?) ?? [] }
+
+    func removeServer(_ id: String, key: String) async throws -> [WorkServer] {
+        let q = key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+?"))) ?? key
+        return try JSON.decoder.decode([WorkServer].self, from: try await send(request("DELETE", work(id) + "/servers?key=" + q)))
+    }
+
     func deleteLink(_ id: String, n: Int) async throws -> Work {
         try JSON.decoder.decode(Work.self, from: try await send(request("DELETE", work(id) + "/links/\(n)")))
     }
@@ -219,12 +230,15 @@ final class DaemonClient: @unchecked Sendable {
     }
 
     func commands(_ id: String) async throws -> [SlashCommand] { try await get(work(id) + "/commands") }
+    /// What a work's output folder holds, for Complete to list.
+    func outputFiles(_ id: String) async throws -> [OutputFile] { (try await get(work(id) + "/output/files") as [OutputFile]?) ?? [] }
     func unsaved(_ id: String) async throws -> [Unsaved] { (try await get(work(id) + "/unsaved") as [Unsaved]?) ?? [] }
 
     /// Completes a work. A work holding unsaved work is refused with 409
     /// unless discard.
-    func complete(_ id: String, discard: Bool) async throws -> Work {
-        try await call("POST", work(id) + "/complete", ["discard": discard])
+    func complete(_ id: String, discard: Bool, trash: [String] = []) async throws -> Work {
+        struct Body: Encodable { var discard: Bool; var trash: [String] }
+        return try await call("POST", work(id) + "/complete", Body(discard: discard, trash: trash))
     }
 
     func decide(_ approvalID: String, approve: Bool) async throws {
@@ -347,6 +361,17 @@ final class DaemonClient: @unchecked Sendable {
         body["mode"] = mode
         body["theme"] = theme
         return try AppearanceInfo.decode(try await send(request("PUT", "/appearance", body: try JSONEncoder().encode(body))))
+    }
+    /// Settings > Your Lasagna.
+    func use() async throws -> UseInfo {
+        try JSON.decoder.decode(UseInfo.self, from: try await send(request("GET", "/use")))
+    }
+    /// Picks a mode (resetting its switches), sets the switches, the
+    /// folder ("" for the default) or the code folder; nil leaves each as
+    /// it is.
+    func setUse(mode: String? = nil, show: UseShow? = nil, folder: String? = nil, codeFolder: String? = nil) async throws -> UseInfo {
+        struct Set: Encodable { var mode: String?; var show: UseShow?; var folder: String?; var codeFolder: String? }
+        return try await call("PUT", "/use", Set(mode: mode, show: show, folder: folder, codeFolder: codeFolder))
     }
     func setWeb(_ on: Bool) async throws -> WebStatus { try await call("POST", "/web", ["enabled": on]) }
     func invite() async throws -> NodeInvite { try await call("POST", "/nodes/invite", [String: String]()) }

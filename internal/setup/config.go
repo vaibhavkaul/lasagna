@@ -1,5 +1,5 @@
-// Package setup is onboarding: find the repos in a work dir, check that the
-// machine can run agents in them, and write the node's config.
+// Package setup is the node's config, and the checks that the machine can
+// run agents in the repos Lasagna knows.
 package setup
 
 import (
@@ -10,7 +10,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Repo is one main checkout in the work dir.
+// Repo is one main checkout Lasagna knows: learned the first time a work's
+// agent edited in it, or cloned there for a work.
 type Repo struct {
 	Name string `yaml:"name"`
 	Path string `yaml:"path"`
@@ -26,6 +27,8 @@ type RepoBuildBox struct {
 
 // Config is the node's config file.
 type Config struct {
+	// Workdir is where your code lives (Your Lasagna): where Lasagna
+	// clones repos and works' agents can look. Empty until chosen.
 	Workdir string `yaml:"workdir"`
 	Repos   []Repo `yaml:"repos"`
 	Jira    Jira   `yaml:"jira,omitempty"`
@@ -49,6 +52,17 @@ type Config struct {
 	// Approvals is what Lasagna approves without asking: PRs, tickets,
 	// and the repos and Jira spaces that applies to.
 	Approvals Approvals `yaml:"approvals,omitempty"`
+	// Use is how this machine's Lasagna is used: Settings > Your Lasagna.
+	Use Use `yaml:"use,omitempty"`
+}
+
+// Use is the Your Lasagna setting. Mode is developer (unset) or everyday;
+// Show holds only the switches turned away from the mode's preset; Folder
+// is where works without repos start (unset means ~/Documents/Lasagna).
+type Use struct {
+	Mode   string          `yaml:"mode,omitempty"`
+	Show   map[string]bool `yaml:"show,omitempty"`
+	Folder string          `yaml:"folder,omitempty"`
 }
 
 // Approvals is the Approvals setting. PRs is ask (unset), drafts or all;
@@ -168,7 +182,7 @@ func Save(home string, c Config) error {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return err
 	}
-	return fsutil.WriteFile(ConfigPath(home), append([]byte("# Written by `lasagna setup`. Run it again to refresh the repo list.\n"), b...), 0o600)
+	return fsutil.WriteFile(ConfigPath(home), append([]byte("# Lasagna's settings. Change them in the app.\n"), b...), 0o600)
 }
 
 // Remote is the main machine this one joined with `lasagna join`. Its daemon

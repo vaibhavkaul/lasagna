@@ -32,8 +32,8 @@ import (
 // ~/.ssh/config, that agents run on. Its record (<home>/boxes/<id>.json)
 // gets the role "machine" and the stages that bring it up: Install (the
 // build box bootstrap plus tmux, gh, Claude Code and Lasagna), Connect (its
-// daemon, a tunnel or relay back to this one, and a join), Sign in, Repos,
-// Claude setup and Check. Each stage is safe to run again; the runner goes
+// daemon, a tunnel or relay back to this one, and a join), Sign in and
+// Check. Each stage is safe to run again; the runner goes
 // through them in order and stops at the first that needs the person.
 
 // machineRecord is a Lasagna machine's part of its box record.
@@ -52,8 +52,6 @@ type machineRecord struct {
 	Asleep       bool               `json:"asleep,omitempty"`
 	// WokeAt is when it last woke (Unix seconds).
 	WokeAt int64              `json:"woke_at,omitempty"`
-	Repos  []string           `json:"repos,omitempty"`
-	Claude []string           `json:"claude,omitempty"`
 	Checks []api.MachineCheck `json:"checks,omitempty"`
 	// SignIn is the sign-ins as last seen on the box.
 	SignIn api.MachineSignIns `json:"signin"`
@@ -158,7 +156,13 @@ func (s *Server) setStage(id, name string, f func(st *api.MachineStage)) {
 			return
 		}
 		st := r.Machine.stage(name)
+		wasDone := st.State == api.StageDone
 		f(st)
+		if wasDone && st.State == api.StageRunning {
+			// Run again on a machine that's up (Connect and Check run on
+			// every pass): it shows as done until a real result comes.
+			st.State = api.StageDone
+		}
 		switch st.State {
 		case api.StageRunning:
 			if st.Started == 0 || st.Ended != 0 {
@@ -479,11 +483,6 @@ func (s *Server) runMachine(id string) {
 			err = s.machineConnect(p, id)
 		case api.StageSignIn:
 			if !s.machineSignedIn(id) {
-				return
-			}
-		case api.StageRepos, api.StageClaude:
-			if st.State != api.StageDone {
-				s.setStage(id, name, func(st *api.MachineStage) { st.State = api.StageWaiting })
 				return
 			}
 		case api.StageCheck:
@@ -827,7 +826,7 @@ func (s *Server) machineSetup(provider, id string) api.MachineSetup {
 	out.SleepMinutes, out.Asleep, out.LastBusy = m.SleepMinutes, m.Asleep, m.LastBusy
 	out.CanSleep = provider != cloud.SSHProviderName
 	out.SignIn = s.signInView(id, m.SignIn)
-	out.Repos, out.Claude, out.Checks = m.Repos, m.Claude, m.Checks
+	out.Checks = m.Checks
 	return out
 }
 
@@ -908,8 +907,6 @@ func (s *Server) machineRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) 
 	mux.HandleFunc("GET /machines/adoptable", guard(s.adoptableHandler))
 	mux.HandleFunc("GET /machines/ssh-hosts", guard(s.sshHostsHandler))
 	mux.HandleFunc("POST /machines/ssh-hosts/hostkey", guard(s.sshHostKeyHandler))
-	mux.HandleFunc("GET /machines/repo-options", guard(s.repoOptionsHandler))
-	mux.HandleFunc("GET /machines/claude-setup", guard(s.claudeInventoryHandler))
 	base := "/machines/cloud/{provider}/{id}/machine"
 	mux.HandleFunc("GET "+base, guard(s.machineSetupHandler))
 	mux.HandleFunc("POST "+base+"/resume", guard(s.machineResumeHandler))
@@ -920,8 +917,6 @@ func (s *Server) machineRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) 
 	mux.HandleFunc("POST "+base+"/signin/github", guard(s.signInHandler("github")))
 	mux.HandleFunc("POST "+base+"/signin/claude", guard(s.signInHandler("claude")))
 	mux.HandleFunc("POST "+base+"/signin/claude/code", guard(s.claudeCodeHandler))
-	mux.HandleFunc("POST "+base+"/repos", guard(s.machineReposHandler))
-	mux.HandleFunc("POST "+base+"/claude-setup", guard(s.machineClaudeHandler))
 	mux.HandleFunc("POST "+base+"/check", guard(s.machineCheckHandler))
 	mux.HandleFunc("POST "+base+"/check/fix", guard(s.machineFixHandler))
 }

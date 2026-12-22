@@ -3,9 +3,9 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
 #
-# Then, when a person is at a terminal, it offers to run `lasagna setup` in
-# the current folder, which finds the repos, checks logins and tools and
-# writes the config.
+# Then, when a person is at a terminal, it offers to run `lasagna setup`,
+# which checks logins and tools. The apps ask where your code lives the
+# first time they open.
 #
 # On a Mac it also installs the Mac app, Lasagna.app, to ~/Applications when
 # the release has one. The app is optional: if anything about it fails, the
@@ -163,14 +163,14 @@ tty_in="${LASAGNA_INSTALL_TTY:-}"
 if [ -z "$tty_in" ] && [ -t 1 ] && (: </dev/tty) 2>/dev/null; then
     tty_in=/dev/tty
 fi
-next="cd into the folder that holds your repos and run: lasagna setup"
+next="run lasagna to start it (it asks how you use it), or lasagna setup to check this machine first"
 if [ -z "$tty_in" ]; then
     echo
     echo "Next: $next"
     exit 0
 fi
 echo
-printf "Run lasagna setup now in %s? [Y/n] " "$(pwd)"
+printf "Check this machine now with lasagna setup? [Y/n] "
 # Opened once, so setup goes on reading where the answer stopped.
 exec 3<"$tty_in"
 answer=""

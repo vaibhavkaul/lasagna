@@ -45,7 +45,7 @@ struct ApprovalsSettings: View {
                 Section {
                     let all = (repos + a.repos.filter { !repos.contains($0) }).sorted()
                     if all.isEmpty {
-                        Text("No repos yet: run lasagna setup.").font(Theme.meta).foregroundStyle(.secondary)
+                        Text("No repos yet. Lasagna learns each repo the first time a work edits in it.").font(Theme.meta).foregroundStyle(.secondary)
                     }
                     ForEach(all, id: \.self) { name in
                         Toggle(isOn: Binding(get: { a.repos.contains(name) }, set: { on in

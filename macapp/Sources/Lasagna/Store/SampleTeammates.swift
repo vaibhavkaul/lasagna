@@ -52,7 +52,7 @@ extension SampleData {
     ], reviewed: 84, authored: 31)
 
     static let reviewers = WorkReviewers(reviewers: [
-        WorkReviewer(login: "dortiz", name: "Dana Ortiz", avatar: true, source: "suggested", why: "owns billing/"),
+        WorkReviewer(login: "dortiz", name: "Dana Ortiz", avatar: true, source: "pr", why: "asked on the PR"),
         WorkReviewer(login: "pshah", name: "Priya Shah", avatar: true, source: "added", why: "you added"),
     ])
 

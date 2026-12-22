@@ -85,6 +85,13 @@ type Work struct {
 	WorkflowAsks []WorkflowRun `json:"workflow_asks,omitempty"`
 	// Pair is the teammate pairing on the work, when one is.
 	Pair *WorkPair `json:"pair,omitempty"`
+	// Plain is set on a work whose agent isn't handed the work dir's repos
+	// (Your Lasagna's Repos off when it was made).
+	Plain bool `json:"plain,omitempty"`
+	// Output is a work's output folder, in the user's Your Lasagna
+	// folder, made the first time it saves something to keep. Completing
+	// the work never removes it.
+	Output string `json:"output,omitempty"`
 	// MovingTo is the machine the work moves to once its agent's turn
 	// ends: a move its agent asked for and the user approved.
 	MovingTo string `json:"moving_to,omitempty"`
@@ -192,6 +199,10 @@ const (
 	// ApprovalMove is a work's agent asking to move the work to another
 	// machine (Machine). It is always asked: no Approvals setting skips it.
 	ApprovalMove = "work_move"
+	// ApprovalSecrets is the main offering to copy a repo's git-crypt key
+	// and .env files (Repo) to the machine (Machine) it was just cloned
+	// on for the work.
+	ApprovalSecrets = "repo_secrets"
 )
 
 // Approval is something a work's agent asked to do that other people will
@@ -371,6 +382,31 @@ const (
 	SourceUser  = "user"
 )
 
+// WorkServer is something a work's agent runs that serves a web address:
+// named by the agent (server_add), or found listening in the work's
+// processes. GET /works/{id}/servers lists them.
+type WorkServer struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	// Up is whether something answers at its address now.
+	Up bool `json:"up"`
+	// Detected marks one found listening, not named by the agent; it goes
+	// when its process stops.
+	Detected bool `json:"detected,omitempty"`
+}
+
+// AddServer is the body of POST /works/{id}/servers.
+type AddServer struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
+// RenameLink is the body of PATCH /works/{id}/links/{n}: the user's name
+// for a doc; empty goes back to its own.
+type RenameLink struct {
+	Title string `json:"title"`
+}
+
 // AddLink is the body of POST /works/{id}/links.
 type AddLink struct {
 	URL    string `json:"url"`
@@ -414,6 +450,16 @@ type CreateWork struct {
 	// Pair starts the work paired with this teammate (a login). Only this
 	// machine's works can have a pair.
 	Pair string `json:"pair,omitempty"`
+	// Plain keeps the work dir's repos from the work's agent; unset
+	// follows Your Lasagna's Repos switch.
+	Plain *bool `json:"plain,omitempty"`
+}
+
+// OutputFolder is POST /works/{id}/output: a plain work's output folder,
+// made if it isn't yet. Name names it, and the work when it has no name
+// yet; it is needed then.
+type OutputFolder struct {
+	Name string `json:"name,omitempty"`
 }
 
 // Patch is the body of PATCH /works/{id}.
@@ -478,6 +524,8 @@ type Event struct {
 	// Appearance is the machine's new look, on an "appearance" event. It
 	// carries no themes; a client has them from GET /appearance.
 	Appearance *Appearance `json:"appearance,omitempty"`
+	// Use is the machine's new Your Lasagna setting, on a "use" event.
+	Use *Use `json:"use,omitempty"`
 	// Notice is what a workflow tells the user, on a "notify" event.
 	Notice *Notice `json:"notice,omitempty"`
 	// Workflows is the rules' new list, on a "workflows" event.
@@ -727,6 +775,74 @@ type Appearance struct {
 	Themes []theme.Theme `json:"themes,omitempty"`
 }
 
+// The ways of using Lasagna that Settings > Your Lasagna offers.
+const (
+	UseEveryday  = "everyday"
+	UseDeveloper = "developer"
+)
+
+// Use is GET /use, Settings > Your Lasagna: the mode, the switches for
+// what the apps show (the mode's preset with the user's changes), and
+// what new works start with. Every UI on the machine reads it and follows
+// a "use" event.
+type Use struct {
+	Mode string  `json:"mode"`
+	Show UseShow `json:"show"`
+	// Custom is set when a switch differs from the mode's preset.
+	Custom bool `json:"custom"`
+	// Folder is where works start when Show.Repos is off: each in a
+	// folder of its own inside it.
+	Folder string `json:"folder"`
+	// Kinds are the kinds of work New work suggests.
+	Kinds []WorkKind `json:"kinds"`
+	// CodeFolder is where your code lives: where Lasagna looks for repos
+	// and clones new ones. Works' agents can read it.
+	CodeFolder string `json:"code_folder"`
+	// Ask is what the apps ask when they open: UseAskMode (first run:
+	// Everyday work or Developer), UseAskCode (Developer without a code
+	// folder), or nothing.
+	Ask string `json:"ask,omitempty"`
+	// CodeSuggest is a likely code folder to offer while none is set: the
+	// first of ~/code, ~/src, ~/Developer and ~/Projects that exists.
+	CodeSuggest string `json:"code_suggest,omitempty"`
+}
+
+// What the apps ask when they open (Use.Ask).
+const (
+	UseAskMode = "mode"
+	UseAskCode = "code"
+)
+
+// UseShow is what the apps show. A part that is off still shows on a work
+// that has it (a PR card on a work with a PR). Repos off also starts new
+// works in a plain folder, without the work dir's repos.
+type UseShow struct {
+	Results  bool `json:"results"`
+	Repos    bool `json:"repos"`
+	Changes  bool `json:"changes"`
+	PRs      bool `json:"prs"`
+	Branches bool `json:"branches"`
+	Terminal bool `json:"terminal"`
+}
+
+// WorkKind is a kind of work New work suggests: its label, and how the
+// summary starts when it is picked.
+type WorkKind struct {
+	Label  string `json:"label"`
+	Prompt string `json:"prompt"`
+}
+
+// SetUse is PUT /use. Mode picks a mode and resets the switches to its
+// preset; Show sets the switches; Folder sets where works without repos
+// start ("" for the default). An absent field is left as it is.
+type SetUse struct {
+	Mode   string   `json:"mode,omitempty"`
+	Show   *UseShow `json:"show,omitempty"`
+	Folder *string  `json:"folder,omitempty"`
+	// CodeFolder must be a folder that exists; "" clears it.
+	CodeFolder *string `json:"code_folder,omitempty"`
+}
+
 // SetAppearance is PUT /appearance; an empty field is left as it is.
 type SetAppearance struct {
 	Mode  string `json:"mode,omitempty"`
@@ -950,6 +1066,18 @@ type Unsaved struct {
 // away unsaved work rather than refuse.
 type Complete struct {
 	Discard bool `json:"discard,omitempty"`
+	// Trash names files in the work's output folder to move to the Trash
+	// once it is completed. Everything else there is kept.
+	Trash []string `json:"trash,omitempty"`
+}
+
+// OutputFile is one entry of a work's output folder, from GET
+// /works/{id}/output/files.
+type OutputFile struct {
+	Name     string `json:"name"`
+	Size     int64  `json:"size"`
+	Modified int64  `json:"modified"`
+	Dir      bool   `json:"dir,omitempty"`
 }
 
 // CompleteRefused is the 409 answer when a work holds unsaved work.
@@ -1108,6 +1236,8 @@ type BranchBackup struct {
 type Moved struct {
 	Work
 	Backups []BranchBackup `json:"backups,omitempty"`
+	// Cloned are the repos the target cloned for the work.
+	Cloned []string `json:"cloned,omitempty"`
 }
 
 // MoveBundle is what moves with a work from one machine to another: what
@@ -1140,6 +1270,8 @@ type MoveRepo struct {
 	Name     string `json:"name"`
 	Branch   string `json:"branch"`
 	Worktree string `json:"worktree,omitempty"`
+	// Origin is where a machine without the repo clones it from.
+	Origin string `json:"origin,omitempty"`
 }
 
 // MoveDone is the "work.move.done" request: the work that moved, and the
@@ -1240,6 +1372,9 @@ const (
 	// FeatureAgentMove: "work.move.check" says which repos the machine
 	// lacks (MoveCheck.Missing).
 	FeatureAgentMove = "agent-move"
+	// FeatureCloneRepos: "work.move.in" clones the repos the machine
+	// lacks, and it takes a repo's secrets at /works/{id}/repo-secrets.
+	FeatureCloneRepos = "clone-repos"
 )
 
 // NodeUpdate is an update of a joined machine started from the main: its

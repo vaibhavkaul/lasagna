@@ -10,30 +10,39 @@ struct CompleteSheet: View {
     @State private var unsaved: [Unsaved]?
     @State private var busy = false
     @State private var error: String?
+    /// The work's files (nil while loading), and the ones ticked
+    /// for the Trash.
+    @State private var files: [OutputFile]?
+    @State private var trash: Set<String> = []
 
     var body: some View {
         let w = store.work(workID)
         VStack(alignment: .leading, spacing: 14) {
             Text("Complete this work?").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
             Text(w?.summary ?? workID).font(.ui(size: 14)).foregroundStyle(Palette.text2).lineLimit(3)
-            VStack(alignment: .leading, spacing: 8) {
-                Text("The agent stops, and these go:").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
-                ForEach(w?.repos ?? [], id: \.name) { r in
-                    HStack(spacing: 8) {
-                        RepoBadge(name: r.name)
-                        Text("\(r.name) worktree").foregroundStyle(Palette.text)
-                        if let b = r.branch { Text(b).font(Theme.mono).foregroundStyle(Palette.muted).lineLimit(1) }
+            if !(w?.repos ?? []).isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("The agent stops, and these go:").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
+                    ForEach(w?.repos ?? [], id: \.name) { r in
+                        HStack(spacing: 8) {
+                            RepoBadge(name: r.name)
+                            Text("\(r.name) worktree").foregroundStyle(Palette.text)
+                            if let b = r.branch { Text(b).font(Theme.mono).foregroundStyle(Palette.muted).lineLimit(1) }
+                        }
                     }
                 }
-                HStack(spacing: 8) {
-                    Image(systemName: "folder").font(.ui(size: 11)).foregroundStyle(Palette.muted).frame(width: 16)
-                    Text("The work's folder and attachments").foregroundStyle(Palette.text)
+                .font(.ui(size: 13))
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .surface(Palette.canvas, radius: 12)
+            }
+            if let files {
+                if files.isEmpty {
+                    Text("Nothing was saved by this work, so nothing is removed.").font(.ui(size: 13)).foregroundStyle(Palette.text2)
+                } else {
+                    OutputKeepList(folder: keptIn(w), files: files, trash: $trash)
                 }
             }
-            .font(.ui(size: 13))
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .surface(Palette.canvas, radius: 12)
             Text("Its summary, tickets, PRs and docs stay in History.").font(.ui(size: 12)).foregroundStyle(Palette.muted)
             if let unsaved, !unsaved.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -62,7 +71,7 @@ struct CompleteSheet: View {
                         .buttonStyle(LasagnaButton(kind: .danger))
                         .disabled(busy)
                 } else {
-                    Button("Complete") { complete(discard: false) }
+                    Button(trash.isEmpty ? "Complete" : "Complete and move \(trash.count) to Trash") { complete(discard: false) }
                         .buttonStyle(LasagnaButton(kind: .primary))
                         .keyboardShortcut(.defaultAction)
                         .disabled(busy || unsaved == nil)
@@ -73,6 +82,7 @@ struct CompleteSheet: View {
         .frame(width: 480)
         .background(Palette.card)
         .task {
+            files = (try? await store.client.outputFiles(workID)) ?? []
             do {
                 unsaved = try await store.client.unsaved(workID)
             } catch {
@@ -82,12 +92,19 @@ struct CompleteSheet: View {
         }
     }
 
+    /// Where kept files end up: the work's output folder, or a new one in
+    /// the Everyday folder.
+    private func keptIn(_ w: Work?) -> String {
+        if let out = w?.output, !out.isEmpty { return "Kept in \((out as NSString).abbreviatingWithTildeInPath)" }
+        return "Kept in a new folder in \((store.use.folder as NSString).abbreviatingWithTildeInPath)"
+    }
+
     private func complete(discard: Bool) {
         busy = true
         error = nil
         Task {
             do {
-                _ = try await store.client.complete(workID, discard: discard)
+                _ = try await store.client.complete(workID, discard: discard, trash: (files ?? []).map(\.name).filter(trash.contains))
                 // As the daemon's event would: the main window moves on,
                 // and the work's own window closes.
                 store.receive(Event(type: .removed, id: workID))
@@ -104,5 +121,46 @@ struct CompleteSheet: View {
             }
             busy = false
         }
+    }
+}
+
+/// Complete's list of a work's files: everything is kept unless
+/// ticked, and ticked files go to the Trash, where they can be put back.
+struct OutputKeepList: View {
+    /// Where the kept files go, as a line.
+    let folder: String
+    let files: [OutputFile]
+    @Binding var trash: Set<String>
+    static let shown = 12
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Files from this work").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
+            Text(folder).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1).truncationMode(.middle)
+            ForEach(files.prefix(Self.shown), id: \.name) { f in
+                Toggle(isOn: Binding(get: { trash.contains(f.name) }, set: { if $0 { trash.insert(f.name) } else { trash.remove(f.name) } })) {
+                    HStack(spacing: 8) {
+                        Image(systemName: f.dir == true ? "folder" : "doc").font(.ui(size: 11)).foregroundStyle(Palette.muted)
+                        Text(f.name).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 8)
+                        Text(ByteCountFormatter.string(fromByteCount: f.size, countStyle: .file))
+                        Text(Formatting.age(seconds: Int(Date().timeIntervalSince1970) - Int(f.modified)))
+                            .frame(minWidth: 32, alignment: .trailing)
+                    }
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                }
+                .toggleStyle(.checkbox)
+            }
+            if files.count > Self.shown {
+                Text("and \(files.count - Self.shown) more, kept").font(.ui(size: 12)).foregroundStyle(Palette.muted)
+            }
+            Text(trash.isEmpty ? "Everything here is kept. Tick files to move them to the Trash."
+                 : "Ticked files go to the Trash, where you can put them back. The rest is kept.")
+                .font(.ui(size: 12)).foregroundStyle(trash.isEmpty ? Palette.muted : Palette.warning)
+        }
+        .font(.ui(size: 13))
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surface(Palette.canvas, radius: 12)
     }
 }

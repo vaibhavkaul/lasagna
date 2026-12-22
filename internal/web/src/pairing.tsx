@@ -26,15 +26,9 @@ export function pairBlocker(w: any, tms: any[] | null): string {
   return '';
 }
 
-// The teammates who can pair, those who know the work's repos first, each
-// with a "knows billing/" hint when they do.
-export function pairPeople(tms: any[] | null, repos: string[]): { t: any; hint: string }[] {
-  const short = new Set(repos.map((r) => (r.split('/').pop() || r).toLowerCase()));
-  const all = (tms || []).filter(hasProfile).map((t) => {
-    const a = (t.areas || []).find((x: any) => short.has((String(x.repo).split('/').pop() || '').toLowerCase()));
-    return { t, hint: a ? 'knows ' + a.path : '' };
-  });
-  return [...all.filter((x) => x.hint), ...all.filter((x) => !x.hint)];
+// The teammates who can pair: those with a built profile.
+export function pairPeople(tms: any[] | null): any[] {
+  return (tms || []).filter(hasProfile);
 }
 
 export async function startPair(id: string, login: string, onPair: SetPair, chattiness?: string) {
@@ -68,7 +62,7 @@ export function PairTabs({ w, tab, setTab, unread, onPair, tms }: any) {
   const ref = useRef<HTMLSpanElement>(null);
   usePopover(ref, menu, setMenu);
   const pair = w.pair;
-  const others = pairPeople(tms, (w.repos || []).map((r: any) => r.name)).filter((x) => x.t.login.toLowerCase() !== pair.login.toLowerCase());
+  const others = pairPeople(tms).filter((t) => t.login.toLowerCase() !== pair.login.toLowerCase());
   return (
     <div class="pair-tabs" role="tablist" aria-label="Details or pair">
       <button role="tab" aria-selected={tab === 'details'} class={'tabb' + (tab === 'details' ? ' on' : '')} onClick={() => setTab('details')}>Details</button>
@@ -82,9 +76,9 @@ export function PairTabs({ w, tab, setTab, unread, onPair, tms }: any) {
         {menu && (
           <div class="pop" role="menu" style="right:0;top:calc(100% + 4px);min-width:220px">
             {others.length > 0 && <div class="pop-h">Pair with</div>}
-            {others.map(({ t, hint }) => (
+            {others.map((t) => (
               <button key={t.login} role="menuitem" onClick={() => { setMenu(false); startPair(w.id, t.login, onPair); }}>
-                <Avatar t={t} size={18} />{profileOf(display(t))}{hint && <span class="faint small">· {hint}</span>}</button>
+                <Avatar t={t} size={18} />{profileOf(display(t))}</button>
             ))}
             {others.length > 0 && <hr />}
             <button role="menuitem" onClick={() => { setMenu(false); endPair(w.id, onPair); setTab('details'); }}>End pairing with {profileOf(firstName(pair))}</button>
@@ -319,17 +313,17 @@ export const mentionsFor = (q: string | null, w: any, tms: any[] | null) => {
   return found.slice(0, 8);
 };
 
-// New work's "Pair with": no one, or a teammate (with a "knows" hint for
-// the repo the summary names), and a note on what pairing does.
-export function PairPicker({ tms, repo, login, setLogin }: { tms: any[] | null; repo: string; login: string; setLogin: (l: string) => void }) {
-  const people = pairPeople(tms, repo ? [repo] : []);
-  const picked = people.find((x) => x.t.login === login)?.t;
+// New work's "Pair with": no one, or a teammate, and a note on what
+// pairing does.
+export function PairPicker({ tms, login, setLogin }: { tms: any[] | null; login: string; setLogin: (l: string) => void }) {
+  const people = pairPeople(tms);
+  const picked = people.find((t) => t.login === login);
   return (
     <div style="display:flex;flex-direction:column;gap:8px">
       <label class="lbl" for="nw-pair">Pair with</label>
       <select id="nw-pair" class="field" value={login} onChange={(e: any) => setLogin(e.target.value)}>
         <option value="">No one</option>
-        {people.map(({ t, hint }) => <option key={t.login} value={t.login}>{profileOf(display(t))}{hint ? ' · ' + hint : ''}</option>)}
+        {people.map((t) => <option key={t.login} value={t.login}>{profileOf(display(t))}</option>)}
       </select>
       {picked && <div class="small muted helpers-t" style="display:block">{possessive(firstName(picked))} review profile watches the work as it goes and notes what {firstName(picked)} usually raises: on the plan, as code lands, before commits and PRs. You and the agent can ask it anything. Simulated from {possessive(firstName(picked))} GitHub reviews; nothing is posted anywhere as them.</div>}
     </div>

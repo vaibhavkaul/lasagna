@@ -5,7 +5,7 @@ import SwiftUI
 /// and what each step needs before it can go on.
 struct NewMachineDraft: Equatable {
     enum Step: Int, CaseIterable {
-        case provider, purpose, access, account, host, repos, needs, claude, size, review
+        case provider, purpose, access, account, host, repos, needs, size, review
 
         var title: String {
             switch self {
@@ -16,7 +16,6 @@ struct NewMachineDraft: Equatable {
             case .host: "Host"
             case .repos: "Repos"
             case .needs: "Needs"
-            case .claude: "Claude setup"
             case .size: "Size"
             case .review: "Review"
             }
@@ -38,10 +37,6 @@ struct NewMachineDraft: Equatable {
     var name = ""
     var autoStopMinutes = 60
     var sleepMinutes = 30
-    /// A Lasagna machine's repos with the secrets ticked for each.
-    var repoChoices: [String: RepoChoice] = [:]
-    /// The ~/.claude items to copy to a Lasagna machine.
-    var claude: Set<String> = []
     /// AWS: the profile and where its machines go, and whether the account
     /// check found nothing blocking.
     var aws = AWSSettings(profile: "")
@@ -59,14 +54,14 @@ struct NewMachineDraft: Equatable {
     var isMachine: Bool { isSSH || role == MachineRole.machine }
 
     /// The steps for these choices: AWS asks which access and checks the
-    /// account, SSH asks which host, a machine gets Claude setup in place
-    /// of Needs.
+    /// account, SSH asks which host. A build box asks which repos it
+    /// builds and what they need; a machine clones each repo when a work
+    /// first needs it there.
     var steps: [Step] {
-        if isSSH { return [.provider, .host, .repos, .claude, .review] }
+        if isSSH { return [.provider, .host, .review] }
         var s: [Step] = [.provider, .purpose]
         if isAWS { s += [.access, .account] }
-        s.append(.repos)
-        s.append(isMachine ? .claude : .needs)
+        if !isMachine { s += [.repos, .needs] }
         s += [.size, .review]
         return s
     }
@@ -91,8 +86,8 @@ struct NewMachineDraft: Equatable {
         case .access: return !aws.profile.isEmpty
         case .account: return awsChecked
         case .host: return sshHost != nil && sshHostKey?.alias == sshHost && sshKeyConfirmed
-        case .repos: return isMachine || !repos.isEmpty
-        case .needs, .claude: return true
+        case .repos: return !repos.isEmpty
+        case .needs: return true
         case .size: return vcpu >= 1 && memoryGib >= 1
         case .review: return isSSH || !name.trimmingCharacters(in: .whitespaces).isEmpty || !isMachine
         }
@@ -113,11 +108,6 @@ struct NewMachineDraft: Equatable {
         self.memoryGib = min(max(memoryGib, 1), Self.maxMemory)
     }
 
-    /// A Lasagna machine's repos come from its ticked choices.
-    mutating func takeRepoChoices() {
-        if isMachine { repos = Set(repoChoices.filter(\.value.on).keys) }
-    }
-
     func request() -> NewMachineRequest {
         NewMachineRequest(provider: provider ?? "", name: name.trimmingCharacters(in: .whitespaces),
                           repos: repos.sorted(), needs: needs.filter { !skipped.contains($0.id) },
@@ -129,11 +119,6 @@ struct NewMachineDraft: Equatable {
         if isSSH { return MakeMachine(provider: "ssh", alias: sshHost, hostKey: sshKeyConfirmed ? sshHostKey?.key : nil) }
         return MakeMachine(provider: provider ?? "", new: request(), sleepMinutes: sleepMinutes)
     }
-
-    /// What the Repos and Claude setup stages run once it's connected.
-    var plan: MachinePlan {
-        MachinePlan(repos: MachineRepoPicker.request(repoChoices), claude: claude.sorted())
-    }
 }
 
 /// Sample answers for the wizard's steps in previews and snapshots.
@@ -143,14 +128,12 @@ struct NewMachinePreview {
     var perms: AWSPermReport?
     var vpcs: [AWSVPC] = []
     var hosts: [SSHHostOption] = []
-    var repoOptions: [RepoOption] = []
-    var claude: [ClaudeItem] = []
 }
 
 /// + New machine: where it comes from (Daytona, AWS or a box you can SSH
 /// to), what it's for (a build box or a Lasagna machine), AWS's access and
-/// account check or the SSH host, the repos, what they need or the Claude
-/// setup to bring, how big, and a review with the price, then Create.
+/// account check or the SSH host, a build box's repos and what they need,
+/// how big, and a review with the price, then Create.
 struct NewMachineWizard: View {
     @Environment(AppStore.self) private var store
     @State var draft: NewMachineDraft
@@ -162,8 +145,6 @@ struct NewMachineWizard: View {
     @State private var perms: AWSPermReport?
     @State private var vpcs: [AWSVPC] = []
     @State private var hosts: [SSHHostOption] = []
-    @State private var repoOptions: [RepoOption] = []
-    @State private var claudeItems: [ClaudeItem] = []
     @State private var loading = false
     @State private var keyLoading = false
     @State private var keyError: String?
@@ -188,8 +169,6 @@ struct NewMachineWizard: View {
             _perms = State(initialValue: p.perms)
             _vpcs = State(initialValue: p.vpcs)
             _hosts = State(initialValue: p.hosts)
-            _repoOptions = State(initialValue: p.repoOptions)
-            _claudeItems = State(initialValue: p.claude)
         }
         self.live = live
         self.done = done
@@ -212,7 +191,6 @@ struct NewMachineWizard: View {
                 case .host: hostStep
                 case .repos: reposStep
                 case .needs: needsStep
-                case .claude: claudeStep
                 case .size: sizeStep
                 case .review: reviewStep
                 }
@@ -364,41 +342,31 @@ struct NewMachineWizard: View {
         keyLoading = false
     }
 
-    // Repos: which of the work dir's repos it's for; for a machine, with
-    // the secrets to bring.
+    // Repos: which of the repos Lasagna knows a build box is for.
     @ViewBuilder private var reposStep: some View {
-        if draft.isMachine {
-            Text("Which repos should it clone?").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
-            Text("Each is cloned from its origin. Secrets stay on this Mac unless you tick them.")
-                .font(.ui(size: 12)).foregroundStyle(Palette.muted)
-            ScrollView {
-                MachineRepoPicker(options: repoOptions, choices: $draft.repoChoices)
-            }
-        } else {
-            Text("Which repos will you build there?").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(repoList) { r in
-                        Button {
-                            if draft.repos.contains(r.name) { draft.repos.remove(r.name) } else { draft.repos.insert(r.name) }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: draft.repos.contains(r.name) ? "checkmark.square.fill" : "square")
-                                    .foregroundStyle(draft.repos.contains(r.name) ? Palette.primary : Palette.muted)
-                                RepoBadge(name: r.name)
-                                Text(r.name).foregroundStyle(Palette.text)
-                                Spacer()
-                            }
-                            .font(.ui(size: 13))
-                            .padding(.vertical, 6).padding(.horizontal, 8)
-                            .contentShape(Rectangle())
+        Text("Which repos will you build there?").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(repoList) { r in
+                    Button {
+                        if draft.repos.contains(r.name) { draft.repos.remove(r.name) } else { draft.repos.insert(r.name) }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: draft.repos.contains(r.name) ? "checkmark.square.fill" : "square")
+                                .foregroundStyle(draft.repos.contains(r.name) ? Palette.primary : Palette.muted)
+                            RepoBadge(name: r.name)
+                            Text(r.name).foregroundStyle(Palette.text)
+                            Spacer()
                         }
-                        .buttonStyle(.plain)
+                        .font(.ui(size: 13))
+                        .padding(.vertical, 6).padding(.horizontal, 8)
+                        .contentShape(Rectangle())
                     }
-                    if repoList.isEmpty {
-                        Text("No repos found in the work dir. Run lasagna setup in it first.")
-                            .font(.ui(size: 12)).foregroundStyle(Palette.muted)
-                    }
+                    .buttonStyle(.plain)
+                }
+                if repoList.isEmpty {
+                    Text("No repos yet. Lasagna learns each repo the first time a work edits in it.")
+                        .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 }
             }
         }
@@ -430,19 +398,6 @@ struct NewMachineWizard: View {
                 }
             }
         }
-    }
-
-    // Claude setup: the parts of ~/.claude to bring.
-    @ViewBuilder private var claudeStep: some View {
-        Text("Bring your Claude setup").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
-        Text("Safe parts are ticked. Anything with a secret or a path on this Mac says so and stays off until you tick it.")
-            .font(.ui(size: 12)).foregroundStyle(Palette.muted)
-            .fixedSize(horizontal: false, vertical: true)
-        ScrollView {
-            ClaudeSetupChecklist(items: claudeItems, chosen: $draft.claude)
-        }
-        Text("Copied once it's connected. Plugins are installed from their marketplaces, not copied.")
-            .font(.ui(size: 12)).foregroundStyle(Palette.faint)
     }
 
     // Size: CPU and memory, within the provider's limits, with a price;
@@ -488,10 +443,7 @@ struct NewMachineWizard: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 reviewRow("Where", whereText)
-                if draft.isMachine {
-                    reviewRow("Repos", reposText)
-                    reviewRow("Claude setup", draft.claude.isEmpty ? "" : "\(draft.claude.count) item\(draft.claude.count == 1 ? "" : "s")")
-                } else {
+                if !draft.isMachine {
                     reviewRow("Installs", draft.request().needs.map { $0.name + ($0.version.map { " \($0)" } ?? "") }.joined(separator: ", "))
                 }
                 if !draft.isSSH {
@@ -543,16 +495,6 @@ struct NewMachineWizard: View {
         return provider?.title ?? ""
     }
 
-    private var reposText: String {
-        let req = MachineRepoPicker.request(draft.repoChoices)
-        return req.repos.map { r in
-            var extras: [String] = []
-            if r.gitCryptKey == true { extras.append("git-crypt key") }
-            extras += r.envFiles ?? []
-            return r.name + (extras.isEmpty ? "" : " (" + extras.joined(separator: ", ") + ")")
-        }.joined(separator: ", ")
-    }
-
     private var costText: String {
         let p = draft.isAWS ? AWSFormat.price(vcpu: draft.vcpu, memoryGib: draft.memoryGib)
             : CloudFormat.price(provider, vcpu: draft.vcpu, memoryGib: draft.memoryGib)
@@ -562,7 +504,7 @@ struct NewMachineWizard: View {
 
     private var footnote: String {
         if draft.isMachine {
-            return "Next it installs Lasagna and Claude Code, connects back to this Mac, then asks you to sign in to GitHub and Claude on it. Your repos and Claude setup follow."
+            return "Next it installs Lasagna and Claude Code, connects back to this Mac, then asks you to sign in to GitHub and Claude on it. Your Claude setup follows. Each repo is cloned there when a work first needs it."
         }
         return "No agent and no secrets go to the machine. Its tools install at first boot, which takes a few minutes."
     }
@@ -590,13 +532,6 @@ struct NewMachineWizard: View {
             loading = true
             if let h = try? await store.client.sshHosts() { hosts = h }
             loading = false
-        case .repos where draft.isMachine && repoOptions.isEmpty:
-            if let o = try? await store.client.repoOptions() { repoOptions = o }
-        case .claude where claudeItems.isEmpty:
-            if let inv = try? await store.client.claudeInventory() {
-                claudeItems = inv.items
-                draft.claude = ClaudeSetupChecklist.defaults(inv.items)
-            }
         case .size where draft.isAWS && vpcs.isEmpty:
             if let v = try? await store.client.awsNetworks(profile: draft.aws.profile, region: draft.aws.region) { vpcs = v }
         default: break
@@ -623,8 +558,7 @@ struct NewMachineWizard: View {
             checkAWS()
             return
         case .repos:
-            draft.takeRepoChoices()
-            guard !draft.isSSH, !draft.repos.isEmpty else { break }
+            guard !draft.repos.isEmpty else { break }
             scan()
             return
         default: break
@@ -713,7 +647,6 @@ struct NewMachineWizard: View {
                 if draft.isAWS { _ = try await store.client.setAWS(draft.aws) }
                 if draft.isMachine {
                     let setup = try await store.client.makeLasagnaMachine(draft.machineRequest())
-                    store.machinePlans[setup.id] = draft.plan
                     await store.refreshMachines()
                     done(store.machines.first { $0.cloud?.id == setup.id }?.cloud)
                 } else {

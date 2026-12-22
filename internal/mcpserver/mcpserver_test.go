@@ -27,6 +27,8 @@ type fake struct {
 	asked []api.AskPair
 }
 
+func (f *fake) AddRepo(string, string) (api.Work, error) { return f.w, nil }
+
 func (f *fake) AgentMove(string, api.AgentMove) (api.AgentMoved, error) {
 	return api.AgentMoved{}, nil
 }
@@ -71,7 +73,10 @@ func (f *fake) Get(string) (api.Work, error) { return f.w, nil }
 func (f *fake) Repos() ([]work.RepoRef, error) {
 	return []work.RepoRef{{Name: "tb", Path: "/code/tb"}}, nil
 }
-func (f *fake) SetSummary(_, s string) (api.Work, error) { f.w.Summary = s; return f.w, nil }
+func (f *fake) SetSummary(_, s string) (api.Work, error)           { f.w.Summary = s; return f.w, nil }
+func (f *fake) OutputFolder(_, _ string) (api.Work, error)         { return f.w, nil }
+func (f *fake) AddServer(_, _, _ string) ([]api.WorkServer, error) { return nil, nil }
+func (f *fake) RemoveServer(_, _ string) ([]api.WorkServer, error) { return nil, nil }
 func (f *fake) LinkTicket(_ string, req api.LinkTicket) (api.Work, error) {
 	f.w.Tickets = append(f.w.Tickets, api.Ticket{Key: req.Key, How: api.TicketLinked, Status: req.Status})
 	return f.w, nil
@@ -131,7 +136,7 @@ func TestTools(t *testing.T) {
 	for _, tl := range tools.Tools {
 		names = append(names, tl.Name)
 	}
-	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || !strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") || len(names) != 14 {
+	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || !strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") || len(names) != 18 {
 		t.Fatalf("tools = %s", got)
 	}
 	// The link tools tell the agent to link what it touches without being asked.

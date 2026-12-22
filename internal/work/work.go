@@ -84,17 +84,34 @@ type RepoRef struct {
 
 // ClaudeMD is the work folder's CLAUDE.md: a short pointer. What the work
 // is (its tickets, repos, PRs and images) comes from the lasagna tools, so
-// nothing here goes stale, and the work dir's own CLAUDE.md is loaded
+// nothing here goes stale, and the code folder's own CLAUDE.md is loaded
 // directly through --add-dir.
 func ClaudeMD(w api.Work) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Lasagna work %s\n\n", w.ID)
 	b.WriteString("You are the lead agent for one piece of work in Lasagna. Its summary: " + w.Summary + "\n\n")
-	b.WriteString("- Call the lasagna `work_get` tool to see the work: its tickets, the repos it touches, their branches and worktrees, PRs, docs, and the screenshots attached to it.\n")
-	b.WriteString("- You can read every repo of the work dir. Edits never go to a repo's main checkout: the first time you edit one, Lasagna makes this work's worktree of that repo in this folder, on the work's branch, and tells you the path to edit instead. Run git (commit, push) inside those worktrees too.\n")
+	if w.Plain {
+		b.WriteString("- Call the lasagna `work_get` tool to see the work: its tickets, docs, and the screenshots attached to it.\n")
+	} else {
+		b.WriteString("- Call the lasagna `work_get` tool to see the work: its tickets, the repos it touches, their branches and worktrees, PRs, docs, and the screenshots attached to it.\n")
+		b.WriteString("- You can read the user's code. Edits never go to a repo's main checkout: the first time you edit one, Lasagna makes this work's worktree of that repo in this folder, on the work's branch, and tells you the path to edit instead. Run git (commit, push) inside those worktrees too. `repo_add` gives you a worktree of a repo by name, cloning it first when this machine doesn't have it.\n")
+	}
+	switch {
+	case w.Output != "" && w.Output == w.Folder:
+		b.WriteString("- This work runs in a plain folder of the user's, " + w.Folder + ". Save what you make for it (docs, notes, drafts) in this folder.\n")
+	case w.Output != "":
+		b.WriteString("- Save what the user should keep outside a repo (docs, notes, drafts) in this work's output folder, " + w.Output + ". This folder, " + w.Folder + ", is scratch space that goes when the work is completed.\n")
+	default:
+		b.WriteString("- This folder, " + w.Folder + ", is scratch space that goes when the work is completed: never leave anything the user should keep here.\n")
+		b.WriteString("- As soon as you know what the work is about (usually from the user's first message), name it with `work_set_summary`, in a few plain words.\n")
+		b.WriteString("- Before saving any file meant for the user outside a repo (a doc, notes, a draft), call the lasagna `output_folder` tool. It makes this work's folder in the user's documents, named for the work, and gives you its path; save those files there.\n")
+	}
 	b.WriteString("- Tickets: `ticket_link` links an existing ticket; `ticket_create` creates one in a Jira space and links it. Keep the summary current with `work_set_summary` when the work becomes clearer.\n")
-	b.WriteString("- PRs: commit in the repo's worktree, then open one PR per repo with the `pr_create` tool (it pushes the work's branch), with the ticket key at the start of the title. `gh pr create` is blocked. Lasagna finds PRs by branch, so there is nothing to link.\n")
+	if !w.Plain {
+		b.WriteString("- PRs: commit in the repo's worktree, then open one PR per repo with the `pr_create` tool (it pushes the work's branch), with the ticket key at the start of the title. `gh pr create` is blocked. Lasagna finds PRs by branch, so there is nothing to link.\n")
+	}
 	b.WriteString("- " + LinkRule + "\n")
+	b.WriteString("- Whenever you start something that serves a web address (a dev server, an API, a local site), call the lasagna `server_add` tool with a short name and its URL, so the user sees it on the work; call `server_remove` when you stop it.\n")
 	b.WriteString("- Separate work: when the user asks to split off, queue or hand off something, call `work_create` with a clear summary and a self-contained handoff (what's known, files, links, open questions). It waits in their list of works; don't start it unless they ask.\n")
 	b.WriteString("- `ticket_create` and `pr_create` wait while Lasagna asks the user in its app. That is expected; if the user declines, don't look for a way around it.\n")
 	if w.BuildBox != nil {
@@ -116,6 +133,10 @@ func ClaudeMD(w api.Work) string {
 	}
 	return b.String()
 }
+
+// BlankSummary is the summary of a work started with nothing written: its
+// agent is asked nothing until the user writes.
+const BlankSummary = "New work"
 
 // HelpersNote is the file in a work's folder that holds what its agent is
 // told about its helpers (other models through brigade); CLAUDE.md
@@ -153,6 +174,10 @@ func WriteClaudeMD(w api.Work) error {
 // summary.
 func FirstPromptFrom(w api.Work, parentSummary string) string {
 	p := w.Summary
+	if p == BlankSummary {
+		// Nothing was asked: the user types the first message.
+		p = ""
+	}
 	if w.ParentID != "" {
 		p += fmt.Sprintf("\n\nSpun off from work %s (%q).", w.ParentID, parentSummary)
 		if w.Handoff != "" {
@@ -171,7 +196,7 @@ func FirstPromptFrom(w api.Work, parentSummary string) string {
 	}
 	// How to use the lasagna tools and keep the work's links is in the
 	// work's CLAUDE.md, so it isn't repeated in what the user sees.
-	return p
+	return strings.TrimSpace(p)
 }
 
 // LinkRule is what the lead agent is told about keeping the work's links

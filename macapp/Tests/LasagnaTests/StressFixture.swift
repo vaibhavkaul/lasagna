@@ -164,7 +164,7 @@ enum StressFixture {
         s.teammates = teammates
         s.avatars = avatars
         s.reviewers[longID] = WorkReviewers(reviewers: [
-            WorkReviewer(login: "mate1", name: "Ben Example", avatar: true, source: "suggested", why: "owns billing/"),
+            WorkReviewer(login: "mate1", name: "Ben Example", avatar: true, source: "pr", why: "asked on the PR"),
         ])
         s.workflows = workflows
         s.workflowsOn = workflows.filter(\.on).count

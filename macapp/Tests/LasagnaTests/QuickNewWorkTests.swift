@@ -6,13 +6,6 @@ import XCTest
 /// draft, and it sends what the ⌘N sheet sends.
 @MainActor
 final class QuickNewWorkTests: XCTestCase {
-    private func memory() -> PlanModeMemory {
-        let name = "quick-new-work-tests"
-        let d = UserDefaults(suiteName: name)!
-        d.removePersistentDomain(forName: name)
-        return PlanModeMemory(defaults: d)
-    }
-
     func testKeysMapToTheirActions() {
         let ret: UInt16 = 36
         XCTAssertEqual(QuickKey.action(keyCode: ret, modifiers: []), .start(plan: false, open: false))
@@ -28,7 +21,7 @@ final class QuickNewWorkTests: XCTestCase {
     func testKeysMakeTheWork() async throws {
         let store = SampleData.store()
         for (mods, plan, open) in [(NSEvent.ModifierFlags(), false, false), (.shift, true, false), (.command, false, true)] {
-            let model = QuickNewWork(store: store, draft: NewWorkDraft(planMemory: memory()))
+            let model = QuickNewWork(store: store, draft: NewWorkDraft())
             var sent: CreateWork?
             var hidden = 0, revealed: [String] = [], toasts: [WorkStartedToast] = []
             let made = expectation(description: "made")
@@ -56,13 +49,13 @@ final class QuickNewWorkTests: XCTestCase {
             XCTAssertEqual(model.draft.summary, "", "a start empties the draft")
             XCTAssertEqual(revealed, open ? [SampleData.works[0].id] : [])
             XCTAssertEqual(toasts.map(\.planning), open ? [] : [plan])
-            XCTAssertEqual(toasts.first?.detail, open ? nil : "billing-service · This Mac")
+            XCTAssertEqual(toasts.first?.detail, open ? nil : "This Mac")
         }
     }
 
     /// The sheet and the panel both send their draft's request.
     func testDraftSendsWhatTheSheetSent() {
-        let d = NewWorkDraft(planMemory: memory())
+        let d = NewWorkDraft()
         d.summary = "  Fix the WEB-142 login redirect  "
         d.space = "WEB"
         d.node = "mini"
@@ -74,10 +67,10 @@ final class QuickNewWorkTests: XCTestCase {
         d.summary = "Tidy the api error pages"
         d.node = ""
         d.images = []
-        d.setPlanMode(true)
+        d.planMode = true
         XCTAssertEqual(d.request(buildBoxes: SampleData.machines).createWork,
                        CreateWork(summary: "Tidy the api error pages", jiraSpace: "WEB", planMode: true, pair: "dortiz"))
-        d.setPlanMode(false)
+        d.planMode = false
         XCTAssertEqual(d.request(buildBoxes: [], forcePlan: true).createWork.planMode, true, "⇧↩ plans whatever the switch says")
     }
 }

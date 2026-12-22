@@ -225,6 +225,11 @@ func (s *Server) createRemote(w http.ResponseWriter, r *http.Request, req api.Cr
 		return
 	}
 	req.Node = ""
+	if req.Plain == nil {
+		// The joined machine follows this one's Your Lasagna.
+		plain := !s.Use().Show.Repos
+		req.Plain = &plain
+	}
 	if node, local := splitRemote(req.ParentID); isRemote(req.ParentID) && node == n.Name {
 		req.ParentID = local
 	} else {
@@ -400,7 +405,9 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("PATCH /works/{id}", s.patchHandler)
 	mux.HandleFunc("POST /works/{id}/complete", s.completeHandler)
 	mux.HandleFunc("GET /works/{id}/unsaved", s.unsavedHandler)
+	mux.HandleFunc("GET /works/{id}/output/files", s.outputFilesHandler)
 	mux.HandleFunc("POST /works/{id}/repos", s.addRepoHandler)
+	mux.HandleFunc("POST /works/{id}/repo-secrets", s.repoSecretsHandler)
 	mux.HandleFunc("POST /works/{id}/tickets", s.linkTicketHandler)
 	mux.HandleFunc("POST /works/{id}/start", s.startHandler)
 	mux.HandleFunc("POST /works/{id}/resume", s.resumeHandler)
@@ -408,6 +415,10 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("GET /works/{id}/attachments/{n}", s.attachmentFileHandler)
 	mux.HandleFunc("POST /works/{id}/links", s.addLinkHandler)
 	mux.HandleFunc("DELETE /works/{id}/links/{n}", s.deleteLinkHandler)
+	mux.HandleFunc("PATCH /works/{id}/links/{n}", s.renameLinkHandler)
+	mux.HandleFunc("GET /works/{id}/servers", s.serversHandler)
+	mux.HandleFunc("POST /works/{id}/servers", s.addServerHandler)
+	mux.HandleFunc("DELETE /works/{id}/servers", s.removeServerHandler)
 	mux.HandleFunc("POST /works/{id}/linked-prs", s.linkPRHandler)
 	mux.HandleFunc("DELETE /works/{id}/linked-prs", s.unlinkPRHandler)
 	mux.HandleFunc("GET /works/{id}/approvals", s.approvalsHandler)

@@ -55,6 +55,7 @@ struct ApprovalCard: View {
     static func head(_ a: Approval) -> String {
         if a.isPR { return "Open a pull request" }
         if a.isMove { return "Move this work to \(a.machine ?? "another machine")" }
+        if a.isSecrets { return "Copy \(a.repo ?? "the repo")'s secrets to \(a.machine ?? "another machine")" }
         return "Create a ticket"
     }
 }

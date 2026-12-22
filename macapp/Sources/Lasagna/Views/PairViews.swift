@@ -628,10 +628,8 @@ struct PairMenuItems: View {
             Button("Pair with (\(why))") {}.disabled(true)
         } else {
             Menu("Pair with") {
-                ForEach(store.pairPeople(repos: work.repoNames).filter { $0.teammate.login != work.pair?.login }, id: \.teammate.login) { p in
-                    Button(p.hint.map { "\(Teammate.profile(p.teammate.display)) · \($0)" } ?? Teammate.profile(p.teammate.display)) {
-                        store.startPair(work.id, p.teammate.login)
-                    }
+                ForEach(store.pairPeople.filter { $0.login != work.pair?.login }, id: \.login) { t in
+                    Button(Teammate.profile(t.display)) { store.startPair(work.id, t.login) }
                 }
             }
             if let pair = work.pair {
@@ -642,18 +640,8 @@ struct PairMenuItems: View {
 }
 
 extension AppStore {
-    /// The teammates who can pair (built profiles), those who know the
-    /// repos first, each with a "knows billing/" hint when they do.
-    func pairPeople(repos: [String]) -> [(teammate: Teammate, hint: String?)] {
-        let short = Set(repos.map { $0.lowercased() })
-        let all = teammates.filter(\.hasProfile).map { t -> (teammate: Teammate, hint: String?) in
-            let area = (t.areas ?? []).first { a in
-                short.contains((a.repo.split(separator: "/").last.map(String.init) ?? a.repo).lowercased())
-            }
-            return (t, area.map { "knows \($0.path)" })
-        }
-        return all.filter { $0.hint != nil } + all.filter { $0.hint == nil }
-    }
+    /// The teammates who can pair: those with a built profile.
+    var pairPeople: [Teammate] { teammates.filter(\.hasProfile) }
 }
 
 /// The pair's avatar on a sidebar row. Drawn without a store too (the
@@ -722,22 +710,21 @@ struct MentionList: View {
 
 // MARK: the New work sheet
 
-/// New work's Pair with chip: no one, or a teammate (with a "knows" hint
-/// for the repo the summary names), and a note on what pairing does.
+/// New work's Pair with chip: no one, or a teammate, and a note on what
+/// pairing does.
 struct PairPicker: View {
     @Environment(AppStore.self) private var store
-    let repo: String?
     @Binding var login: String
 
     var body: some View {
-        let people = store.pairPeople(repos: repo.map { [$0] } ?? [])
-        let picked = people.first { $0.teammate.login == login }?.teammate
+        let people = store.pairPeople
+        let picked = people.first { $0.login == login }
         VStack(alignment: .leading, spacing: 8) {
             Menu {
                 Section("Pair with") {
                     Button("No one") { login = "" }
-                    ForEach(people, id: \.teammate.login) { p in
-                        Button(p.hint.map { "\(Teammate.profile(p.teammate.display)) · \($0)" } ?? Teammate.profile(p.teammate.display)) { login = p.teammate.login }
+                    ForEach(people, id: \.login) { t in
+                        Button(Teammate.profile(t.display)) { login = t.login }
                     }
                 }
             } label: {
