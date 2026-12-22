@@ -137,6 +137,10 @@ type Server struct {
 	// StartStalled reports whether a starting agent's pane is stuck; nil
 	// means blank and using no CPU. Tests replace it.
 	StartStalled func(pane string) bool
+
+	// areas is the sidebar's areas and works' places, read from the
+	// store when first asked for (areas.go).
+	areas areaCache
 }
 
 // Handler returns the daemon's HTTP routes behind the bearer token.
@@ -194,6 +198,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	s.teammateRoutes(mux, guard)
 	s.pairRoutes(mux, guard)
 	s.planRoutes(mux, guard)
+	s.areaRoutes(mux, guard)
 	s.deliveryRoutes(mux, guard)
 	s.updateRoutes(mux, guard)
 	s.machineRoutes(mux, guard)
@@ -1482,6 +1487,9 @@ func (s *Server) createHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wk, err := s.CreateWork(req)
+	if err == nil {
+		s.placeNew(wk.ID, req.Area)
+	}
 	reply(w, http.StatusCreated, wk, err)
 }
 
@@ -1703,7 +1711,7 @@ func errStatus(err error) int {
 		// The user's no, or a Before rule's hold: the agent reads the
 		// reason rather than a server error.
 		return http.StatusForbidden
-	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrNoRun), errors.Is(err, store.ErrNoPreReview),
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrNoArea), errors.Is(err, store.ErrNoRun), errors.Is(err, store.ErrNoPreReview),
 		errors.Is(err, store.ErrNoPairItem), errors.Is(err, teammates.ErrNoTeammate), errors.Is(err, teammates.ErrNoLine),
 		errors.Is(err, errNoRule), errors.Is(err, links.ErrNotFound), errors.Is(err, cloud.ErrNotFound):
 		return http.StatusNotFound
@@ -1793,7 +1801,7 @@ func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	if err := wsjson.Write(ctx, c, api.Event{Type: "snapshot", Works: works}); err != nil {
+	if err := wsjson.Write(ctx, c, api.Event{Type: "snapshot", Works: works, Areas: new(s.Areas())}); err != nil {
 		return
 	}
 	for {

@@ -68,7 +68,7 @@ There is also a visual version, with mock-ups of each iteration: https://claude.
 |---|---|
 | List works | `GET /works` (includes joined machines' works as `<node>:<id>`, with `node`, `offline`) |
 | One work | `GET /works/{id}` |
-| Live updates | `GET /events` (WebSocket): first `snapshot` with all works, then `created`, `updated`, `removed`, `status`, plus `nodes` and `web` |
+| Live updates | `GET /events` (WebSocket): first `snapshot` with all works (and the areas), then `created`, `updated`, `removed`, `status`, plus `nodes`, `web` and `areas` |
 | Create | `POST /works` (summary, Jira space, images, `node` to run elsewhere) |
 | Edit summary | `PATCH /works/{id}` |
 | Links | `POST /works/{id}/links`, `DELETE /works/{id}/links/{n}`, `POST`/`DELETE /works/{id}/linked-prs`, `POST /works/{id}/tickets` |
@@ -359,6 +359,23 @@ Built on PR A and PR B, with the same no-regression rules.
 - Model and mode chips in the composer. A model switch sends `/model <alias>`. A mode switch presses BTab one at a time, reading the mode after each press, and stops at the mode asked for, or says the mode isn't offered.
 - "Commit & PR" in the header opens a sheet (repo, title, commit message when something is uncommitted, description, draft), then waits on the approval card. Local works only: a joined machine's PRs are opened there.
 - Pin and the right-click menu in the sidebar.
+
+## Work areas
+
+The sidebar groups works into named, coloured areas, the same in the Mac app and the web UI.
+
+**Daemon:**
+- Tables `areas` (id, name, colour, position, collapsed) and `work_places` (work id, area, position), made by the migration if missing. The main machine keeps both, its joined machines' works included (by `<node>:<id>`). A completed work keeps its place, so reopening it puts it back.
+- `GET /areas` returns `{"areas":[…],"places":{"<work id>":{"area":"ar-…","position":2}}}`. A work with no place, or in an area that's gone, is in Unsorted.
+- `POST /areas` `{"name","color","work"}` (work is optional: it moves in), `PATCH /areas/{id}` `{"name","color","collapsed"}`, `DELETE /areas/{id}` (its works go to Unsorted), `PUT /areas/order` `{"ids":[…]}`, and `PUT /works/{id}/area` `{"area","before"}` (area "" is Unsorted; before is the work it goes in front of, else last). Each answers with the whole `GET /areas`.
+- Colours are one of `#f0883e`, `#4c8dff`, `#3fb950`, `#b083f0`, `#f778ba`, `#e3b341`, `#39c5cf`, `#8b8b90`.
+- An `areas` event carries the same body after any change; the `snapshot` carries it too.
+- `POST /works` takes `area`: the new work goes last in it.
+
+**App and web:**
+- Pinned works stay on top. Unsorted comes next, only when it has works; then each area as a tinted box with its name, count, chevron and ••• (rename, recolour, delete). A collapsed area says how many of its works need you.
+- Drag a work to reorder it or move it to another area; drag an area by its header to reorder areas; while dragging a work, a target at the end makes a new area for it. Right-click a work for Move to Area.
+- The New area button beside New work opens the editor at the end of the list. New work starts in the area of the work last opened.
 
 ## Not now
 

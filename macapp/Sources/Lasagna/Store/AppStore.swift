@@ -480,6 +480,8 @@ final class AppStore {
     private(set) var sidebarIDs: [String] = []
     /// The works waiting on the user, by id, in the sidebar's order.
     private(set) var waitingIDs: [String] = []
+    /// The pinned works, by id: shown above the areas.
+    private(set) var pinnedIDs: [String] = []
     /// Every waiting approval of every work, oldest first (syncApprovals).
     var pendingApprovals: [PendingApproval] = []
 
@@ -595,6 +597,24 @@ final class AppStore {
     var planErrors: [String: String] = [:]
     /// Works whose plan card action is on its way.
     var planBusy: Set<String> = []
+
+    /// The sidebar's areas and where each work is (AppStore+Areas).
+    var areas = Areas()
+    /// The area a new work starts in: the one last opened, by id; "" is
+    /// Unsorted.
+    var newWorkArea = ""
+    /// The area editor open in the sidebar, if any.
+    var areaEditor: AreaEditing?
+    /// The work or area being dragged in the sidebar, if any, and where
+    /// it would land.
+    var draggingWork: String?
+    var draggingArea: String?
+    var dropSpot: DropSpot?
+    /// Whether the drag is over the area list now: the drop targets and
+    /// the dimmed tile show only then.
+    var dragOverList = false
+    /// The text the current drag carries, to tell it from text dragged in.
+    @ObservationIgnored var dragText = ""
 
     /// Teammates, and the Teammates page (with a profile open, by login).
     var teammates: [Teammate] = []
@@ -715,6 +735,8 @@ final class AppStore {
         ordered = StoreState.sidebarOrder(core.works)
         let ids = ordered.map(\.id)
         if ids != sidebarIDs { sidebarIDs = ids }
+        let pins = ordered.filter(\.isPinned).map(\.id)
+        if pins != pinnedIDs { pinnedIDs = pins }
         let wait = ordered.filter { $0.waitsOnUser && !$0.isOffline }.map(\.id)
         if wait != waitingIDs { waitingIDs = wait }
         syncApprovals()
@@ -998,6 +1020,7 @@ final class AppStore {
         if ev.type == .update || ev.type == .snapshot { Task { await updates.refresh() } }
         if ev.type == .workflows, let l = ev.workflows { applyWorkflows(l) }
         if ev.type == .teammates, let l = ev.teammates { applyTeammates(l) }
+        if let a = ev.areas, ev.type == .areas || ev.type == .snapshot { applyAreas(a) }
         if ev.type == .pair, let id = ev.id, let p = ev.pair { applyPair(id, p) }
         if ev.type == .snapshot { Task { await loadTeammates() } }
         if ev.type == .notify, let n = ev.notice {
@@ -1184,6 +1207,7 @@ final class AppStore {
         guard id != selectedID else { return }
         selectedID = id
         editingSummary = false
+        if let id { newWorkArea = areas.area(of: id) }
         if let id {
             // Opening a work on a sleeping machine wakes it at the daemon.
             noteWaking(for: id)
@@ -1504,7 +1528,9 @@ final class AppStore {
     /// in the main window (which stays where it is).
     @discardableResult
     func create(_ r: NewWorkRequest) async throws -> Work {
-        var w = try await client.create(r.createWork)
+        var req = r.createWork
+        if req.area == nil, areas.list.contains(where: { $0.id == newWorkArea }) { req.area = newWorkArea }
+        var w = try await client.create(req)
         if !r.images.isEmpty {
             for (name, data) in r.images { _ = try await client.attach(w.id, name: name, data: data) }
             w = try await client.start(w.id)

@@ -284,6 +284,23 @@ final class DaemonClient: @unchecked Sendable {
     func mode(_ id: String) async throws -> AgentState { try await get(work(id) + "/mode") }
     func diff(_ id: String) async throws -> Diff { try await get(work(id) + "/diff") }
 
+    // MARK: areas
+
+    func areas() async throws -> Areas { try await get("/areas") }
+    func newArea(_ req: NewAreaRequest) async throws -> Areas { try await call("POST", "/areas", req) }
+    func editArea(_ id: String, _ req: EditAreaRequest) async throws -> Areas {
+        try await call("PATCH", "/areas/" + Self.escape(id), req)
+    }
+    func deleteArea(_ id: String) async throws -> Areas {
+        try JSON.decoder.decode(Areas.self, from: try await send(request("DELETE", "/areas/" + Self.escape(id))))
+    }
+    func orderAreas(_ ids: [String]) async throws -> Areas { try await call("PUT", "/areas/order", ["ids": ids]) }
+    /// Puts a work in an area ("" is Unsorted), before another work there
+    /// or last.
+    func placeWork(_ id: String, area: String, before: String?) async throws -> Areas {
+        try await call("PUT", work(id) + "/area", ["area": area, "before": before ?? ""])
+    }
+
     func setPinned(_ id: String, _ pinned: Bool) async throws -> Work {
         try await call("PATCH", work(id), ["pinned": pinned])
     }

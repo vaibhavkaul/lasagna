@@ -222,6 +222,9 @@ func (s *Store) migrate() error {
 	if _, err := db.Exec(approvalsSchema); err != nil {
 		return fmt.Errorf("creating approvals table: %w", err)
 	}
+	if _, err := db.Exec(areasSchema); err != nil {
+		return fmt.Errorf("creating areas tables: %w", err)
+	}
 	if err := s.moveLinks(); err != nil {
 		return fmt.Errorf("moving PR and ticket links: %w", err)
 	}

@@ -254,7 +254,7 @@ struct NodeUpdate: Codable, Hashable {
 /// What an event on GET /events is about.
 enum EventType: String, Codable {
     case snapshot, created, updated, removed, status, chat, box, prompt
-    case nodes, update, workflows, workflow, teammates, pair, notify, appearance, delivery, use
+    case nodes, update, workflows, workflow, teammates, pair, notify, appearance, delivery, use, areas
     /// A newer daemon's event, which the app skips.
     case unknown
 
@@ -291,6 +291,8 @@ struct Event: Codable {
     /// A message Lasagna sends an agent, on a "delivery" event. The cards
     /// it was sent for come again on their own events.
     var delivery: Delivery?
+    /// The areas and works' places, on an "areas" event and the snapshot.
+    var areas: Areas?
 }
 
 /// What a work's build box is doing for it now: commands running there,
@@ -541,6 +543,8 @@ struct CreateWork: Codable, Equatable {
     var planMode: Bool?
     /// A teammate (a login) to pair with from the start.
     var pair: String?
+    /// The sidebar area it starts in, by id; nil is Unsorted.
+    var area: String?
 }
 
 /// Where a work's heavy commands run: a cloud machine at a provider. An

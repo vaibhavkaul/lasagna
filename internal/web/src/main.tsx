@@ -13,6 +13,7 @@ import { Settings, Welcome } from './settings';
 import { WorkflowsSheet, WorkflowCard } from './workflows';
 import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, takeBlocker, Avatar, possessive, profileOf, profilesOf } from './teammates';
 import * as Look from './theme';
+import { AreaList, areaMenuItems, newWorkArea, noteOpened, openAreaEditor, setAreas } from './areas';
 import * as Use from './use';
 import { workFromHash, workFromLocation, workHash, keepWork } from './route';
 import { ApprovalBar, ApprovalCard, ApproveBadge, MovingCard, autoApproveItems } from './approvals';
@@ -279,6 +280,8 @@ function useLive(enabled: boolean) {
         if (ev.type === 'update') { setUpdateTick((n) => n + 1); return; }
         if (ev.type === 'workflows') { setWfList(ev.workflows); return; }
         if (ev.type === 'teammates') { setTmEvent(ev.teammates); return; }
+        if (ev.type === 'areas' || ev.type === 'snapshot') setAreas(ev.areas);
+        if (ev.type === 'areas') return;
         if (ev.type === 'pair') { if (ev.id && ev.pair) setPairs((p) => ({ ...p, [ev.id]: ev.pair })); return; }
         // A delivery's cards come again as chat items; the delivery itself
         // needs nothing more here.
@@ -395,11 +398,11 @@ function Status({ w, age }: { w: Work; age: string }) {
   return <span class="st faint">{s ? s[0].toUpperCase() + s.slice(1).replace(/_/g, ' ') : ''}</span>;
 }
 
-function WorkRow({ w, sel, age, onPick, onMenu }: any) {
+function WorkRow({ w, sel, age, onPick, onMenu, dnd, cls }: any) {
   const first = repoNames(w)[0];
   const use = Use.useUse();
   return (
-    <button class={'row-w' + (sel ? ' sel' : '') + (w.offline ? ' off' : '')} onClick={onPick} aria-current={sel ? 'true' : undefined}
+    <button class={'row-w' + (sel ? ' sel' : '') + (w.offline ? ' off' : '') + (cls || '')} onClick={onPick} aria-current={sel ? 'true' : undefined} {...dnd}
       title={w.offline ? `${w.node || 'That machine'} is offline` : undefined}
       onContextMenu={(e: any) => { e.preventDefault(); onMenu(e.clientX, e.clientY); }}>
       <div class="l1">
@@ -454,6 +457,10 @@ function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn,
   // Ages read in minutes: every half minute is often enough.
   const now = useNow(true, 30000);
   const shown = useMemo(() => matchWorks(sidebarOrder(works), q), [works, q]);
+  const row = (w: Work, dnd?: any, cls?: string) => (
+    <WorkRow key={w.id} w={w} sel={w.id === sel} age={ago(activity[w.id] || w.created, { now })} dnd={dnd} cls={cls}
+      onPick={() => onPick(w.id)} onMenu={(x: number, y: number) => onMenu(w, x, y)} />
+  );
   return (
     <nav class="side" aria-label="Works">
       <div class="brand"><Mark /> Lasagna <span class={'conn' + (live ? ' on' : '')} title={live ? 'live' : 'reconnecting'} />
@@ -462,16 +469,22 @@ function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn,
       <div class="search">
         <label><span aria-hidden="true">⌕</span><span class="sr">Search</span>
           <input value={q} placeholder="Search" onInput={(e: any) => setQ(e.target.value)} /></label>
+        <button class="icon" onClick={() => openAreaEditor({})} title="New area" aria-label="New area">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2" y="6" width="12" height="8" rx="2" /><path d="M4 3.5h8M8 8v4M6 10h4" /></svg>
+        </button>
         <button class="btn primary new-btn" onClick={onNew} title="New work"><span>＋ New</span><span class="long">＋ New work</span></button>
       </div>
       <div class="rows">
         {works.length === 0 && (live ? <div class="empty"><b>No works yet</b>Start one with ＋ New.</div>
           : <div class="empty"><span class="spin" /></div>)}
         {works.length > 0 && shown.length === 0 && <div class="empty"><b>No matches</b>Nothing matches “{q}”.</div>}
-        {shown.map((w: Work) => (
-          <WorkRow key={w.id} w={w} sel={w.id === sel} age={ago(activity[w.id] || w.created, { now })}
-            onPick={() => onPick(w.id)} onMenu={(x: number, y: number) => onMenu(w, x, y)} />
-        ))}
+        {q.trim() ? shown.map((w: Work) => row(w)) : (
+          // Pinned works on top, then Unsorted and the areas.
+          <Fragment>
+            {shown.filter((w: Work) => w.pinned).map((w: Work) => row(w))}
+            <AreaList works={shown.filter((w: Work) => !w.pinned)} waiting={(w: Work) => waits(w) && !w.offline} row={row} />
+          </Fragment>
+        )}
       </div>
       <div class="side-foot">
         <button class="btn quiet" onClick={onWorkflows} title="Workflows">Workflows{wfOn !== null && <span class="faint" style="font-weight:400">{wfOn}</span>}</button>
@@ -2185,6 +2198,7 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
           plan_mode: planMode || undefined,
           pair: !node && pair ? pair : undefined,
           build_box: m ? boxRef(m) : undefined,
+          area: newWorkArea(),
         } });
         made.current = w.id;
       }
@@ -2709,6 +2723,8 @@ function Main({ onLogout }: { onLogout: () => void }) {
     api(wpath(w.id) + '/diff').then(setDiff).catch(() => setDiff(null));
   }, [w?.id, w?.status]);
 
+  // New work starts in the area of the work last opened.
+  useEffect(() => { if (sel) noteOpened(sel); }, [sel]);
   const pick = (id: string) => {
     // A phone going from the list to a work leaves a history entry for the
     // list, so back returns to it.
@@ -2768,6 +2784,8 @@ function Main({ onLogout }: { onLogout: () => void }) {
       { label: 'Open in new tab', run: () => window.open(location.pathname + workHash(x.id), '_blank', 'noopener') },
       '-',
       { label: x.pinned ? 'Unpin' : 'Pin to top', run: () => pin(x), disabled: !!x.offline },
+      '-',
+      ...areaMenuItems(x),
       '-',
       { label: 'Edit summary…', run: () => setSheet({ kind: 'edit', w: x }), disabled: !!x.offline || x.status === 'completed' },
       { label: 'Add link…', run: () => setSheet({ kind: 'link', w: x }), disabled: !!x.offline },
