@@ -402,6 +402,9 @@ type CreateWork struct {
 	// Node is the joined machine to run the work on, by name; empty means
 	// this one. Only the main machine takes it.
 	Node string `json:"node,omitempty"`
+	// Area is the sidebar area the work starts in, by id; empty is
+	// Unsorted.
+	Area string `json:"area,omitempty"`
 	// Helpers turns brigade's other models on or off for this work; unset
 	// takes the machine's default (GET /helpers).
 	Helpers *bool `json:"helpers,omitempty"`
@@ -491,6 +494,9 @@ type Event struct {
 	// Delivery is a message Lasagna sends the agent, new or changed, on a
 	// "delivery" event.
 	Delivery *Delivery `json:"delivery,omitempty"`
+	// Areas is the sidebar's areas and where each work is, on an "areas"
+	// event and the snapshot.
+	Areas *Areas `json:"areas,omitempty"`
 }
 
 // Kinds of chat item.

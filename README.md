@@ -150,6 +150,7 @@ Press ⌥⌘N in any app and a floating panel opens over whatever is in front, o
 
 - Notifications tell you when a work needs you, with Allow and Decline right in the notification. The menu bar and Dock badge count what's waiting.
 - Right-click a work to pin it, edit it, add a link, get a review profile's take, open its folder or terminal, or complete it.
+- **Work areas:** group works in the sidebar into named, coloured areas (Billing release, Infra, Personal). Drag a work to reorder it or into another area, drag an area's header to reorder areas, or right-click a work › Move to Area. The button beside New work makes an area; dropping a dragged work on **Drop here for a new area** makes one with that work in it. Collapse an area and it still says how many of its works need you. New work starts in the area of the work you have open. The web UI shows the same areas.
 - **Work windows:** ⌘-click a work, right-click it › Open in New Window, or press ↗ in its header to give it a window of its own: just its chat and composer, sized and tiled like any Mac window, listed in the Window menu by repo and summary. The sidebar marks it, and clicking it brings that window forward. ↙ or ⌘W moves it back. View › Arrange Work Windows puts them side by side, and they reopen where they were at the next launch (Settings › General). In the web UI, a work's menu has Open in new tab.
 - The button at the top of the sidebar (or ⌃⌘S) folds it away; it comes back from the button in the work's header, at the width you left it. The web UI does the same on wide screens.
 <table>

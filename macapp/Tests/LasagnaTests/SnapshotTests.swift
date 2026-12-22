@@ -317,6 +317,8 @@ final class SnapshotTests: XCTestCase {
             ("work-window-details", AnyView(WorkWindowContent(workID: "w-cac8", pane: WorkPane(popout: "w-cac8", showDetails: true))
                 .environment(popped(["w-cac8"]))), CGSize(width: 1100, height: 780)),
             ("sidebar-in-window", AnyView(Sidebar().environment(popped(["w-324c", "mini:w-92fa"]))), CGSize(width: 300, height: 620)),
+            ("sidebar-area-editor", AnyView(Sidebar().environment(areaStore(editing: true))), CGSize(width: 300, height: 1180)),
+            ("sidebar-area-collapsed", AnyView(Sidebar().environment(areaStore(editing: false))), CGSize(width: 300, height: 860)),
             ("settings-general", AnyView(GeneralSettings().environment(SampleData.store())), CGSize(width: 620, height: 640)),
         ]
         for (name, view, size) in sheets {
@@ -645,6 +647,7 @@ final class SnapshotTests: XCTestCase {
             ("work-window", AnyView(WorkWindowContent(workID: "w-324c", pane: WorkPane(popout: "w-324c", showDetails: false))
                 .environment(popped(["w-324c"]))), CGSize(width: 920, height: 780), true),
             ("sidebar-collapsed", root(collapsed), CGSize(width: 1200, height: 780), true),
+            ("sidebar-areas", AnyView(Sidebar().environment(areaStore(editing: false))), CGSize(width: 300, height: 860), true),
             ("workflows-page", root(workflows), CGSize(width: 1360, height: 820), true),
             ("plan-card", AnyView(VStack {
                 Spacer()
@@ -732,6 +735,18 @@ final class SnapshotTests: XCTestCase {
             XCTAssertGreaterThan(png.count, 10_000, id)
             try keep(png, "themes/\(id)-\(dark ? "dark" : "light")")
         }
+    }
+
+    /// The sample store's areas: with the new area editor open for a
+    /// dragged work, or with Web collapsed while a work there needs you.
+    private func areaStore(editing: Bool) -> AppStore {
+        let s = SampleData.store()
+        if editing {
+            s.areaEditor = AreaEditing(id: nil, work: "mini:w-d426")
+        } else {
+            s.areas.areas?[1].collapsed = true
+        }
+        return s
     }
 
     /// The sample store with works open in windows of their own.

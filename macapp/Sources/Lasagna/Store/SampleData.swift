@@ -472,6 +472,14 @@ enum SampleData {
         ]
     }()
 
+    /// Two areas, with one work left in Unsorted.
+    static let areas = Areas(
+        areas: [Area(id: "ar-1", name: "Billing release", color: "#f0883e", position: 1),
+                Area(id: "ar-2", name: "Web", color: "#4c8dff", position: 2)],
+        places: ["w-324c": Place(area: "ar-1", position: 1), "mini:w-92fa": Place(area: "ar-1", position: 2),
+                 "w-7e10": Place(area: "ar-1", position: 3), "w-cac8": Place(area: "ar-2", position: 1),
+                 "w-1a2b": Place(area: "ar-2", position: 2)])
+
     @MainActor
     static func store(selected: String = "w-324c", prompt: Prompt? = nil, terminal: Bool = false,
                       providers: [Provider] = providersConnected, extraMachines: [Machine] = []) -> AppStore {
@@ -482,6 +490,7 @@ enum SampleData {
         s.remembersSidebar = false
         s.sidebarCollapsed = false
         s.state.works = works
+        s.areas = areas
         for w in works {
             let items = w.id == "w-324c" ? chat : w.id == "mini:w-92fa" ? liveChat : w.id == "w-cac8" ? [routedChat] : []
             s.state.chats[w.id] = ChatThread(items: items, cursor: nil, loaded: true)

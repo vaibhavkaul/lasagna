@@ -41,6 +41,8 @@ struct Sidebar: View {
                 .padding(.horizontal, 9)
                 .frame(height: 30)
                 .background(searching ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: Theme.r(8)))
+                IconButton(symbol: "rectangle.stack.badge.plus", help: "New area") { store.openAreaEditor() }
+                    .accessibilityLabel("New area")
                 IconButton(symbol: "square.and.pencil", help: "New work (⌘N)") { store.sheet = .newWork }
             }
             .padding(.horizontal, 10)
@@ -50,25 +52,43 @@ struct Sidebar: View {
             // that work's row alone.
             let ids = store.shownIDs
             let pageOpen = store.showWorkflows || store.showTeammates
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    ForEach(ids, id: \.self) { id in
-                        let inWindow = store.isPoppedOut(id)
-                        SidebarRow(id: id, selected: !inWindow && id == store.selectedID && !pageOpen, inWindow: inWindow)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    if store.search.isEmpty {
+                        // Pinned works on top, then Unsorted and the areas.
+                        VStack(spacing: 10) {
+                            if !store.pinnedIDs.isEmpty {
+                                LazyVStack(spacing: 2) {
+                                    ForEach(store.pinnedIDs, id: \.self) { id in row(id, pageOpen: pageOpen) }
+                                }
+                            }
+                            AreaList(pageOpen: pageOpen)
+                            Color.clear.frame(height: 0).id(Self.listEnd)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 8)
+                    } else {
+                        LazyVStack(spacing: 2) {
+                            ForEach(ids, id: \.self) { id in row(id, pageOpen: pageOpen) }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 8)
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 8)
+                .onChange(of: store.areaEditor) { _, e in
+                    // The new area editor opens at the list's end.
+                    if let e, e.id == nil { proxy.scrollTo(Self.listEnd, anchor: .bottom) }
+                }
             }
             .scrollIndicators(.never)
             .overlay {
-                if store.sidebarIDs.isEmpty {
+                if store.sidebarIDs.isEmpty && store.areas.list.isEmpty && store.areaEditor == nil {
                     if case .live = store.connection {
                         EmptyNote(symbol: "square.stack.3d.up", title: "No works yet", detail: "Start one with ⌘N.")
                     } else {
                         ProgressView().controlSize(.small)
                     }
-                } else if ids.isEmpty {
+                } else if !store.search.isEmpty && ids.isEmpty {
                     EmptyNote(symbol: "magnifyingglass", title: "No matches", detail: "Nothing matches “\(store.search)”.")
                 }
             }
@@ -101,6 +121,13 @@ struct Sidebar: View {
         }
         .background(Palette.sidebar)
         .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searching = true }
+    }
+
+    private static let listEnd = "sidebar-end"
+
+    private func row(_ id: String, pageOpen: Bool) -> some View {
+        let inWindow = store.isPoppedOut(id)
+        return SidebarRow(id: id, selected: !inWindow && id == store.selectedID && !pageOpen, inWindow: inWindow)
     }
 }
 
@@ -179,6 +206,8 @@ struct WorkMenu: View {
             .disabled(work.isRemote || (work.folder ?? "").isEmpty)
         Menu("Get a review profile's take") { TakeMenuItems(work: work) }
         PairMenuItems(work: work)
+        Divider()
+        AreaMenuItems(work: work)
         Divider()
         MoveMenuItems(work: work)
         Button("Complete…") { store.sheet = .complete(work.id) }
