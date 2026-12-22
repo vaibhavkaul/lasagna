@@ -604,6 +604,11 @@ final class AppStore {
     var draggingWork: String?
     var draggingArea: String?
     var dropSpot: DropSpot?
+    /// Whether the drag is over the area list now: the drop targets and
+    /// the dimmed tile show only then.
+    var dragOverList = false
+    /// The text the current drag carries, to tell it from text dragged in.
+    @ObservationIgnored var dragText = ""
 
     /// Teammates, and the Teammates page (with a profile open, by login).
     var teammates: [Teammate] = []

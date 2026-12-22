@@ -38,31 +38,33 @@ extension AppStore {
 
     // MARK: dragging
 
-    /// Starts dragging a work: the item the drag carries, which tells
-    /// the store when the drag ends, dropped or not.
+    /// Starts dragging a work: the item the drag carries. Whatever an
+    /// earlier drag left behind is cleared.
     func dragItem(work id: String) -> NSItemProvider {
-        draggingWork = id
-        draggingArea = nil
-        return dragItem(work(id)?.summary ?? id)
+        startDrag(work: id, area: nil, text: work(id)?.summary ?? id)
     }
 
     /// Starts dragging an area by its header.
     func dragItem(area id: String) -> NSItemProvider {
-        draggingArea = id
-        draggingWork = nil
-        return dragItem(areas.list.first { $0.id == id }?.name ?? id)
+        startDrag(work: nil, area: id, text: areas.list.first { $0.id == id }?.name ?? id)
     }
 
-    private func dragItem(_ text: String) -> NSItemProvider {
-        let item = SidebarDragItem(object: text as NSString)
-        item.ended = { [weak self] in self?.endDrag() }
-        return item
+    private func startDrag(work: String?, area: String?, text: String) -> NSItemProvider {
+        endDrag()
+        draggingWork = work
+        draggingArea = area
+        dragText = text
+        return NSItemProvider(object: text as NSString)
     }
 
+    /// Ends a drag: on a drop, or when the next one starts. A drag
+    /// let go elsewhere leaves only draggingWork set, which shows nothing
+    /// once it has left the list.
     func endDrag() {
         if draggingWork != nil { draggingWork = nil }
         if draggingArea != nil { draggingArea = nil }
         if dropSpot != nil { dropSpot = nil }
+        if dragOverList { dragOverList = false }
     }
 
     func editArea(_ id: String, _ req: EditAreaRequest) {
@@ -110,15 +112,4 @@ struct DropSpot: Equatable {
     var area = ""
     /// For a work, the work it goes before; nil is last.
     var before: String?
-}
-
-/// What a sidebar drag carries. SwiftUI says nothing when a drag ends
-/// without a drop; the item going away does.
-final class SidebarDragItem: NSItemProvider {
-    var ended: (@MainActor () -> Void)?
-
-    deinit {
-        guard let ended else { return }
-        DispatchQueue.main.async { MainActor.assumeIsolated { ended() } }
-    }
 }

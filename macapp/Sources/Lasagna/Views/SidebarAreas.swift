@@ -4,20 +4,28 @@ import UniformTypeIdentifiers
 /// The sidebar's works below the pinned ones: Unsorted (when it has
 /// works), then each area, then the new area editor or, while a work is
 /// dragged, a place to drop it for a new area.
+///
+/// The whole list is one drop target. Its boxes, headers and tiles
+/// report their frames, and where a drop lands is worked out from those
+/// (DropFrame.spot): drop targets nested in each tile were unreliable.
 struct AreaList: View {
     @Environment(AppStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The list's frames, kept out of observation: a layout pass
+    /// doesn't redraw the list.
+    @State private var frames = DropFrames()
     let pageOpen: Bool
 
     var body: some View {
         let spot = store.dropSpot
+        let dragging = store.dragOverList
         VStack(spacing: 10) {
             ForEach(store.areaGroups) { g in
                 VStack(spacing: 4) {
                     if spot == DropSpot(kind: .area, area: g.id), !g.id.isEmpty { DropLine() }
                     if let e = store.areaEditor, e.id == g.id, !g.id.isEmpty {
                         AreaEditor(editing: e).id(e)
-                    } else if !g.id.isEmpty || !g.ids.isEmpty || store.draggingWork != nil {
+                    } else if !g.id.isEmpty || !g.ids.isEmpty || (dragging && store.draggingWork != nil) {
                         AreaBox(areaID: g.id, ids: g.ids, pageOpen: pageOpen)
                     }
                 }
@@ -25,10 +33,13 @@ struct AreaList: View {
             if spot == DropSpot(kind: .area) { DropLine() }
             if let e = store.areaEditor, e.id == nil {
                 AreaEditor(editing: e).id(e)
-            } else if store.draggingWork != nil || store.draggingArea != nil {
-                NewAreaTarget()
+            } else if dragging {
+                NewAreaTarget().dropFrame(.newArea, area: "")
             }
         }
+        .coordinateSpace(name: DropFrame.space)
+        .onPreferenceChange(DropFrame.Key.self) { frames.list = $0 }
+        .onDrop(of: [.text], delegate: SidebarDrop(store: store, frames: frames))
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: spot)
     }
 }
@@ -50,16 +61,17 @@ struct AreaBox: View {
         let spot = store.dropSpot
         let over = spot?.kind == .work && spot?.area == areaID
         VStack(alignment: .leading, spacing: 2) {
-            if let area {
-                // Drag an area by its header to move it.
-                header(area, color: color, collapsed: collapsed).onDrag { store.dragItem(area: area.id) }
-            } else {
-                header(nil, color: color, collapsed: collapsed)
-            }
-            if !collapsed {
-                ForEach(Array(ids.enumerated()), id: \.element) { i, id in
-                    tile(id, next: i + 1 < ids.count ? ids[i + 1] : nil)
+            Group {
+                if let area {
+                    // Drag an area by its header to move it.
+                    header(area, color: color, collapsed: collapsed).onDrag { store.dragItem(area: area.id) }
+                } else {
+                    header(nil, color: color, collapsed: collapsed)
                 }
+            }
+            .dropFrame(.header, area: areaID)
+            if !collapsed {
+                ForEach(ids, id: \.self) { id in tile(id) }
                 if ids.isEmpty && area != nil {
                     Text("Drag work here, or start new work while this area is open")
                         .font(.ui(size: 12))
@@ -79,8 +91,7 @@ struct AreaBox: View {
         .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(color.opacity(0.25)))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(over ? color.opacity(0.2) : .clear, lineWidth: 2).padding(-2))
-        // Dropped on the box but not on a work: last in the area.
-        .onDrop(of: [.text], delegate: SidebarDrop(store: store, area: areaID))
+        .dropFrame(.box, area: areaID)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(area?.name ?? "Unsorted")
     }
@@ -128,7 +139,7 @@ struct AreaBox: View {
         .contentShape(Rectangle())
     }
 
-    private func tile(_ id: String, next: String?) -> some View {
+    private func tile(_ id: String) -> some View {
         let inWindow = store.isPoppedOut(id)
         return SidebarRow(id: id, selected: !inWindow && id == store.selectedID && !pageOpen, inWindow: inWindow)
             .overlay(alignment: .top) {
@@ -136,9 +147,9 @@ struct AreaBox: View {
                     DropLine().padding(.horizontal, 6).offset(y: -2)
                 }
             }
-            .opacity(store.draggingWork == id ? 0.35 : 1)
+            .opacity(store.dragOverList && store.draggingWork == id ? 0.35 : 1)
             .onDrag { store.dragItem(work: id) }
-            .onDrop(of: [.text], delegate: SidebarDrop(store: store, area: areaID, tile: id, next: next))
+            .dropFrame(.tile(id), area: areaID)
     }
 }
 
@@ -166,38 +177,97 @@ struct NewAreaTarget: View {
         .frame(maxWidth: .infinity, minHeight: 44)
         .background(over ? blue.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(blue, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-        .onDrop(of: [.text], delegate: SidebarDrop(store: store, area: nil))
     }
 }
 
-/// Drops in the sidebar. On a work tile: before it, or after it in its
-/// lower half. On an area's box: last in it. On the new area target: opens
-/// the editor with the work. An area dragged onto another goes before it.
+/// A part of the area list a drop can land on, and where it is in the
+/// list.
+struct DropFrame: Equatable {
+    enum Kind: Equatable {
+        case box, header, newArea
+        case tile(String)
+    }
+    var kind: Kind
+    /// The area it belongs to; "" is Unsorted.
+    var area: String
+    var rect: CGRect
+
+    static let space = "areaList"
+
+    struct Key: PreferenceKey {
+        static let defaultValue: [DropFrame] = []
+        static func reduce(value: inout [DropFrame], nextValue: () -> [DropFrame]) { value += nextValue() }
+    }
+
+    /// Where a dragged work lands at a point: before the first tile whose
+    /// middle is below it, last in the area when on its header or below
+    /// its tiles, or a new area on the new area target. Nil between boxes.
+    static func spot(forWork point: CGPoint, in frames: [DropFrame]) -> DropSpot? {
+        if frames.contains(where: { $0.kind == .newArea && $0.rect.contains(point) }) { return DropSpot(kind: .newArea) }
+        guard let box = frames.first(where: { $0.kind == .box && $0.rect.contains(point) }) else { return nil }
+        if frames.contains(where: { $0.kind == .header && $0.area == box.area && $0.rect.contains(point) }) {
+            return DropSpot(kind: .work, area: box.area)
+        }
+        let tiles = frames.compactMap { f -> (String, CGRect)? in
+            if case .tile(let id) = f.kind, f.area == box.area { return (id, f.rect) }
+            return nil
+        }.sorted { $0.1.minY < $1.1.minY }
+        let before = tiles.first { point.y < $0.1.midY }?.0
+        return DropSpot(kind: .work, area: box.area, before: before)
+    }
+
+    /// Where a dragged area lands: before the box it's over (first when
+    /// over Unsorted), or last on the new area target.
+    static func spot(forArea point: CGPoint, in frames: [DropFrame], firstArea: String?) -> DropSpot? {
+        if frames.contains(where: { $0.kind == .newArea && $0.rect.contains(point) }) { return DropSpot(kind: .area) }
+        guard let box = frames.first(where: { $0.kind == .box && $0.rect.contains(point) }) else { return nil }
+        return DropSpot(kind: .area, area: box.area.isEmpty ? firstArea ?? "" : box.area)
+    }
+}
+
+/// The area list's frames, as last laid out.
+final class DropFrames {
+    var list: [DropFrame] = []
+}
+
+extension View {
+    /// Reports this view's frame in the area list, for drops.
+    func dropFrame(_ kind: DropFrame.Kind, area: String) -> some View {
+        background(GeometryReader { g in
+            Color.clear.preference(key: DropFrame.Key.self,
+                                   value: [DropFrame(kind: kind, area: area, rect: g.frame(in: .named(DropFrame.space)))])
+        })
+    }
+}
+
+/// Drops anywhere on the area list. A work dropped on a tile goes before
+/// it, or after it in its lower half; on an area's header or below its
+/// works, last in it; on the new area target, into a new area. An area
+/// dropped on another goes before it.
 struct SidebarDrop: DropDelegate {
     let store: AppStore
-    /// The area dropped on; nil is the new area target.
-    let area: String?
-    var tile: String?
-    var next: String?
+    let box: DropFrames
+    private var frames: [DropFrame] { box.list }
 
-    /// Where a drop here would land.
+    init(store: AppStore, frames: DropFrames) {
+        self.store = store
+        box = frames
+    }
+
     private func spot(_ info: DropInfo) -> DropSpot? {
         if store.draggingArea != nil {
-            // Unsorted is always first: an area dropped there goes first.
-            let first = store.areas.list.first?.id ?? ""
-            guard let area else { return DropSpot(kind: .area) }
-            return DropSpot(kind: .area, area: area.isEmpty ? first : area)
+            return DropFrame.spot(forArea: info.location, in: frames, firstArea: store.areas.list.first?.id)
         }
         guard store.draggingWork != nil else { return nil }
-        guard let area else { return DropSpot(kind: .newArea) }
-        guard let tile else { return DropSpot(kind: .work, area: area) }
-        // A tile is about 64 points high: its lower half means after it.
-        return DropSpot(kind: .work, area: area, before: info.location.y > 32 ? next : tile)
+        return DropFrame.spot(forWork: info.location, in: frames)
     }
 
     func validateDrop(info: DropInfo) -> Bool { store.draggingWork != nil || store.draggingArea != nil }
 
-    func dropEntered(info: DropInfo) { show(info) }
+    func dropEntered(info: DropInfo) {
+        store.dragOverList = true
+        show(info)
+    }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
         show(info)
@@ -205,7 +275,8 @@ struct SidebarDrop: DropDelegate {
     }
 
     func dropExited(info: DropInfo) {
-        if store.dropSpot == spot(info) { store.dropSpot = nil }
+        store.dragOverList = false
+        store.dropSpot = nil
     }
 
     private func show(_ info: DropInfo) {
@@ -214,15 +285,25 @@ struct SidebarDrop: DropDelegate {
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        defer { store.endDrag() }
-        guard let s = spot(info) else { return false }
-        switch s.kind {
-        case .area:
-            if let a = store.draggingArea, a != s.area { store.moveArea(a, before: s.area.isEmpty ? nil : s.area) }
-        case .newArea:
-            if let w = store.draggingWork { store.openAreaEditor(work: w) }
-        case .work:
-            if let w = store.draggingWork { store.placeWork(w, area: s.area, before: s.before) }
+        let s = spot(info)
+        let (work, area) = (store.draggingWork, store.draggingArea)
+        let text = store.dragText
+        store.endDrag()
+        guard let s, let provider = info.itemProviders(for: [.text]).first else { return false }
+        // Only the drag this list started: text dragged in from elsewhere
+        // isn't a work.
+        _ = provider.loadObject(ofClass: NSString.self) { obj, _ in
+            guard (obj as? String) == text else { return }
+            DispatchQueue.main.async {
+                switch s.kind {
+                case .area:
+                    if let area, area != s.area { store.moveArea(area, before: s.area.isEmpty ? nil : s.area) }
+                case .newArea:
+                    if let work { store.openAreaEditor(work: work) }
+                case .work:
+                    if let work { store.placeWork(work, area: s.area, before: s.before) }
+                }
+            }
         }
         return true
     }
