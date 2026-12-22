@@ -401,6 +401,11 @@ struct AreaEditor: View {
             } else {
                 color = AreaColor.next(after: store.areas.list)
             }
+        }
+        // Set in onAppear, focus doesn't take on macOS: the field isn't in
+        // the window yet. Ask again once it is.
+        .task {
+            try? await Task.sleep(for: .milliseconds(50))
             focused = true
         }
     }
