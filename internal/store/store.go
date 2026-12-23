@@ -153,6 +153,9 @@ var columns = []struct{ table, name, decl string }{
 	// A linked PR's comments and reviews, counted for workflows.
 	{"work_prs", "comments", "INTEGER NOT NULL DEFAULT 0"},
 	{"work_prs", "failing", "TEXT NOT NULL DEFAULT ''"},
+	// A linked PR's base and head branches, for showing stacks.
+	{"work_prs", "base", "TEXT NOT NULL DEFAULT ''"},
+	{"work_prs", "head", "TEXT NOT NULL DEFAULT ''"},
 	// A Before rule's round: the takes it held a PR or commit for.
 	{"workflow_runs", "before", "TEXT NOT NULL DEFAULT ''"},
 	// A plan rule's round: the takes on a plan, with it.
@@ -462,7 +465,8 @@ func (s *Store) UnhidePR(id, url string) error {
 // every work that links it, and returns the ids of the works that changed.
 func (s *Store) UpdateLinkedPR(p api.PR) ([]string, error) {
 	rows, err := s.db.Query(`SELECT work_id FROM work_prs WHERE url = ? AND
-		(title != ? OR state != ? OR draft != ? OR ci != ? OR review != ? OR comments != ? OR failing != ?)`, p.URL, p.Title, p.State, p.Draft, p.CI, p.Review, p.Comments, strings.Join(p.Failing, "\n"))
+		(title != ? OR state != ? OR draft != ? OR ci != ? OR review != ? OR comments != ? OR failing != ? OR base != ? OR head != ?)`,
+		p.URL, p.Title, p.State, p.Draft, p.CI, p.Review, p.Comments, strings.Join(p.Failing, "\n"), p.Base, p.Head)
 	if err != nil {
 		return nil, err
 	}
@@ -479,8 +483,8 @@ func (s *Store) UpdateLinkedPR(p api.PR) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	_, err = s.db.Exec(`UPDATE work_prs SET title = ?, state = ?, draft = ?, ci = ?, review = ?, comments = ?, failing = ? WHERE url = ?`,
-		p.Title, p.State, p.Draft, p.CI, p.Review, p.Comments, strings.Join(p.Failing, "\n"), p.URL)
+	_, err = s.db.Exec(`UPDATE work_prs SET title = ?, state = ?, draft = ?, ci = ?, review = ?, comments = ?, failing = ?, base = ?, head = ? WHERE url = ?`,
+		p.Title, p.State, p.Draft, p.CI, p.Review, p.Comments, strings.Join(p.Failing, "\n"), p.Base, p.Head, p.URL)
 	return ids, err
 }
 
@@ -574,14 +578,14 @@ func (s *Store) fill(w *api.Work) error {
 	if err != nil {
 		return err
 	}
-	prs, err := s.db.Query(`SELECT url, repo, number, title, state, draft, ci, review, comments, failing FROM work_prs WHERE work_id = ? ORDER BY seq`, w.ID)
+	prs, err := s.db.Query(`SELECT url, repo, number, title, state, draft, ci, review, comments, failing, base, head FROM work_prs WHERE work_id = ? ORDER BY seq`, w.ID)
 	if err != nil {
 		return err
 	}
 	for prs.Next() {
 		var p api.PR
 		var failing string
-		if err := prs.Scan(&p.URL, &p.Repo, &p.Number, &p.Title, &p.State, &p.Draft, &p.CI, &p.Review, &p.Comments, &failing); err != nil {
+		if err := prs.Scan(&p.URL, &p.Repo, &p.Number, &p.Title, &p.State, &p.Draft, &p.CI, &p.Review, &p.Comments, &failing, &p.Base, &p.Head); err != nil {
 			prs.Close()
 			return err
 		}

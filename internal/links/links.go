@@ -158,6 +158,8 @@ type prJSON struct {
 	Title          string `json:"title"`
 	State          string `json:"state"`
 	IsDraft        bool   `json:"isDraft"`
+	BaseRefName    string `json:"baseRefName"`
+	HeadRefName    string `json:"headRefName"`
 	URL            string `json:"url"`
 	ReviewDecision string `json:"reviewDecision"`
 	Checks         []struct {
@@ -172,7 +174,7 @@ type prJSON struct {
 	Reviews  []json.RawMessage `json:"reviews"`
 }
 
-const prFields = "number,title,state,isDraft,url,reviewDecision,statusCheckRollup,comments,reviews"
+const prFields = "number,title,state,isDraft,url,reviewDecision,statusCheckRollup,comments,reviews,baseRefName,headRefName"
 
 // pr turns gh's answer into a PR, its checks summed up as passing,
 // failing or pending.
@@ -194,7 +196,8 @@ func (it prJSON) pr() api.PR {
 		}
 	}
 	return api.PR{Number: it.Number, Title: it.Title, State: it.State, Draft: it.IsDraft,
-		URL: it.URL, CI: ci, Review: it.ReviewDecision, Comments: len(it.Comments) + len(it.Reviews), Failing: failing}
+		URL: it.URL, CI: ci, Review: it.ReviewDecision, Comments: len(it.Comments) + len(it.Reviews), Failing: failing,
+		Base: it.BaseRefName, Head: it.HeadRefName}
 }
 
 // PRs lists the pull requests from branch in repo (owner/name).

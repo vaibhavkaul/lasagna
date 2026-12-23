@@ -95,6 +95,20 @@ final class MachinesTests: XCTestCase {
         XCTAssertEqual(DetailsPanel.byRepo(w.allPRs).map { $0.repo }, ["web"])
     }
 
+    /// Stacked PRs go under the PR whose branch they merge into; a PR on
+    /// its own stays flat, and duplicate heads or a cycle leave the list
+    /// as it was.
+    func testPRStacks() {
+        func pr(_ n: Int, _ base: String, _ head: String) -> PR {
+            PR(number: n, url: "https://github.com/acme/web/pull/\(n)", base: base, head: head)
+        }
+        func stacked(_ prs: [PR]) -> String { PR.stacks(prs).map { "\($0.pr.number):\($0.depth)" }.joined(separator: " ") }
+        XCTAssertEqual(stacked([pr(3, "b", "c"), pr(9, "main", "x"), pr(1, "main", "a"), pr(2, "a", "b"), pr(4, "a", "d")]),
+                       "9:0 1:0 2:1 3:2 4:1")
+        XCTAssertEqual(stacked([pr(1, "main", "a"), pr(2, "main", "a"), pr(3, "a", "c")]), "1:0 2:0 3:0")
+        XCTAssertEqual(stacked([pr(1, "b", "a"), pr(2, "a", "b"), pr(3, "main", "c")]), "1:0 2:0 3:0")
+    }
+
     private func stats(room: Int) -> MachineStats {
         MachineStats(name: "m", cores: 8, load1: 1, memTotal: 1, memUsed: 0, diskFree: 1, diskTotal: 1, room: room)
     }

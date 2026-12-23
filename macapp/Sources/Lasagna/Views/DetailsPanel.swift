@@ -75,8 +75,8 @@ struct DetailsPanel: View, Equatable {
                     let prs = work.allPRs
                     ForEach(Self.byRepo(prs), id: \.repo) { group in
                         Text(group.repo).font(.ui(size: 11, weight: .medium)).foregroundStyle(Palette.faint)
-                        ForEach(group.prs, id: \.url) { p in
-                            PRRow(pr: p, canRemove: !work.isOffline) { store.removePR(work.id, p) }
+                        ForEach(PR.stacks(group.prs), id: \.pr.url) { s in
+                            PRRow(pr: s.pr, depth: s.depth, canRemove: !work.isOffline) { store.removePR(work.id, s.pr) }
                         }
                     }
                 }
@@ -269,6 +269,8 @@ struct DetailsPanel: View, Equatable {
 struct PRRow: View {
     @Environment(AppStore.self) private var store
     let pr: PR
+    /// How deep in a stack: 0 is a PR on its own or a stack's root.
+    var depth = 0
     let canRemove: Bool
     let remove: () -> Void
     @State private var hovering = false
@@ -277,6 +279,13 @@ struct PRRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
             Button { store.open(pr.url) } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    if depth > 0 {
+                        Text("└")
+                            .foregroundStyle((pr.state ?? "").uppercased() == "OPEN" ? Palette.muted : Palette.faint)
+                            .frame(width: 10)
+                            .padding(.leading, CGFloat(depth - 1) * 14)
+                            .accessibilityHidden(true)
+                    }
                     Text(DetailsPanel.glyph(pr)).foregroundStyle(DetailsPanel.glyphColor(pr)).frame(width: 12)
                     Text("#\(pr.number)").font(.ui(size: 13, weight: .medium).monospacedDigit())
                     Text(pr.title ?? "").foregroundStyle(Palette.text2).lineLimit(1)

@@ -311,6 +311,10 @@ type PR struct {
 	Comments int `json:"comments,omitempty"`
 	// Failing names the checks that failed, while CI is failing.
 	Failing []string `json:"failing,omitempty"`
+	// Base is the branch the PR merges into and Head its own branch, so
+	// the apps can show a PR stacked on another as a stack.
+	Base string `json:"base,omitempty"`
+	Head string `json:"head,omitempty"`
 }
 
 // Attachment is an image added to a work, kept in its folder.

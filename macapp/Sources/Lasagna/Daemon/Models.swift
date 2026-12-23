@@ -129,6 +129,37 @@ struct PR: Codable, Hashable {
     /// Comments and reviews, counted; the checks that failed.
     var comments: Int?
     var failing: [String]?
+    /// The branch it merges into and its own branch, for stacks.
+    var base: String?
+    var head: String?
+}
+
+extension PR {
+    /// A repo's PRs as stacks: a PR whose base is another listed PR's head
+    /// goes right under it, one level deeper (shown at most 4 deep). Roots
+    /// and siblings keep their order. Duplicate heads or a cycle leave the
+    /// list flat.
+    static func stacks(_ prs: [PR]) -> [(pr: PR, depth: Int)] {
+        let flat = prs.map { (pr: $0, depth: 0) }
+        var byHead: [String: Int] = [:]
+        for (i, p) in prs.enumerated() {
+            guard let h = p.head, !h.isEmpty else { continue }
+            if byHead[h] != nil { return flat }
+            byHead[h] = i
+        }
+        let parent = prs.enumerated().map { i, p -> Int in
+            guard let b = p.base, let j = byHead[b], j != i else { return -1 }
+            return j
+        }
+        var out: [(pr: PR, depth: Int)] = []
+        func walk(_ i: Int, _ d: Int) {
+            out.append((prs[i], min(d, 4)))
+            for (k, p) in parent.enumerated() where p == i { walk(k, d + 1) }
+        }
+        for (i, p) in parent.enumerated() where p < 0 { walk(i, 0) }
+        // A cycle has no root, so its PRs were never reached.
+        return out.count == prs.count ? out : flat
+    }
 }
 
 struct Attachment: Codable, Hashable {

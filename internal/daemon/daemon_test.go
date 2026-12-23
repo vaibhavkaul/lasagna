@@ -97,11 +97,11 @@ esac
 	gh := `#!/bin/sh
 echo "gh $*" >> "` + dir + `/calls"
 case "$*" in
-  *"pr view https://github.com/acme/infra/pull/6948"*) echo '{"number":6948,"title":"Deny Parameter Store reads","state":"MERGED","isDraft":false,"url":"https://github.com/acme/infra/pull/6948","reviewDecision":"APPROVED","statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"}]}' ;;
+  *"pr view https://github.com/acme/infra/pull/6948"*) echo '{"number":6948,"title":"Deny Parameter Store reads","state":"MERGED","isDraft":false,"baseRefName":"deny-ssm","headRefName":"deny-ssm-reads","url":"https://github.com/acme/infra/pull/6948","reviewDecision":"APPROVED","statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"}]}' ;;
   *"pr list --head B2B-7-login --state open"*) echo '[{"url":"https://github.com/acme/tb/pull/12"}]' ;;
   *"pr view 123 --json url"*) echo '{"url":"https://github.com/acme/tb/pull/123"}' ;;
   "pr create "*) echo 'https://github.com/acme/tb/pull/42' ;;
-  *"--repo acme/tb --head B2B-1-"*) echo '[{"number":7,"title":"Speed up","state":"OPEN","isDraft":false,"url":"https://github.com/acme/tb/pull/7","reviewDecision":"REVIEW_REQUIRED","statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"IN_PROGRESS","conclusion":""}]}]' ;;
+  *"--repo acme/tb --head B2B-1-"*) echo '[{"number":7,"title":"Speed up","state":"OPEN","isDraft":false,"baseRefName":"main","headRefName":"B2B-1-speed-up","url":"https://github.com/acme/tb/pull/7","reviewDecision":"REVIEW_REQUIRED","statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"IN_PROGRESS","conclusion":""}]}]' ;;
   *) echo '[]' ;;
 esac
 `
@@ -461,7 +461,7 @@ func TestRefreshPRs(t *testing.T) {
 	}
 	got := waitFor(func(w api.Work) bool { return len(w.Repos) == 1 && len(w.Repos[0].PRs) == 1 })
 	pr := got.Repos[0].PRs[0]
-	if pr.Number != 7 || pr.CI != "pending" || pr.Review != "REVIEW_REQUIRED" || got.Error != "" {
+	if pr.Number != 7 || pr.CI != "pending" || pr.Review != "REVIEW_REQUIRED" || pr.Base != "main" || pr.Head != "B2B-1-speed-up" || got.Error != "" {
 		t.Fatalf("work = %+v", got)
 	}
 }
@@ -568,7 +568,8 @@ func TestLinksRouteToPRsTicketsAndDocs(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if pr.State != "MERGED" || pr.Review != "APPROVED" || pr.CI != "passing" || pr.Title != "Deny Parameter Store reads" {
+	if pr.State != "MERGED" || pr.Review != "APPROVED" || pr.CI != "passing" || pr.Title != "Deny Parameter Store reads" ||
+		pr.Base != "deny-ssm" || pr.Head != "deny-ssm-reads" {
 		t.Fatalf("refreshed linked PR = %+v", pr)
 	}
 
