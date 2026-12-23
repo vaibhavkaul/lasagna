@@ -48,7 +48,7 @@ func runChecks(t *testing.T, name, checks string) {
 func TestWebLogic(t *testing.T) {
 	runChecks(t, "logic_check.ts", `
 import { viewportFrame, mentionQuery, mentionCandidates, mentionRoute, approvalVerb, approvalPlace, approvalTitle, pendingApprovals,
-  deliveryLine, pairSendable, pairLabel, pairPlace, pairUnread, mergePairItem, shortLink, markdown } from './logic';
+  deliveryLine, pairSendable, pairLabel, pairPlace, pairUnread, mergePairItem, shortLink, markdown, prStacks } from './logic';
 import { keepWork } from './route';
 const eq = (got: any, want: any, what: string) => {
   const g = JSON.stringify(got), w = JSON.stringify(want);
@@ -107,6 +107,15 @@ eq(mergePairItem(p, { id: 'pi-2', login: 'dana-q' })!.items!.map((x: any) => x.i
 eq(mergePairItem(p, { id: 'pi-1', login: 'dana-q', ignored: true })!.items!.length, 0, 'merge drops ignored');
 eq(mergePairItem(p, { id: 'pi-3', login: 'dmoss' }), p, "another teammate's answer stays out");
 eq(shortLink('https://github.com/acme/billing-service/pull/640'), 'billing-service #640', 'short link');
+
+// Stacked PRs: children go under their parent, a PR on its own stays flat,
+// and duplicate heads or a cycle leave the list as it was.
+const spr = (number: number, base: string, head: string) => ({ number, base, head });
+const stacked = (prs: any[]) => prStacks(prs).map((s) => s.pr.number + ':' + s.depth).join(' ');
+eq(stacked([spr(3, 'b', 'c'), spr(9, 'main', 'x'), spr(1, 'main', 'a'), spr(2, 'a', 'b'), spr(4, 'a', 'd')]), '9:0 1:0 2:1 3:2 4:1', 'stacks');
+eq(stacked([spr(1, 'main', 'a'), spr(2, 'a', 'b'), spr(3, 'b', 'c')]), '1:0 2:1 3:2', 'chain');
+eq(stacked([spr(1, 'main', 'a'), spr(2, 'main', 'a'), spr(3, 'a', 'c')]), '1:0 2:0 3:0', 'duplicate heads');
+eq(stacked([spr(1, 'b', 'a'), spr(2, 'a', 'b'), spr(3, 'main', 'c')]), '1:0 2:0 3:0', 'cycle');
 
 // Markdown: emphasis stays out of links and code, and text that looks like
 // the renderer's own placeholders is only text.

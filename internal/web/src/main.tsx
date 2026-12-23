@@ -21,7 +21,7 @@ import {
   PairTabs, PairTab, PairChatCard, MentionList, PairPicker, PairFace, mentionsFor, pairBlocker, pairPeople, startPair, endPair,
   askPair, unreadFor, type Pairing,
 } from './pairing';
-import { viewportFrame, mentionQuery, mentionRoute, mergePairItem, markdown, firstName, hasProfile } from './logic';
+import { viewportFrame, mentionQuery, mentionRoute, mergePairItem, markdown, firstName, hasProfile, prStacks } from './logic';
 
 type Work = any;
 type Item = any;
@@ -1919,8 +1919,10 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }
         {prsByRepo.map(([repo, prs]) => (
           <div key={repo} style="display:flex;flex-direction:column;gap:7px">
             <div class="small faint">{repo}</div>
-            {prs.map((p) => { const [g, c] = glyph(p); return (
-              <div class="line" key={p.url}><span class={c} style="width:12px">{g}</span>
+            {prStacks(prs).map(({ pr: p, depth }) => { const [g, c] = glyph(p); return (
+              <div class="line" key={p.url}>
+                {depth > 0 && <span class={p.state === 'OPEN' ? 'muted' : 'faint'} style={`width:10px;margin-left:${(depth - 1) * 14}px`} aria-hidden="true">└</span>}
+                <span class={c} style="width:12px">{g}</span>
                 <a href={safeHref(p.url)} target="_blank" rel="noopener" style="font-weight:500;color:var(--text)">#{p.number}</a>
                 <span class="t grow" style="color:var(--text2)">{p.title}</span>
                 {!ro && <button class="icon rm" style="width:20px;height:20px" title={`Remove #${p.number} from this work (the PR itself stays)`} aria-label={'Remove #' + p.number + ' from this work'}

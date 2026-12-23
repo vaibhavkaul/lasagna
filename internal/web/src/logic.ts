@@ -157,6 +157,29 @@ export function shortLink(u: string) {
   return m ? `${m[1]} #${m[2]}` : u;
 }
 
+// A repo's PRs as stacks: a PR whose base is another listed PR's head goes
+// right under it, one level deeper (shown at most 4 deep). Roots and
+// siblings keep their order. Duplicate heads or a cycle leave it flat.
+export function prStacks<P extends { base?: string; head?: string }>(prs: P[]): { pr: P; depth: number }[] {
+  const flat = prs.map((pr) => ({ pr, depth: 0 }));
+  const byHead = new Map<string, number>();
+  for (let i = 0; i < prs.length; i++) {
+    const h = prs[i].head;
+    if (!h) continue;
+    if (byHead.has(h)) return flat;
+    byHead.set(h, i);
+  }
+  const parent = prs.map((p, i) => { const j = p.base ? byHead.get(p.base) : undefined; return j === undefined || j === i ? -1 : j; });
+  const out: { pr: P; depth: number }[] = [];
+  const walk = (i: number, d: number) => {
+    out.push({ pr: prs[i], depth: Math.min(d, 4) });
+    parent.forEach((p, k) => { if (p === i) walk(k, d + 1); });
+  };
+  parent.forEach((p, i) => { if (p < 0) walk(i, 0); });
+  // A cycle has no root, so its PRs were never reached.
+  return out.length === prs.length ? out : flat;
+}
+
 // A pairing with an item the daemon answered with put in: replaced in
 // place, added at the end, or taken out once ignored. Another teammate's
 // answer (asked from the composer) isn't the pair's, so it stays out.
