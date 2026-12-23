@@ -159,7 +159,7 @@ func TestReviewOutcome(t *testing.T) {
 }
 
 // The guard knows a PR or a commit however the agent asks for it:
-// wrapped in a shell, behind cd or env, or with Lasagna's own tool.
+// wrapped in a shell, or behind cd or env.
 func TestDetectPRAndCommit(t *testing.T) {
 	bash := func(cmd string) map[string]any { return map[string]any{"command": cmd} }
 	cases := []struct {
@@ -173,20 +173,12 @@ func TestDetectPRAndCommit(t *testing.T) {
 		{"Bash", "git commit --amend -m 'better words'", api.BeforeCommit, false},
 		{"Bash", "git commit --dry-run", "", false},
 		{"Bash", "gh pr view 815 && git log", "", false},
-		{PRCreateTool, "", api.BeforePR, true},
 	}
 	for _, c := range cases {
-		in := bash(c.cmd)
-		if c.tool == PRCreateTool {
-			in = map[string]any{"repo": "billing-service"}
-		}
-		a := Detect(c.tool, in)
+		a := Detect(c.tool, bash(c.cmd))
 		if a.Kind != c.kind || a.RecordsChanges(false) != c.records {
 			t.Errorf("%s %q: got %+v", c.tool, c.cmd, a)
 		}
-	}
-	if a := Detect(PRCreateTool, map[string]any{"repo": "billing-service"}); a.Repo != "billing-service" || a.GH {
-		t.Errorf("pr_create: %+v", a)
 	}
 }
 

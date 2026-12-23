@@ -554,9 +554,6 @@ extension SampleData {
         }
         return s
     }
-
-    /// Settings > Approvals as someone who auto-approves drafts in two repos.
-    static let approvalSettings = ApprovalSettings(prs: "drafts", tickets: "ask", repos: ["billing-service", "web"], spaces: ["WEB"])
 }
 
 extension AppStore {

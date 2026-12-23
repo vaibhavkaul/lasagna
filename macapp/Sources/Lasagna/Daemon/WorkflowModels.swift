@@ -228,16 +228,11 @@ struct PlanRound: Codable, Hashable {
     /// The plan presented after the takes went back.
     var revised: String?
     var note: String?
-    /// Lasagna holds the plan until Start: nothing has started.
-    var held: Bool?
     /// The plans presented in the round: 2 and up are revisions.
     var version: Int?
-    /// How Start approved the plan: manual or auto.
-    var start: String?
 
     var isOpen: Bool { phase != PlanPhase.approved && phase != PlanPhase.ended }
     var isRevise: Bool { mode == PlanOutcome.revise }
-    var isHeld: Bool { held == true }
     /// The takes came back after the plan was approved.
     var isAfter: Bool { phase == PlanPhase.after }
     /// The plan as last presented.
@@ -246,11 +241,10 @@ struct PlanRound: Codable, Hashable {
     var unsent: [String] {
         takes.flatMap { t in t.concerns.filter { !(t.sent ?? []).contains($0.id) }.map(t.key) }
     }
-    /// Whether the card shows with no plan dialog on screen: a plan held
-    /// for Start, one starting or being revised, or takes back after the
-    /// plan was approved.
+    /// Whether the card shows with no plan dialog on screen: a plan being
+    /// revised, or takes back after the plan was approved.
     var needsCard: Bool {
-        isOpen && (isHeld || phase == PlanPhase.starting || phase == PlanPhase.sent || isAfter)
+        isOpen && (phase == PlanPhase.sent || isAfter)
     }
 
     /// The first names of the takes whose concerns went to the agent.
@@ -296,7 +290,6 @@ enum PlanPhase {
     static let timedOut = "timed_out"
     static let approved = "approved"
     static let ended = "ended"
-    static let starting = "starting"
     static let after = "after"
 }
 
@@ -310,11 +303,6 @@ struct PlanAction: Codable {
     static let approve = "approve"
     static let address = "address"
     static let sendBack = "send_back"
-    /// A held plan: start it (the "manually approve edits" way, or in
-    /// auto mode), or send feedback.
-    static let start = "start"
-    static let startAuto = "start_auto"
-    static let feedback = "feedback"
     /// Takes back after approval: their concerns to the agent, or not.
     static let send = "send"
     static let dismiss = "dismiss"

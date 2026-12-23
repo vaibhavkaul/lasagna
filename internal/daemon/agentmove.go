@@ -18,17 +18,17 @@ import (
 // A work's agent moving its own work to another machine (the work_move
 // tool), when the user asks it to. The main runs it all, for its own works
 // and for its joined machines' (whose agents' calls reach it as the
-// "work.move.ask" request): it runs the Move button's checks, asks the
-// user on this machine, and once they approve waits for the agent's turn
-// to end before it moves the work, as the Move button would. A joined
-// machine only passes its agent's call on: it never moves a work itself,
-// and nothing it says can approve one.
+// "work.move.ask" request): it runs the Move button's checks, puts a card
+// in the chat, and waits for the agent's turn to end before it moves the
+// work, as the Move button would. Claude Code's own permission prompt is
+// what asks the user first. A joined machine only passes its agent's call
+// on: it never moves a work itself.
 
 // agentMovePoll is how often a move waiting for its agent's turn to end
 // looks again.
 var agentMovePoll = time.Second
 
-// agentMove is an approved move waiting for its agent's turn to end.
+// agentMove is a move waiting for its agent's turn to end.
 type agentMove struct {
 	work    string // the main's id for it
 	machine string
@@ -64,9 +64,8 @@ func (s *Server) movingTo(id string) string {
 
 // AgentMove is the work_move tool, for the work id (the main's id for it):
 // with no machine named, it lists the machines the work could move to;
-// otherwise it checks the move as the Move button does, asks the user, and
-// once they approve, the work moves when its agent's turn ends. A check
-// that fails returns its reason without asking anyone.
+// otherwise it checks the move as the Move button does, and the work moves
+// when its agent's turn ends. A check that fails returns its reason.
 func (s *Server) AgentMove(id string, req api.AgentMove) (api.AgentMoved, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), moveTimeout)
 	defer cancel()
@@ -88,21 +87,19 @@ func (s *Server) AgentMove(id string, req api.AgentMove) (api.AgentMoved, error)
 	if err := s.agentMoveCheck(ctx, id, w, to); err != nil {
 		return api.AgentMoved{}, err
 	}
+	// Claude Code's own permissions decided whether the agent may call
+	// this; the move's card in the chat records it.
 	reason := strings.TrimSpace(req.Reason)
-	a := api.Approval{Work: id, Kind: api.ApprovalMove, Summary: "Move this work to " + to,
-		Detail: "needs your OK: move to " + to, Machine: to, Title: reason}
+	a := api.Approval{Work: id, Kind: api.ApprovalMove, Summary: "Move this work to " + to, Machine: to, Title: reason,
+		Created: time.Now().Unix(), State: api.ApprovalApproved}
 	if reason != "" {
 		a.Summary += ": " + reason
 	}
-	a, err = s.ask(a, approvalAction{Move: &api.AgentMove{Machine: to, Reason: reason}})
-	if errors.Is(err, ErrWaiting) {
-		return api.AgentMoved{Say: fmt.Sprintf("This is waiting for the user's approval in Lasagna. If they approve, Lasagna moves the work to %s once you finish your turn; until then it stays here. Don't retry it and don't work around it: carry on with anything else, or stop and wait.", to)}, nil
-	}
-	if err != nil {
+	if a, err = s.Store.AddApproval(a, ""); err != nil {
 		return api.AgentMoved{}, err
 	}
 	s.queueMove(a, to)
-	return api.AgentMoved{Say: approvedText(to, s.toMainFromNode(id, to))}, nil
+	return api.AgentMoved{Say: movingText(to, s.toMainFromNode(id, to))}, nil
 }
 
 // toMainFromNode reports whether a move of the work goes from a joined
@@ -111,8 +108,8 @@ func (s *Server) toMainFromNode(id, to string) bool {
 	return isRemote(id) && to == MachineName()
 }
 
-func approvedText(to string, queued bool) string {
-	say := fmt.Sprintf("Approved: the move to %s starts when you finish this turn. Wrap up now: make sure everything is committed (uncommitted changes stop the move), say in a line or two where you got to, and end your turn. Don't start anything new.", to)
+func movingText(to string, queued bool) string {
+	say := fmt.Sprintf("The move to %s starts when you finish this turn. Wrap up now: make sure everything is committed (uncommitted changes stop the move), say in a line or two where you got to, and end your turn. Don't start anything new.", to)
 	if queued {
 		return say + fmt.Sprintf(" On %s the work arrives queued: a work coming to the main machine from another one never starts its agent by itself, so tell the user they need to start it there.", to)
 	}
@@ -141,7 +138,7 @@ func (s *Server) moveWorkNow(ctx context.Context, id string) (api.Work, string, 
 // online, with the repos, and no branch there that would stop it.
 func (s *Server) agentMoveCheck(ctx context.Context, id string, w api.Work, to string) error {
 	if m := s.movingTo(id); m != "" {
-		return badRequestf("a move to %s is already approved: it starts when your turn ends", m)
+		return badRequestf("a move to %s is already waiting: it starts when your turn ends", m)
 	}
 	if w.Status == api.StatusCompleted {
 		return badRequest("this work is completed")
@@ -333,19 +330,6 @@ func (s *Server) queueMove(a api.Approval, to string) {
 	go s.moveAfterTurn(m)
 }
 
-// carryOutMove answers a move asked about before the agent's call stopped
-// waiting: approved, it moves once the agent's turn ends (the agent isn't
-// told: it may be idle already); declined, the agent is told.
-func (s *Server) carryOutMove(a api.Approval, mv api.AgentMove, approve bool) {
-	if approve {
-		s.queueMove(a, mv.Machine)
-		return
-	}
-	a.State, a.Outcome, a.Decided = api.ApprovalDeclined, "declined", time.Now().Unix()
-	s.finished(a)
-	_ = s.tellWork(a.Work, fmt.Sprintf("The user declined your earlier request to move this work to %s. It stays here; don't move it another way.", mv.Machine), api.DeliveryApproval, a.ID)
-}
-
 // moveAfterTurn waits until the work's agent is done with its turn (idle,
 // or gone) with nothing waiting on the user, then moves it. However long
 // that takes, it waits: the user can cancel it meanwhile.
@@ -524,7 +508,7 @@ func (s *Server) nodeAsksMove(n api.Node, body json.RawMessage) (api.AgentMoved,
 }
 
 // agentMoveHandler is POST /works/{id}/move/agent: the work's agent asks
-// to move it. On a joined machine the main asks the user, and moves it.
+// to move it. On a joined machine the main moves it.
 func (s *Server) agentMoveHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.AgentMove
 	if !decode(w, r, &req) {
@@ -544,8 +528,7 @@ func (s *Server) agentMoveHandler(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, nil, err)
 		return
 	}
-	wait := max(s.ApprovalWait, defaultApprovalWait) + moveTimeout
-	ctx, cancel := context.WithTimeout(r.Context(), wait)
+	ctx, cancel := context.WithTimeout(r.Context(), 2*moveTimeout)
 	defer cancel()
 	raw, err := s.askMain(ctx, "work.move.ask", api.AgentMove{ID: id, Machine: req.Machine, Reason: req.Reason})
 	if err != nil && strings.HasPrefix(err.Error(), "unknown method") {

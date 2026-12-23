@@ -29,12 +29,10 @@ type Backend interface {
 	AddRepo(id, repo string) (api.Work, error)
 	RemoveServer(id, key string) ([]api.WorkServer, error)
 	LinkTicket(id string, req api.LinkTicket) (api.Work, error)
-	CreateTicket(id string, req api.NewTicket) (api.NewTicketResult, error)
 	AddLink(id string, req api.AddLink) (api.Work, error)
 	LinkPR(id, url string) (api.Work, error)
 	Create(req api.CreateWork) (api.Work, error)
 	List() ([]api.Work, error)
-	OpenPR(id string, req api.NewPR) (api.OpenedPR, error)
 	BoxLook(id string, req api.BoxLook) (api.BoxLooked, error)
 	AskTeammate(id string, req api.AskPair) (api.PairItem, error)
 	AgentMove(id string, req api.AgentMove) (api.AgentMoved, error)
@@ -155,23 +153,9 @@ type linkIn struct {
 	Kind  string `json:"kind,omitempty" jsonschema:"artifact, wiki, doc or link; empty works it out from the address"`
 }
 
-type newPRIn struct {
-	Repo  string `json:"repo" jsonschema:"the work dir repo to open the PR in, such as tts-business (the work must have a worktree of it)"`
-	Title string `json:"title" jsonschema:"the PR title, starting with the ticket key"`
-	Body  string `json:"body,omitempty" jsonschema:"the PR description"`
-	Draft bool   `json:"draft,omitempty" jsonschema:"open it as a draft"`
-}
-
-type newTicketIn struct {
-	Space       string `json:"space" jsonschema:"the Jira space (project) key to create the ticket in, such as B2B"`
-	Summary     string `json:"summary" jsonschema:"the ticket's title"`
-	Description string `json:"description,omitempty" jsonschema:"the ticket's description, plain text"`
-	Type        string `json:"type,omitempty" jsonschema:"the issue type, such as Story or Task; empty uses the work dir's default"`
-}
-
 type moveIn struct {
 	Machine string `json:"machine,omitempty" jsonschema:"the machine to move this work to, by the name Lasagna knows it by, or main (the user's Mac) to bring it back from another machine; empty lists the machines"`
-	Reason  string `json:"reason,omitempty" jsonschema:"why, in a line, for the user's approval card, such as: you asked to keep it going on mini while your Mac is off"`
+	Reason  string `json:"reason,omitempty" jsonschema:"why, in a line, for the move's card in the chat, such as: you asked to keep it going on mini while your Mac is off"`
 }
 
 type askIn struct {
@@ -353,50 +337,6 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 			return result(w.LinkedPRs)
 		})
 
-	mcp.AddTool(s, &mcp.Tool{Name: "ticket_create",
-		Description: "Create a Jira ticket in a space (project) and link it to this work. Lasagna asks the user first (unless their settings approve it), and this call waits a few minutes for the answer. If they haven't answered by then, the request stays with the user: Lasagna makes the ticket once they approve and tells you in this conversation, so don't call again or work around it. If the user declines, don't try another way. Ask through this tool even when you make tickets with other tools: those are blocked until the user approves here, and the answer then says what to do."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in newTicketIn) (*mcp.CallToolResult, any, error) {
-			b := backend(ctx)
-			before, err := b.Get(workID)
-			if err != nil {
-				return nil, nil, err
-			}
-			res, err := b.CreateTicket(workID, api.NewTicket{Space: in.Space, Summary: in.Summary, Description: in.Description, Type: in.Type})
-			if err != nil {
-				return nil, nil, err
-			}
-			if res.Waiting != "" {
-				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: res.Waiting}}}, nil, nil
-			}
-			if res.Do != "" {
-				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: res.Do}}}, nil, nil
-			}
-			w := res.Work
-			known := map[string]bool{}
-			for _, t := range before.Tickets {
-				known[t.Key] = true
-			}
-			for _, t := range w.Tickets {
-				if !known[t.Key] {
-					return result(t)
-				}
-			}
-			return result(w.Tickets)
-		})
-	mcp.AddTool(s, &mcp.Tool{Name: "pr_create",
-		Description: "Open a pull request from this work's branch of a repo: pushes the branch and runs gh pr create in the work's worktree. Lasagna asks the user first (unless their settings approve it), and this call waits a few minutes for the answer. If they haven't answered by then, the request stays with the user: Lasagna opens the PR once they approve and tells you in this conversation, so don't call again or work around it. Use this, not gh pr create, which is blocked. If the user declines, don't try another way."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in newPRIn) (*mcp.CallToolResult, any, error) {
-			b := backend(ctx)
-			pr, err := b.OpenPR(workID, api.NewPR{Repo: in.Repo, Title: in.Title, Body: in.Body, Draft: in.Draft})
-			if err != nil {
-				return nil, nil, err
-			}
-			if pr.Waiting != "" {
-				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: pr.Waiting}}}, nil, nil
-			}
-			return result(pr)
-		})
-
 	mcp.AddTool(s, &mcp.Tool{Name: "ask_teammate", Annotations: readOnly,
 		Description: "Ask the review profile pairing on this work a question, when you're unsure about a choice it would have a view on (design, naming, tests, how to split the PR). The answer is a simulation Lasagna runs from someone's past GitHub reviews, not the person: weigh it, never attribute it to them or @mention them, and never post anything as them. If it goes into a PR description, commit message, ticket or comment, label it \"From <name>'s review profile (simulated)\". Takes a few seconds. When no profile is pairing on the work, it says so."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in askIn) (*mcp.CallToolResult, any, error) {
@@ -422,7 +362,7 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "work_move",
-		Description: "Move this work to another of the user's machines, only when the user asks for that (\"keep this going on my other machine\"). Called with no machine, it lists the machines and whether each is online and has this work's repos, and asks nothing. Otherwise Lasagna checks the move first (everything committed, the machine online with the repos, no clashing branch there) and says why when it can't; then it asks the user, always, and this call waits a few minutes for the answer. Once approved, the move starts when you end your turn: wrap up and stop as the answer says. Its branches are pushed and the work is made again there on the same branches; this conversation stays here. If the user declines, don't move it another way."},
+		Description: "Move this work to another of the user's machines, only when the user asks for that (\"keep this going on my other machine\"). Called with no machine, it lists the machines and whether each is online and has this work's repos. Otherwise Lasagna checks the move first (everything committed, the machine online with the repos, no clashing branch there) and says why when it can't; then the move starts when you end your turn: wrap up and stop as the answer says. Its branches are pushed and the work is made again there on the same branches; this conversation stays here."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in moveIn) (*mcp.CallToolResult, any, error) {
 			b := backend(ctx)
 			out, err := b.AgentMove(workID, api.AgentMove{Machine: in.Machine, Reason: in.Reason})

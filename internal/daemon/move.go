@@ -86,7 +86,7 @@ func (s *Server) MoveOut(id, from string) (api.MoveBundle, error) {
 		return api.MoveBundle{}, fmt.Errorf("%s still holds %s after pushing", left[0].Repo, left[0].Reason)
 	}
 	b := api.MoveBundle{ID: w.ID, From: from, Summary: w.Summary, Tickets: w.Tickets, Links: w.Links,
-		LinkedPRs: w.LinkedPRs, Pinned: w.Pinned, AutoApprove: w.AutoApprove, BuildBox: w.BuildBox, Folder: w.Folder, Queued: w.Status == api.StatusQueued}
+		LinkedPRs: w.LinkedPRs, Pinned: w.Pinned, BuildBox: w.BuildBox, Folder: w.Folder, Queued: w.Status == api.StatusQueued}
 	for _, r := range w.Repos {
 		b.Repos = append(b.Repos, api.MoveRepo{Name: r.Name, Branch: r.Branch, Worktree: r.Worktree, Origin: originOf(r.Path)})
 	}
@@ -109,12 +109,10 @@ func (s *Server) MoveIn(b api.MoveBundle) (api.Moved, error) {
 }
 
 // moveInFromNode is MoveIn for a work coming to this machine from a joined
-// one, whose bundle that machine wrote. Its Approvals setting and build box
-// aren't taken (they would let it act here without asking, or spend this
-// machine's cloud keys), its agent is left for the user to start, and its
+// one, whose bundle that machine wrote. Its build box isn't taken (it
+// would spend this machine's cloud keys), its agent is left for the user to start, and its
 // old CLAUDE.md lines are marked as written there.
 func (s *Server) moveInFromNode(b api.MoveBundle) (api.Moved, error) {
-	b.AutoApprove = ""
 	b.BuildBox = nil
 	return s.moveIn(b, true)
 }
@@ -230,9 +228,6 @@ func (s *Server) moveInWork(b api.MoveBundle, fromNode bool, repos map[string]wo
 	}
 	if b.Pinned {
 		_ = s.Store.SetPinned(w.ID, true)
-	}
-	if b.AutoApprove != "" {
-		_ = s.Store.SetAutoApprove(w.ID, b.AutoApprove)
 	}
 	boxNote := ""
 	if b.BuildBox != nil && b.BuildBox.ID != "" {

@@ -13,10 +13,13 @@ struct SettingsView: View {
             WebSettings().tabItem { Label("Web", systemImage: "globe") }.tag(SettingsTab.web)
             MachinesSettings().tabItem { Label("Machines", systemImage: "desktopcomputer") }.tag(SettingsTab.machines)
             ModelsSettings().tabItem { Label("Models", systemImage: "cpu") }.tag(SettingsTab.models)
-            ApprovalsSettings().tabItem { Label("Approvals", systemImage: "checkmark.shield") }.tag(SettingsTab.approvals)
             JiraSettings().tabItem { Label("Jira", systemImage: "ticket") }.tag(SettingsTab.jira)
         }
         .frame(width: 820, height: 600)
+        .onAppear {
+            // Approvals was a tab before.
+            if tab == "approvals" { tab = SettingsTab.yourLasagna }
+        }
     }
 }
 
@@ -29,7 +32,6 @@ enum SettingsTab {
     static let web = "web"
     static let machines = "machines"
     static let models = "models"
-    static let approvals = "approvals"
     static let jira = "jira"
 }
 

@@ -28,7 +28,6 @@ You've got five things on the go: a bug, two PRs waiting on review, a ticket nob
 | **Links itself** | Tickets, PRs, docs and screenshots attach to the right work as the agent goes. [More](#works) |
 | **Review profiles** | Simulations of how the people you work with review, built from GitHub. Agents plan with them in mind, and you can get a profile's take on a plan, diff or PR first. Never posted anywhere as the person. [More](#review-profiles) |
 | **Workflows** | "When checks fail, tell the agent to fix them." Your own rules for what happens when a PR or ticket changes. [More](#workflows) |
-| **You approve what leaves** | Tickets and PRs wait for your yes in a bar across every window, whatever mode Claude runs in. Approvals never expire, and you can auto-approve the ones you trust. [More](#approvals) |
 | **Messages that arrive** | What Lasagna tells an agent goes in at its prompt and counts only once its transcript shows it. If it doesn't get there, the card says so, with Send again. [More](#messages-to-the-agent) |
 | **Quick new work** | ⌥⌘N in any app opens a floating panel: say what the work is, press Return. [More](#quick-new-work) |
 | **Anywhere** | A Mac app, and a web UI for your phone and other devices that does what the app does. Open on Phone shows the link as a QR code. [More](#web-and-phone) |
@@ -48,7 +47,7 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 
 - [Getting started](#getting-started)
 - [The Mac app](#the-mac-app): [chat](#a-live-chat-with-each-agent) · [commands and pickers](#commands-models-and-modes) · [other models](#other-models-brigade) · [diffs and PRs](#diffs-and-pull-requests) · [quick new work](#quick-new-work) · [shortcuts](#notifications-and-shortcuts)
-- [Works](#works): tickets, links, hand-offs, finishing · [approvals](#approvals) · [messages to the agent](#messages-to-the-agent)
+- [Works](#works): tickets, links, hand-offs, finishing · [messages to the agent](#messages-to-the-agent)
 - [Workflows](#workflows)
 - [Review profiles](#review-profiles): profiles, takes, [pairing](#pair-with-a-review-profile)
 - [More machines](#more-machines) · [cloud machines](#cloud-machines)
@@ -125,7 +124,7 @@ Claude leads each work, and with [brigade](https://github.com/sddamico/brigade) 
 </p>
 
 - A turn that edited files ends with a card, "3 changed files +71 −2". **Open diff** shows the work's branch against main, per repo and per file.
-- **Commit & PR** in the header commits, pushes and opens a pull request after your OK. The approval card names every file that goes into the commit.
+- **Commit & PR** in the header commits the work's changes, pushes and opens a pull request.
 
 ### Quick new work
 
@@ -163,28 +162,12 @@ A *work* is one piece of work: a summary you can edit, a folder with one Claude 
 
 - **Its own branch.** The first time Claude edits a repo, Lasagna gives that work its own worktree and branch, and refuses edits and git commands aimed at your main checkouts.
 - **Tickets.** Put a key in the summary (`WEB-142 speed up login`) to link it, or name a Jira space to have one made. Lasagna uses `acli` if it's logged in, otherwise Claude's Atlassian connector.
-- **Links itself.** PRs the agent opens, pushes to or reviews, tickets it edits, and artifacts, wiki pages and Google Docs it publishes appear in the work on their own.
+- **Links itself.** PRs the agent opens, pushes to or reviews, tickets it creates or edits, and artifacts, wiki pages and Google Docs it publishes appear in the work on their own.
 - **Screenshots.** Paste or drop them when you start a work, and Claude looks at them first.
-- **You approve what leaves.** Creating a ticket or opening a PR waits for your yes, whatever permission mode Claude runs in. See [Approvals](#approvals).
+- **PRs and tickets are Claude's.** The agent opens PRs with `gh pr create` and makes tickets with its own Jira tools, under Claude Code's permission mode, as it would outside Lasagna. Lasagna links them to the work.
 - **Hand-offs.** Tell Claude "make a new lasagna work for the flaky test" and it spins off a new work with a hand-off note and starts it. Say "queue it" or "for later" to leave it waiting for you.
 - **Finishing.** Complete a work and its agent stops, its worktrees and local branches go, and its summary, tickets, PRs and docs stay in History. If a branch holds work that isn't pushed anywhere, Lasagna says so and doesn't complete it.
 - **Nothing lost.** Quit the UI and the agents keep going. After a reboot, open a work and its Claude picks up the same conversation.
-
-### Approvals
-
-<p align="center">
-  <img src="docs/images/approval-bar-dark.png" alt="The approval bar opened to show three waiting approvals: w-324c wants to open a PR in billing-service, w-cac8 wants to create a ticket in Jira WEB, and a work on mini wants to open a draft PR, each with Approve, Decline and View" width="100%">
-</p>
-
-Opening a PR or creating a Jira ticket waits for your yes, whatever permission mode Claude runs in. A sneaky `gh pr create` gets bounced to the approved path.
-
-- **The approval bar.** While any work has an approval waiting, a bar sits at the top of every Lasagna window, whichever work you're looking at: "w-324c wants to open a PR in billing-service: [BIL-77] Release notes…" with **Approve**, **Decline** and **View**. More than one stack behind "3 waiting". The work's row in the sidebar gets an **approve** badge, the menu bar item counts them, and each new one sends a notification naming the repo and PR title, or the Jira space and summary, unless that work is already in front of you.
-- **They don't expire.** The agent's call waits three minutes for your answer. Then it returns, telling the agent the request is with you and not to retry or work around it, and the approval stays waiting, through a restart too. When you approve, Lasagna opens the PR (commit, push, `gh pr create`) or makes the ticket itself, and tells the agent how it went. Declining tells the agent too.
-- **Auto-approve.** Settings > Approvals sets open PRs to **Ask me**, **Auto-approve drafts only** or **Auto-approve all**, and creating Jira tickets to **Ask me** or **Auto-approve**, optionally only in some repos and Jira spaces. A work's own setting, **Auto-approve for this work** in its ⋯ menu (As in Settings, On or Off), wins over these, and its details panel shows it. Before-PR review-profile rules still run first, and each auto-approved action leaves a card in the work's chat. Joined machines use their main's settings.
-
-<p align="center">
-  <img src="docs/images/settings-approvals-dark.png" alt="Settings > Approvals: open pull requests set to auto-approve drafts only, Jira tickets set to ask, PRs auto-approved only in billing-service and web, tickets only in the WEB space" width="70%">
-</p>
 
 ### Messages to the agent
 
@@ -192,7 +175,7 @@ Opening a PR or creating a Jira ticket waits for your yes, whatever permission m
   <img src="docs/images/delivery-dark.png" alt="Three Before PR cards whose findings went to the agent: one still Sending to the agent, one Sent to the agent with a quiet Send again, and one that Didn't reach the agent, with a Send again button" width="70%">
 </p>
 
-Lasagna sends agents messages of its own: a Before round's findings, the concerns on a plan, a take's findings to fix, what a pairing review profile noted, a workflow's words, the note for a new screenshot, and how an approval the agent stopped waiting on went. Each one is a delivery:
+Lasagna sends agents messages of its own: a Before round's findings, the concerns on a plan, a take's findings to fix, what a pairing review profile noted, a workflow's words and the note for a new screenshot. Each one is a delivery:
 
 - It goes in only at the agent's prompt, once the agent has finished its turn and its input box is empty, so it never types over a draft of yours.
 - It counts as delivered only when the agent's transcript shows a turn with it. Until then the card says **Sending to the agent…**, then **Sent to the agent**.
@@ -219,29 +202,23 @@ A workflow is a rule of your own: "when X happens to a work, do Y". Open **Workf
 <table>
   <tr>
     <td width="40%"><img src="docs/images/new-work-plan-dark.png" alt="The New work sheet with the Plan mode switch turned on"></td>
-    <td width="60%"><img src="docs/images/plan-held-card-dark.png" alt="A plan held until Start, version 2, with Start, Start in auto mode, a feedback field and Priya's new concern as a checkbox"></td>
+    <td width="60%"><img src="docs/images/plan-card-dark.png" alt="A plan waiting for approval with review profiles' takes under it, each concern a checkbox, and Approve and address, Send back with these and Approve as is"></td>
   </tr>
 </table>
 
 Turn on **Plan mode** when you start a work (the New work sheet, the web UI's form, or `lasagna work new "…" --plan`) and its agent starts in Claude Code's plan mode: it shows you a plan before writing any code. The sheet remembers the last choice for the repo the summary names. While the agent plans, the work's header shows a **Plan mode** pill, and the sidebar says **Plan ready** once a plan waits for you.
 
-**Nothing starts until you say so.** When the agent presents its plan, Lasagna holds it (the agent is told to wait, still in plan mode) and the plan comes as a card above the composer: **Plan ready · nothing started**.
-
-- **Start** tells the agent to present the plan again, lets that through, and approves Claude Code's dialog the "manually approve edits" way, so it never turns on a looser mode for you. **Start in auto mode** approves it in auto mode instead.
-- **Send feedback** types what you write, and any concerns you checked, into the agent. It revises the plan and presents it again, held again: the card shows it as **v2**, and so on.
-- **Get takes** asks review profiles for their take on the plan, there and then.
-- A held plan's card survives a Lasagna restart.
-- Rather answer in the terminal? Type there instead ("go", or what to change). The agent presents the plan again and Claude Code's own plan dialog shows in the terminal for you to answer; the card's buttons answer that dialog too. Once you answer from Lasagna again, plans wait on the card as before.
+When the agent presents its plan, Claude Code shows its own plan dialog, and the plan comes as a card above the composer too. Answer it in the terminal, or on the card: **Approve** answers the dialog the "manually approve edits" way, so it never turns on a looser mode for you, and **Send back** keeps planning with what you write. **Get takes** asks review profiles for their take on the plan, there and then.
 
 The **Planning** trigger, **A plan is ready**, gets review profiles' takes on that plan. Say "when a plan is ready in billing-service, get Dana and Priya's take and show it with the plan".
 
-- **Show them with the plan** (the default). The held plan's card fills in a **Review profiles' takes** section as they come back ("Getting takes from Dana's and Priya's profiles…" until then): each profile with its concerns, each a checked box with the profile line it comes from, or "no concerns". Send the checked ones as feedback, or Start without them.
-- **Revise the plan first.** Lasagna's guard holds the plan back from you while it gets the takes, and sends them to the agent to address before it presents the plan again. One round: the revised plan comes to you, held, and its card says "Shaped by takes from Dana's and Priya's profiles", with what the profiles raised under a disclosure.
-- **Never stuck.** Takes that fail or run past three minutes leave the plan as it is, with a note. Starting never waits on them. Takes that come back after the plan started show on the card with their concerns checked and **Send to agent**, which types them in as a message.
+- **Show them with the plan** (the default). The plan's card fills in a **Review profiles' takes** section as they come back ("Getting takes from Dana's and Priya's profiles…" until then): each profile with its concerns, each a checked box with the profile line it comes from, or "no concerns". **Approve and address** approves the plan and tells the agent the checked ones, **Send back with these** keeps planning with them, and **Approve as is** leaves them out.
+- **Revise the plan first.** Lasagna's guard holds the plan back from you while it gets the takes, and sends them to the agent to address before it presents the plan again. One round: the revised plan comes to you, and its card says "Shaped by takes from Dana's and Priya's profiles", with what the profiles raised under a disclosure.
+- **Never stuck.** Takes that fail or run past three minutes leave the plan as it is, with a note. Approving never waits on them. Takes that come back after the plan was approved show on the card with their concerns checked and **Send to agent**, which types them in as a message.
 
 <img src="docs/images/plan-after-card-dark.png" width="60%" alt="Dana's two concerns, back after the plan was approved, with Send 2 concerns to agent and Dismiss">
 
-- Plan rules can't ask first, tell the agent (it waits on the plan; send feedback instead) or run steps that need a PR. For now they, and holding plans for Start, work for works on this Mac, where the review profiles are. A joined machine's work shows Claude Code's own plan dialog, which its card answers with **Approve**.
+- Plan rules can't ask first, tell the agent (it waits on the plan; send it back instead) or run steps that need a PR. For now they work for works on this Mac, where the review profiles are.
 
 ### Before a PR or a commit
 
@@ -251,8 +228,8 @@ The **Planning** trigger, **A plan is ready**, gets review profiles' takes on th
 
 The **Before** triggers, **Before a PR is opened** and **Before a commit**, run ahead of the moment instead of after it. Say "before I make a PR in api, have Dana and Priya review it" and Lasagna makes a rule that gets takes from their review profiles on the diff before the PR goes up.
 
-- **The hold.** Lasagna's guard sees the agent go to open a PR (`gh pr create`, also inside `zsh -lc '…'` and the other wrappers, or Lasagna's own `pr_create`) or commit (`git commit`; rewording the last commit with `--amend` and nothing new isn't a commit). It refuses that call and tells the agent why: "Before this PR opens, Lasagna is getting takes from Dana's and Priya's review profiles (simulated). Wait for the findings." The takes run side by side on the work's current diff.
-- **One round.** When they're back, the agent gets one message: what each profile suggests would come up, each labelled "From Dana Ortiz's review profile (simulated)", then "Fix these, then open the PR again." Its next try goes through. If no one would flag anything, the message says so and the next try goes through just the same. The rule holds again once the PR has opened, or once the diff has grown by 150 lines or more since the round. **Before a commit** works the same way, so a run of small commits gets one round, not one each.
+- **The hold.** Lasagna's guard sees the agent go to open a PR (`gh pr create`, also inside `zsh -lc '…'` and the other wrappers) or commit (`git commit`; rewording the last commit with `--amend` and nothing new isn't a commit). It refuses that call and tells the agent why: "Before this PR opens, Lasagna is getting takes from Dana's and Priya's review profiles (simulated). Wait for the findings." The takes run side by side on the work's current diff.
+- **One round.** When they're back, the agent gets one message: what each profile suggests would come up, each labelled "From Dana Ortiz's review profile (simulated)", then "Fix these, then run gh pr create again." Its next try goes through. If no one would flag anything, the message says so and the next try goes through just the same. The rule holds again once the PR has opened, or once the diff has grown by 150 lines or more since the round. **Before a commit** works the same way, so a run of small commits gets one round, not one each.
 - **Never stuck.** Takes that fail or run past three minutes let the PR or commit through, and the card says so.
 - **The PR says it.** After a round with findings, the PR description gets a line like "Pre-reviewed against Dana's and Priya's usual asks: added a retry cap, logged the give-up path." The agent is asked to write it; if it doesn't, Lasagna adds "Pre-reviewed against Dana's and Priya's usual asks." to the PR it held as it opens it.
 - **The card.** Each round shows in the work's chat: "Before PR: Dana (2 findings, sent to the agent), Priya (no concerns)", then "Fixed, PR opened". Each take also has its own card with the findings.
@@ -359,7 +336,7 @@ The part after the dot pins your main Mac's own certificate: the new Mac checks 
 - `lasagna node ls` lists machines, `lasagna node remove <name>` cuts one off (its certificate and token stop working), and `lasagna join --leave` disconnects a machine from its side.
 - A machine that joined before connections were encrypted keeps working, unencrypted, with a warning in `lasagna node ls` and Settings > Machines until you join it again (`lasagna node invite --name <name>`, then the command there). Cloud machines move over on their own.
 - Settings > Machines shows each machine's version. When one is behind, **Update** runs `lasagna update` on it from here (the same as running it there: it restarts that machine's daemon, and its agents keep running), and **Update all** does every machine that's behind. One update runs at a time on a machine. A machine on a release from before this was added says to update it on that machine.
-- **Move a work to another machine** with **Move to mini…** in the work's menu, while its agent is idle or ended. Its branches are pushed, the work is made again there with the same summary, tickets, docs, pin and build box (when that machine has the provider), on the same branches, and a fresh agent starts with a note in its CLAUDE.md saying where the work came from. The copy it left is completed, its folder and worktrees kept. Uncommitted changes stop the move: commit them first. If the other machine already has a branch of the same name with commits that were never pushed, the move sheet shows them before anything happens, and **Replace its branch and move** keeps those commits on a local `lasagna/backup/<branch>-<date>-<time>` branch there, removes a stale worktree it's checked out in (unless that has uncommitted changes), and moves; nothing but the work's own branches is pushed. Both machines need the repos, and a Lasagna with this feature. You can also ask the work's agent ("keep this going on mini"): it checks the move as the Move sheet does, asks you on the main machine with a card saying where it goes and why, and once you approve, the work moves when the agent finishes its turn. Until then the work shows **Moving to mini after this turn** with **Cancel move**; a move that fails leaves the work where it was and says why in its chat. A work moved to the main machine this way still waits there for you to start it.
+- **Move a work to another machine** with **Move to mini…** in the work's menu, while its agent is idle or ended. Its branches are pushed, the work is made again there with the same summary, tickets, docs, pin and build box (when that machine has the provider), on the same branches, and a fresh agent starts with a note in its CLAUDE.md saying where the work came from. The copy it left is completed, its folder and worktrees kept. Uncommitted changes stop the move: commit them first. If the other machine already has a branch of the same name with commits that were never pushed, the move sheet shows them before anything happens, and **Replace its branch and move** keeps those commits on a local `lasagna/backup/<branch>-<date>-<time>` branch there, removes a stale worktree it's checked out in (unless that has uncommitted changes), and moves; nothing but the work's own branches is pushed. Both machines need the repos, and a Lasagna with this feature. You can also ask the work's agent ("keep this going on mini"): Claude Code asks your OK for the call as it does for any tool, Lasagna checks the move as the Move sheet does and puts a card in the chat saying where it goes and why, and the work moves when the agent finishes its turn. Until then the work shows **Moving to mini after this turn** with **Cancel move**; a move that fails leaves the work where it was and says why in its chat. A work moved to the main machine this way still waits there for you to start it.
 
 ### Cloud machines
 
@@ -421,7 +398,7 @@ Need more room for builds? A **build box** is a machine at a cloud provider (Day
 
 Lasagna's web UI works on the machine itself, at `http://127.0.0.1:7433`, all the time. To open it from your phone or another device, turn on **Serve the web UI to other devices** in Settings > Web, or run `lasagna web on` (`lasagna web off` turns it off again, and `lasagna web` prints the links).
 
-It does what the Mac app does: the works, the chat with its cards, the `/` menu and pickers, diffs and Commit & PR, the approval bar and Settings > Approvals, pairing with Send all, Auto-send and `@` mentions, the plan opened full size, messages that didn't reach the agent with Send again, and **New work**. On a phone you get the works list, then a work's chat sized to sit above the keyboard, with the terminal one tap away and the keys a phone keyboard lacks (Esc, Ctrl-C, arrows, Shift-Tab, 1/2/3, y/n).
+It does what the Mac app does: the works, the chat with its cards, the `/` menu and pickers, diffs and Commit & PR, the approval bar, pairing with Send all, Auto-send and `@` mentions, the plan opened full size, messages that didn't reach the agent with Send again, and **New work**. On a phone you get the works list, then a work's chat sized to sit above the keyboard, with the terminal one tap away and the keys a phone keyboard lacks (Esc, Ctrl-C, arrows, Shift-Tab, 1/2/3, y/n).
 
 **Open on Phone.** View > Open on Phone…, the menu bar item or the phone button in a work's header shows the link as a QR code. Scan it and that work opens on your phone (from the menus with no work in front, Lasagna's works list). A VPN address comes first: one in the 100.64.0.0/10 range that overlay VPNs such as Tailscale hand out reaches this Mac from any network, where a Wi-Fi address works only on the same network. Pick another under **Address** and the sheet remembers it. **Copy link** and **Share…** are there too, and with web access off the sheet says so and offers **Turn on**.
 
@@ -462,13 +439,13 @@ Each work's Claude can read the folder where your code lives, including its `CLA
 | --- | --- |
 | `work_get` | Reads the work: summary, tickets, repos, PRs, docs, screenshots |
 | `work_set_summary` | Rewrites the summary as the work becomes clearer |
-| `ticket_link`, `ticket_create` | Links a ticket, or asks you to OK a new one |
-| `pr_create`, `pr_link` | Opens a PR after your OK, or links an existing one |
+| `ticket_link` | Links a ticket (the agent makes new ones with its own Jira tools) |
+| `pr_link` | Links an existing PR (the agent opens PRs with `gh pr create`) |
 | `link_add` | Adds a doc the automatic linking missed |
 | `repo_add` | Gets a worktree of a repo by name, cloning it first on a machine that doesn't have it |
 | `attachments_list` | Lists your screenshots |
 | `work_create` | Spins off a new work with a hand-off note |
-| `work_move` | Moves the work to another of your machines when you ask it to, after your OK on the main machine (never auto-approved); the move starts once the agent ends its turn |
+| `work_move` | Moves the work to another of your machines when you ask it to, after Claude Code asks for your OK; the move starts once the agent ends its turn |
 | `box_read`, `box_find`, `box_grep` | Read, list and search build output that stays on the work's build box |
 
 Scripts and other agents can drive the same thing from the command line: `lasagna work new|list|show|summary|link-ticket|attach|complete` (see `lasagna --help`).

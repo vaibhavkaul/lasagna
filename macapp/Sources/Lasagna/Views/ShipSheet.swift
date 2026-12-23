@@ -1,8 +1,6 @@
 import SwiftUI
 
-/// Commit, push and open a PR from one of the work's repos. Nothing
-/// happens until the user says yes on the work's approval card, the same
-/// card the agent's pr_create shows.
+/// Commit, push and open a PR from one of the work's repos.
 struct ShipSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -13,7 +11,7 @@ struct ShipSheet: View {
     @State private var prBody = ""
     @State private var draft = false
 
-    /// A PR title as pr_create wants it: the work's ticket key first.
+    /// A PR title with the work's ticket key first.
     static func defaultTitle(_ w: Work) -> String {
         let summary = w.summary.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let key = w.tickets?.first?.key, !summary.contains(key) else { return summary }
@@ -73,10 +71,6 @@ struct ShipSheet: View {
                     .surface(Palette.card, radius: 6, stroke: Palette.input)
             }
             Toggle("Open as a draft", isOn: $draft)
-            Text("Lasagna asks for your OK on the work's approval card before it commits, pushes or opens anything.")
-                .font(.ui(size: 12))
-                .foregroundStyle(Palette.muted)
-                .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }

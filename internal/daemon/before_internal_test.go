@@ -70,17 +70,17 @@ func (ws *wfServer) round(t *testing.T, phase string) api.WorkflowRun {
 	return got
 }
 
-var prCreate = api.Guard{Tool: "mcp__lasagna__pr_create", Input: map[string]any{"repo": "api", "title": "BIL-77 Rate limit the export"}}
+var prCreate = api.Guard{Tool: "Bash", Input: map[string]any{"command": `gh pr create --title "BIL-77 Rate limit the export" --fill`}}
 
 // The agent goes to open a PR: Lasagna holds it, gets Dana's and Priya's
 // takes, sends the agent what they'd flag, and lets the next try through.
 // One round only: tries after that go through until the PR opens, and then
-// the rule holds the next PR again. gh pr create, wrapped, is held too.
+// the rule holds the next PR again. A wrapped gh pr create is seen too.
 func TestBeforePRHoldsThenPasses(t *testing.T) {
 	ws, w := beforeSetup(t, map[string]int{"dortiz": 2}, nil)
 	gh := api.Guard{Tool: "Bash", Input: map[string]any{"command": `zsh -lc 'gh pr create --fill'`}}
 	d := ws.guard(t, gh)
-	if d.Decision != "deny" || !strings.Contains(d.Reason, "Lasagna is getting takes from Dana's and Priya's review profiles (simulated)") || !strings.Contains(d.Reason, "pr_create") {
+	if d.Decision != "deny" || !strings.Contains(d.Reason, "Lasagna is getting takes from Dana's and Priya's review profiles (simulated)") {
 		t.Fatalf("first try: %+v", d)
 	}
 	run := ws.round(t, api.BeforeSent)
@@ -90,7 +90,7 @@ func TestBeforePRHoldsThenPasses(t *testing.T) {
 	waitFor(t, "the agent told", func() bool { return len(ws.told()) > 0 })
 	told := ws.told()
 	if len(told) != 1 || !strings.Contains(told[0], "api/export.go:40: Cap the retries") ||
-		!strings.Contains(told[0], "From Priya Shah's review profile (simulated): no concerns") || !strings.Contains(told[0], "Fix these, then open the PR again") ||
+		!strings.Contains(told[0], "From Priya Shah's review profile (simulated): no concerns") || !strings.Contains(told[0], "Fix these, then run gh pr create again") ||
 		!strings.Contains(told[0], "Pre-reviewed against Dana's review profile (simulated)") {
 		t.Fatalf("told %v", told)
 	}

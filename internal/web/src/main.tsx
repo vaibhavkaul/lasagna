@@ -16,12 +16,12 @@ import * as Look from './theme';
 import { AreaList, areaMenuItems, newWorkArea, noteOpened, openAreaEditor, setAreas } from './areas';
 import * as Use from './use';
 import { workFromHash, workFromLocation, workHash, keepWork } from './route';
-import { ApprovalBar, ApprovalCard, ApproveBadge, MovingCard, autoApproveItems } from './approvals';
+import { ApprovalBar, ApprovalCard, ApproveBadge, MovingCard } from './approvals';
 import {
   PairTabs, PairTab, PairChatCard, MentionList, PairPicker, PairFace, mentionsFor, pairBlocker, pairPeople, startPair, endPair,
   askPair, unreadFor, type Pairing,
 } from './pairing';
-import { viewportFrame, mentionQuery, mentionRoute, autoApproveText, mergePairItem, markdown, firstName, hasProfile } from './logic';
+import { viewportFrame, mentionQuery, mentionRoute, mergePairItem, markdown, firstName, hasProfile } from './logic';
 
 type Work = any;
 type Item = any;
@@ -835,7 +835,7 @@ const ChatItem = memo(function ChatItem({ it, now, bx, w, tms, onReply }: { it: 
     case 'approved': {
       const a = it.approved;
       if (!a) return null;
-      const head = a.state === 'auto' ? 'Auto-approved (your setting)' : a.state === 'declined' ? 'You declined' : a.state === 'failed' ? 'You approved, but it failed' : 'You approved';
+      const head = a.state === 'declined' ? 'You declined' : a.state === 'failed' ? 'You approved, but it failed' : 'You approved';
       return (
         <div class={'small ' + (a.state === 'failed' ? 'c-danger' : 'muted')}>✓ {head}: {a.state === 'declined' ? a.summary : a.outcome || a.summary}
           {a.url && <> · <a href={safeHref(a.url)} target="_blank" rel="noopener">Open</a></>}</div>
@@ -1037,26 +1037,22 @@ function openPlanRound(items?: Item[]): any {
   return null;
 }
 
-// The round whose card shows with no plan dialog on screen: a plan Lasagna
-// holds for Start, one starting or being revised, or takes back after
-// approval.
+// The round whose card shows with no plan dialog on screen: one being
+// revised, or takes back after approval.
 function cardRound(items?: Item[]): any {
   const r = openPlanRound(items);
   const pl = r?.planning;
-  return pl && (pl.held || ['starting', 'sent', 'after'].includes(pl.phase)) ? r : null;
+  return pl && ['sent', 'after'].includes(pl.phase) ? r : null;
 }
 
 
-// The plan card. A plan Lasagna holds ("Plan ready · nothing started"):
-// Start, Start in auto mode, feedback (words and checked concerns) and Get
-// takes. Claude Code's plan dialog on screen: the plan, teammates' takes
-// and buttons that answer it. Takes back after the plan was approved:
+// The plan card. Claude Code's plan dialog on screen: the plan,
+// teammates' takes and buttons that answer it. Takes back after the plan was approved:
 // Send to agent. Errors show on the card.
 function PlanCard({ w, p, round, tms, onTerminal, onReload, onBig, expanded }: any) {
   const pl = round?.planning;
   const takes: any[] = pl?.takes || [];
   const remote = (w.id || '').includes(':');
-  const held = !!pl?.held;
   const phase = pl?.phase || '';
   const after = phase === 'after';
   const all = takes.flatMap((t) => (t.concerns || []).filter((c: any) => !(t.sent || []).includes(c.id)).map((c: any) => t.login + '/' + c.id));
@@ -1095,18 +1091,17 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload, onBig, expanded }: a
     const text = reply.replace(/\n/g, ' ').trim();
     if (!text && !n) return;
     setReply('');
-    if (held) act('feedback', { text, concerns: n ? checked : undefined });
-    else generic({ text });
+    generic({ text });
   };
   const text = pl ? pl.revised || pl.plan : p?.input;
   const sentNames = takes.filter((t) => (t.sent || []).length).map(firstName);
-  const canAddress = !held && !after && p && n > 0 && pl && ['ready', 'timed_out', 'taking'].includes(phase);
+  const canAddress = !after && p && n > 0 && pl && ['ready', 'timed_out', 'taking'].includes(phase);
   const people = (tms || []).filter(hasProfile);
-  const status = held ? 'Plan ready · nothing started' : phase === 'starting' ? 'Starting…' : phase === 'sent' && !p ? 'Revising with your feedback…'
+  const status = phase === 'sent' && !p ? 'Revising with your feedback…'
     : after ? 'Takes came back after the plan was approved' : 'Waiting for your approval';
   const showTakes = pl && phase !== 'revised' && takes.length > 0;
   return (
-    <div class="surface pcard plan-card" role="group" aria-label={held ? 'Plan held until you start it' : 'Plan waiting for approval'}>
+    <div class="surface pcard plan-card" role="group" aria-label="Plan waiting for approval">
       <div class="row" style="flex-wrap:nowrap">
         <span class="lab plan-lab">PLAN</span>
         {(pl?.version || 0) > 1 && <span class="small plan-ver">v{pl.version}</span>}
@@ -1130,7 +1125,7 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload, onBig, expanded }: a
           <div class="row small"><b>Review profiles' takes</b>{round.rule_name && <span class="muted">from your rule "{round.rule_name}"</span>}</div>
           {takes.some((t) => t.state === 'running') && <div class="small muted"><span class="spin" /> Getting takes from {profilesOf(takes.filter((t) => t.state === 'running').map(firstName))}…</div>}
           {takes.filter((t) => t.state !== 'running').map((t) => {
-            const cs = (t.concerns || []).filter((c: any) => !(after || held) || !(t.sent || []).includes(c.id));
+            const cs = (t.concerns || []).filter((c: any) => !after || !(t.sent || []).includes(c.id));
             if (t.state === 'failed') return <div key={t.login} class="plan-take small muted"><Avatar t={t} size={24} /> {profileOf(t.name || t.login)}: the take didn't finish{t.error ? ' (' + t.error + ')' : ''}</div>;
             if (!cs.length) return <div key={t.login} class="plan-take small muted"><Avatar t={t} size={24} /> {profileOf(t.name || t.login)}: no {(t.concerns || []).length ? 'new ' : ''}concerns</div>;
             return (
@@ -1142,7 +1137,7 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload, onBig, expanded }: a
                     const k = t.login + '/' + c.id;
                     return (
                       <label key={k} class="check-row plan-concern">
-                        <input type="checkbox" checked={!off.includes(k)} disabled={phase === 'sent' || phase === 'starting'} onChange={() => setOff(off.includes(k) ? off.filter((x) => x !== k) : [...off, k])} />
+                        <input type="checkbox" checked={!off.includes(k)} disabled={phase === 'sent'} onChange={() => setOff(off.includes(k) ? off.filter((x) => x !== k) : [...off, k])} />
                         <span>{c.say}{c.from_text && <span class="faint small"> ({c.from_text})</span>}</span>
                       </label>
                     );
@@ -1161,13 +1156,11 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload, onBig, expanded }: a
             onClick={() => act('send', { concerns: checked })}>{n === 1 ? 'Send 1 concern to agent' : `Send ${n} concerns to agent`}</button>
           <button class="btn quiet" disabled={busy} onClick={() => act('dismiss')}>Dismiss</button>
         </div>
-      ) : (held || p) ? (
+      ) : p ? (
         <div class="row">
-          {held && <button class="btn primary" disabled={busy} title="Approve the plan: the agent starts, asking before it edits" onClick={() => act('start')}>Start</button>}
-          {held && <button class="btn" disabled={busy} title="Approve the plan and let the agent work in Claude Code's auto mode" onClick={() => act('start_auto')}>Start in auto mode</button>}
-          {!held && canAddress && <button class="btn primary" disabled={busy} onClick={() => act('address', { concerns: checked })}>Approve and address {n}</button>}
-          {!held && canAddress && <button class="btn" disabled={busy} onClick={() => act('send_back', { concerns: checked })}>Send back with these</button>}
-          {!held && <button class={'btn' + (canAddress ? '' : ' primary')} disabled={busy} onClick={() => act('approve')}>{pl ? 'Approve as is' : 'Approve'}</button>}
+          {canAddress && <button class="btn primary" disabled={busy} onClick={() => act('address', { concerns: checked })}>Approve and address {n}</button>}
+          {canAddress && <button class="btn" disabled={busy} onClick={() => act('send_back', { concerns: checked })}>Send back with these</button>}
+          <button class={'btn' + (canAddress ? '' : ' primary')} disabled={busy} onClick={() => act('approve')}>{pl ? 'Approve as is' : 'Approve'}</button>
           <span class="grow" />
           {!remote && people.length > 0 && <span class="wf-tm-wrap" ref={menuRef}>
             <button class="btn quiet" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>{takes.length ? 'Get another take' : 'Get takes'} ▾</button>
@@ -1175,12 +1168,10 @@ function PlanCard({ w, p, round, tms, onTerminal, onReload, onBig, expanded }: a
           </span>}
         </div>
       ) : null}
-      {(held || (p && (!pl || phase === 'revised') && p.other)) && (
+      {p && (!pl || phase === 'revised') && p.other && (
         <form class="row" style="flex-wrap:nowrap" onSubmit={(e: any) => { e.preventDefault(); feedback(); }}>
           <input class="field card-in" placeholder="Tell Claude what to change…" value={reply} enterkeyhint="send" onInput={(e: any) => setReply(e.target.value)} />
-          <button class="btn" type="submit" disabled={busy || (!reply.trim() && !(held && n))}
-            title={held ? 'The agent revises the plan and shows it again; nothing starts' : undefined}>
-            {held ? (n && !reply.trim() ? `Send ${n} as feedback` : n ? `Send feedback + ${n}` : 'Send feedback') : 'Send back'}</button>
+          <button class="btn" type="submit" disabled={busy || !reply.trim()}>Send back</button>
         </form>
       )}
     </div>
@@ -1958,15 +1949,6 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }
         ))}</div>}
         {!done && <button class="line" style="border:0;background:none;cursor:pointer;color:var(--muted);padding:0" onClick={onLink}><span style="width:12px">+</span>Add link</button>}
       </Group>
-      <Group title="Approvals"><div class="line"><span class={w.auto_approve === 'on' ? 'c-success' : 'faint'} style="width:12px" aria-hidden="true">⛉</span>
-        <span class="t">{autoApproveText(w.auto_approve)}</span></div>
-        {!ro && w.status !== 'completed' && <div class="seg aa-seg" role="radiogroup" aria-label="Auto-approve for this work">
-          {([['', 'As in Settings'], ['on', 'On'], ['off', 'Always ask']] as [string, string][]).map(([v, l]) => (
-            <button key={v} role="radio" aria-checked={(w.auto_approve || '') === v} class={'tabb' + ((w.auto_approve || '') === v ? ' on' : '')}
-              onClick={() => (w.auto_approve || '') !== v && api(wpath(id), { method: 'PATCH', body: { auto_approve: v } }).catch(fail)}>{l}</button>
-          ))}
-        </div>}
-      </Group>
       <Group title="Run on"><div class="line"><span class={w.node ? 'c-node' : 'faint'}>{w.node ? '▣' : '▭'}</span>{w.node || host}{ro && <span class="tag">offline</span>}</div></Group>
       {w.build_box && <Group title="Builds run on">
         <div class="line"><span class="c-box" style="width:12px">▤</span>{boxTitle(w.build_box)}</div>
@@ -2100,11 +2082,11 @@ function ShipSheet({ w, onClose, onShipping }: any) {
   const unc = rd?.uncommitted || 0;
   const go = () => {
     onClose();
-    showToast('Waiting for your OK on the approval card');
+    showToast('Opening the PR…');
     onShipping(true);
     api(wpath(w.id) + '/prs', { method: 'POST', body: { repo, title: title.trim(), body, draft, commit: unc ? commit.trim() : undefined } })
-      .then((r: any) => showToast(r?.waiting ? 'Lasagna opens the PR once you approve it' : 'Opened ' + (r?.url || 'the PR')))
-      .catch((e: any) => { if (e instanceof HttpError && e.status === 403) showToast('No PR opened: you declined.'); else fail(e); })
+      .then((r: any) => showToast('Opened ' + (r?.url || 'the PR')))
+      .catch(fail)
       .finally(() => onShipping(false));
   };
   return (
@@ -2796,7 +2778,6 @@ function Main({ onLogout }: { onLogout: () => void }) {
       }))] : []),
       ...(x.status === 'ended' ? [{ label: 'Resume agent', run: () => api(wpath(x.id) + '/resume', { method: 'POST' }).catch(fail), disabled: !!x.offline }] : []),
       ...(x.status === 'queued' ? [{ label: 'Start', run: () => startWork(x), disabled: !!x.offline }] : []),
-      ...(x.status !== 'completed' ? ['-', ...autoApproveItems(x)] : []),
       ...(x.status !== 'completed' ? ['-', ...pairItems(x), ...reviewItems(x)] : []),
       ...(x.status !== 'completed' && moveTargets(x).length ? ['-', ...moveTargets(x).map((m) => ({
         label: `Move to ${m.this ? host : m.name}…`, run: () => setSheet({ kind: 'move', w: x, to: m.name, label: m.this ? host : m.name }), disabled: !movable(x),

@@ -64,9 +64,6 @@ func startServer(t *testing.T) (*client.Client, string, *daemon.Server) {
 	go func() { _ = local.Serve(ln) }()
 	t.Cleanup(func() {
 		stopPoll()
-		// A test that failed while a tool call waited on an approval would
-		// otherwise hold hs.Close until the approval timed out.
-		srv.DeclineAll()
 		hs.Close()
 		_ = local.Close()
 		_, _ = tm.Run("kill-server")

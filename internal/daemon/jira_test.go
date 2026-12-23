@@ -40,8 +40,8 @@ func createGuard(c *client.Client, id string) (api.GuardDecision, error) {
 }
 
 // Through Claude's Atlassian connector, a new work in a Jira space asks its
-// agent to make the ticket, which counts as approved once; acli is never
-// asked to create it.
+// agent to make the ticket, and Lasagna doesn't gate its Jira tools; acli
+// is never asked to create it.
 func TestConnectorNewWorkAsksTheAgentForItsTicket(t *testing.T) {
 	c, _ := start(t)
 	jiraVia(t, c, setup.JiraConnector)
@@ -58,20 +58,10 @@ func TestConnectorNewWorkAsksTheAgentForItsTicket(t *testing.T) {
 	if strings.Contains(calls(t, c), "workitem create") {
 		t.Fatal("acli created the ticket")
 	}
-	if d, err := createGuard(c, w.ID); err != nil || d.Decision != "" {
-		t.Fatalf("first create = %+v, %v; want allowed", d, err)
-	}
-	if d, _ := createGuard(c, w.ID); d.Decision != "deny" || !strings.Contains(d.Reason, "ticket_create") {
-		t.Fatalf("second create = %+v; want denied", d)
-	}
-	// Reads and edits aren't gated.
-	if d, _ := c.Guard(api.Guard{Work: w.ID, Tool: "mcp__claude_ai_Atlassian_MCP__editJiraIssue"}); d.Decision != "" {
-		t.Fatalf("edit = %+v", d)
-	}
-	// A create run through executeWrite is gated like the direct tool.
-	if d, _ := c.Guard(api.Guard{Work: w.ID, Tool: "mcp__claude_ai_Atlassian_MCP__executeWrite",
-		Input: map[string]any{"name": "createJiraIssue"}}); d.Decision != "deny" {
-		t.Fatalf("executeWrite create = %+v", d)
+	for range 2 {
+		if d, err := createGuard(c, w.ID); err != nil || d.Decision != "" {
+			t.Fatalf("create = %+v, %v; want allowed", d, err)
+		}
 	}
 
 	// The agent reports the ticket; the daemon keeps it as told, and when.
@@ -93,45 +83,6 @@ func TestConnectorNewWorkAsksTheAgentForItsTicket(t *testing.T) {
 	}
 }
 
-// ticket_create through the connector still waits for the user; yes says
-// what to do and lets exactly one create through.
-func TestConnectorTicketCreateGrantsOneCreate(t *testing.T) {
-	c, _ := start(t)
-	jiraVia(t, c, setup.JiraConnector)
-	w, err := c.Create(api.CreateWork{Summary: "Tidy the logs", Command: "sh"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d, _ := createGuard(c, w.ID); d.Decision != "deny" {
-		t.Fatalf("create before asking = %+v", d)
-	}
-	done := make(chan api.NewTicketResult, 1)
-	go func() {
-		res, err := c.CreateTicket(w.ID, api.NewTicket{Space: "B2B", Summary: "Rotate keys"})
-		if err != nil {
-			t.Error(err)
-		}
-		done <- res
-	}()
-	got := waitApproval(t, c, w.ID)
-	if err := c.Decide(got.Approvals[0].ID, true); err != nil {
-		t.Fatal(err)
-	}
-	res := <-done
-	if !strings.HasPrefix(res.Do, "Approved: create it now with your Atlassian tools") || !strings.Contains(res.Do, "ticket_link") {
-		t.Fatalf("do = %q", res.Do)
-	}
-	if strings.Contains(calls(t, c), "workitem create") {
-		t.Fatal("acli created the ticket")
-	}
-	if d, _ := createGuard(c, w.ID); d.Decision != "" {
-		t.Fatalf("approved create = %+v", d)
-	}
-	if d, _ := createGuard(c, w.ID); d.Decision != "deny" {
-		t.Fatalf("second create = %+v", d)
-	}
-}
-
 // With no way to reach Jira, tickets can't be made, but keys still link.
 func TestNoJira(t *testing.T) {
 	c, _ := start(t)
@@ -143,11 +94,5 @@ func TestNoJira(t *testing.T) {
 	w, err := c.Create(api.CreateWork{Summary: "B2B-5 Tidy the logs", Command: "sh"})
 	if err != nil || len(w.Tickets) != 1 || w.Tickets[0].Key != "B2B-5" {
 		t.Fatalf("work with a key = %+v, %v", w, err)
-	}
-	if _, err := c.CreateTicket(w.ID, api.NewTicket{Space: "B2B", Summary: "x"}); err == nil || !strings.Contains(err.Error(), "can't reach Jira") {
-		t.Fatalf("ticket_create: err = %v", err)
-	}
-	if got, _ := c.Get(w.ID); len(got.Approvals) != 0 {
-		t.Fatal("asked the user for a ticket that can't be made")
 	}
 }

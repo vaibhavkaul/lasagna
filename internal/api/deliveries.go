@@ -36,8 +36,6 @@ const (
 const (
 	DeliveryBefore     = "before"     // a Before round's findings, or its all-clear
 	DeliveryPlan       = "plan"       // a plan round's concerns
-	DeliveryPlanStart  = "plan_start" // Start on a held plan
-	DeliveryPlanNotes  = "plan_notes" // feedback on a held plan
 	DeliveryTake       = "take"       // a take's findings, to fix
 	DeliveryPair       = "pair"       // what a pair said
 	DeliveryWorkflow   = "workflow"   // a workflow rule's words

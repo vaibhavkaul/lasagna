@@ -469,38 +469,12 @@ func (c *Client) Screen(ctx context.Context, id string) (*websocket.Conn, error)
 	return conn, nil
 }
 
-// CreateTicket creates a ticket in a Jira space and links it to the work.
-func (c *Client) CreateTicket(id string, req api.NewTicket) (api.NewTicketResult, error) {
-	var res api.NewTicketResult
-	err := c.do("POST", "/works/"+url.PathEscape(id)+"/tickets/new", req, &res)
-	return res, err
-}
-
-// OpenPR asks to open a PR from the work's branch of a repo. It waits for
-// the user's yes or no in Lasagna.
+// OpenPR commits (when asked), pushes the work's branch of a repo and
+// opens a PR from it: the app's Commit & PR.
 func (c *Client) OpenPR(id string, req api.NewPR) (api.OpenedPR, error) {
 	var pr api.OpenedPR
 	err := c.do("POST", "/works/"+url.PathEscape(id)+"/prs", req, &pr)
 	return pr, err
-}
-
-// ApprovalSettings reads Settings > Approvals.
-func (c *Client) ApprovalSettings() (api.ApprovalSettings, error) {
-	var a api.ApprovalSettings
-	return a, c.do("GET", "/settings/approvals", nil, &a)
-}
-
-// SetApprovalSettings saves Settings > Approvals.
-func (c *Client) SetApprovalSettings(a api.ApprovalSettings) (api.ApprovalSettings, error) {
-	var out api.ApprovalSettings
-	return out, c.do("PUT", "/settings/approvals", a, &out)
-}
-
-// SetAutoApprove sets a work's own Approvals setting: api.AutoOn, AutoOff,
-// or "" for the settings.
-func (c *Client) SetAutoApprove(id, v string) (api.Work, error) {
-	var w api.Work
-	return w, c.do("PATCH", "/works/"+url.PathEscape(id), api.Patch{AutoApprove: &v}, &w)
 }
 
 // Decide answers a waiting approval.

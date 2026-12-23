@@ -106,14 +106,13 @@ func ClaudeMD(w api.Work) string {
 		b.WriteString("- As soon as you know what the work is about (usually from the user's first message), name it with `work_set_summary`, in a few plain words.\n")
 		b.WriteString("- Before saving any file meant for the user outside a repo (a doc, notes, a draft), call the lasagna `output_folder` tool. It makes this work's folder in the user's documents, named for the work, and gives you its path; save those files there.\n")
 	}
-	b.WriteString("- Tickets: `ticket_link` links an existing ticket; `ticket_create` creates one in a Jira space and links it. Keep the summary current with `work_set_summary` when the work becomes clearer.\n")
+	b.WriteString("- Tickets: `ticket_link` links a ticket to the work. To create one, use your own Jira tools, then link it with `ticket_link`. Keep the summary current with `work_set_summary` when the work becomes clearer.\n")
 	if !w.Plain {
-		b.WriteString("- PRs: commit in the repo's worktree, then open one PR per repo with the `pr_create` tool (it pushes the work's branch), with the ticket key at the start of the title. `gh pr create` is blocked. Lasagna finds PRs by branch, so there is nothing to link.\n")
+		b.WriteString("- PRs: commit in the repo's worktree, push the work's branch and open one PR per repo with `gh pr create`, with the ticket key at the start of the title. Lasagna finds PRs by branch, so there is nothing to link.\n")
 	}
 	b.WriteString("- " + LinkRule + "\n")
 	b.WriteString("- Whenever you start something that serves a web address (a dev server, an API, a local site), call the lasagna `server_add` tool with a short name and its URL, so the user sees it on the work; call `server_remove` when you stop it.\n")
 	b.WriteString("- Separate work: when the user asks to split off, queue or hand off something, call `work_create` with a clear summary and a self-contained handoff (what's known, files, links, open questions). It waits in their list of works; don't start it unless they ask.\n")
-	b.WriteString("- `ticket_create` and `pr_create` wait while Lasagna asks the user in its app. That is expected; if the user declines, don't look for a way around it.\n")
 	if w.BuildBox != nil {
 		name := w.BuildBox.Name
 		if name == "" {

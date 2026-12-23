@@ -127,16 +127,3 @@ func (s *Store) approvals(q string, args ...any) ([]StoredApproval, error) {
 	}
 	return out, rows.Err()
 }
-
-// SetAutoApprove sets a work's own Approvals setting: api.AutoOn, AutoOff
-// or "" for the settings.
-func (s *Store) SetAutoApprove(id, v string) error {
-	res, err := s.db.Exec(`UPDATE works SET auto_approve = ? WHERE id = ?`, v, id)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
-}

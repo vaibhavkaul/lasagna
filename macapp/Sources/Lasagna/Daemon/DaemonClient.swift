@@ -305,16 +305,6 @@ final class DaemonClient: @unchecked Sendable {
         try await call("PATCH", work(id), ["pinned": pinned])
     }
 
-    /// The work's own Approvals setting: "on", "off", or "" for Settings.
-    func setAutoApprove(_ id: String, _ value: String) async throws -> Work {
-        try await call("PATCH", work(id), ["auto_approve": value])
-    }
-
-    func approvalSettings() async throws -> ApprovalSettings { try await get("/settings/approvals") }
-    func setApprovalSettings(_ a: ApprovalSettings) async throws -> ApprovalSettings {
-        try await call("PUT", "/settings/approvals", a)
-    }
-
     /// Moves the work's heavy commands to a build box, or back to this Mac
     /// with BuildBox.thisMac.
     func setBuildBox(_ id: String, _ box: BuildBox) async throws -> Work {

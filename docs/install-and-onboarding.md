@@ -66,7 +66,7 @@ A bare `lasagna` starts the daemon and opens the Mac app, or on other systems pr
 lasagna update
 ```
 
-It finds the newest release on the machine's channel (Stable, or Beta for pre-releases too; Settings > General > Updates in the Mac app), downloads the binary and the Mac app into `~/.lasagna/updates/<version>/` and checks them against the release's checksums. Only then does it swap them in, each in one rename, keeping the versions it replaces in `~/.lasagna/previous/`. Then it restarts the daemon; every agent keeps running. A download that fails or doesn't match leaves everything as it was. While a ticket or PR approval is waiting it refuses, so answer it first or pass `--force`.
+It finds the newest release on the machine's channel (Stable, or Beta for pre-releases too; Settings > General > Updates in the Mac app), downloads the binary and the Mac app into `~/.lasagna/updates/<version>/` and checks them against the release's checksums. Only then does it swap them in, each in one rename, keeping the versions it replaces in `~/.lasagna/previous/`. Then it restarts the daemon; every agent keeps running. A download that fails or doesn't match leaves everything as it was. While an approval is waiting (copying a repo's secrets to another machine) it refuses, so answer it first or pass `--force`.
 
 - `--revert` goes back to the version the last update replaced, the same way.
 - `--json` reports each stage (checking, downloading with bytes done and total, verifying, installing, restarting, done, or error) as one JSON object per line. The Mac app's update window reads it.
@@ -79,14 +79,14 @@ The daemon checks for a new release once a day (unless that's turned off). The M
 The daemon starts each work's Claude with three flags, for that one process, so your own settings and other Claude sessions are untouched:
 
 - `--add-dir <code folder>`, when one is set: it can read your code, and the folder's own `CLAUDE.md` is loaded.
-- `--mcp-config <state>/mcp/<work>.json`: Lasagna's tools (`work_get`, `work_set_summary`, `ticket_link`, `ticket_create`, `pr_create`, `pr_link`, `link_add`, `repo_add`, `attachments_list`, `work_create`, `work_move`, and the read-only `box_read`, `box_find` and `box_grep`), served by `lasagna mcp` for that work.
+- `--mcp-config <state>/mcp/<work>.json`: Lasagna's tools (`work_get`, `work_set_summary`, `ticket_link`, `pr_link`, `link_add`, `repo_add`, `attachments_list`, `work_create`, `work_move`, and the read-only `box_read`, `box_find` and `box_grep`), served by `lasagna mcp` for that work.
 - `--settings <state>/claude-settings.json`: hooks that report the agent's status (`lasagna hook <event>`), a guard that keeps edits out of main checkouts (`lasagna hook guard`), a hook that records the docs it publishes, and permissions that allow Lasagna's tools so Claude doesn't ask about them.
 
 Each work's folder is also added as trusted in `~/.claude.json`, so Claude starts without asking whether to trust it. Only folders under `~/.lasagna` are added, and `lasagna uninstall` removes exactly those.
 
-Approvals for tickets and PRs are Lasagna's own: pending ones live in the daemon's memory, so restarting the daemon drops them and the waiting tool call fails.
+The agent opens PRs with `gh pr create` and makes tickets with its own Jira tools, under Claude Code's permission mode. Lasagna doesn't ask for them itself; it links what they make.
 
-**PRs and tickets the agent touches join the work too.** When the agent pushes a branch that has an open PR, or merges, edits, comments on, reviews, readies, closes, reopens, checks out or updates a PR with `gh` or the GitHub tools, that PR is linked under PRs. When it edits, transitions, comments on or assigns a ticket with `acli` or the Jira tools, the ticket is linked. Reads are not linked automatically; the agent is told to link a ticket it works from and a doc it reads or writes for the work with `ticket_link` and `link_add`, without being asked, and to skip what is already linked or belongs to other work.
+**PRs and tickets the agent touches join the work too.** When the agent pushes a branch that has an open PR, or merges, edits, comments on, reviews, readies, closes, reopens, checks out or updates a PR with `gh` or the GitHub tools, that PR is linked under PRs. When it opens a PR with `gh pr create`, the URL it prints is linked. When it creates, edits, transitions, comments on or assigns a ticket with `acli` or the Jira tools, the ticket is linked. Reads are not linked automatically; the agent is told to link a ticket it works from and a doc it reads or writes for the work with `ticket_link` and `link_add`, without being asked, and to skip what is already linked or belongs to other work.
 
 ## Uninstall
 

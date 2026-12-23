@@ -60,40 +60,6 @@ func TestCreateOnNode(t *testing.T) {
 	}
 }
 
-// An approval a node's agent waits on is answered from the main.
-func TestApprovalFromMain(t *testing.T) {
-	main := nodeDaemon(t, t.TempDir(), "", nil)
-	node := nodeDaemon(t, t.TempDir(), "", nil)
-	if _, err := node.Store.Insert(api.Work{ID: "w1", Summary: "asks"}); err != nil {
-		t.Fatal(err)
-	}
-	join(t, main, node)
-	asked := make(chan error, 1)
-	go func() { asked <- node.Ask("w1", api.ApprovalPR, "open a PR", "") }()
-	var aid string
-	eventually(t, "the approval on the main", func() bool {
-		w, ok := findWork(main, "mini:w1")
-		if ok && len(w.Approvals) == 1 {
-			aid = w.Approvals[0].ID
-		}
-		return aid != ""
-	})
-	if !strings.HasPrefix(aid, "mini:") {
-		t.Fatalf("approval id %q", aid)
-	}
-	if err := clientOf(main).Decide(aid, true); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-asked:
-		if err != nil {
-			t.Fatalf("approved, but Ask said %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the node's agent is still waiting")
-	}
-}
-
 // A node's agent pane streams to the main: frames down, keys up, sized to
 // the viewer. When the node drops, the stream says so, and once it is back
 // a new stream picks up the same agent.

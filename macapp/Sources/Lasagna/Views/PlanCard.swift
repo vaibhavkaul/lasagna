@@ -3,16 +3,9 @@ import SwiftUI
 
 /// The plan the agent presented, pinned above the composer.
 ///
-/// A plan Lasagna holds ("Plan ready · nothing started"): Start lets the
-/// agent present it again and approves Claude Code's dialog the "manually
-/// approve edits" way (Start in auto mode, the other way); Send feedback
-/// types the words and the checked concerns into the agent, which revises
-/// the plan and presents it again, the card's next version; Get takes asks
-/// teammates for their take on it.
-///
-/// Claude Code's plan dialog on screen (a joined machine's work): the
-/// teammates' takes sit under the plan, and Approve and address N, Send
-/// back and Approve as is answer the dialog.
+/// Claude Code's plan dialog on screen: the teammates' takes sit under the
+/// plan, and Approve and address N, Send back and Approve as is answer the
+/// dialog; Get takes asks teammates for their take on it.
 ///
 /// Takes back after the plan was approved: their concerns, checked, and
 /// Send to agent, which types them as a message. Errors show on the card.
@@ -37,7 +30,6 @@ struct PlanCard: View {
         previewRound ?? (work.isRemote ? nil : prompt == nil ? store.planCardRound(work.id) : store.planRound(work.id))
     }
     private var round: PlanRound? { run?.planning }
-    private var held: Bool { round?.isHeld == true }
     private var after: Bool { round?.isAfter == true }
     private var phase: String { round?.phase ?? "" }
     private var busy: Bool { store.planBusy.contains(work.id) }
@@ -59,7 +51,7 @@ struct PlanCard: View {
                 Divider().overlay(Palette.border)
                 errorRow(e)
             }
-            if held || after || prompt != nil {
+            if after || prompt != nil {
                 Divider().overlay(Palette.border)
                 buttons
             }
@@ -99,14 +91,7 @@ struct PlanCard: View {
     }
 
     @ViewBuilder private var status: some View {
-        if held {
-            Text("Plan ready · nothing started").font(.ui(size: 12, weight: .semibold)).foregroundStyle(Palette.text2)
-        } else if phase == PlanPhase.starting && prompt == nil {
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.mini)
-                Text(round?.start == "auto" ? "Starting in auto mode…" : "Starting…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
-            }
-        } else if phase == PlanPhase.sent && prompt == nil {
+        if phase == PlanPhase.sent && prompt == nil {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
                 Text("Revising with your feedback…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
@@ -199,10 +184,10 @@ struct PlanCard: View {
         .padding(.vertical, 12)
     }
 
-    /// A take's concerns the card offers: once some went to the agent (as
-    /// feedback, or back from a revise round), only the rest.
+    /// A take's concerns the card offers: once some went to the agent (back
+    /// from a revise round, or after approval), only the rest.
     private func shown(_ t: PlanTake, _ r: PlanRound) -> [PreReviewFinding] {
-        guard held || after || r.phase == PlanPhase.revised else { return t.concerns }
+        guard after || r.phase == PlanPhase.revised else { return t.concerns }
         return t.concerns.filter { !(t.sent ?? []).contains($0.id) }
     }
 
@@ -233,7 +218,7 @@ struct PlanCard: View {
                     (Text("From " + Teammate.possessive(t.fullName) + " review profile").font(.ui(size: 13, weight: .semibold)).foregroundColor(Palette.text)
                         + Text(" · \(cs.count) \(cs.count == 1 ? "concern" : "concerns")")
                         .font(.ui(size: 13)).foregroundColor(Palette.warning))
-                    ForEach(cs) { c in concern(c, of: t, open: r.phase != PlanPhase.sent && r.phase != PlanPhase.starting) }
+                    ForEach(cs) { c in concern(c, of: t, open: r.phase != PlanPhase.sent) }
                 }
             }
         }
@@ -301,8 +286,8 @@ struct PlanCard: View {
     /// The checked concerns, "login/id", of takes that are back and not
     /// sent yet.
     private var checked: [String] {
-        guard let r = round, r.phase != PlanPhase.sent, r.phase != PlanPhase.starting else { return [] }
-        if prompt != nil && !held {
+        guard let r = round, r.phase != PlanPhase.sent else { return [] }
+        if prompt != nil {
             guard r.phase != PlanPhase.revised else { return [] }
             return r.takes.flatMap { t in t.concerns.map(t.key) }.filter { !unchecked.contains($0) }
         }
@@ -312,8 +297,6 @@ struct PlanCard: View {
     @ViewBuilder private var buttons: some View {
         if after {
             afterButtons
-        } else if held {
-            heldButtons
         } else {
             dialogButtons
         }
@@ -333,41 +316,6 @@ struct PlanCard: View {
                 .fixedSize()
             }
         }
-    }
-
-    /// A held plan: Start, Start in auto mode, Get takes, and feedback.
-    private var heldButtons: some View {
-        let n = checked.count
-        let typed = !feedback.trimmingCharacters(in: .whitespaces).isEmpty
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Button("Start") { store.planAct(work.id, PlanAction.start, run: run) }
-                    .buttonStyle(LasagnaButton(kind: .primary))
-                    .keyboardShortcut(.defaultAction)
-                    .help("Approve the plan: the agent starts, asking before it edits")
-                Button("Start in auto mode") { store.planAct(work.id, PlanAction.startAuto, run: run) }
-                    .buttonStyle(LasagnaButton())
-                    .help("Approve the plan and let the agent work in Claude Code's auto mode")
-                Spacer()
-                takeMenu
-            }
-            HStack(spacing: 8) {
-                TextField("", text: $feedback, prompt: Text("Tell Claude what to change…").foregroundStyle(Palette.faint))
-                    .textFieldStyle(.plain)
-                    .font(.ui(size: 13))
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
-                    .surface(Palette.canvas, radius: 9, stroke: Palette.border)
-                    .onSubmit(sendFeedback)
-                Button(!typed && n > 0 ? "Send \(n) as feedback" : n > 0 ? "Send feedback + \(n)" : "Send feedback", action: sendFeedback)
-                    .buttonStyle(LasagnaButton())
-                    .disabled(!typed && n == 0)
-                    .help("The agent revises the plan and shows it again; nothing starts")
-            }
-        }
-        .disabled(busy)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
     }
 
     /// Takes back after approval: send the checked concerns as a message.
@@ -435,14 +383,8 @@ struct PlanCard: View {
 
     private func sendFeedback() {
         let t = feedback.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
-        if held {
-            let n = checked
-            guard !t.isEmpty || !n.isEmpty else { return }
-            store.planAct(work.id, PlanAction.feedback, run: run, concerns: n, text: t)
-        } else {
-            guard !t.isEmpty else { return }
-            store.answer(work.id, text: t)
-        }
+        guard !t.isEmpty else { return }
+        store.answer(work.id, text: t)
         feedback = ""
     }
 }

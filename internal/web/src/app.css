@@ -747,8 +747,6 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
 .ab-acts { display: inline-flex; gap: 4px; flex: none; }
 .ab-acts .btn { height: 28px; padding: 0 10px; }
 .approve-badge { font-weight: 600; padding: 0 6px; height: 18px; border-radius: 9px; background: color-mix(in srgb, var(--warning) 14%, transparent); }
-.aa-seg { align-self: flex-start; flex-wrap: wrap; }
-.aa-seg .tabb { padding: 3px 9px; font-size: 12px; }
 .queued { display: flex; align-items: center; gap: 12px; padding: 12px; font-size: 13px; }
 .card-term { height: 24px; padding: 0 6px; font-weight: 400; font-size: 12px; }
 .field.card-in { height: 32px; padding: 0 10px; font-size: 13px; }

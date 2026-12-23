@@ -48,7 +48,7 @@ func runChecks(t *testing.T, name, checks string) {
 func TestWebLogic(t *testing.T) {
 	runChecks(t, "logic_check.ts", `
 import { viewportFrame, mentionQuery, mentionCandidates, mentionRoute, approvalVerb, approvalPlace, approvalTitle, pendingApprovals,
-  deliveryLine, pairSendable, pairLabel, pairPlace, pairUnread, mergePairItem, autoApproveText, shortLink, markdown } from './logic';
+  deliveryLine, pairSendable, pairLabel, pairPlace, pairUnread, mergePairItem, shortLink, markdown } from './logic';
 import { keepWork } from './route';
 const eq = (got: any, want: any, what: string) => {
   const g = JSON.stringify(got), w = JSON.stringify(want);
@@ -90,7 +90,6 @@ eq(approvalTitle({ ...tk, title: '' }), 'Create WEB ticket: Fix login', 'title f
 eq(approvalVerb(mv) + approvalPlace(mv), 'move this work to mini', 'move approval');
 eq(pendingApprovals([{ id: 'w-d4f0', approvals: [pr] }, { id: 'w-77aa', offline: true, approvals: [tk] }]).map((x) => [x.workId, x.offline]),
   [['w-77aa', true], ['w-d4f0', false]], 'oldest first');
-eq(autoApproveText('on') + '|' + autoApproveText('') , 'Auto-approve on for this work|As in Settings › Approvals', 'auto-approve text');
 
 eq(deliveryLine({ state: 'sending' }).text, 'Sending to the agent…', 'sending');
 eq(deliveryLine({ state: 'failed', error: 'agent busy' }), { kind: 'failed', text: "Didn't reach the agent", why: 'Why: agent busy' }, 'failed');

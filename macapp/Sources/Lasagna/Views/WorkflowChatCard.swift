@@ -54,13 +54,7 @@ struct WorkflowChatCard: View {
         let names = Teammate.profiles(p.takes.map(\.firstName))
         let n = p.takes.reduce(0) { $0 + $1.concerns.count }
         let concerns = n == 1 ? "1 concern" : "\(n) concerns"
-        if p.isHeld {
-            let v = (p.version ?? 1) > 1 ? "Version \(p.version!) of the plan" : "The plan"
-            return v + " waits for you · nothing started" + (p.takes.isEmpty ? "" : " · takes from \(names), \(concerns)")
-        }
         switch p.phase {
-        case PlanPhase.starting:
-            return p.start == "auto" ? "Started the plan in auto mode" : "Started the plan"
         case PlanPhase.after:
             return "Takes from \(names) came back after the plan was approved · \(concerns)"
         case PlanPhase.taking:
@@ -74,7 +68,7 @@ struct WorkflowChatCard: View {
         case PlanPhase.timedOut:
             return p.note ?? "The takes didn't finish; the plan shows as it is"
         case PlanPhase.approved where p.takes.isEmpty:
-            return p.start == "auto" ? "Plan approved in auto mode" : "Plan approved"
+            return "Plan approved"
         case PlanPhase.approved:
             let sent = p.takes.reduce(0) { $0 + ($1.sent ?? []).count }
             return "Takes from \(names) · \(concerns) · approved" + (sent > 0 && !p.isRevise ? ", \(sent) to address" : "")

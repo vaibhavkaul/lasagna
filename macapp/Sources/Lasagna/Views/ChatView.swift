@@ -210,7 +210,6 @@ struct WorkHeader: View, Equatable {
                 }
                 Button(work.isPinned ? "Unpin" : "Pin to Top") { store.pin(work.id, !work.isPinned) }
                     .disabled(work.isOffline)
-                AutoApproveMenu(work: work)
                 if store.use.showsChanges(work) {
                     Button("Show Diff") { store.sheet = .diff(work.id) }
                         .disabled(work.isOffline)
@@ -502,8 +501,7 @@ final class ChatRows {
     }
 }
 
-/// "Commit & PR": commit, push and open a PR from the work's branch, after
-/// the user's OK on the approval card, as the agent's pr_create does.
+/// "Commit & PR": commit, push and open a PR from the work's branch.
 struct ShipButton: View {
     @Environment(AppStore.self) private var store
     let work: Work

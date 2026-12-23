@@ -15,33 +15,21 @@ import (
 // teammates' takes. This file is the pure part: telling such a call, and
 // the words the agent and the PR get.
 
-// PRCreateTool is Lasagna's own MCP tool that opens a PR.
-const PRCreateTool = "mcp__lasagna__pr_create"
-
 // Attempt is a tool call that opens a PR or commits.
 type Attempt struct {
 	// Kind is api.BeforePR or api.BeforeCommit; empty means neither.
 	Kind string
-	// Repo is the repo pr_create named.
-	Repo string
 	// Dir is the folder a `git -C <dir> commit` runs in.
 	Dir string
-	// GH says it was `gh pr create`, which the guard sends to pr_create
-	// whatever happens: it never opens the PR itself.
-	GH bool
 	// Amend is `git commit --amend`; Adds says the commit records new
 	// changes for sure (-a, paths, or a `git add` earlier in the line).
 	Amend, Adds bool
 }
 
 // Detect tells whether a tool call opens a PR (gh pr create, in any of
-// the wrappers the build box router unwraps, or Lasagna's pr_create) or
+// the wrappers the build box router unwraps) or
 // commits (git commit; a dry run doesn't count).
 func Detect(tool string, input map[string]any) Attempt {
-	if tool == PRCreateTool {
-		repo, _ := input["repo"].(string)
-		return Attempt{Kind: api.BeforePR, Repo: strings.TrimSpace(repo)}
-	}
 	if tool != "Bash" {
 		return Attempt{}
 	}
@@ -52,7 +40,7 @@ func Detect(tool string, input map[string]any) Attempt {
 		switch prog {
 		case "gh":
 			if args := ghArgs(words[1:]); len(args) >= 2 && args[0] == "pr" && args[1] == "create" {
-				return Attempt{Kind: api.BeforePR, GH: true}
+				return Attempt{Kind: api.BeforePR}
 			}
 		case "git":
 			sub, dir, rest := gitSub(words[1:])
@@ -168,7 +156,7 @@ func moment(kind string) (before, again string) {
 	if kind == api.BeforeCommit {
 		return "Before this commit", "commit again"
 	}
-	return "Before this PR opens", "open the PR again with the lasagna pr_create tool"
+	return "Before this PR opens", "run gh pr create again"
 }
 
 // HoldReason is why the guard held the call: who Lasagna is getting takes

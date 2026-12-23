@@ -72,10 +72,6 @@ type Work struct {
 	Offline bool `json:"offline,omitempty"`
 	// Pinned keeps the work at the top of the app's sidebar.
 	Pinned bool `json:"pinned,omitempty"`
-	// AutoApprove is the work's own Approvals setting: AutoOn approves its
-	// PRs and tickets without asking, AutoOff always asks, and empty
-	// follows Settings > Approvals.
-	AutoApprove string `json:"auto_approve,omitempty"`
 	// BuildBox is the build box the work's heavy commands run on; nil runs
 	// them on this Mac.
 	BuildBox *BuildBox `json:"build_box,omitempty"`
@@ -192,12 +188,14 @@ type SyncHealth struct {
 // knows that work by.
 const RemoteSep = ":"
 
-// Kinds of approval.
+// Kinds of approval. Lasagna asks the user only about a repo's secrets
+// now; the other kinds are cards in a work's chat: a move its agent made,
+// and, from older versions, PRs and tickets the user approved.
 const (
 	ApprovalTicket = "ticket_create"
 	ApprovalPR     = "pr_create"
-	// ApprovalMove is a work's agent asking to move the work to another
-	// machine (Machine). It is always asked: no Approvals setting skips it.
+	// ApprovalMove is a work's agent moving the work to another machine
+	// (Machine).
 	ApprovalMove = "work_move"
 	// ApprovalSecrets is the main offering to copy a repo's git-crypt key
 	// and .env files (Repo) to the machine (Machine) it was just cloned
@@ -205,10 +203,8 @@ const (
 	ApprovalSecrets = "repo_secrets"
 )
 
-// Approval is something a work's agent asked to do that other people will
-// see (a new ticket, a PR), held until the user says yes or no. It never
-// expires: once the agent's call stops waiting, Lasagna does it itself on
-// Approve and tells the agent how it went.
+// Approval is something held until the user says yes or no (a repo's
+// secrets to copy), or, once answered, a card in the work's chat.
 type Approval struct {
 	ID      string `json:"id"`
 	Work    string `json:"work"`
@@ -227,8 +223,7 @@ type Approval struct {
 	// Machine is where a move (ApprovalMove) takes the work; its Title is
 	// the agent's reason, if it gave one.
 	Machine string `json:"machine,omitempty"`
-	// Later says the agent's call stopped waiting: on Approve, Lasagna
-	// opens the PR or makes the ticket itself.
+	// Later says no call waits on it: on Approve, Lasagna does it itself.
 	Later bool `json:"later,omitempty"`
 	// State is pending until it is answered (ApprovalApproved and the
 	// rest); Outcome says what happened then, with the PR's or ticket's
@@ -244,34 +239,7 @@ const (
 	ApprovalPending  = "pending"
 	ApprovalApproved = "approved"
 	ApprovalDeclined = "declined"
-	ApprovalAuto     = "auto"   // approved by the user's Approvals setting
 	ApprovalFailed   = "failed" // approved, but doing it failed
-)
-
-// ApprovalSettings is GET and PUT /settings/approvals: what Lasagna may
-// approve without asking. Before-PR teammate rules still run first.
-type ApprovalSettings struct {
-	// PRs is AutoAsk, AutoDrafts or AutoAll; Tickets is AutoAsk or
-	// AutoAll. Empty means AutoAsk.
-	PRs     string `json:"prs"`
-	Tickets string `json:"tickets"`
-	// Repos and Spaces limit auto-approve to those repos (PRs) and Jira
-	// spaces (tickets); empty means every one.
-	Repos  []string `json:"repos"`
-	Spaces []string `json:"spaces"`
-	// FromMain is set on a joined machine: these are its main's, which its
-	// works use. They are changed on the main.
-	FromMain bool `json:"from_main,omitempty"`
-}
-
-// Approvals settings' values, and a work's own override (Work.AutoApprove:
-// AutoOn, AutoOff or empty for the settings).
-const (
-	AutoAsk    = "ask"
-	AutoDrafts = "drafts"
-	AutoAll    = "all"
-	AutoOn     = "on"
-	AutoOff    = "off"
 )
 
 // Decision is the user's answer to an approval.
@@ -279,14 +247,15 @@ type Decision struct {
 	Approve bool `json:"approve"`
 }
 
-// NewPR asks to open a pull request from the work's branch of a repo.
+// NewPR is the app's Commit & PR: open a pull request from the work's
+// branch of a repo.
 type NewPR struct {
 	Repo  string `json:"repo"`
 	Title string `json:"title"`
 	Body  string `json:"body,omitempty"`
 	Draft bool   `json:"draft,omitempty"`
 	// Commit, when given, commits every change in the worktree with this
-	// message before pushing, once the user said yes.
+	// message before pushing.
 	Commit string `json:"commit,omitempty"`
 }
 
@@ -294,9 +263,6 @@ type NewPR struct {
 type OpenedPR struct {
 	Repo string `json:"repo"`
 	URL  string `json:"url"`
-	// Waiting says the user hasn't answered yet: Lasagna opens the PR once
-	// they approve, and tells the agent. URL is empty then.
-	Waiting string `json:"waiting,omitempty"`
 }
 
 // Ticket is an issue linked to a work.
@@ -471,10 +437,6 @@ type Patch struct {
 	// Pinned, when given, pins or unpins the work. A body with only it
 	// leaves the summary as it is.
 	Pinned *bool `json:"pinned,omitempty"`
-	// AutoApprove, when given, sets the work's own Approvals setting
-	// (AutoOn, AutoOff, or "" for the settings). A body with only it
-	// leaves the summary as it is.
-	AutoApprove *string `json:"auto_approve,omitempty"`
 	// BuildBox, when given, moves the work's heavy commands to that box
 	// (or, with an empty id, back to this Mac). A body with only it leaves
 	// the summary as it is.
@@ -494,17 +456,6 @@ type LinkTicket struct {
 	Title  string `json:"title,omitempty"`
 	Status string `json:"status,omitempty"`
 	URL    string `json:"url,omitempty"`
-}
-
-// NewTicketResult answers a request to create a ticket. With acli, the
-// daemon made it and Work lists it. Through Claude's Atlassian connector,
-// the agent makes it: Do says how, once the user approved.
-type NewTicketResult struct {
-	Work Work   `json:"work"`
-	Do   string `json:"do,omitempty"`
-	// Waiting says the user hasn't answered yet: Lasagna makes the ticket
-	// once they approve, and tells the agent.
-	Waiting string `json:"waiting,omitempty"`
 }
 
 // Event is one message on GET /events. The first message is a snapshot.
@@ -1023,16 +974,6 @@ type Hook struct {
 	Payload map[string]any `json:"payload,omitempty"`
 }
 
-// NewTicket is the body of POST /works/{id}/tickets/new: a ticket to create
-// in a Jira space (project) and link to the work.
-type NewTicket struct {
-	Space       string `json:"space"`
-	Summary     string `json:"summary"`
-	Description string `json:"description,omitempty"`
-	// Type is the issue type; empty means the work dir's default.
-	Type string `json:"type,omitempty"`
-}
-
 // Guard is what the PreToolUse guard hook asks the daemon about one tool
 // call of a work's agent.
 type Guard struct {
@@ -1250,19 +1191,17 @@ type Moved struct {
 // it is, the branches its repos are on (pushed before it leaves), its
 // build box, and its CLAUDE.md, which the moved work's note is built from.
 type MoveBundle struct {
-	ID        string   `json:"id"`
-	From      string   `json:"from"`
-	Summary   string   `json:"summary"`
-	Tickets   []Ticket `json:"tickets,omitempty"`
-	Links     []Link   `json:"links,omitempty"`
-	LinkedPRs []PR     `json:"linked_prs,omitempty"`
-	Pinned    bool     `json:"pinned,omitempty"`
-	// AutoApprove is the work's own Approvals setting.
-	AutoApprove string     `json:"auto_approve,omitempty"`
-	BuildBox    *BuildBox  `json:"build_box,omitempty"`
-	Repos       []MoveRepo `json:"repos,omitempty"`
-	ClaudeMD    string     `json:"claude_md,omitempty"`
-	Folder      string     `json:"folder,omitempty"`
+	ID        string     `json:"id"`
+	From      string     `json:"from"`
+	Summary   string     `json:"summary"`
+	Tickets   []Ticket   `json:"tickets,omitempty"`
+	Links     []Link     `json:"links,omitempty"`
+	LinkedPRs []PR       `json:"linked_prs,omitempty"`
+	Pinned    bool       `json:"pinned,omitempty"`
+	BuildBox  *BuildBox  `json:"build_box,omitempty"`
+	Repos     []MoveRepo `json:"repos,omitempty"`
+	ClaudeMD  string     `json:"claude_md,omitempty"`
+	Folder    string     `json:"folder,omitempty"`
 	// Queued says it was never started: it waits there too.
 	Queued bool `json:"queued,omitempty"`
 	// Replace: branches the target has with unpushed commits are
