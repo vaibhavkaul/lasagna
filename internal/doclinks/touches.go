@@ -60,6 +60,9 @@ var (
 
 	// MCP tools that change a Jira issue, by their action's name.
 	jiraWrite = regexp.MustCompile(`(?i)edit|transition|comment|update|assign|worklog`)
+	// A new issue's key in a create call's response: its browse address,
+	// or a "key" field (escaped when the JSON came as text).
+	createdKey = regexp.MustCompile(`/browse/([A-Z][A-Z0-9]+-\d+)|\\?"key\\?"\s*:\s*\\?"([A-Z][A-Z0-9]+-\d+)`)
 	// MCP tools that change a pull request.
 	prWrite  = regexp.MustCompile(`(?i)update|merge|review|comment|edit|add|request|submit|create`)
 	prObject = regexp.MustCompile(`(?i)pull[_-]?requests?`)
@@ -71,7 +74,21 @@ var (
 func Touches(tool string, input, response any, cwd string) []Touch {
 	if tool == "Bash" {
 		cmd, _ := field(input, "command")
-		return shellTouches(cmd, cwd)
+		out := shellTouches(cmd, cwd)
+		// What a command created is only in what it printed.
+		for _, words := range commands(cmd) {
+			switch {
+			case len(words) >= 3 && words[0] == "gh" && words[1] == "pr" && words[2] == "create":
+				if m := prURL.FindString(stringify(response)); m != "" {
+					out = append(out, Touch{PRURL: m})
+				}
+			case len(words) >= 4 && words[0] == "acli" && words[1] == "jira" && words[2] == "workitem" && words[3] == "create":
+				if k := newKey(response); k != "" {
+					out = append(out, Touch{Ticket: k})
+				}
+			}
+		}
+		return out
 	}
 	name := tool
 	if i := strings.LastIndex(name, "__"); i >= 0 {
@@ -79,7 +96,12 @@ func Touches(tool string, input, response any, cwd string) []Touch {
 	}
 	lower := strings.ToLower(name)
 	var out []Touch
-	if (strings.Contains(lower, "jira") || strings.Contains(lower, "issue")) && jiraWrite.MatchString(name) {
+	isJira := strings.Contains(lower, "jira") || strings.Contains(lower, "issue")
+	if isJira && strings.Contains(lower, "create") && !strings.Contains(lower, "comment") {
+		if k := newKey(response); k != "" {
+			out = append(out, Touch{Ticket: k})
+		}
+	} else if isJira && jiraWrite.MatchString(name) {
 		for _, k := range []string{"issueIdOrKey", "issueKey", "issue_key", "key"} {
 			if v, ok := field(input, k); ok && issueKey.MatchString(v) {
 				out = append(out, Touch{Ticket: v})
@@ -106,6 +128,15 @@ func Touches(tool string, input, response any, cwd string) []Touch {
 		}
 	}
 	return out
+}
+
+// newKey is the key of the issue a create call made, from its response.
+func newKey(response any) string {
+	m := createdKey.FindStringSubmatch(stringify(response))
+	if m == nil {
+		return ""
+	}
+	return m[1] + m[2]
 }
 
 func intField(v any, keys ...string) int {

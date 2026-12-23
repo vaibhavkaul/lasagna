@@ -15,12 +15,9 @@ import (
 )
 
 type fake struct {
-	w       api.Work
-	created []api.NewTicket
-	prs     []api.NewPR
-	spun    []api.CreateWork
-	do      string
-	looks   []api.BoxLook
+	w     api.Work
+	spun  []api.CreateWork
+	looks []api.BoxLook
 	// pair is the login pairing on the work; asked the questions put to
 	// them.
 	pair  string
@@ -64,11 +61,6 @@ func (f *fake) List() ([]api.Work, error) {
 	return works, nil
 }
 
-func (f *fake) OpenPR(_ string, req api.NewPR) (api.OpenedPR, error) {
-	f.prs = append(f.prs, req)
-	return api.OpenedPR{Repo: req.Repo, URL: "https://g/pr/1"}, nil
-}
-
 func (f *fake) Get(string) (api.Work, error) { return f.w, nil }
 func (f *fake) Repos() ([]work.RepoRef, error) {
 	return []work.RepoRef{{Name: "tb", Path: "/code/tb"}}, nil
@@ -80,14 +72,6 @@ func (f *fake) RemoveServer(_, _ string) ([]api.WorkServer, error) { return nil,
 func (f *fake) LinkTicket(_ string, req api.LinkTicket) (api.Work, error) {
 	f.w.Tickets = append(f.w.Tickets, api.Ticket{Key: req.Key, How: api.TicketLinked, Status: req.Status})
 	return f.w, nil
-}
-func (f *fake) CreateTicket(_ string, req api.NewTicket) (api.NewTicketResult, error) {
-	f.created = append(f.created, req)
-	if f.do != "" {
-		return api.NewTicketResult{Work: f.w, Do: f.do}, nil
-	}
-	f.w.Tickets = append(f.w.Tickets, api.Ticket{Key: "NEW-9", How: api.TicketCreated, Title: req.Summary})
-	return api.NewTicketResult{Work: f.w}, nil
 }
 
 func (f *fake) AddLink(_ string, req api.AddLink) (api.Work, error) {
@@ -136,7 +120,7 @@ func TestTools(t *testing.T) {
 	for _, tl := range tools.Tools {
 		names = append(names, tl.Name)
 	}
-	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || !strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") || len(names) != 18 {
+	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || strings.Contains(got, "ticket_create") || strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") || len(names) != 16 {
 		t.Fatalf("tools = %s", got)
 	}
 	// The link tools tell the agent to link what it touches without being asked.
@@ -167,16 +151,6 @@ func TestTools(t *testing.T) {
 	if out := call(t, cs, "ticket_link", map[string]any{"key": "B2B-2", "status": "In Progress"}); !strings.Contains(out, "B2B-2") || !strings.Contains(out, "In Progress") {
 		t.Fatalf("ticket_link = %s", out)
 	}
-	out := call(t, cs, "ticket_create", map[string]any{"space": "B2B", "summary": "Safari login", "description": "It hangs"})
-	if !strings.Contains(out, `"key": "NEW-9"`) || len(f.created) != 1 || f.created[0].Description != "It hangs" {
-		t.Fatalf("ticket_create = %s, created = %+v", out, f.created)
-	}
-	// Through the Atlassian connector, the approved call says what to do.
-	f.do = "Approved: create it now"
-	if out := call(t, cs, "ticket_create", map[string]any{"space": "B2B", "summary": "Two"}); out != f.do {
-		t.Fatalf("ticket_create via connector = %q", out)
-	}
-	f.do = ""
 	call(t, cs, "link_add", map[string]any{"url": "https://example.com/runbook", "title": "Runbook"})
 	if len(f.w.Links) != 1 || f.w.Links[0].Source != api.SourceAgent || f.w.Links[0].Title != "Runbook" {
 		t.Fatalf("links after link_add = %+v", f.w.Links)
@@ -205,7 +179,7 @@ func TestTools(t *testing.T) {
 	// plan mode doesn't ask for them; ones that act elsewhere aren't. The
 	// box tools pass the agent's arguments through; a refusal is a tool
 	// error.
-	writes := map[string]bool{"work_create": true, "ticket_create": true, "pr_create": true, "work_move": true}
+	writes := map[string]bool{"work_create": true, "work_move": true}
 	for _, tl := range tools.Tools {
 		ro := tl.Annotations != nil && tl.Annotations.ReadOnlyHint
 		if ro == writes[tl.Name] {
@@ -225,11 +199,6 @@ func TestTools(t *testing.T) {
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "box_read", Arguments: map[string]any{"path": "../secrets"}})
 	if err != nil || !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "outside") {
 		t.Fatalf("escape = %+v %v", res, err)
-	}
-
-	out = call(t, cs, "pr_create", map[string]any{"repo": "tb", "title": "B2B-1 Fix login", "draft": true})
-	if !strings.Contains(out, "https://g/pr/1") || len(f.prs) != 1 || f.prs[0].Repo != "tb" || !f.prs[0].Draft {
-		t.Fatalf("pr_create = %s, prs = %+v", out, f.prs)
 	}
 }
 

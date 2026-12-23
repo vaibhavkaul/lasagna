@@ -38,7 +38,6 @@ struct Work: Codable, Identifiable, Hashable {
     var offline: Bool?
     var pinned: Bool?
     /// The work's own Approvals setting: "on", "off", or nil for Settings.
-    var autoApprove: String?
     /// The build box its heavy commands run on; nil runs them on this Mac.
     var buildBox: BuildBox?
     /// How many workflows that are on watch this work, and its ask-first
@@ -188,22 +187,7 @@ enum ApprovalKind {
 enum ApprovalState {
     static let approved = "approved"
     static let declined = "declined"
-    static let auto = "auto"
     static let failed = "failed"
-}
-
-/// Settings > Approvals, as the daemon keeps them.
-struct ApprovalSettings: Codable, Hashable {
-    /// "ask", "drafts" or "all".
-    var prs: String
-    /// "ask" or "all".
-    var tickets: String
-    var repos: [String]
-    var spaces: [String]
-    /// A joined machine's: its main's settings, changed there.
-    var fromMain: Bool?
-
-    static let ask = ApprovalSettings(prs: "ask", tickets: "ask", repos: [], spaces: [])
 }
 
 struct Node: Codable, Hashable, Identifiable {
@@ -472,8 +456,6 @@ struct NewPR: Codable {
 struct OpenedPR: Codable {
     var repo: String
     var url: String
-    /// The user hasn't answered yet: Lasagna opens it once they approve.
-    var waiting: String?
 }
 
 struct ChatPage: Codable {

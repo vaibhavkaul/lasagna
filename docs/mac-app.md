@@ -75,7 +75,7 @@ There is also a visual version, with mock-ups of each iteration: https://claude.
 | Attachments | `POST /works/{id}/attachments`, `GET /works/{id}/attachments/{n}` |
 | Complete | `GET /works/{id}/unsaved`, then `POST /works/{id}/complete` (`{"discard": true}` to throw away unsaved work) |
 | History | completed works: `GET /works?status=completed` |
-| Lasagna approvals (ticket/PR create) | `GET /works/{id}/approvals`, `POST /approvals/{id}` |
+| Lasagna approvals (copying a repo's secrets) | `GET /works/{id}/approvals`, `POST /approvals/{id}` |
 | Type into the agent | `POST /works/{id}/send` (text plus Enter), `POST /works/{id}/keys` (allow-listed keys such as Escape, Enter, Tab, BTab, C-c, digits) |
 | Terminal | `GET /works/{id}/screen` (WebSocket): screen frames down, keys up, `{"type":"resize","cols","rows"}`. The window is fitted while a viewer is open and handed back on close |
 | Resume an ended agent | `POST /works/{id}/resume` |
@@ -155,7 +155,7 @@ All of these already go through to a joined machine's works.
 - When the work's status becomes "asks permission" or "has a question", broadcast `{"type":"prompt","id":"<work>","prompt":{…}}`.
 - Broadcast `{"type":"prompt","id":"<work>"}` with no prompt when it clears.
 
-**Lasagna's own approvals** (ticket_create, pr_create, work_move) keep their existing API. The app shows them as cards too.
+**Lasagna's own approvals** (copying a repo's `.env` files and git-crypt key to another machine) keep their existing API. The app shows them as cards too.
 
 The prompt routes go through to nodes and join the node allow-list.
 
@@ -357,7 +357,7 @@ Built on PR A and PR B, with the same no-regression rules.
 - A running call shows as "Running Bash: … · 6m 32s", ticking; "Working · 9m 28s" sits at the foot of the chat while the agent works, timed from the user's last message.
 - Each turn that edited files ends with "N changed files +a −r", opening to the files, and "Open diff" opens the diff sheet.
 - Model and mode chips in the composer. A model switch sends `/model <alias>`. A mode switch presses BTab one at a time, reading the mode after each press, and stops at the mode asked for, or says the mode isn't offered.
-- "Commit & PR" in the header opens a sheet (repo, title, commit message when something is uncommitted, description, draft), then waits on the approval card. Local works only: a joined machine's PRs are opened there.
+- "Commit & PR" in the header opens a sheet (repo, title, commit message when something is uncommitted, description, draft), then commits, pushes and opens it. Local works only: a joined machine's PRs are opened there.
 - Pin and the right-click menu in the sidebar.
 
 ## Work areas

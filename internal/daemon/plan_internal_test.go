@@ -2,16 +2,13 @@ package daemon
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
-	"github.com/vaibhavkaul/lasagna/internal/store"
 	"github.com/vaibhavkaul/lasagna/internal/teammates"
-	"github.com/vaibhavkaul/lasagna/internal/workflows"
 )
 
 // planSetup is a work on billing-service whose plan rule (in mode, none
@@ -88,73 +85,37 @@ func (ws *wfServer) planRound(t *testing.T, phase string) api.WorkflowRun {
 	return got
 }
 
-func (ws *wfServer) status(t *testing.T) string {
-	t.Helper()
-	w, err := ws.Store.Get("w-1234")
-	if err != nil {
-		t.Fatal(err)
+// With no rule holding it, a presented plan goes straight to Claude
+// Code's dialog: Lasagna holds nothing. A show rule's takes fill in on
+// the card, and Approve and address answers the dialog the "manually
+// approve edits" way and tells the agent the checked concerns.
+func TestPlanGoesToTheDialog(t *testing.T) {
+	ws, w, _ := planSetup(t, "", nil, nil)
+	if d := ws.guard(t, presentPlan("1. Retry every 5 minutes.")); d.Decision != "" {
+		t.Fatalf("a plan with no rule was held: %+v", d)
 	}
-	return w.Status + "/" + w.StatusDetail
-}
+	if runs, _ := ws.Store.Runs(w.ID); len(runs) != 0 {
+		t.Fatalf("a round with no rule: %+v", runs)
+	}
 
-// A presented plan is held for the user while a show rule's takes fill in
-// on its card. Send feedback types the words and the checked concerns into
-// the agent; its next plan is held again as version 2. Start tells the
-// agent to present it again, lets that through and approves the dialog
-// the "manually approve edits" way.
-func TestPlanHeldUntilStart(t *testing.T) {
 	ws, w, got := planSetup(t, api.OutcomeShow, map[string]int{"dortiz": 1}, nil)
-	d := ws.guard(t, presentPlan("1. Store failed deliveries.\n2. Retry every 5 minutes."))
-	if d.Decision != "deny" || d.Reason != workflows.PlanHeldReason {
-		t.Fatalf("the plan wasn't held: %+v", d)
+	if d := ws.guard(t, presentPlan("1. Store failed deliveries.\n2. Retry every 5 minutes.")); d.Decision != "" {
+		t.Fatalf("a show rule held the plan: %+v", d)
 	}
 	run := ws.planRound(t, api.PlanReady)
-	if pr := run.Planning; !pr.Held || pr.Version != 1 || len(pr.Takes) != 2 || len(pr.Takes[0].Concerns) != 1 || run.State != api.RunDone {
-		t.Fatalf("round = %+v (%s)", pr, run.State)
+	if pr := run.Planning; pr.Version != 1 || len(pr.Takes) != 2 || len(pr.Takes[0].Concerns) != 1 {
+		t.Fatalf("round = %+v", pr)
 	}
-	// The agent stops: the plan still waits on the user.
-	if err := ws.Hook(api.Hook{Work: w.ID, Event: "Stop"}); err != nil {
+	if _, err := ws.PlanAct(w.ID, api.PlanAction{Action: api.PlanAddress, Run: run.ID, Concerns: []string{"dortiz/f1"}}); err != nil {
 		t.Fatal(err)
 	}
-	if st := ws.status(t); st != api.StatusNeedsInput+"/"+api.PlanReadyDetail {
-		t.Fatalf("status = %s", st)
-	}
-
-	if _, err := ws.PlanAct(w.ID, api.PlanAction{Action: api.PlanFeedback, Run: run.ID, Text: "Use the job queue.", Concerns: []string{"dortiz/f1"}}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the agent told", func() bool { return len(ws.told()) == 1 })
-	if told := ws.told(); len(told) != 1 || !strings.Contains(told[0], "Use the job queue.") ||
-		!strings.Contains(told[0], "1. From Dana Ortiz's review profile (simulated): Stop after 5 tries") || !strings.Contains(told[0], "don't start the work") {
-		t.Fatalf("told %q", told)
-	}
-	ws.planRound(t, api.PlanSent)
-	if d := ws.guard(t, presentPlan("1. Queue failed deliveries on the job queue.")); d.Decision != "deny" {
-		t.Fatalf("the revision wasn't held: %+v", d)
-	}
-	run = ws.planRound(t, api.PlanRevised)
-	if pr := run.Planning; !pr.Held || pr.Version != 2 || pr.Revised != "1. Queue failed deliveries on the job queue." || len(pr.Takes[0].Sent) != 1 {
-		t.Fatalf("revised = %+v", pr)
-	}
-
-	if _, err := ws.PlanAct(w.ID, api.PlanAction{Action: api.PlanStart}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the agent told to start", func() bool { return len(ws.told()) == 2 })
-	if told := ws.told(); len(told) != 2 || told[1] != workflows.PlanStartMessage {
-		t.Fatalf("told %q", told)
-	}
-	ws.planRound(t, api.PlanStarting)
-	if d := ws.guard(t, presentPlan("1. Queue failed deliveries on the job queue.")); d.Decision != "" {
-		t.Fatalf("the plan was held after Start: %+v", d)
-	}
-	waitFor(t, "the dialog answered", func() bool { return len(got()) == 1 })
-	if a := got()[0]; !a.Approve || a.Auto || a.Wait == 0 {
+	if a := got(); len(a) != 1 || !a[0].Approve || a[0].Auto {
 		t.Fatalf("answered %+v", a)
 	}
-	_ = ws.Hook(api.Hook{Work: w.ID, Event: "PostToolUse", Payload: map[string]any{"tool_name": "ExitPlanMode"}})
-	if run = ws.planRound(t, api.PlanApproved); run.Planning.Held || run.Planning.Start != api.StartManual {
-		t.Fatalf("approved = %+v", run.Planning)
+	_ = ws.Hook(api.Hook{Work: w.ID, Event: "Stop"})
+	waitFor(t, "the agent told", func() bool { return len(ws.told()) == 1 })
+	if told := ws.told(); !strings.Contains(told[0], "1. From Dana Ortiz's review profile (simulated): Stop after 5 tries") {
+		t.Fatalf("told %q", told)
 	}
 
 	// Claude Code 2.1.339's dialog: option 1 is auto mode, 2 keeps edits
@@ -165,33 +126,9 @@ func TestPlanHeldUntilStart(t *testing.T) {
 	}
 }
 
-// The user answers a held plan in the terminal: the agent's next
-// presentation goes through to Claude Code's own dialog, unanswered by
-// Lasagna, and the card no longer waits for Start.
-func TestPlanAnsweredInTerminal(t *testing.T) {
-	ws, w, got := planSetup(t, "", nil, nil)
-	if d := ws.guard(t, presentPlan("1. Retry every 5 minutes.")); d.Reason != workflows.PlanHeldReason {
-		t.Fatalf("the plan wasn't held: %+v", d)
-	}
-	ws.planRound(t, api.PlanReady)
-	if err := ws.Hook(api.Hook{Work: w.ID, Event: "UserPromptSubmit", Payload: map[string]any{"prompt": "go"}}); err != nil {
-		t.Fatal(err)
-	}
-	if d := ws.guard(t, presentPlan("1. Retry every 5 minutes.")); d.Decision != "" {
-		t.Fatalf("the plan was held after the user answered in the terminal: %+v", d)
-	}
-	if run := ws.planRound(t, api.PlanRevised); run.Planning.Held {
-		t.Fatalf("round = %+v", run.Planning)
-	}
-	time.Sleep(50 * time.Millisecond)
-	if a := got(); len(a) != 0 {
-		t.Fatalf("Lasagna answered the dialog: %+v", a)
-	}
-}
-
 // Revise first: the plan is held back while the takes run and the agent
-// is told what they raised. One round: the revision goes to the user,
-// held, and is never sent back to the takes again.
+// is told what they raised. One round: the revision goes to the user's
+// dialog, and is never sent back to the takes again.
 func TestPlanReviseOneRound(t *testing.T) {
 	ws, _, _ := planSetup(t, api.OutcomeRevise, map[string]int{"dortiz": 1}, nil)
 	d := ws.guard(t, presentPlan("1. Retry every 5 minutes."))
@@ -210,11 +147,11 @@ func TestPlanReviseOneRound(t *testing.T) {
 		t.Fatalf("told %q", told)
 	}
 	for i := 0; i < 2; i++ {
-		if d := ws.guard(t, presentPlan("1. Retry 5 times, then flag it.")); d.Reason != workflows.PlanHeldReason {
+		if d := ws.guard(t, presentPlan("1. Retry 5 times, then flag it.")); d.Decision != "" {
 			t.Fatalf("presentation %d after the round: %+v", i+2, d)
 		}
 	}
-	if r := ws.planRound(t, api.PlanRevised); r.Planning.Revised != "1. Retry 5 times, then flag it." || !r.Planning.Held || r.Planning.Version != 2 {
+	if r := ws.planRound(t, api.PlanRevised); r.Planning.Revised != "1. Retry 5 times, then flag it." || r.Planning.Version != 2 {
 		t.Fatalf("revised = %+v", r.Planning)
 	}
 	if len(ws.told()) != 1 {
@@ -222,27 +159,23 @@ func TestPlanReviseOneRound(t *testing.T) {
 	}
 }
 
-// Takes that don't come back never hold a plan up: a held plan shows with
-// a note and starts, and a revise round lets the next presentation on to
-// the user.
+// Takes that don't come back never hold a plan up: a show round gets a
+// note, and a revise round lets the next presentation on to the user.
 func TestPlanTimeoutNeverBlocks(t *testing.T) {
 	old := planTimeout
 	planTimeout = 50 * time.Millisecond
 	block := make(chan struct{})
 	t.Cleanup(func() { planTimeout = old; close(block) })
 
-	ws, w, _ := planSetup(t, api.OutcomeShow, nil, block)
+	ws, _, _ := planSetup(t, api.OutcomeShow, nil, block)
 	ws.guard(t, presentPlan("1. Retry."))
 	run := ws.planRound(t, api.PlanTimedOut)
-	if !strings.Contains(run.Planning.Note, "ran past") || run.Planning.Takes[0].State != api.PreReviewFailed || !run.Planning.Held {
+	if !strings.Contains(run.Planning.Note, "ran past") || run.Planning.Takes[0].State != api.PreReviewFailed {
 		t.Fatalf("round = %+v", run.Planning)
-	}
-	if _, err := ws.PlanAct(w.ID, api.PlanAction{Action: api.PlanStart}); err != nil {
-		t.Fatal(err)
 	}
 
 	ws, _, _ = planSetup(t, api.OutcomeRevise, nil, block)
-	if d := ws.guard(t, presentPlan("1. Retry.")); d.Decision != "deny" || d.Reason == workflows.PlanHeldReason {
+	if d := ws.guard(t, presentPlan("1. Retry.")); d.Decision != "deny" {
 		t.Fatalf("revise didn't hold for its takes: %+v", d)
 	}
 	ws.planRound(t, api.PlanTimedOut)
@@ -251,7 +184,7 @@ func TestPlanTimeoutNeverBlocks(t *testing.T) {
 	if told := ws.told(); len(told) != 1 || !strings.Contains(told[0], "didn't finish") {
 		t.Fatalf("told %q", told)
 	}
-	if d := ws.guard(t, presentPlan("1. Retry.")); d.Reason != workflows.PlanHeldReason {
+	if d := ws.guard(t, presentPlan("1. Retry.")); d.Decision != "" {
 		t.Fatalf("the revision didn't go to the user: %+v", d)
 	}
 }
@@ -269,7 +202,6 @@ func TestPlanTakesAfterApprovalSendAsMessage(t *testing.T) {
 	if _, err := ws.PlanAct(w.ID, api.PlanAction{Action: api.PlanStart}); err != nil {
 		t.Fatal(err)
 	}
-	ws.guard(t, presentPlan("1. Retry."))
 	_ = ws.Hook(api.Hook{Work: w.ID, Event: "PostToolUse", Payload: map[string]any{"tool_name": "ExitPlanMode"}})
 	if r := ws.planRound(t, api.PlanApproved); r.State != api.RunRunning {
 		t.Fatalf("approved with a take running: %s", r.State)
@@ -282,51 +214,14 @@ func TestPlanTakesAfterApprovalSendAsMessage(t *testing.T) {
 	if _, err := ws.PlanAct(w.ID, api.PlanAction{Action: api.PlanSend, Run: run.ID, Concerns: []string{"dortiz/f2"}}); err != nil {
 		t.Fatal(err)
 	}
-	// It goes in once the agent ends its turn, after Start's message.
+	// It goes in once the agent ends its turn.
 	_ = ws.Hook(api.Hook{Work: w.ID, Event: "Stop"})
-	waitFor(t, "the agent told", func() bool { return len(ws.told()) == 2 })
+	waitFor(t, "the agent told", func() bool { return len(ws.told()) == 1 })
 	told := ws.told()
 	if last := told[len(told)-1]; !strings.Contains(last, "1. From Dana Ortiz's review profile (simulated): Stop after 5 tries") || strings.Contains(last, "2.") {
 		t.Fatalf("told %q", told)
 	}
 	if r := ws.planRound(t, api.PlanApproved); strings.Join(r.Planning.Takes[0].Sent, ",") != "f2" || r.State != api.RunDone {
 		t.Fatalf("sent = %+v", r)
-	}
-}
-
-// A held plan's card survives a restart: the round comes back from the
-// store, the work still waits on it, and Start works.
-func TestPlanHeldSurvivesRestart(t *testing.T) {
-	ws, w, _ := planSetup(t, "", nil, nil)
-	ws.guard(t, presentPlan("1. Retry."))
-	ws.planRound(t, api.PlanReady)
-
-	path := filepath.Join(ws.dir, "test.db")
-	ws.Store.Close()
-	db, err := store.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	again := &wfServer{dir: ws.dir}
-	again.Server = &Server{Store: db, StateDir: ws.dir}
-	again.TypeInto = ws.TypeInto
-	got := fakePlanDialog(again, nil, nil)
-
-	if !again.planHeld(w.ID) {
-		t.Fatal("the held plan was lost in the restart")
-	}
-	if run := again.planRound(t, api.PlanReady); !run.Planning.Held {
-		t.Fatalf("round = %+v", run.Planning)
-	}
-	if _, err := again.PlanAct(w.ID, api.PlanAction{Action: api.PlanStartAuto}); err != nil {
-		t.Fatal(err)
-	}
-	if d := again.guard(t, presentPlan("1. Retry.")); d.Decision != "" {
-		t.Fatalf("held after Start: %+v", d)
-	}
-	waitFor(t, "the dialog answered", func() bool { return len(got()) == 1 })
-	if !got()[0].Auto {
-		t.Fatalf("answered %+v", got()[0])
 	}
 }

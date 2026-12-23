@@ -127,32 +127,3 @@ func concernChecks(concerns []PlanConcern) []teammates.CheckItem {
 	}
 	return out
 }
-
-// PlanHeldReason is the guard's answer to a plan it holds for the user:
-// nothing starts until they press Start.
-const PlanHeldReason = "Your plan is with the user now, in Lasagna. Stop here and wait: don't start the work and don't try another way past this until they answer. Their answer comes as your next message: feedback to revise the plan, or word to present it again so it can start. If they answer you in the terminal instead (say, telling you to go ahead), call ExitPlanMode again with the plan, revised if they asked for changes: it goes through to them there."
-
-// PlanStartMessage is what the agent is told when the user presses Start
-// on a held plan: present it again, and it goes through.
-const PlanStartMessage = "The user approved your plan in Lasagna. Call ExitPlanMode now with the same plan to present it again: it goes through this time, and Lasagna approves it. Then carry on with the work."
-
-// FeedbackMessage is what the agent is told when the user sends feedback
-// on a held plan: what they said, and the concerns they checked.
-func FeedbackMessage(text string, concerns []PlanConcern) string {
-	var b strings.Builder
-	b.WriteString("Feedback on your plan from the user:\n")
-	if t := strings.TrimSpace(text); t != "" {
-		b.WriteString(t)
-		b.WriteString("\n")
-	}
-	if len(concerns) > 0 {
-		if strings.TrimSpace(text) != "" {
-			b.WriteString("\n")
-		}
-		b.WriteString("Concerns from review profiles to work in:\n")
-		b.WriteString(teammates.CheckLines(concernChecks(concerns)))
-		b.WriteString(teammates.AgentRule + "\n")
-	}
-	b.WriteString("\nRevise the plan for this, then present it again with ExitPlanMode. You're still planning: don't start the work.")
-	return b.String()
-}

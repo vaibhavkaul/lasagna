@@ -21,7 +21,6 @@ final class SnapshotTests: XCTestCase {
             ("permission", SampleData.store(prompt: SampleData.permission)),
             ("question", SampleData.store(prompt: SampleData.question)),
             ("plan-takes", SampleData.planStore()),
-            ("plan-held", SampleData.heldPlanStore()),
             ("live-progress", SampleData.store(selected: "mini:w-92fa")),
             ("asking", SampleData.store(selected: "w-1a2b")),
             ("build-box-work", SampleData.store(selected: "w-cac8")),
@@ -250,14 +249,6 @@ final class SnapshotTests: XCTestCase {
             .frame(width: 784)
             .background(Palette.canvas)
             .environment(SampleData.planStore())), CGSize(width: 784, height: 640)),
-            ("plan-held-card", AnyView(VStack {
-                Spacer()
-                PlanCard(work: SampleData.planWork, prompt: nil, previewRound: SampleData.heldPlanRun)
-            }
-            .padding(24)
-            .frame(width: 784)
-            .background(Palette.canvas)
-            .environment(SampleData.heldPlanStore())), CGSize(width: 784, height: 640)),
             ("plan-after-card", AnyView(VStack {
                 Spacer()
                 PlanCard(work: SampleData.planWork, prompt: nil, previewRound: SampleData.afterPlanRun,
@@ -545,7 +536,7 @@ final class SnapshotTests: XCTestCase {
     }
 
     /// The approval bar: one waiting, in the main window over another work,
-    /// and three stacked and opened; then Settings > Approvals.
+    /// and three stacked and opened.
     func testRenderApprovals() throws {
         _ = NSApplication.shared
         ThemeFixture.use("lasagna")
@@ -561,9 +552,6 @@ final class SnapshotTests: XCTestCase {
             .padding(.top, 16)
             .background(Palette.canvas)
             .environment(three)), CGSize(width: 900, height: 230)),
-            ("settings-approvals", AnyView(ApprovalsSettings(live: false, settings: SampleData.approvalSettings,
-                                                             repos: SampleData.repoNames.map(\.name))
-                .environment(one)), CGSize(width: 820, height: 600)),
         ]
         XCTAssertEqual(three.pendingApprovals.map(\.id), ["a-11", "a-12", "mini:a-3"])
         for (name, view, size) in cases {
@@ -610,7 +598,6 @@ final class SnapshotTests: XCTestCase {
         let profile = SampleData.withTeammates(SampleData.store())
         profile.showTeammates = true
         profile.openTeammate = "dortiz"
-        let approvals = SampleData.approvalStore(3)
         let autoSend = SampleData.withPairing(SampleData.store())
         autoSend.slot(SampleData.pairID).pair?.autoSend = true
         autoSend.slot(SampleData.pairID).pair?.items?[4].queued = true
@@ -654,11 +641,6 @@ final class SnapshotTests: XCTestCase {
                 PlanCard(work: SampleData.planWork, prompt: SampleData.planPrompt, previewRound: SampleData.planRun)
             }.padding(24).frame(width: 784).background(Palette.canvas).environment(SampleData.planStore())),
              CGSize(width: 784, height: 640), true),
-            ("plan-held-card", AnyView(VStack {
-                Spacer()
-                PlanCard(work: SampleData.planWork, prompt: nil, previewRound: SampleData.heldPlanRun)
-            }.padding(24).frame(width: 784).background(Palette.canvas).environment(SampleData.heldPlanStore())),
-             CGSize(width: 784, height: 640), true),
             ("plan-after-card", AnyView(VStack {
                 Spacer()
                 PlanCard(work: SampleData.planWork, prompt: nil, previewRound: SampleData.afterPlanRun)
@@ -690,15 +672,6 @@ final class SnapshotTests: XCTestCase {
                 .environment(SampleData.store())), CGSize(width: 820, height: 640), true),
             ("update-available", AnyView(UpdateWindow().environment(updateStore(.available))), CGSize(width: 640, height: 500), true),
             ("settings-general", AnyView(GeneralSettings().environment(SampleData.store())), CGSize(width: 620, height: 688), false),
-            ("approval-bar", AnyView(ApprovalBar(open: true)
-                .padding(.vertical, 16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .background(Palette.canvas)
-                .ignoresSafeArea()
-                .environment(approvals)), CGSize(width: 860, height: 136), true),
-            ("settings-approvals", AnyView(ApprovalsSettings(live: false, settings: SampleData.approvalSettings,
-                                                             repos: SampleData.repoNames.map(\.name))
-                .environment(approvals)), CGSize(width: 820, height: 520), true),
             ("delivery", chatColumn(SampleData.store()) {
                 ForEach(deliveries, id: \.id) { WorkflowChatCard(run: $0, work: deliveryWork) }
             }, CGSize(width: 760, height: 548), true),

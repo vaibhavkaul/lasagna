@@ -19,7 +19,7 @@ const (
 	TriggerTicketStatus     = "ticket_status"
 	TriggerTicketLinked     = "ticket_linked"
 	// Before triggers aren't seen in a poll: the guard sees the agent go
-	// to open a PR (gh pr create, or Lasagna's pr_create tool) or commit,
+	// to open a PR (gh pr create) or commit,
 	// and holds the call while the rule runs.
 	TriggerBeforePR     = "before_pr"
 	TriggerBeforeCommit = "before_commit"
@@ -186,22 +186,13 @@ type PlanRound struct {
 	Revised string `json:"revised,omitempty"`
 	// Note says why the takes aren't all there ("they ran past 3m0s").
 	Note string `json:"note,omitempty"`
-	// Held says Lasagna holds the plan until the user presses Start:
-	// nothing has started. The agent waits in plan mode.
+	// Held was set by older versions, which held plans for a Start
+	// button. It is cleared when the round is loaded.
 	Held bool `json:"held,omitempty"`
 	// Version counts the plans presented in the round: 2 and up are
 	// revisions (the latest is Revised).
 	Version int `json:"version,omitempty"`
-	// Start is how Start answers Claude Code's plan dialog: StartManual
-	// (edits asked for) or StartAuto.
-	Start string `json:"start,omitempty"`
 }
-
-// How Start approves a plan.
-const (
-	StartManual = "manual"
-	StartAuto   = "auto"
-)
 
 // PlanTake is one teammate's take on a plan: their concerns, each with
 // the profile line it comes from. Sent are the concerns' ids that went to
@@ -225,20 +216,15 @@ const (
 	PlanTimedOut = "timed_out" // the takes failed or ran too long: the plan shows as it is
 	PlanApproved = "approved"  // the plan was approved
 	PlanEnded    = "ended"     // a newer plan came, or Lasagna restarted, before it was answered here
-	PlanStarting = "starting"  // Start was pressed: the agent presents the plan again and Lasagna approves it
 	PlanAfter    = "after"     // the takes came back after the plan was approved: their concerns can go to the agent as a message
 )
 
 // PlanAction is POST /works/{id}/plan: what the plan card's buttons do.
 //
-// A plan Lasagna holds: start lets the agent present it again and
-// approves Claude Code's dialog the "manually approve edits" way
-// (start_auto: in auto mode); feedback types Text and the checked
-// concerns into the agent, which revises the plan and presents it again.
-//
 // Claude Code's plan dialog on screen: address approves the plan and
 // tells the agent the checked concerns; send_back keeps planning with them
-// as feedback; approve approves it as it is.
+// as feedback; approve (or start) approves it as it is, start_auto in auto
+// mode; feedback keeps planning with Text and the checked concerns.
 //
 // Takes back after the plan was approved (phase after): send types the
 // checked concerns to the agent as a message; dismiss drops them.

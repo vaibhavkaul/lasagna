@@ -14,7 +14,6 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/boxsync"
 	"github.com/vaibhavkaul/lasagna/internal/fsutil"
 	"github.com/vaibhavkaul/lasagna/internal/helpers"
-	"github.com/vaibhavkaul/lasagna/internal/links"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/shell"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
@@ -23,10 +22,8 @@ import (
 )
 
 // What a work's lead agent may call through Lasagna without Claude Code
-// asking. Creating a ticket and opening a PR are seen by other people, and
-// moving the work changes where it runs, so Lasagna itself holds them for the user's yes in its UI (Ask): that
-// holds in every Claude permission mode, auto included, and Claude asking
-// as well would only ask twice.
+// asking. work_move isn't here: it changes where the work runs, so Claude
+// Code's own permission mode decides whether to ask.
 var allowedTools = []string{
 	"mcp__lasagna__work_get",
 	"mcp__lasagna__work_set_summary",
@@ -39,9 +36,6 @@ var allowedTools = []string{
 	"mcp__lasagna__link_add",
 	"mcp__lasagna__pr_link",
 	"mcp__lasagna__work_create",
-	"mcp__lasagna__ticket_create",
-	"mcp__lasagna__pr_create",
-	"mcp__lasagna__work_move",
 	"mcp__lasagna__box_read",
 	"mcp__lasagna__box_find",
 	"mcp__lasagna__box_grep",
@@ -72,7 +66,7 @@ func Settings(exe string) map[string]any {
 	guard["timeout"] = 60
 	hooks["PreToolUse"] = []map[string]any{
 		{"matcher": "*", "hooks": []map[string]any{command("PreToolUse")}},
-		{"matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|ExitPlanMode|mcp__lasagna__pr_create|mcp__.*([Aa]tlassian|[Jj]ira).*", "hooks": []map[string]any{guard}},
+		{"matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|ExitPlanMode", "hooks": []map[string]any{guard}},
 	}
 	// Every finished tool call goes to the daemon, which records the
 	// artifacts, wiki pages and docs it published.
@@ -140,40 +134,10 @@ func (s *Server) claudeFlags(w api.Work, workdir string) (string, error) {
 // Repos lists the work dir's repos.
 func (s *Server) Repos() []work.RepoRef { return repoRefs(s.config()) }
 
-// CreateTicket creates a ticket in a Jira space and links it to the work.
-func (s *Server) CreateTicket(id string, req api.NewTicket) (api.Work, error) {
-	s.changing.Lock()
-	defer s.changing.Unlock()
-	space := strings.ToUpper(strings.TrimSpace(req.Space))
-	summary := strings.TrimSpace(req.Summary)
-	if space == "" || summary == "" {
-		return api.Work{}, badRequest("a new ticket needs a space and a summary")
-	}
-	if _, err := s.Store.Get(id); err != nil {
-		return api.Work{}, err
-	}
-	issueType := strings.TrimSpace(req.Type)
-	if issueType == "" {
-		issueType = s.config().Jira.IssueType
-	}
-	if issueType == "" {
-		issueType = "Task"
-	}
-	t, err := links.CreateTicket(space, issueType, summary, req.Description)
-	if err != nil {
-		return api.Work{}, err
-	}
-	if err := s.Store.AddTicket(id, t); err != nil {
-		return api.Work{}, err
-	}
-	return s.changed(id)
-}
-
 // gitWrite finds git commands that change a checkout. Reading (status, log,
 // diff) is left alone.
 var (
-	// ghPRCreate is a PR opened past Lasagna, which the user wouldn't see
-	// first.
+	// ghPRCreate is the agent opening a PR, which a Before-PR rule holds.
 	ghPRCreate = regexp.MustCompile(`\bgh\s+pr\s+create\b`)
 	gitWrite   = regexp.MustCompile(`\bgit\b[^;&|\n]*?\s(commit|push|merge|rebase|reset|cherry-pick|stash|tag|am|apply|checkout\s+-[bB]|switch\s+-[cC]|branch\s+-[dDmM])\b`)
 	gitDashC   = regexp.MustCompile(`\bgit\s+-C\s+("[^"]+"|'[^']+'|\S+)`)
@@ -191,15 +155,6 @@ func (s *Server) Guard(g api.Guard) (api.GuardDecision, error) {
 		return api.GuardDecision{}, err
 	}
 	cfg := s.config()
-	if isJiraCreate(g.Tool, g.Input) {
-		// Tickets made with the agent's own Atlassian tools need the user's
-		// yes too: the first prompt's ticket, or one approved through
-		// ticket_create, each lets one call through.
-		if s.takeTicketGrant(w.ID) {
-			return api.GuardDecision{}, nil
-		}
-		return api.GuardDecision{Decision: "deny", Reason: "Ask first: call the lasagna ticket_create tool so the user can approve it."}, nil
-	}
 	switch g.Tool {
 	case "Edit", "Write", "MultiEdit", "NotebookEdit":
 		p, _ := g.Input["file_path"].(string)
@@ -226,18 +181,13 @@ func (s *Server) Guard(g api.Guard) (api.GuardDecision, error) {
 		if d, held := s.guardPlan(w, g); held {
 			return d, nil
 		}
-	case workflows.PRCreateTool:
-		// A Before-PR rule holds Lasagna's own pr_create too.
-		if d, held := s.guardBefore(w, g); held {
-			return d, nil
-		}
 	case "Bash":
 		cmd, _ := g.Input["command"].(string)
 		if ghPRCreate.MatchString(cmd) {
-			if d, held := s.guardBefore(w, g); held {
-				return d, nil
-			}
-			return api.GuardDecision{Decision: "deny", Reason: "Opening a PR goes through Lasagna so the user can approve it first: use the lasagna pr_create tool (repo, title, body) instead of gh pr create."}, nil
+			// A Before-PR rule may hold it; else Claude Code's own
+			// permissions decide.
+			d, _ := s.guardBefore(w, g)
+			return d, nil
 		}
 		write := gitWrite.MatchString(cmd)
 		if write {
@@ -386,16 +336,6 @@ func unquote(s string) string {
 	return s
 }
 
-func (s *Server) newTicketHandler(w http.ResponseWriter, r *http.Request) {
-	var req api.NewTicket
-	if !decode(w, r, &req) {
-		return
-	}
-	// This is the agent's way to create a ticket, so the user says yes first.
-	wk, err := s.AskedCreateTicket(r.PathValue("id"), req)
-	reply(w, http.StatusOK, wk, err)
-}
-
 func (s *Server) reposHandler(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.Repos())
 }
@@ -407,23 +347,6 @@ func (s *Server) guardHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := s.Guard(req)
 	reply(w, http.StatusOK, d, err)
-}
-
-// isJiraCreate reports whether an MCP tool call creates a Jira issue: a
-// tool such as createJiraIssue or jira_create_issue on an Atlassian or
-// Jira server, or the Atlassian connector's executeWrite running such an
-// operation. Edits, transitions and comments aren't creates.
-func isJiraCreate(tool string, input map[string]any) bool {
-	t := strings.ToLower(tool)
-	if !strings.HasPrefix(t, "mcp__") || !(strings.Contains(t, "atlassian") || strings.Contains(t, "jira")) {
-		return false
-	}
-	op := t[strings.LastIndex(t, "__")+2:]
-	if op == "executewrite" || op == "executedestructive" {
-		name, _ := input["name"].(string)
-		op = strings.ToLower(name)
-	}
-	return strings.Contains(op, "create") && strings.Contains(op, "issue")
 }
 
 // routeToBox sends a heavy command of a work that builds on a box there:

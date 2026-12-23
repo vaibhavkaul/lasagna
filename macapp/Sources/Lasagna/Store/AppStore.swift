@@ -1442,17 +1442,14 @@ final class AppStore {
         }
     }
 
-    /// Asks the daemon to commit, push and open a PR. It waits for the
-    /// user's OK on the work's approval card, as pr_create does.
+    /// Asks the daemon to commit, push and open a PR.
     func ship(_ id: String, _ pr: NewPR) {
         shipping.insert(id)
         Task {
             defer { shipping.remove(id) }
             do {
                 let opened = try await client.openPR(id, pr)
-                notice = opened.waiting != nil ? "Lasagna opens the PR once you approve it." : "Opened " + opened.url
-            } catch let e as DaemonError where e.status == 403 {
-                notice = "No PR opened: you declined."
+                notice = "Opened " + opened.url
             } catch {
                 self.error = error.localizedDescription
             }

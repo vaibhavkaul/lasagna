@@ -104,17 +104,3 @@ export function MovingCard({ w }: { w: any }) {
 export function ApproveBadge({ n }: { n: number }) {
   return <span class="st c-warning approve-badge" aria-label={n > 1 ? n + ' approvals waiting' : 'An approval is waiting'}>⛉ {n > 1 ? 'approve ' + n : 'approve'}</span>;
 }
-
-// The work menu's "Auto-approve for this work" choices: as in Settings,
-// on, or off (always ask).
-export function autoApproveItems(w: any): any[] {
-  const set = (v: string) => api(wpath(w.id), { method: 'PATCH', body: { auto_approve: v } }).catch(fail);
-  const cur = w.auto_approve || '';
-  const item = (v: string, label: string) => ({ label: (cur === v ? '✓ ' : ' ') + label, run: () => cur !== v && set(v), disabled: !!w.offline });
-  return [
-    { label: 'Auto-approve for this work', heading: true },
-    item('', 'As in Settings'),
-    item('on', 'On: approve its PRs and tickets'),
-    item('off', 'Off: always ask'),
-  ];
-}

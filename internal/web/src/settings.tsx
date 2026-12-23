@@ -1,6 +1,6 @@
 // Settings, as the Mac app's: Machines (this machine, joined ones, build
 // boxes and the cloud providers, with the New build box wizard), Models
-// (the helpers Claude can hand tasks to), Approvals, Web and Appearance.
+// (the helpers Claude can hand tasks to), Web and Appearance.
 // Machines and Models are a sidebar with the chosen row's details beside
 // it; on a phone, the list and then the row.
 import { h, Fragment } from 'preact';
@@ -112,7 +112,7 @@ function seen(at?: number) {
 
 // ---- the frame -------------------------------------------------------------
 
-const TABS: [string, string][] = [['use', 'Your Lasagna'], ['machines', 'Machines'], ['models', 'Models'], ['approvals', 'Approvals'], ['web', 'Web'], ['appearance', 'Appearance']];
+const TABS: [string, string][] = [['use', 'Your Lasagna'], ['machines', 'Machines'], ['models', 'Models'], ['web', 'Web'], ['appearance', 'Appearance']];
 
 export function Settings({ tab: asked, machines, nodes, works, host, onRefresh, onPick, onLogout, onClose }: any) {
   const [tab, setTab] = useState(asked || ls.get('settingsTab') || 'use');
@@ -130,7 +130,6 @@ export function Settings({ tab: asked, machines, nodes, works, host, onRefresh, 
       {tab === 'use' && <UseSettings />}
       {tab === 'machines' && <MachinesSettings machines={machines} nodes={nodes} works={works} host={host} onRefresh={onRefresh} onPick={onPick} />}
       {tab === 'models' && <ModelsSettings />}
-      {tab === 'approvals' && <ApprovalsSettings />}
       {tab === 'web' && <WebSettings onLogout={onLogout} />}
       {tab === 'appearance' && <AppearanceSettings />}
     </Sheet>
@@ -1230,67 +1229,6 @@ function CopyLine({ cmd }: any) {
     <div class="row" style="flex-wrap:nowrap">
       <code class="mono grow" style="user-select:all;word-break:break-all">{cmd}</code>
       <button class="btn" style="height:26px;padding:0 10px" onClick={() => copyText(cmd)}>Copy</button>
-    </div>
-  );
-}
-
-// ---- Approvals -----------------------------------------------------------------
-
-// What Lasagna may approve without asking: opening PRs (drafts only, or
-// all) and creating Jira tickets, optionally only in some repos and Jira
-// spaces. Before-PR review-profile rules still run first. A joined machine uses
-// its main's, which are changed there.
-function ApprovalsSettings() {
-  const [a, setA] = useState<any>(null);
-  const [repos, setRepos] = useState<string[]>([]);
-  const [error, setError] = useState('');
-  useEffect(() => { api('/settings/approvals').then(setA).catch((e: any) => setError(e.message || String(e))); }, []);
-  useEffect(() => { api('/workflows/catalog').then((c: any) => setRepos(c?.repos || [])).catch(() => {}); }, []);
-  const save = async (next: any) => {
-    const before = a;
-    setA(next);
-    try { setA(await api('/settings/approvals', { method: 'PUT', body: next })); setError(''); }
-    catch (e: any) { setA(before); setError(e.message || String(e)); }
-  };
-  const list = (v: string) => v.split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
-  const seg = (label: string, value: string, opts: [string, string][], set: (v: string) => void) => (
-    <div class="set-sub">
-      <div class="set-sh">{label}</div>
-      <div class="seg" role="radiogroup" aria-label={label} style="align-self:flex-start;flex-wrap:wrap">
-        {opts.map(([k, l]) => <button key={k} role="radio" aria-checked={(value || 'ask') === k} disabled={a?.from_main} class={'tabb' + ((value || 'ask') === k ? ' on' : '')} onClick={() => set(k)}>{l}</button>)}
-      </div>
-    </div>
-  );
-  if (!a) return <div class="set-pad">{error ? <div class="small c-danger">{error}</div> : <span class="spin" />}</div>;
-  const mine: string[] = a.repos || [];
-  const all = [...new Set([...repos, ...mine])].sort();
-  return (
-    <div class="set-pad set-stack">
-      {a.from_main && <div class="small muted">This machine joined a main machine, and its works use the main's Approvals settings. Change them there.</div>}
-      {seg('Open pull requests', a.prs, [['ask', 'Ask me'], ['drafts', 'Auto-approve drafts only'], ['all', 'Auto-approve all']], (v) => save({ ...a, prs: v }))}
-      {seg('Create Jira tickets', a.tickets, [['ask', 'Ask me'], ['all', 'Auto-approve']], (v) => save({ ...a, tickets: v }))}
-      <div class="small muted">Before-PR review-profile rules still run first: auto-approve only skips the yes or no. Each auto-approved action leaves a card in the work's chat.</div>
-      <div class="set-sub">
-        <div class="set-sh">Auto-approve PRs only in these repos</div>
-        {all.length === 0 && <div class="small muted">No repos yet. Lasagna learns each repo the first time a work edits in it.</div>}
-        <div class="checks">
-          {all.map((name) => (
-            <label key={name} class="check-row">
-              <input type="checkbox" checked={mine.includes(name)} disabled={a.from_main}
-                onChange={(e: any) => save({ ...a, repos: e.target.checked ? [...mine, name].sort() : mine.filter((x) => x !== name) })} />
-              <Badge name={name} />{name}
-            </label>
-          ))}
-        </div>
-        <div class="small muted">None checked means every repo.</div>
-      </div>
-      <div class="set-sub">
-        <label class="set-sh" for="ap-spaces">Auto-approve tickets only in these Jira spaces</label>
-        <input id="ap-spaces" class="field" placeholder="Every space" disabled={a.from_main} defaultValue={(a.spaces || []).join(', ')} autocapitalize="characters"
-          onChange={(e: any) => save({ ...a, spaces: list(e.target.value) })} />
-        <div class="small muted">Space keys, separated by commas (B2B, WEB). Empty means every space. A work's own setting, in its ⋯ menu or its details, wins over all of these.</div>
-      </div>
-      {error && <div class="small c-danger" role="alert">{error}</div>}
     </div>
   );
 }

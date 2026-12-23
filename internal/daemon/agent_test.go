@@ -77,19 +77,22 @@ func TestClaudeStartsWithToolsSettingsAndWorkdir(t *testing.T) {
 	}
 	readJSON(t, settingsPath, &settings)
 	allow, ask := strings.Join(settings.Permissions.Allow, ","), strings.Join(settings.Permissions.Ask, ",")
-	// Every Lasagna tool is allowed: Lasagna itself holds ticket_create and
-	// pr_create for the user's yes, so Claude asking too would ask twice.
-	for _, tool := range []string{"mcp__lasagna__work_get", "mcp__lasagna__work_set_summary", "mcp__lasagna__ticket_link", "mcp__lasagna__attachments_list", "mcp__lasagna__link_add", "mcp__lasagna__ticket_create", "mcp__lasagna__pr_create"} {
+	// Lasagna's own record-keeping tools are allowed; moving the work is
+	// left to Claude's permission mode.
+	for _, tool := range []string{"mcp__lasagna__work_get", "mcp__lasagna__work_set_summary", "mcp__lasagna__ticket_link", "mcp__lasagna__attachments_list", "mcp__lasagna__link_add"} {
 		if !strings.Contains(allow, tool) {
 			t.Fatalf("%s is not allowed: %s", tool, allow)
 		}
+	}
+	if strings.Contains(allow, "work_move") {
+		t.Fatalf("work_move is allowed: %s", allow)
 	}
 	if ask != "" {
 		t.Fatalf("ask = %s, want none", ask)
 	}
 	var guarded bool
 	for _, e := range settings.Hooks["PreToolUse"] {
-		if e.Matcher == "Edit|Write|MultiEdit|NotebookEdit|Bash|ExitPlanMode|mcp__lasagna__pr_create|mcp__.*([Aa]tlassian|[Jj]ira).*" && strings.HasSuffix(e.Hooks[0].Command, " hook guard") {
+		if e.Matcher == "Edit|Write|MultiEdit|NotebookEdit|Bash|ExitPlanMode" && strings.HasSuffix(e.Hooks[0].Command, " hook guard") {
 			guarded = true
 		}
 	}

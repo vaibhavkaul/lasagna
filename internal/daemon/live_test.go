@@ -176,9 +176,9 @@ func TestDiffRoute(t *testing.T) {
 	}
 }
 
-// The PR button's request commits the worktree's changes only once the
-// user says yes, then pushes and opens the PR as pr_create does.
-func TestPRCommitsAfterTheOK(t *testing.T) {
+// The PR button's request commits the worktree's changes, pushes and
+// opens the PR: the user asked for it, so nothing waits.
+func TestPRButtonCommitsAndOpens(t *testing.T) {
 	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
 		"GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"} {
 		t.Setenv(k, v)
@@ -188,51 +188,11 @@ func TestPRCommitsAfterTheOK(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tree, "footer.txt"), []byte("Thanks for your business\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	open := func() chan error {
-		done := make(chan error, 1)
-		go func() {
-			_, err := c.OpenPR(w.ID, api.NewPR{Repo: "billing-service", Title: "Invoice footer", Commit: "Add the invoice footer"})
-			done <- err
-		}()
-		return done
-	}
-	head := func() string {
-		out, _ := exec.Command("git", "-C", tree, "log", "-1", "--format=%s").Output()
-		return strings.TrimSpace(string(out))
-	}
-	done := open()
-	got := waitApproval(t, c, w.ID)
-	if !strings.Contains(got.Approvals[0].Summary, `Commit 1 file (footer.txt) in billing-service ("Add the invoice footer")`) {
-		t.Fatalf("summary = %q", got.Approvals[0].Summary)
-	}
-	if err := c.Decide(got.Approvals[0].ID, false); err != nil {
+	if _, err := c.OpenPR(w.ID, api.NewPR{Repo: "billing-service", Title: "Invoice footer", Commit: "Add the invoice footer"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-done; err == nil {
-		t.Fatal("declined, but no error")
-	}
-	if head() == "Add the invoice footer" {
-		t.Fatal("committed though the user said no")
-	}
-
-	done = open()
-	got = waitApproval(t, c, w.ID)
-	// A file made after the card was shown isn't on it, so it isn't committed.
-	if err := os.WriteFile(filepath.Join(tree, "scratch.txt"), []byte("notes\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Decide(got.Approvals[0].ID, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if head() != "Add the invoice footer" {
-		t.Fatalf("last commit %q", head())
-	}
-	out, _ := exec.Command("git", "-C", tree, "status", "--porcelain").Output()
-	if strings.TrimSpace(string(out)) != "?? scratch.txt" {
-		t.Fatalf("after the commit, status is %q; want only the file made after the card", out)
+	if out, _ := exec.Command("git", "-C", tree, "log", "-1", "--format=%s").Output(); strings.TrimSpace(string(out)) != "Add the invoice footer" {
+		t.Fatalf("last commit %q", out)
 	}
 	if !strings.Contains(calls(t, c), "gh pr create --head") {
 		t.Fatalf("calls:\n%s", calls(t, c))

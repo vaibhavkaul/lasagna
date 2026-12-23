@@ -139,9 +139,7 @@ func (s *Server) beforeRules(w api.Work, kind, repo string) []api.Workflow {
 
 // beforeHold is the guard's check of a call that opens a PR or commits: a
 // reason to deny it while a Before rule holds it, or "" to let it go.
-// consume says the call really does it; gh pr create never does (the guard
-// sends it to pr_create), so it can start a round but never use one up.
-func (s *Server) beforeHold(w api.Work, kind, repo string, consume bool) string {
+func (s *Server) beforeHold(w api.Work, kind, repo string) string {
 	rules := s.beforeRules(w, kind, repo)
 	if len(rules) == 0 {
 		return ""
@@ -175,9 +173,7 @@ func (s *Server) beforeHold(w api.Work, kind, repo string, consume bool) string 
 			waiting = appendNew(waiting, rd.names...)
 			continue
 		case rd != nil && rd.phase == roundReady:
-			if consume {
-				rd.phase, rd.size = roundPassed, sizeNow()
-			}
+			rd.phase, rd.size = roundPassed, sizeNow()
 			continue
 		case rd != nil && rd.phase == roundPassed && sizeNow()-rd.size < substantial:
 			continue
@@ -522,19 +518,13 @@ func (s *Server) guardBefore(w api.Work, g api.Guard) (api.GuardDecision, bool) 
 			dir = abs(unquote(m[1]), g.Cwd)
 		}
 	}
-	repo := at.Repo
-	if repo == "" {
-		repo = repoAt(w, dir)
-	}
+	repo := repoAt(w, dir)
 	if at.Kind == api.BeforeCommit && !at.RecordsChanges(at.Amend && staged(dir)) {
 		return api.GuardDecision{}, false
 	}
-	reason := s.beforeHold(w, at.Kind, repo, !at.GH)
+	reason := s.beforeHold(w, at.Kind, repo)
 	if reason == "" {
 		return api.GuardDecision{}, false
-	}
-	if at.GH {
-		reason += " When it's time, open it with the lasagna pr_create tool: gh pr create is blocked."
 	}
 	return api.GuardDecision{Decision: "deny", Reason: reason}, true
 }

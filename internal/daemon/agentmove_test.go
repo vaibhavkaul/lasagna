@@ -35,9 +35,10 @@ func twoMachines(t *testing.T) (main, node *daemon.Server) {
 	return main, node
 }
 
-// An agent asks to move its work to the joined machine: the user is asked
-// on the main, approves, and the agent is told to wrap up. The work stays
-// until the agent's turn ends, then moves, and a fresh agent starts there.
+// An agent moves its work to the joined machine (Claude Code's own
+// permission prompt asked the user first): the agent is told to wrap up.
+// The work stays until the agent's turn ends, then moves, and a fresh
+// agent starts there.
 func TestAgentMovesItsWorkAfterItsTurn(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
@@ -63,27 +64,13 @@ func TestAgentMovesItsWorkAfterItsTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	type answer struct {
-		out api.AgentMoved
-		err error
+	out, err := c.AgentMove(w.ID, api.AgentMove{Machine: "Mini", Reason: "keep it going while the Mac sleeps"})
+	if err != nil || !strings.HasPrefix(out.Say, "The move to mini starts when you finish this turn") {
+		t.Fatalf("the agent was told %q, %v", out.Say, err)
 	}
-	done := make(chan answer, 1)
-	go func() {
-		out, err := c.AgentMove(w.ID, api.AgentMove{Machine: "Mini", Reason: "keep it going while the Mac sleeps"})
-		done <- answer{out, err}
-	}()
-	got := waitApproval(t, c, w.ID)
-	a := got.Approvals[0]
-	if a.Kind != api.ApprovalMove || a.Machine != "mini" || a.Summary != "Move this work to mini: keep it going while the Mac sleeps" ||
-		got.Status != api.StatusNeedsInput {
-		t.Fatalf("waiting: %+v", got)
-	}
-	if err := c.Decide(a.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	ans := <-done
-	if ans.err != nil || !strings.HasPrefix(ans.out.Say, "Approved: the move to mini starts when you finish this turn") {
-		t.Fatalf("the agent was told %q, %v", ans.out.Say, ans.err)
+	got, _ := c.Get(w.ID)
+	if len(got.Approvals) != 0 || got.Status != api.StatusWorking {
+		t.Fatalf("the move waits on the user: %+v", got)
 	}
 
 	// Still here while its turn goes on.
@@ -109,8 +96,7 @@ func TestAgentMovesItsWorkAfterItsTurn(t *testing.T) {
 	}
 }
 
-// A move whose check fails is refused with the reason, and nobody is
-// asked: here from an agent on the joined machine, whose call the main
+// A move whose check fails is refused with the reason: here from an agent on the joined machine, whose call the main
 // answers.
 func TestAgentMoveCheckFailsWithoutAsking(t *testing.T) {
 	main, node := twoMachines(t)
@@ -135,6 +121,6 @@ func TestAgentMoveCheckFailsWithoutAsking(t *testing.T) {
 		t.Fatalf("a dirty work: %v", err)
 	}
 	if got, err := c.Get(w.ID); err != nil || len(got.Approvals) != 0 || got.MovingTo != "" {
-		t.Fatalf("the user was asked: %+v %v", got, err)
+		t.Fatalf("the move went ahead: %+v %v", got, err)
 	}
 }

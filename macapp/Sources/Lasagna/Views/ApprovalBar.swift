@@ -41,14 +41,6 @@ extension AppStore {
         works.flatMap { w in (w.approvals ?? []).map { PendingApproval(workID: w.id, offline: w.isOffline, approval: $0) } }
             .sorted { ($0.approval.created ?? 0, $0.approval.id) < ($1.approval.created ?? 0, $1.approval.id) }
     }
-
-    /// Sets a work's own Approvals setting: "on", "off", or "" for Settings.
-    func setAutoApprove(_ id: String, _ value: String) {
-        run {
-            let w = try await self.client.setAutoApprove(id, value)
-            self.mutate { $0.applyAnswer(w) }
-        }
-    }
 }
 
 /// One waiting approval and the little of its work the bar needs: not the
@@ -200,7 +192,6 @@ struct ApprovedCard: View {
 
     static func headline(_ a: Approval) -> String {
         switch a.state {
-        case ApprovalState.auto: "Auto-approved (your setting)"
         case ApprovalState.declined: "You declined"
         case ApprovalState.failed: "You approved, but it failed"
         default: "You approved"
@@ -217,36 +208,6 @@ struct ApprovedCard: View {
         case ApprovalState.failed: "exclamationmark.triangle"
         case ApprovalState.declined: "xmark.circle"
         default: "checkmark.seal"
-        }
-    }
-}
-
-/// The work's ⋯ menu item: auto-approve its PRs and tickets, never, or as
-/// Settings > Approvals say.
-struct AutoApproveMenu: View {
-    @Environment(AppStore.self) private var store
-    let work: Work
-
-    var body: some View {
-        Menu("Auto-approve for this work") {
-            Picker("Auto-approve for this work", selection: Binding(get: { work.autoApprove ?? "" },
-                                                                    set: { store.setAutoApprove(work.id, $0) })) {
-                Text("As in Settings").tag("")
-                Text("On: approve its PRs and tickets").tag("on")
-                Text("Off: always ask").tag("off")
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-        }
-        .disabled(work.isOffline)
-    }
-
-    /// The Details line for it.
-    static func describe(_ w: Work) -> String {
-        switch w.autoApprove {
-        case "on": "Auto-approve on for this work"
-        case "off": "Always ask for this work"
-        default: "As in Settings › Approvals"
         }
     }
 }

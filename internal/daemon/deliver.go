@@ -223,9 +223,6 @@ func (s *Server) sendOne(d api.Delivery, kick chan struct{}) bool {
 		}
 		if why != "" {
 			d.State, d.Error = api.DeliveryFailed, why
-			if d.Source == api.DeliveryPlanStart {
-				s.planStartFailed(d.Work, why)
-			}
 			return s.saveDelivery(d)
 		}
 		d.Attempts++
@@ -242,9 +239,6 @@ func (s *Server) sendOne(d api.Delivery, kick chan struct{}) bool {
 		d.Error = err.Error()
 		if d.Attempts >= deliverTries {
 			d.State = api.DeliveryFailed
-			if d.Source == api.DeliveryPlanStart {
-				s.planStartFailed(d.Work, d.Error)
-			}
 			return s.saveDelivery(d)
 		}
 		if !s.saveDelivery(d) {
@@ -439,16 +433,6 @@ func (s *Server) unwatchTurn(id string, wt *turnWatch) {
 		delete(st.watch, id)
 	}
 	st.mu.Unlock()
-}
-
-// lasagnaTyped says whether a prompt that went in is the delivery the
-// work's sender is typing in.
-func (s *Server) lasagnaTyped(id, prompt string) bool {
-	st := s.dls()
-	st.mu.Lock()
-	wt := st.watch[id]
-	st.mu.Unlock()
-	return wt != nil && wt.key != "" && strings.Contains(normalText(prompt), wt.key)
 }
 
 // sawTurns checks a work's newly read chat items for the turn its sender

@@ -98,11 +98,6 @@ export function pendingApprovals(works: { id: string; offline?: boolean; approva
   return out.sort((x, y) => (x.a.created || 0) - (y.a.created || 0) || (x.a.id < y.a.id ? -1 : x.a.id > y.a.id ? 1 : 0));
 }
 
-// A work's own Approvals setting, as its details say it.
-export function autoApproveText(v?: string) {
-  return v === 'on' ? 'Auto-approve on for this work' : v === 'off' ? 'Always ask for this work' : 'As in Settings › Approvals';
-}
-
 // ---- deliveries ----------------------------------------------------------------
 
 // How a card's message to the agent went, in words: sending, failed (with

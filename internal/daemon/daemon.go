@@ -62,10 +62,6 @@ type Server struct {
 	// FindPorts finds the TCP ports a work's processes listen on, for its
 	// Running list. Nil asks lsof.
 	FindPorts PortFinder
-	// ApprovalWait is how long an agent's request waits for the user's yes
-	// or no before its call returns, saying Lasagna does it once they
-	// approve. Zero means three minutes. The approval itself never expires.
-	ApprovalWait time.Duration
 	// Addr is the daemon's own listener (host:port), for the web UI's
 	// local link and the default port of its network listener.
 	Addr string
@@ -105,9 +101,6 @@ type Server struct {
 	// later counts approvals being carried out after the agent's call
 	// stopped waiting.
 	later sync.WaitGroup
-	// grants are approved Jira creates a work's agent may still make with
-	// its own tools, by work id, as expiry times.
-	grants map[string][]time.Time
 
 	// configMu serializes changes to the config file; see updateConfig.
 	configMu sync.Mutex
@@ -219,7 +212,6 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("POST /works/{id}/repos", guard(s.remoteOr(answerWork, s.addRepoHandler)))
 	mux.HandleFunc("POST /works/{id}/tickets", guard(s.remoteOr(answerWork, s.linkTicketHandler)))
 	mux.HandleFunc("POST /works/{id}/output", guard(s.outputHandler))
-	mux.HandleFunc("POST /works/{id}/tickets/new", guard(s.newTicketHandler))
 	mux.HandleFunc("POST /works/{id}/prs", guard(s.openPRHandler))
 	mux.HandleFunc("POST /works/{id}/box/prepare", guard(s.boxPrepareHandler))
 	mux.HandleFunc("POST /works/{id}/box/alive", guard(s.boxAliveHandler))
@@ -280,8 +272,6 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("PUT /appearance", guard(s.setAppearanceHandler))
 	mux.HandleFunc("GET /use", guard(s.useHandler))
 	mux.HandleFunc("PUT /use", guard(s.setUseHandler))
-	mux.HandleFunc("GET /settings/approvals", guard(s.approvalSettingsHandler))
-	mux.HandleFunc("PUT /settings/approvals", guard(s.setApprovalSettingsHandler))
 	mux.HandleFunc("GET /helpers", guard(s.helpersHandler))
 	mux.HandleFunc("POST /helpers", guard(s.setHelpersHandler))
 	s.brigadeRoutes(mux, guard)
@@ -518,7 +508,7 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 		return api.Work{}, errNoJira
 	} else if space != "" && via == setup.JiraConnector {
 		// The agent makes the ticket with Claude's Atlassian connector: its
-		// first prompt asks it to, and the work holds a grant for it.
+		// first prompt asks it to.
 		ticketSpace = space
 	} else if space != "" {
 		issueType := cfg.Jira.IssueType
@@ -916,11 +906,6 @@ func (s *Server) start(w api.Work, command, prompt string) error {
 				prompt = " " + prompt
 			}
 			command += " " + tmux.Quote(prompt)
-			if w.TicketSpace != "" && len(w.Tickets) == 0 {
-				// The first prompt asks for the work's ticket, which counts
-				// as approved.
-				s.grantTicket(w.ID)
-			}
 		}
 		path := s.ClaudeConfig
 		if path == "" {
@@ -1316,9 +1301,6 @@ func (s *Server) Hook(h api.Hook) error {
 		s.captureCommit(h)
 		s.capturePlan(h)
 	}
-	if h.Event == "UserPromptSubmit" {
-		s.planPrompt(h)
-	}
 	status, detail := StatusOf(h)
 	if status == "" {
 		return nil
@@ -1332,10 +1314,6 @@ func (s *Server) Hook(h api.Hook) error {
 		if w, err := s.Store.Get(h.Work); err == nil && w.StatusDetail == api.PlanReadyDetail {
 			detail = api.PlanReadyDetail
 		}
-	}
-	// A plan held for Start waits on the user whenever the agent stops.
-	if (status == api.StatusIdle || detail == "asked you something") && s.planHeld(h.Work) {
-		status, detail = api.StatusNeedsInput, api.PlanReadyDetail
 	}
 	// While Lasagna holds an approval, the work waits on that, whatever the
 	// agent's other hooks say.
@@ -1519,9 +1497,6 @@ func (s *Server) patchHandler(w http.ResponseWriter, r *http.Request) {
 	if req.Pinned != nil {
 		changes = append(changes, func() (api.Work, error) { return s.SetPinned(id, *req.Pinned) })
 	}
-	if req.AutoApprove != nil {
-		changes = append(changes, func() (api.Work, error) { return s.SetAutoApprove(id, *req.AutoApprove) })
-	}
 	if strings.TrimSpace(req.Summary) != "" || (len(changes) == 0 && given.Summary != nil) {
 		changes = append(changes, func() (api.Work, error) { return s.SetSummary(id, req.Summary) })
 	}
@@ -1697,6 +1672,9 @@ func badRequestf(format string, a ...any) error {
 // answered 409.
 func conflict(msg string) error { return &statusErr{http.StatusConflict, errors.New(msg)} }
 
+// errNoJira is a ticket asked for on a machine that can't reach Jira.
+var errNoJira = badRequest("this machine can't reach Jira: connect the Atlassian connector in Claude (claude.ai → Settings → Connectors) or log acli in, then run lasagna setup")
+
 // errStatus is the status an error is answered with: its own when it has
 // one, then by what it is, and 500 for anything else, a failure the
 // person can't fix by asking differently.
@@ -1707,9 +1685,9 @@ func errStatus(err error) int {
 	switch {
 	case errors.As(err, &se):
 		return se.code
-	case errors.Is(err, ErrDeclined), errors.As(err, &held):
-		// The user's no, or a Before rule's hold: the agent reads the
-		// reason rather than a server error.
+	case errors.As(err, &held):
+		// A Before rule's hold: the agent reads the reason rather than a
+		// server error.
 		return http.StatusForbidden
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrNoArea), errors.Is(err, store.ErrNoRun), errors.Is(err, store.ErrNoPreReview),
 		errors.Is(err, store.ErrNoPairItem), errors.Is(err, teammates.ErrNoTeammate), errors.Is(err, teammates.ErrNoLine),
