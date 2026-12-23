@@ -924,6 +924,8 @@ final class AppStore {
             // Chats missed events while away: each loads again when opened.
             mutate { s in for id in s.chats.keys { s.chats[id]?.loaded = false } }
             Task { await loadAppearance() }
+            // For the composer's mic, which shows once voice is set up.
+            Task { if let v = try? await client.voice() { voice = v } }
             Task { await loadUse() }
             for id in [selectedID].compactMap({ $0 }) + popouts {
                 // Missed while away: load the chat again.

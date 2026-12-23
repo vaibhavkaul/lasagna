@@ -37,13 +37,18 @@ func (s *Server) voice() *voice.Manager {
 			})
 		},
 		Changed: func(v api.Voice) { s.emit(api.Event{Type: "voice", Voice: &v}) },
+		Idle:    func() time.Duration { return time.Duration(s.config().Voice.IdleMinutes) * time.Minute },
 	}
 	got, _ := voices.LoadOrStore(s, m)
 	return got.(*voice.Manager)
 }
 
-// StopStaleVoice stops a whisper-server an earlier daemon left running.
-func (s *Server) StopStaleVoice() { s.voice().StopStale() }
+// StartVoice stops a whisper-server an earlier daemon left running and,
+// when voice is set up, loads the chosen model in the background.
+func (s *Server) StartVoice() {
+	s.voice().StopStale()
+	s.voice().Warm()
+}
 
 func (s *Server) voiceRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("GET /voice", guard(func(w http.ResponseWriter, r *http.Request) {
@@ -59,6 +64,11 @@ func (s *Server) voiceRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) ht
 		}
 		err := s.voice().Setup(req.Model)
 		reply(w, http.StatusOK, s.voice().Status(), voiceErr(err))
+	}))
+	// A mic opened: load the model while the person talks.
+	mux.HandleFunc("POST /voice/warm", guard(func(w http.ResponseWriter, r *http.Request) {
+		s.voice().Warm()
+		reply(w, http.StatusAccepted, nil, nil)
 	}))
 	mux.HandleFunc("PUT /voice/model", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.VoiceChoice

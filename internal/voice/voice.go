@@ -1,7 +1,8 @@
 // Package voice is local speech-to-text: whisper.cpp's whisper-server with a
 // Whisper large-v3-turbo model. A Manager sets it up (the engine through
 // Homebrew, the model downloaded and checked), starts the server when a
-// transcription comes, keeps it warm, and stops it once idle.
+// Lasagna sets up, when the chosen model changes or a mic opens, keeps it
+// warm, and stops it once idle.
 package voice
 
 import (
@@ -57,8 +58,9 @@ const ModelURL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"
 // a daemon started from launchd may not have Homebrew's folder on it.
 var ToolDirs = []string{"/opt/homebrew/bin", "/usr/local/bin"}
 
-// IdleAfter is how long the server stays up after the last transcription.
-var IdleAfter = 5 * time.Minute
+// IdleAfter is how long the server stays up after its last use, unless the
+// config says otherwise.
+var IdleAfter = 2 * time.Hour
 
 // Errors the daemon answers with a status of their own.
 var (
@@ -89,6 +91,8 @@ type Manager struct {
 	SetChosen func(string) error
 	// Changed gets the new status whenever it changes.
 	Changed func(api.Voice)
+	// Idle is the configured idle stop; zero or nil means IdleAfter.
+	Idle func() time.Duration
 
 	mu      sync.Mutex
 	setup   *api.VoiceSetup
@@ -104,6 +108,7 @@ type server struct {
 	port  int
 	model string
 	idle  *time.Timer
+	ready bool // the model is loaded, under Manager.mu
 	done  chan struct{}
 }
 
@@ -158,6 +163,7 @@ func (m *Manager) Status() api.Voice {
 		v.Setup = &s
 	}
 	v.Error = m.err
+	v.Ready = m.srv != nil && m.srv.ready
 	m.mu.Unlock()
 	return v
 }
@@ -214,7 +220,7 @@ func (m *Manager) doSetup(md Model) error {
 	if err := m.SetChosen(md.Name); err != nil {
 		return err
 	}
-	m.stopServer() // the next transcription loads the chosen model
+	m.restart()
 	return nil
 }
 
@@ -365,7 +371,7 @@ func (m *Manager) Choose(name string) error {
 	if err := m.SetChosen(name); err != nil {
 		return err
 	}
-	m.stopServer()
+	m.restart()
 	m.changed()
 	return nil
 }
@@ -382,7 +388,14 @@ func (m *Manager) Remove(name string) error {
 	if busy {
 		return ErrBusy
 	}
-	m.stopServer()
+	m.run.Lock()
+	m.mu.Lock()
+	s := m.srv
+	m.mu.Unlock()
+	if s != nil && s.model == name {
+		m.stop(s)
+	}
+	m.run.Unlock()
 	for _, p := range []string{m.modelPath(md), m.modelPath(md) + ".part"} {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			return err
@@ -446,7 +459,7 @@ func (m *Manager) serve(ctx context.Context, engine string, md Model) (int, erro
 		select {
 		case <-s.done:
 		default:
-			s.idle.Reset(IdleAfter)
+			s.idle.Reset(m.idle())
 			return s.port, nil
 		}
 	}
@@ -466,7 +479,7 @@ func (m *Manager) serve(ctx context.Context, engine string, md Model) (int, erro
 	_ = os.WriteFile(m.pidFile(), []byte(strconv.Itoa(cmd.Process.Pid)), 0o644)
 	s = &server{cmd: cmd, port: port, model: md.Name, done: make(chan struct{})}
 	go func() { _ = cmd.Wait(); close(s.done) }()
-	s.idle = time.AfterFunc(IdleAfter, func() {
+	s.idle = time.AfterFunc(m.idle(), func() {
 		m.run.Lock() // not in the middle of a transcription
 		defer m.run.Unlock()
 		m.mu.Lock()
@@ -484,6 +497,10 @@ func (m *Manager) serve(ctx context.Context, engine string, md Model) (int, erro
 	for {
 		if r, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/", port)); err == nil {
 			r.Body.Close()
+			m.mu.Lock()
+			s.ready = true
+			m.mu.Unlock()
+			m.changed()
 			return port, nil
 		}
 		select {
@@ -525,6 +542,43 @@ func (m *Manager) stop(s *server) {
 		<-s.done
 	}
 	_ = os.Remove(m.pidFile())
+	m.changed()
+}
+
+func (m *Manager) idle() time.Duration {
+	if m.Idle != nil {
+		if d := m.Idle(); d > 0 {
+			return d
+		}
+	}
+	return IdleAfter
+}
+
+// restart stops whisper-server, once no transcription is running, and
+// starts it with the chosen model.
+func (m *Manager) restart() {
+	m.run.Lock()
+	m.stopServer()
+	m.run.Unlock()
+	m.Warm()
+}
+
+// Warm starts whisper-server with the chosen model in the background when
+// voice is set up and it isn't running, so the first clip doesn't wait for
+// the model to load. A running server's idle stop is pushed back.
+func (m *Manager) Warm() {
+	md, ok := modelNamed(m.chosen())
+	engine := FindTool(m.Engine(), "whisper-server")
+	if !ok || engine == "" || !m.installed(md) {
+		return
+	}
+	go func() {
+		m.run.Lock()
+		defer m.run.Unlock()
+		if _, err := m.serve(context.Background(), engine, md); err != nil {
+			m.fail(err)
+		}
+	}()
 }
 
 // Close stops the server.

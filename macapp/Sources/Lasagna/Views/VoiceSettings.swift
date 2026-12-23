@@ -15,7 +15,7 @@ struct VoiceSettings: View {
                 Text("Talk instead of typing. Whisper runs on this Mac, so nothing you say leaves it.")
                     .font(Theme.meta).foregroundStyle(.secondary)
                 if let v {
-                    LabeledContent("Status", value: v.ready ? "Ready" : "Not set up")
+                    LabeledContent("Status", value: v.isSetUp ? "Ready" : "Not set up")
                     LabeledContent("Engine") {
                         if let e = v.engine {
                             Text(e).font(.system(.body, design: .monospaced)).textSelection(.enabled)
@@ -28,7 +28,7 @@ struct VoiceSettings: View {
                 }
             }
             if let v { model(v) }
-            if let v, v.ready { Section("Try it") { VoiceTry() } }
+            if let v, v.isSetUp { Section("Try it") { VoiceTry() } }
             if let error { ErrorText(error) }
         }
         .formStyle(.grouped)
@@ -94,27 +94,22 @@ struct VoiceSettings: View {
 /// stop. The recording goes to the daemon and the text comes back.
 struct VoiceTry: View {
     @Environment(AppStore.self) private var store
-    @State private var recorder: VoiceRecorder?
-    @State private var pressedAt: Date?
-    @State private var stopOnRelease = false
-    @State private var working = false
+    @State private var capture = VoiceCapture()
     @State private var result: Transcript?
-    @State private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Label(recorder != nil ? "Listening…" : working ? "Transcribing…" : "Hold to talk",
-                      systemImage: recorder != nil ? "mic.fill" : "mic")
+                Label(capture.recording ? "Listening…" : capture.working ? "Transcribing…" : "Hold to talk",
+                      systemImage: capture.recording ? "mic.fill" : "mic")
                     .padding(.horizontal, 14).padding(.vertical, 7)
-                    .background(recorder != nil ? Color.red.opacity(0.85) : Color.accentColor, in: Capsule())
+                    .background(capture.recording ? Color.red.opacity(0.85) : Color.accentColor, in: Capsule())
                     .foregroundStyle(.white)
                     .gesture(DragGesture(minimumDistance: 0)
-                        .onChanged { _ in if pressedAt == nil { press() } }
-                        .onEnded { _ in release() })
-                    .disabled(working)
+                        .onChanged { _ in capture.press(store.client) }
+                        .onEnded { _ in capture.release(store.client) { result = $0 } })
                     .accessibilityAddTraits(.isButton)
-                if working { ProgressView().controlSize(.small) }
+                if capture.working { ProgressView().controlSize(.small) }
             }
             Text("Hold and talk, then let go. Or click once to start and again to stop.")
                 .font(Theme.meta).foregroundStyle(.secondary)
@@ -123,51 +118,7 @@ struct VoiceTry: View {
                 Text("Took \(String(format: "%.1f", Double(r.tookMs) / 1000)) s")
                     .font(Theme.meta).foregroundStyle(.secondary)
             }
-            if let error { ErrorText(error) }
-        }
-    }
-
-    private func press() {
-        if working { return }
-        pressedAt = Date()
-        if recorder != nil { stopOnRelease = true; return }
-        Task {
-            guard await VoiceRecorder.allowed() else {
-                error = "Lasagna can't use the microphone. Allow it in System Settings > Privacy & Security > Microphone."
-                return
-            }
-            do {
-                let r = VoiceRecorder()
-                try r.start()
-                recorder = r
-                error = nil
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
-    }
-
-    private func release() {
-        let held = pressedAt.map { Date().timeIntervalSince($0) } ?? 0
-        pressedAt = nil
-        // A short click starts a recording that the next click stops.
-        if stopOnRelease || held > 0.4 { stop() }
-    }
-
-    private func stop() {
-        stopOnRelease = false
-        guard let r = recorder else { return }
-        recorder = nil
-        let wav = r.stop()
-        working = true
-        Task {
-            defer { working = false }
-            do {
-                result = try await store.client.transcribe(wav)
-                error = nil
-            } catch {
-                self.error = error.localizedDescription
-            }
+            if let e = capture.error { ErrorText(e) }
         }
     }
 }

@@ -21,6 +21,7 @@ struct Composer: View {
         _text = State(initialValue: draft ?? Drafts().text(work.id))
     }
     @State private var uploading = false
+    @State private var mic = VoiceCapture()
     @State private var askInterrupt = false
     @AppStorage("interruptConfirmed") private var interruptConfirmed = false
     @FocusState private var focused: Bool
@@ -172,6 +173,9 @@ struct Composer: View {
                     .disabled(disabled)
                 ModelChip(work: work, disabled: disabled)
                 ModeChip(work: work, disabled: disabled)
+                if store.voice?.isSetUp == true {
+                    ComposerMic(capture: mic, work: work.id, disabled: disabled) { insertSpoken($0) }
+                }
                 if uploading {
                     ProgressView().controlSize(.small)
                     Text("Attaching…").font(Theme.meta).foregroundStyle(Palette.muted)
@@ -195,6 +199,7 @@ struct Composer: View {
                 .disabled(!canSend)
                 .help("Send (Return)")
             }
+            if let e = mic.error { ErrorText(e) }
         }
         .padding(.horizontal, 14)
         .padding(.top, 14)
@@ -222,6 +227,18 @@ struct Composer: View {
             }
         } message: {
             Text("Esc stops what the agent is doing, as Esc does in the terminal.")
+        }
+    }
+
+    /// Puts spoken text in at the cursor, or at the end when the composer
+    /// isn't being typed in, with a space before it when needed.
+    private func insertSpoken(_ s: String) {
+        if focused, let tv = NSApp.keyWindow?.firstResponder as? NSTextView, tv.string == text {
+            let r = tv.selectedRange()
+            let before = (tv.string as NSString).substring(to: r.location)
+            tv.insertText((before.last.map { $0.isWhitespace } ?? true ? "" : " ") + s, replacementRange: r)
+        } else {
+            text += (text.last.map { $0.isWhitespace } ?? true ? "" : " ") + s
         }
     }
 

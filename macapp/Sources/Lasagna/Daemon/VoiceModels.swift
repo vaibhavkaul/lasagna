@@ -10,6 +10,8 @@ struct VoiceInfo: Codable, Hashable {
     var models: [VoiceModel]?
     /// The chosen model's name.
     var model: String?
+    /// whisper-server is running with the model loaded.
+    var ready: Bool?
     /// The setup running now, if any.
     var setup: VoiceSetup?
     /// Why the last setup or transcription failed.
@@ -18,7 +20,7 @@ struct VoiceInfo: Codable, Hashable {
     var list: [VoiceModel] { models ?? [] }
     func named(_ name: String?) -> VoiceModel? { list.first { $0.name == name } }
     /// Set up: the engine is here and the chosen model is on disk.
-    var ready: Bool { engine != nil && named(model)?.isInstalled == true }
+    var isSetUp: Bool { engine != nil && named(model)?.isInstalled == true }
 }
 
 struct VoiceModel: Codable, Hashable, Identifiable {
@@ -47,6 +49,14 @@ struct VoiceSetup: Codable, Hashable {
 struct Transcript: Codable, Hashable {
     var text: String
     var tookMs: Int64
+
+    /// The text as one line: Whisper puts a newline between sentences.
+    var cleaned: String {
+        text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
 }
 
 extension DaemonClient {
@@ -56,6 +66,8 @@ extension DaemonClient {
     func removeVoiceModel(_ model: String) async throws -> VoiceInfo {
         try JSON.decoder.decode(VoiceInfo.self, from: try await send(request("DELETE", "/voice/models/" + Self.escape(model))))
     }
+    /// A mic opened: the daemon loads the model while the person talks.
+    func warmVoice() async throws { _ = try await send(request("POST", "/voice/warm", body: Data("{}".utf8))) }
     /// Turns 16 kHz mono WAV into text; work, when given, lends Whisper
     /// its words (its title, repos, branches and area).
     func transcribe(_ wav: Data, work: String? = nil) async throws -> Transcript {

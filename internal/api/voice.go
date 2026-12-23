@@ -12,6 +12,8 @@ type Voice struct {
 	Models []VoiceModel `json:"models"`
 	// Model is the chosen model's name.
 	Model string `json:"model"`
+	// Ready says whisper-server is running with the model loaded.
+	Ready bool `json:"ready"`
 	// Setup is the setup running now, if any.
 	Setup *VoiceSetup `json:"setup,omitempty"`
 	// Error is why the last setup or transcription failed.

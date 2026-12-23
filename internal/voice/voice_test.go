@@ -119,9 +119,10 @@ func waitSetup(t *testing.T, events chan api.Voice) api.Voice {
 	}
 }
 
-// Setup resumes a partial download, checks it, and then transcription
-// runs through whisper-server with the prompt, until the model is removed.
-func TestSetupTranscribeRemove(t *testing.T) {
+// Setup resumes a partial download, checks it and loads the model in
+// whisper-server; transcription then runs there with the prompt, until the
+// model is removed.
+func TestSetupWarmTranscribeRemove(t *testing.T) {
 	m, events, data := fixture(t)
 	if err := os.MkdirAll(m.modelsDir(), 0o755); err != nil {
 		t.Fatal(err)
@@ -139,6 +140,13 @@ func TestSetupTranscribeRemove(t *testing.T) {
 	if v.Error != "" || !v.Models[0].Installed || v.Model != "tiny" {
 		t.Fatalf("after setup: %+v", v)
 	}
+	for !v.Ready {
+		select {
+		case v = <-events:
+		case <-time.After(10 * time.Second):
+			t.Fatal("whisper-server wasn't started after setup")
+		}
+	}
 
 	text, err := m.Transcribe(context.Background(), wav16k(3200), Prompt("Fix login", "web-app", "fix-login", "web-app"))
 	if err != nil {
@@ -151,8 +159,8 @@ func TestSetupTranscribeRemove(t *testing.T) {
 	if err := m.Remove("tiny"); err != nil {
 		t.Fatal(err)
 	}
-	if m.Status().Models[0].Installed {
-		t.Fatal("model still installed")
+	if v := m.Status(); v.Models[0].Installed || v.Ready {
+		t.Fatalf("after remove: %+v", v)
 	}
 	if _, err := os.Stat(m.pidFile()); !os.IsNotExist(err) {
 		t.Fatalf("server still running: %v", err)
