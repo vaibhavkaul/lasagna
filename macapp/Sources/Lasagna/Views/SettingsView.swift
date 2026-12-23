@@ -13,6 +13,7 @@ struct SettingsView: View {
             WebSettings().tabItem { Label("Web", systemImage: "globe") }.tag(SettingsTab.web)
             MachinesSettings().tabItem { Label("Machines", systemImage: "desktopcomputer") }.tag(SettingsTab.machines)
             ModelsSettings().tabItem { Label("Models", systemImage: "cpu") }.tag(SettingsTab.models)
+            VoiceSettings().tabItem { Label("Voice", systemImage: "mic") }.tag(SettingsTab.voice)
             JiraSettings().tabItem { Label("Jira", systemImage: "ticket") }.tag(SettingsTab.jira)
         }
         .frame(width: 820, height: 600)
@@ -32,6 +33,7 @@ enum SettingsTab {
     static let web = "web"
     static let machines = "machines"
     static let models = "models"
+    static let voice = "voice"
     static let jira = "jira"
 }
 

@@ -530,6 +530,8 @@ final class AppStore {
     var search = ""
     /// Settings > Your Lasagna, as the daemon last said.
     var use = UseInfo.initial
+    /// The machine's speech-to-text (Settings > Voice); nil until asked.
+    var voice: VoiceInfo?
     /// The first-run question was put off until the app opens again.
     var welcomeLater = false
     /// The first-run question shows: the daemon asks, nothing else is up.
@@ -1027,6 +1029,7 @@ final class AppStore {
             notifier?.post(n, workTitle: n.work.flatMap { work($0)?.summary }, front: front, settings: settings)
         }
         if ev.type == .use, let u = ev.use { use = u }
+        if ev.type == .voice, let v = ev.voice { voice = v }
         if ev.type == .appearance, let a = ev.appearance {
             ThemeStore.shared.apply(a)
             if ThemeStore.shared.current == nil { Task { await loadAppearance() } }

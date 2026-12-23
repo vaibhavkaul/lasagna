@@ -117,6 +117,10 @@ Claude leads each work, and with [brigade](https://github.com/sddamico/brigade) 
 - New work has a **Helpers** switch to turn them off for one work.
 - Lasagna hands brigade's tools to each agent itself, so there's no Claude plugin to install and your Claude settings stay as they are.
 
+### Voice
+
+Settings > Voice sets up speech-to-text that runs on your Mac with Whisper (large-v3-turbo). **Set up** installs whisper.cpp with Homebrew if it's missing and downloads the model you pick: the compact one (about 570 MB, recommended) or the full one (about 1.6 GB). Nothing is downloaded until you click it, and **Remove** frees the space. **Try it** in the Mac app records while you hold the button and shows the text. The daemon starts Whisper when it's needed and stops it after five idle minutes. The web UI's Settings > Voice sets it up too.
+
 ### Diffs and pull requests
 
 <p align="center">

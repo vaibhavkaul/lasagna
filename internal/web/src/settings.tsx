@@ -1,6 +1,6 @@
 // Settings, as the Mac app's: Machines (this machine, joined ones, build
 // boxes and the cloud providers, with the New build box wizard), Models
-// (the helpers Claude can hand tasks to), Web and Appearance.
+// (the helpers Claude can hand tasks to), Web, Voice and Appearance.
 // Machines and Models are a sidebar with the chosen row's details beside
 // it; on a phone, the list and then the row.
 import { h, Fragment } from 'preact';
@@ -112,7 +112,7 @@ function seen(at?: number) {
 
 // ---- the frame -------------------------------------------------------------
 
-const TABS: [string, string][] = [['use', 'Your Lasagna'], ['machines', 'Machines'], ['models', 'Models'], ['web', 'Web'], ['appearance', 'Appearance']];
+const TABS: [string, string][] = [['use', 'Your Lasagna'], ['machines', 'Machines'], ['models', 'Models'], ['web', 'Web'], ['voice', 'Voice'], ['appearance', 'Appearance']];
 
 export function Settings({ tab: asked, machines, nodes, works, host, onRefresh, onPick, onLogout, onClose }: any) {
   const [tab, setTab] = useState(asked || ls.get('settingsTab') || 'use');
@@ -131,6 +131,7 @@ export function Settings({ tab: asked, machines, nodes, works, host, onRefresh, 
       {tab === 'machines' && <MachinesSettings machines={machines} nodes={nodes} works={works} host={host} onRefresh={onRefresh} onPick={onPick} />}
       {tab === 'models' && <ModelsSettings />}
       {tab === 'web' && <WebSettings onLogout={onLogout} />}
+      {tab === 'voice' && <VoiceSettings />}
       {tab === 'appearance' && <AppearanceSettings />}
     </Sheet>
   );
@@ -273,6 +274,82 @@ export function Welcome() {
 
 // The machine's look, for every Lasagna UI on it: follow the system or
 // always light or dark, and one of the built-in themes, applied on click.
+// ---- Voice -------------------------------------------------------------------
+
+// The machine's speech-to-text: Whisper running on this Mac. Setup and
+// removal run on the daemon, so they work from here; trying it needs the
+// Mac app's microphone. A "voice" event carries every change.
+let voiceState: any = null;
+const voiceListeners = new Set<() => void>();
+function takeVoice(v: any) { if (v) { voiceState = v; voiceListeners.forEach((f) => f()); } }
+export const onVoiceEvent = takeVoice;
+
+const mb = (b: number) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.round(b / 1e6) + ' MB');
+
+function VoiceSettings() {
+  const [, bump] = useState(0);
+  const [pick, setPick] = useState('');
+  useEffect(() => {
+    const f = () => bump((n) => n + 1);
+    voiceListeners.add(f);
+    api('/voice').then(takeVoice).catch(fail);
+    return () => { voiceListeners.delete(f); };
+  }, []);
+  const v = voiceState;
+  if (!v) return <div class="set-pad"><div class="small muted">Loading…</div></div>;
+  const chosen = pick || v.model;
+  const model = (v.models || []).find((m: any) => m.name === chosen) || {};
+  const setup = v.setup;
+  const run = (p: Promise<any>) => p.then(takeVoice).catch(fail);
+  const choose = (name: string) => {
+    setPick(name);
+    const m = (v.models || []).find((x: any) => x.name === name);
+    if (m?.installed) run(api('/voice/model', { method: 'PUT', body: { model: name } }));
+  };
+  const remove = () => {
+    if (!confirm(`Remove ${model.label}? It frees ${mb(model.size)}.`)) return;
+    run(api('/voice/models/' + enc(model.name), { method: 'DELETE' }));
+  };
+  const ready = !!v.engine && model.installed && v.model === model.name;
+  return (
+    <div class="set-pad set-stack">
+      <div class="set-sub">
+        <div class="set-sh">Voice</div>
+        <div class="small muted">Talk instead of typing. Whisper runs on this Mac, so nothing you say leaves it.</div>
+        <div class="helpers-t">
+          <Dot kind={ready ? 'ok' : 'unknown'} />
+          <span class="grow">{ready ? 'Ready' : 'Not set up'}</span>
+        </div>
+        <div class="small muted">Engine: {v.engine ? <span class="mono">{v.engine}</span> : v.brew ? 'not installed yet. Set up installs whisper.cpp with Homebrew.' : 'not installed. Install whisper.cpp, then click Set up.'}</div>
+      </div>
+      <div class="set-sub">
+        <div class="set-sh">Model</div>
+        <div class="themes" role="radiogroup" aria-label="Model">
+          {(v.models || []).map((m: any) => (
+            <button key={m.name} role="radio" aria-checked={chosen === m.name} class={'theme-opt' + (chosen === m.name ? ' on' : '')} disabled={!!setup} onClick={() => choose(m.name)}>
+              <span class="grow"><b>{m.label}{m.recommended ? ' (recommended)' : ''}</b><small class="muted">{mb(m.size)}{m.installed ? ' on disk' : ' download'}</small></span>
+            </button>
+          ))}
+        </div>
+        {setup ? (
+          <div class="meter">
+            <div class="small muted">{setup.phase === 'engine' ? (setup.line || 'Installing whisper.cpp…') : `Downloading ${mb(setup.done || 0)} of ${mb(setup.total || 0)}`}</div>
+            {setup.phase === 'model' && <div class="bar" role="progressbar" aria-label="Download" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(100 * (setup.done || 0) / (setup.total || 1))}>
+              <i style={`width:max(4px, ${100 * (setup.done || 0) / (setup.total || 1)}%);background:var(--primary)`} /></div>}
+          </div>
+        ) : (
+          <div class="row">
+            {!(v.engine && model.installed) && <button class="btn primary" onClick={() => run(api('/voice/setup', { method: 'POST', body: { model: chosen } }))}>Set up</button>}
+            {model.installed && <button class="btn" onClick={remove}>Remove</button>}
+          </div>
+        )}
+        {v.error && <div class="small" style="color:var(--danger)">{v.error}</div>}
+        <div class="small muted">Try it from Settings › Voice in the Mac app.</div>
+      </div>
+    </div>
+  );
+}
+
 function AppearanceSettings() {
   const a = Look.useAppearance();
   useEffect(() => { Look.load(); }, []);
