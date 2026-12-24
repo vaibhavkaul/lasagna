@@ -75,6 +75,17 @@ struct Composer: View {
         .onChange(of: store.slot(work.id).composerFocus) {
             if !disabled { focused = true }
         }
+        .onChange(of: store.slot(work.id).holdTalk) {
+            switch store.slot(work.id).holdTalk.action {
+            case .start: if store.voice?.isSetUp == true && !disabled { mic.begin(store.client) }
+            case .stop: mic.end(store.client, work: work.id) { t in
+                    let s = t.cleaned
+                    if !s.isEmpty { insertSpoken(s) }
+                }
+            case .cancel: mic.cancel()
+            default: break
+            }
+        }
         .onChange(of: fill) {
             guard let f = fill else { return }
             text = f

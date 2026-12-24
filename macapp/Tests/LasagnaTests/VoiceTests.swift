@@ -24,4 +24,27 @@ final class VoiceTests: XCTestCase {
         XCTAssertEqual(v.setup?.fraction, 0.25)
         XCTAssertEqual(Transcript(text: " Run the tests.\n Then ship it.\n", tookMs: 0).cleaned, "Run the tests. Then ship it.")
     }
+
+    /// The hold-to-talk key: a hold records until it's let go, a quick tap
+    /// does nothing, and another key while it's held calls it off.
+    func testHoldTalk() {
+        var h = HoldTalk()
+        XCTAssertEqual(h.key(down: true), .arm(1))
+        XCTAssertEqual(h.held(1), .start)
+        XCTAssertEqual(h.key(down: false), .stop)
+
+        XCTAssertEqual(h.key(down: true), .arm(2))
+        XCTAssertEqual(h.key(down: false), .none) // a tap
+        XCTAssertEqual(h.held(2), .none)
+
+        XCTAssertEqual(h.key(down: true), .arm(3))
+        XCTAssertEqual(h.other(), .none) // used as a modifier before the delay
+        XCTAssertEqual(h.held(3), .none)
+        XCTAssertEqual(h.key(down: false), .none)
+
+        XCTAssertEqual(h.key(down: true), .arm(4))
+        XCTAssertEqual(h.held(4), .start)
+        XCTAssertEqual(h.other(), .cancel) // a key while recording
+        XCTAssertEqual(h.key(down: false), .none)
+    }
 }

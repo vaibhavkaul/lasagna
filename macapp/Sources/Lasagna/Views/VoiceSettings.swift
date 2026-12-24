@@ -29,6 +29,18 @@ struct VoiceSettings: View {
             }
             if let v { model(v) }
             if let v, v.isSetUp { Section("Try it") { VoiceTry() } }
+            Section {
+                @Bindable var settings = store.settings
+                Picker("Hold to talk", selection: $settings.holdToTalk) {
+                    ForEach(HoldKey.allCases) { Text($0.label).tag($0) }
+                }
+                Text("Hold the key and talk into the open work's message box, then let go. It works while Lasagna is in front. Click the mic or press ⌥⌘V to start and stop instead.")
+                    .font(Theme.meta).foregroundStyle(.secondary)
+                if settings.holdToTalk == .fn {
+                    Text("macOS may also use Fn for dictation or the emoji picker. You can turn that off in System Settings > Keyboard.")
+                        .font(Theme.meta).foregroundStyle(.secondary)
+                }
+            }
             if let error { ErrorText(error) }
         }
         .formStyle(.grouped)

@@ -16,6 +16,9 @@ final class VoiceCapture {
     @ObservationIgnored private var pressedAt: Date?
     @ObservationIgnored private var stopOnRelease = false
     @ObservationIgnored private var opening = false
+    /// What to do once the mic opens, when the recording was stopped or
+    /// called off while it was still opening.
+    @ObservationIgnored private var afterOpen: (() -> Void)?
 
     /// The mic went down: start recording, or, during a recording started
     /// with a click, stop when it comes up.
@@ -23,11 +26,42 @@ final class VoiceCapture {
         if working || pressedAt != nil { return }
         pressedAt = Date()
         if recording { stopOnRelease = true; return }
+        open(client)
+    }
+
+    /// Starts recording, for the hold-to-talk key.
+    func begin(_ client: DaemonClient) {
+        if working || recording { return }
+        open(client)
+    }
+
+    /// Stops and transcribes, for the hold-to-talk key.
+    func end(_ client: DaemonClient, work: String?, done: @escaping (Transcript) -> Void) {
+        if opening { afterOpen = { [weak self] in self?.stop(client, work: work, done: done) }; return }
+        stop(client, work: work, done: done)
+    }
+
+    /// Drops the recording without transcribing it.
+    func cancel() {
+        if opening { afterOpen = { [weak self] in self?.cancel() }; return }
+        _ = recorder?.stop()
+        recorder = nil
+        recording = false
+        stopOnRelease = false
+    }
+
+    private func open(_ client: DaemonClient) {
         if opening { return }
         opening = true
+        afterOpen = nil
         Task { try? await client.warmVoice() }
         Task {
-            defer { opening = false }
+            defer {
+                opening = false
+                let then = afterOpen
+                afterOpen = nil
+                then?()
+            }
             guard await VoiceRecorder.allowed() else {
                 error = "Lasagna can't use the microphone. Allow it in System Settings > Privacy & Security > Microphone."
                 return

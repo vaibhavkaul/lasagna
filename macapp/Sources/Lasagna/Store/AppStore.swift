@@ -401,6 +401,8 @@ final class WorkSlot {
     /// Bumped to put the cursor in the composer, as a click on the chat's
     /// empty space does.
     var composerFocus = 0
+    /// The hold-to-talk key's last word to the composer.
+    var holdTalk = HoldSignal()
     /// When the work last did something the app heard of.
     var lastActive: Date?
     /// Bumped when the sidebar's age label for the work would read
@@ -655,6 +657,7 @@ final class AppStore {
     @ObservationIgnored private var reconcileTask: Task<Void, Never>?
     @ObservationIgnored private var notifier: Notifier?
     @ObservationIgnored private var hotKey: HotKey?
+    @ObservationIgnored private var holdToTalk: HoldToTalkMonitor?
     @ObservationIgnored private var newWorkHotKey: HotKey?
     @ObservationIgnored private var quickPanel: QuickPanelController?
     @ObservationIgnored private var launched = false
@@ -804,6 +807,7 @@ final class AppStore {
         newWorkHotKey = HotKey { [weak self] in self?.newWorkFromAnywhere() }
         registerHotKey()
         registerNewWorkHotKey()
+        holdToTalk = HoldToTalkMonitor(store: self)
         Task {
             if settings.startDaemon, (try? await client.health()) == nil {
                 try? await DaemonLauncher.start(home: client.config.home)
