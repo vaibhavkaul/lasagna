@@ -278,6 +278,9 @@ func (s *Server) StartPair(id string, req api.StartPair) (api.Pairing, error) {
 // setPair records a work's pair and tells its agent through CLAUDE.md. A
 // new pair starts watching afresh.
 func (s *Server) setPair(w api.Work, t api.Teammate, chattiness string) error {
+	if terminalAgent(w.Agent) {
+		return badRequest("pairing requires Claude Code")
+	}
 	was := s.pairOf(w.ID)
 	if chattiness == "" {
 		chattiness = api.PairNormal

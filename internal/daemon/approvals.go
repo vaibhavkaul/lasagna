@@ -249,6 +249,11 @@ func (s *Server) decorate(w api.Work) api.Work {
 func (s *Server) decorateAll(works []api.Work, pending map[string][]api.Approval) {
 	rules, here := s.activeRules(), s.hereName()
 	for i := range works {
+		if works[i].Status == api.StatusRunning && terminalAgent(works[i].Agent) {
+			if a, ok := s.activity.Load(works[i].ID); ok {
+				works[i].Activity = a.(string)
+			}
+		}
 		works[i].Approvals = pending[works[i].ID]
 		works[i].MovingTo = s.movingTo(works[i].ID)
 		s.wfDecorate(&works[i], rules, here)

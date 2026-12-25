@@ -336,7 +336,12 @@ func unquote(s string) string {
 	return s
 }
 
-func (s *Server) reposHandler(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) reposHandler(w http.ResponseWriter, r *http.Request) {
+	if id := r.URL.Query().Get("work"); id != "" {
+		repos, err := s.reposForWork(id)
+		reply(w, http.StatusOK, repos, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, s.Repos())
 }
 

@@ -188,6 +188,9 @@ func (s *Server) setBuildBox(id string, b *api.BuildBox) (api.Work, error) {
 	if err != nil {
 		return api.Work{}, err
 	}
+	if terminalAgent(w.Agent) && b != nil && b.ID != "" {
+		return api.Work{}, badRequest("build box routing requires Claude Code")
+	}
 	if w.BuildBox != nil && (b == nil || b.ID != w.BuildBox.ID) {
 		ctx, cancel := boxsync.Context()
 		_ = s.mutagen().Terminate(ctx, boxsync.LabelWork+"="+workLabel(id))

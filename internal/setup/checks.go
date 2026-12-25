@@ -162,7 +162,20 @@ func ChecksWith(run Runner, repos []Repo, o CheckOptions) []Check {
 	if tool("git", install(goos, "git", "git")) {
 		checks = append(checks, Check{Name: "git", OK: true})
 	}
-	if tool("claude", "curl -fsSL https://claude.ai/install.sh | bash") {
+	// Managed cloud machines keep the existing Claude bootstrap. Locally,
+	// an already installed native CLI can be the only lead on the machine.
+	alternative := ""
+	if !o.Cloud {
+		for _, name := range []string{"codex", "muse", "agy"} {
+			if _, err := LookPath(name); err == nil {
+				alternative = name
+				break
+			}
+		}
+	}
+	if _, err := LookPath("claude"); err != nil && alternative != "" {
+		checks = append(checks, Check{Name: "lead agent", OK: true, Detail: alternative + " installed. Sign in from your terminal and select it in Settings > Agents."})
+	} else if tool("claude", "curl -fsSL https://claude.ai/install.sh | bash") {
 		out, err := run("", "claude", "auth", "status", "--json")
 		var st struct {
 			LoggedIn bool `json:"loggedIn"`

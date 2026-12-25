@@ -11,8 +11,12 @@ import (
 	"strings"
 
 	"github.com/vaibhavkaul/lasagna/internal/agents"
+	"github.com/vaibhavkaul/lasagna/internal/agents/agy"
+	"github.com/vaibhavkaul/lasagna/internal/agents/codex"
+	"github.com/vaibhavkaul/lasagna/internal/agents/muse"
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/claudebin"
+	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/shell"
 	"github.com/vaibhavkaul/lasagna/internal/work"
 )
@@ -75,7 +79,7 @@ func (d claudeDriver) Resume(ctx context.Context, l agents.LaunchContext, id str
 }
 
 func (s *Server) leadDrivers() *agents.Registry {
-	r, err := agents.NewRegistry(claudeDriver{s})
+	r, err := agents.NewRegistry(claudeDriver{s}, codex.Driver{}, muse.Driver{}, agy.Driver{})
 	if err != nil {
 		panic(err)
 	}
@@ -128,11 +132,11 @@ func (s *Server) chooseAgent(req api.CreateWork, def string) (string, error) {
 		if req.PlanMode || req.Pair != "" || (req.BuildBox != nil && req.BuildBox.ID != "") {
 			return "", badRequestf("%s uses native terminal controls and does not support Lasagna plan mode, pairing or build boxes", id)
 		}
-		if req.JiraSpace != "" && s.config().JiraVia() == "connector" {
+		if req.JiraSpace != "" && s.config().JiraVia() == setup.JiraConnector {
 			return "", badRequest("Jira ticket creation through the Claude connector requires Claude")
 		}
 	}
-	if req.Agent != "" || def != "" || terminalAgent(id) {
+	if req.Agent != "" || def != "" || terminalAgent(id) || s.ClaudeCheck != nil {
 		if _, err := agentPath(id); err != nil {
 			return "", err
 		}

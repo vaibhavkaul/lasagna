@@ -78,12 +78,15 @@ func Run(o Options) (Config, error) {
 
 	var failing []Check
 	for _, c := range checks {
+		if c.Name == "lead agent" {
+			fmt.Fprintln(o.Out, c.Detail)
+		}
 		if !c.OK {
 			failing = append(failing, c)
 		}
 	}
 	if len(failing) == 0 {
-		fmt.Fprintln(o.Out, "\nReady: tmux, git, Claude and gh are set up for every repo.")
+		fmt.Fprintln(o.Out, "\nReady: the machine and repo checks passed.")
 	} else {
 		fmt.Fprintln(o.Out, "\nBefore you start:")
 		for _, c := range failing {

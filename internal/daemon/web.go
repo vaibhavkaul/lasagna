@@ -279,7 +279,7 @@ func (s *Server) sendHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if req.Enter {
+	if req.Enter && !terminalAgent(wk.Agent) {
 		s.chatNewsSoon(wk.ID)
 	}
 	w.WriteHeader(http.StatusNoContent)

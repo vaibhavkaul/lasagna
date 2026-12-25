@@ -23,7 +23,7 @@ import (
 // Backend is the part of the daemon's API the tools use.
 type Backend interface {
 	Get(id string) (api.Work, error)
-	Repos() ([]work.RepoRef, error)
+	ReposForWork(id string) ([]work.RepoRef, error)
 	SetSummary(id, summary string) (api.Work, error)
 	OutputFolder(id, name string) (api.Work, error)
 	AddServer(id, name, url string) ([]api.WorkServer, error)
@@ -39,8 +39,8 @@ type Backend interface {
 	AgentMove(id string, req api.AgentMove) (api.AgentMoved, error)
 }
 
-// View is what work_get returns: the work, with paths made absolute, and the
-// work dir's repos the agent can read and edit.
+// View is what work_get returns: the work with paths made absolute, its
+// worktrees and the shared checkouts available for read-only inspection.
 type View struct {
 	ID           string          `json:"id"`
 	Summary      string          `json:"summary"`
@@ -72,6 +72,9 @@ type AttachmentRef struct {
 func view(w api.Work, repos []work.RepoRef) View {
 	v := View{ID: w.ID, Summary: w.Summary, Folder: w.Folder, Tickets: w.Tickets, Repos: w.Repos, Links: w.Links, LinkedPRs: w.LinkedPRs, WorkdirRepos: repos,
 		Note: "Each repo in `repos` is this work's worktree, on its branch: edit and run git there. The `workdir_repos` are the main checkouts: read them freely; the first edit to one makes its worktree here."}
+	if w.Agent != "" && w.Agent != "claude" {
+		v.Note = "The `workdir_repos` are shared checkouts for read-only inspection. Call `repo_add` with the repo name before editing or running Git commands that write, and use the returned worktree. If the tool fails, pause repository edits and report the problem."
+	}
 	for _, a := range w.Attachments {
 		v.Attachments = append(v.Attachments, AttachmentRef{Name: a.Name, Path: filepath.Join(w.Folder, a.Path)})
 	}
@@ -212,7 +215,7 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 			if err != nil {
 				return nil, nil, err
 			}
-			repos, err := b.Repos()
+			repos, err := b.ReposForWork(workID)
 			if err != nil {
 				return nil, nil, err
 			}

@@ -62,7 +62,7 @@ func (f *fake) List() ([]api.Work, error) {
 }
 
 func (f *fake) Get(string) (api.Work, error) { return f.w, nil }
-func (f *fake) Repos() ([]work.RepoRef, error) {
+func (f *fake) ReposForWork(string) ([]work.RepoRef, error) {
 	return []work.RepoRef{{Name: "tb", Path: "/code/tb"}}, nil
 }
 func (f *fake) SetSummary(_, s string) (api.Work, error)           { f.w.Summary = s; return f.w, nil }

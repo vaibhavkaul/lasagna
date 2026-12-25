@@ -272,6 +272,10 @@ func (s *Server) chatHandler(w http.ResponseWriter, r *http.Request) {
 		reply(w, 0, nil, err)
 		return
 	}
+	if terminalAgent(wk.Agent) {
+		http.Error(w, "use the native terminal", http.StatusConflict)
+		return
+	}
 	limit := 200
 	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 {
 		limit = min(n, 1000)
@@ -296,6 +300,10 @@ func (s *Server) modeHandler(w http.ResponseWriter, r *http.Request) {
 		reply(w, 0, nil, err)
 		return
 	}
+	if terminalAgent(wk.Agent) {
+		http.Error(w, "use the native terminal", http.StatusConflict)
+		return
+	}
 	var st api.AgentState
 	if _, _, _, err := s.readChat(wk); err == nil {
 		l := s.chatLog(wk.ID)
@@ -315,6 +323,9 @@ func (s *Server) modeHandler(w http.ResponseWriter, r *http.Request) {
 
 // readPrompt reads the dialog a work's agent pane shows, or nil.
 func (s *Server) readPrompt(w api.Work) (*chat.Dialog, string, error) {
+	if terminalAgent(w.Agent) {
+		return nil, "", badRequest("use the native terminal")
+	}
 	pane, err := s.agentPane(w)
 	if err != nil {
 		return nil, "", err

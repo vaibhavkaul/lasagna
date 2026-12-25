@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -38,9 +39,10 @@ import (
 
 // Server is one node's daemon.
 type Server struct {
-	Tmux  tmux.Tmux
-	Token string
-	Store *store.Store
+	activity sync.Map // work ID -> display-only terminal activity
+	Tmux     tmux.Tmux
+	Token    string
+	Store    *store.Store
 	// StateDir holds the works, the config and the generated Claude settings.
 	StateDir string
 	// Exe is the lasagna binary Claude's hooks run (`<Exe> hook <event>`).
@@ -390,6 +392,7 @@ func (s *Server) config() setup.Config {
 // are answered no, its pair's timers and its plan rounds stop) and the
 // clients drop it.
 func (s *Server) forgetWork(id string) {
+	s.activity.Delete(id)
 	s.dropApprovals(id)
 	s.forgetPair(id)
 	s.forgetPlans(id)
@@ -702,6 +705,10 @@ func (s *Server) Start(id string) (api.Work, error) {
 // folder with the same settings. It carries on the last conversation there
 // when Claude kept one, and otherwise starts afresh with the first prompt.
 func (s *Server) Resume(id string) (api.Work, error) {
+	return s.resume(id, false)
+}
+
+func (s *Server) resume(id string, fresh bool) (api.Work, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	w, err := s.Store.Get(id)
@@ -710,6 +717,21 @@ func (s *Server) Resume(id string) (api.Work, error) {
 	}
 	if w.Status != api.StatusEnded {
 		return w, badRequestf("work %s is %s, not ended", id, w.Status)
+	}
+	previous := w.AgentSessionID
+	if terminalAgent(w.Agent) {
+		if !fresh && previous == "" {
+			return w, conflict("No conversation ID was reported. Start a new conversation in this work to continue.")
+		}
+		if _, err := agentPath(w.Agent); err != nil {
+			return w, err
+		}
+		if fresh {
+			if err := s.Store.SetAgentSessionID(w.ID, ""); err != nil {
+				return w, err
+			}
+			w.AgentSessionID = ""
+		}
 	}
 	// An ended agent's session is normally gone; make sure.
 	_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
@@ -729,6 +751,9 @@ func (s *Server) Resume(id string) (api.Work, error) {
 	}
 	if err := s.start(w, command, prompt); err != nil {
 		_ = s.setStatus(id, api.StatusEnded, "")
+		if fresh && previous != "" {
+			_ = s.Store.SetAgentSessionID(id, previous)
+		}
 		return api.Work{}, err
 	}
 	w, err = s.Store.Get(id)
@@ -974,6 +999,17 @@ func (s *Server) AddRepo(id, name string) (api.Work, error) {
 	}
 	cfg := s.config()
 	ref, ok := cfg.Repo(name)
+	if !ok && terminalAgent(w.Agent) {
+		if !workdirRepoName(name) {
+			return api.Work{}, badRequestf("invalid repo name %q", name)
+		}
+		if !w.Plain {
+			ref, ok, err = s.learnWorkdirRepo(name)
+			if err != nil {
+				return api.Work{}, err
+			}
+		}
+	}
 	cloned := false
 	if !ok {
 		// On a joined machine, a repo the main has is cloned here.
@@ -986,6 +1022,9 @@ func (s *Server) AddRepo(id, name string) (api.Work, error) {
 		}
 	}
 	if !ok {
+		if terminalAgent(w.Agent) {
+			return api.Work{}, badRequestf("Lasagna doesn't know a repo called %q. Call work_get to see the shared checkouts available to this work.", name)
+		}
 		var names []string
 		for _, r := range cfg.Repos {
 			names = append(names, r.Name)
@@ -1370,6 +1409,7 @@ func (s *Server) reap() {
 	if err != nil && !tmux.NoServer(err) {
 		return
 	}
+	activity := map[string]int64{}
 	alive := map[string]bool{}
 	for _, n := range strings.Split(out, "\n") {
 		alive[n] = true
@@ -1379,12 +1419,13 @@ func (s *Server) reap() {
 	// killed, is found by its pane.
 	panes := map[string]bool{}
 	agents := map[string]string{}
-	if out, err := s.Tmux.Run("list-panes", "-a", "-F", "#{session_name}\t#{pane_id}\t#{@lasagna_agent}"); err == nil {
+	if out, err := s.Tmux.Run("list-panes", "-a", "-F", "#{session_name}\t#{pane_id}\t#{@lasagna_agent}\t#{window_activity}"); err == nil {
 		for _, l := range strings.Split(out, "\n") {
 			f := strings.Split(l, "\t")
-			if len(f) != 3 {
+			if len(f) != 4 {
 				continue
 			}
+			activity[f[1]], _ = strconv.ParseInt(f[3], 10, 64)
 			panes[f[1]] = true
 			if f[2] != "" {
 				agents[f[0]] = f[2]
@@ -1397,7 +1438,16 @@ func (s *Server) reap() {
 		}
 		agent, known := agents[w.Session]
 		if !alive[w.Session] || (known && !panes[agent]) {
+			s.activity.Delete(w.ID)
 			_ = s.setStatus(w.ID, api.StatusEnded, "")
+		} else if terminalAgent(w.Agent) && w.Status == api.StatusRunning && activity[agent] > 0 {
+			level := "quiet"
+			if time.Since(time.Unix(activity[agent], 0)) < 15*time.Second {
+				level = "active"
+			}
+			if prev, _ := s.activity.Swap(w.ID, level); prev != level {
+				s.publish("updated", w)
+			}
 		}
 	}
 }
@@ -1512,7 +1562,7 @@ func (s *Server) linkTicketHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) resumeHandler(w http.ResponseWriter, r *http.Request) {
-	wk, err := s.Resume(r.PathValue("id"))
+	wk, err := s.resume(r.PathValue("id"), r.URL.Query().Get("fresh") == "1")
 	reply(w, http.StatusOK, wk, err)
 }
 

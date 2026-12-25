@@ -151,3 +151,27 @@ func TestRerunKeepsSettings(t *testing.T) {
 		t.Fatalf("config after rerun: %+v", cfg)
 	}
 }
+
+func TestSetupWithoutClaude(t *testing.T) {
+	old := LookPath
+	defer func() { LookPath = old }()
+	LookPath = func(name string) (string, error) {
+		if name == "muse" {
+			return "/opt/bin/muse", nil
+		}
+		return "", exec.ErrNotFound
+	}
+	checks := Checks(func(string, string, ...string) (string, error) { return "", exec.ErrNotFound }, nil)
+	found := false
+	for _, check := range checks {
+		if strings.HasPrefix(check.Name, "claude") {
+			t.Fatal("required Claude despite installed Muse")
+		}
+		if check.Name == "lead agent" && check.OK && strings.Contains(check.Detail, "muse") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("Muse not detected")
+	}
+}

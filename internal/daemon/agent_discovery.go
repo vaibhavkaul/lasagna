@@ -3,11 +3,12 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"sync"
+
 	"github.com/vaibhavkaul/lasagna/internal/agents"
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
-	"net/http"
-	"sync"
 )
 
 type agentChoice struct {
