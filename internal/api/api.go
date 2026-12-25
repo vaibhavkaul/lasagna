@@ -20,8 +20,7 @@ const (
 	// StatusCompleted is a finished work's record: its agent stopped, its
 	// worktrees and folder removed, its summary, tickets, PRs and docs kept.
 	StatusCompleted = "completed"
-	// StatusQueued is a work made but not started: no agent and no session
-	// yet. Starting it (Enter on its card) gives it both.
+	// StatusQueued is a work waiting to start its lead agent.
 	StatusQueued = "queued"
 )
 
@@ -31,8 +30,12 @@ type Work struct {
 	ID      string `json:"id"`
 	Summary string `json:"summary"`
 	Folder  string `json:"folder"`
-	Session string `json:"session"`
-	Status  string `json:"status"`
+	Session string `json:"session"` // tmux session name
+	// Agent is the resolved lead agent's ID.
+	Agent string `json:"agent"`
+	// AgentSessionID is the lead agent's native conversation ID, when known.
+	AgentSessionID string `json:"agent_session_id,omitempty"`
+	Status         string `json:"status"`
 	// StatusDetail says what a work needing input is waiting on ("asks
 	// permission: Bash", "has a question for you"). Empty otherwise.
 	StatusDetail string `json:"status_detail,omitempty"`
@@ -390,6 +393,8 @@ type AddLink struct {
 type CreateWork struct {
 	Summary   string `json:"summary"`
 	JiraSpace string `json:"jira_space,omitempty"`
+	// Agent selects the lead agent. Empty uses the machine's default.
+	Agent string `json:"agent,omitempty"`
 	// Command runs in the work's folder; empty means claude.
 	Command string `json:"command,omitempty"`
 	// Hold makes the work without starting its agent, so images can be
@@ -1200,6 +1205,7 @@ type MoveBundle struct {
 	ID        string     `json:"id"`
 	From      string     `json:"from"`
 	Summary   string     `json:"summary"`
+	Agent     string     `json:"agent,omitempty"`
 	Tickets   []Ticket   `json:"tickets,omitempty"`
 	Links     []Link     `json:"links,omitempty"`
 	LinkedPRs []PR       `json:"linked_prs,omitempty"`

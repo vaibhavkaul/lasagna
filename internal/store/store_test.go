@@ -51,9 +51,9 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
-// A database made by v0.1.0 has no status_detail column: opening it adds
-// one, and the works in it keep their data.
-func TestOpenAddsStatusDetailToOldDatabase(t *testing.T) {
+// Opening a database made by v0.1.0 adds the missing columns and keeps
+// the works' data.
+func TestOpenMigratesOldDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "old.db")
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
@@ -80,6 +80,77 @@ func TestOpenAddsStatusDetailToOldDatabase(t *testing.T) {
 	}
 	if w.Summary != "Fix login" || w.StatusDetail != "has a question for you" {
 		t.Fatalf("work after the upgrade = %+v", w)
+	}
+	if w.Agent != "claude" || w.AgentSessionID != "" || w.Session != "w-1" {
+		t.Fatalf("migrated work agent = %q, conversation = %q, tmux session = %q", w.Agent, w.AgentSessionID, w.Session)
+	}
+}
+
+func TestWorkAgentSelectionPersists(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "l.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w, err := s.Insert(api.Work{ID: "implicit"}); err != nil || w.Agent != "claude" {
+		t.Fatalf("default lead agent = %q, %v", w.Agent, err)
+	}
+	if _, err := s.Insert(api.Work{ID: "codex", Agent: "codex", Status: api.StatusQueued}); err != nil {
+		t.Fatal(err)
+	}
+	// New works can use a different resolved machine default.
+	if _, err := s.Insert(api.Work{ID: "muse", Agent: "muse"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for id, agent := range map[string]string{"implicit": "claude", "codex": "codex", "muse": "muse"} {
+		if w, err := s.Get(id); err != nil || w.Agent != agent {
+			t.Errorf("Get(%q) lead agent = %q, %v, want %q", id, w.Agent, err, agent)
+		}
+	}
+}
+
+func TestWorkAgentSessionIDPersistsSeparatelyFromTmux(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "l.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := s.Insert(api.Work{ID: "w-1", Session: "tmux-w-1", Agent: "codex", AgentSessionID: "native-1"})
+	if err != nil || w.AgentSessionID != "native-1" || w.Session != "tmux-w-1" {
+		t.Fatalf("Insert: conversation = %q, tmux session = %q, err %v", w.AgentSessionID, w.Session, err)
+	}
+	if err := s.SetAgentSessionID("w-1", "native-2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	w, err = s.Get("w-1")
+	if err != nil || w.AgentSessionID != "native-2" || w.Session != "tmux-w-1" || w.Agent != "codex" {
+		t.Fatalf("after reopen: agent = %q, conversation = %q, tmux session = %q, err %v", w.Agent, w.AgentSessionID, w.Session, err)
+	}
+	if err := s.SetAgentSessionID("w-1", ""); err != nil {
+		t.Fatal(err)
+	}
+	var sessionID sql.NullString
+	if err := s.db.QueryRow(`SELECT agent_session_id FROM works WHERE id = 'w-1'`).Scan(&sessionID); err != nil || sessionID.Valid {
+		t.Fatalf("cleared conversation = %v, %v, want NULL", sessionID, err)
+	}
+	if err := s.SetAgentSessionID("missing", "native-3"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("SetAgentSessionID for missing work = %v, want %v", err, ErrNotFound)
 	}
 }
 
