@@ -1,8 +1,6 @@
 package daemon
 
 import (
-	"context"
-	"encoding/json"
 	"github.com/vaibhavkaul/lasagna/internal/agents"
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
@@ -51,23 +49,6 @@ func (s *Server) agentsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.localAgentsHandler(w, r)
-}
-
-func (s *Server) checkNodeAgent(ctx context.Context, n api.Node, id string) error {
-	res, err := s.callHTTP(ctx, n, api.NodeHTTP{Method: "GET", Path: "/agents"})
-	if err != nil {
-		return err
-	}
-	var list agentList
-	if res.Status != 200 || json.Unmarshal(res.Body, &list) != nil {
-		return errOldNode
-	}
-	for _, a := range list.Agents {
-		if string(a.ID) == id && a.Installed {
-			return nil
-		}
-	}
-	return badRequestf("%s is unavailable on %s", id, n.Name)
 }
 
 func (s *Server) setAgentHandler(w http.ResponseWriter, r *http.Request) {
