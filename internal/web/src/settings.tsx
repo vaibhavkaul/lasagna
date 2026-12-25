@@ -8,6 +8,7 @@ import { useState, useEffect } from 'preact/hooks';
 import { ls, api, enc, fail, Badge, Sheet, Switch, Dot, DotKind, copyText, useNow, ago, safeHref } from './common';
 import * as Look from './theme';
 import * as Use from './use';
+import { AgentSettings } from './agents';
 
 // ---- formatting ------------------------------------------------------------
 
@@ -127,7 +128,7 @@ export function Settings({ tab: asked, machines, nodes, works, host, onRefresh, 
         <span class="grow" />
         <button class="btn" onClick={onClose}>Done</button>
       </div>
-      {tab === 'use' && <UseSettings />}
+      {tab === 'use' && <UseSettings host={host} />}
       {tab === 'machines' && <MachinesSettings machines={machines} nodes={nodes} works={works} host={host} onRefresh={onRefresh} onPick={onPick} />}
       {tab === 'models' && <ModelsSettings />}
       {tab === 'web' && <WebSettings onLogout={onLogout} />}
@@ -154,7 +155,7 @@ const SWITCHES: [keyof Use.UseShow, string, string][] = [
 
 // The way Lasagna is used: a mode sets every switch to its preset, and each
 // switch can then be changed. Kept by the daemon, so every app matches.
-function UseSettings() {
+function UseSettings({ host }: { host: string }) {
   const u = Use.useUse();
   const [folder, setFolder] = useState(u.folder);
   useEffect(() => { Use.load(); }, []);
@@ -162,6 +163,7 @@ function UseSettings() {
   const set = (req: any) => Use.change(req).catch(fail);
   return (
     <div class="set-pad set-stack">
+      <AgentSettings host={host} />
       <div class="set-sub">
         <div class="set-sh">How do you use Lasagna?</div>
         <div class="themes" role="radiogroup" aria-label="Mode">

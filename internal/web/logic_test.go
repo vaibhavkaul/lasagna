@@ -41,6 +41,46 @@ func runChecks(t *testing.T, name, checks string) {
 	}
 }
 
+func TestAgentSelection(t *testing.T) {
+	runChecks(t, "agent_selection_check.ts", `
+import { activityLabel, agentName, agentReady, agentStatus, isClaude, selectedAgent, showTerminal, type Agent } from './agent-selection';
+const eq = (got: unknown, want: unknown) => {
+  if (got !== want) throw new Error(String(got) + ' != ' + String(want));
+};
+const claude: Agent = { id: 'claude', name: 'Claude Code', installed: false, sign_in: 'unknown', chat: true };
+const codex: Agent = { id: 'codex', name: 'Codex', installed: true, sign_in: 'unknown', chat: false };
+const muse: Agent = { id: 'muse', name: 'Muse', installed: true, sign_in: 'signed_out', chat: false };
+const agy: Agent = { id: 'agy', name: 'Antigravity', installed: true, sign_in: 'signed_in', chat: false };
+const local = { default: 'codex', agents: [claude, codex, muse] };
+const remote = { default: 'agy', agents: [agy] };
+eq(selectedAgent(local, ''), codex);
+eq(selectedAgent(local, 'muse'), muse);
+eq(selectedAgent(remote, ''), agy);
+eq(selectedAgent(remote, 'codex'), undefined);
+eq(selectedAgent(null, 'codex'), undefined);
+eq(agentReady(claude), false);
+eq(agentReady(codex), true);
+eq(agentReady(muse), false);
+eq(agentReady(agy), true);
+eq(agentStatus(claude), 'Unavailable');
+eq(agentStatus(codex), 'Sign-in unknown');
+eq(agentStatus(muse), 'Signed out');
+eq(agentStatus(agy), 'Signed in');
+eq(agentName(), 'Claude Code');
+eq(agentName('agy'), 'Antigravity');
+eq(isClaude({}), true);
+eq(showTerminal({}, false), false);
+eq(showTerminal({ agent: 'claude' }, true), true);
+eq(showTerminal({ agent: 'codex' }, false), true);
+eq(activityLabel({ agent: 'muse', status: 'running', activity: 'active' }), 'Active');
+eq(activityLabel({ agent: 'codex', status: 'running', activity: 'quiet' }), 'Quiet');
+eq(activityLabel({ agent: 'codex', status: 'ended', activity: 'quiet' }), '');
+eq(activityLabel({ agent: 'agy', status: 'queued', activity: 'active' }), '');
+eq(activityLabel({ status: 'working', activity: 'active' }), '');
+console.log('ok');
+`)
+}
+
 // TestWebLogic runs the web UI's page-free rules in node: the app's height
 // while a phone's keyboard is up, where an @mention goes, how approvals and
 // deliveries read, which pair items Send all takes, and the address kept
