@@ -1,7 +1,7 @@
 <h1 align="center">Lasagna</h1>
 
 <p align="center">
-  <b>Run a stack of Claude Code agents, on one Mac or several, without losing track of any of them.</b>
+  <b>Run Claude Code, Codex, Muse or Antigravity on one Mac or several, without losing track of any of them.</b>
 </p>
 
 <p align="center">
@@ -16,14 +16,14 @@
   <img src="docs/images/hero-pair-dark.png" alt="Lasagna for Mac: works on the left, an agent's chat in the middle, and on the right the pairing tab for Dana's review profile, a simulation with a robot badge on its avatar, noting an uncapped retry loop with Send to agent and Ignore" width="100%">
 </p>
 
-You've got five things on the go: a bug, two PRs waiting on review, a ticket nobody's started and a question for the platform team. Lasagna gives each one its own Claude, its own git worktrees and its own branch, and keeps its tickets, PRs, docs and screenshots together. One glance tells you which agent is working, which is done, and which is waiting for you to say yes.
+You've got five things on the go: a bug, two PRs waiting on review, a ticket nobody's started and a question for the platform team. Give each work its own lead agent, folder and branch, and keep its tickets, PRs, docs and screenshots together. Choose Claude Code, Codex, Muse or Antigravity when that CLI is installed on the machine that will run the work.
 
 ## Highlights
 
 | | |
 | --- | --- |
-| **One agent per piece of work** | Each work gets its own Claude, worktrees and branch, so agents never trip over each other. [More](#works) |
-| **Agents as a chat** | The Mac app shows each agent as a live chat, with approval cards, a `/` command menu, model and mode pickers and diffs. [More](#the-mac-app) |
+| **One agent per piece of work** | Choose Claude Code, Codex, Muse or Antigravity per work, with its own folder and branch. [More](#works) |
+| **Chat or terminal** | Claude Code has the full chat and approval experience. Other agents open in their native terminal. [More](#the-mac-app) |
 | **More machines, more agents** | Add your other Macs and send work to whichever has room. Settings > Machines shows each one's CPU, memory and room for more agents. [More](#more-machines) |
 | **Links itself** | Tickets, PRs, docs and screenshots attach to the right work as the agent goes. [More](#works) |
 | **Review profiles** | Simulations of how the people you work with review, built from GitHub. Agents plan with them in mind, and you can get a profile's take on a plan, diff or PR first. Never posted anywhere as the person. [More](#review-profiles) |
@@ -34,7 +34,7 @@ You've got five things on the go: a bug, two PRs waiting on review, a ticket nob
 
 ## Install
 
-You need macOS or Linux with [Claude Code](https://claude.com/product/claude-code), `git`, `tmux` 3.4+ and the GitHub CLI `gh`, logged in. Setup checks all of it and helps fix what's missing.
+You need macOS or Linux with `git`, `tmux` 3.4+ and the GitHub CLI `gh`, logged in. `lasagna setup` also checks Claude Code and helps fix its missing requirements. Other agent CLIs are optional and must be installed by you on each machine where you want to use them.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
@@ -46,7 +46,7 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 ## Contents
 
 - [Getting started](#getting-started)
-- [The Mac app](#the-mac-app): [chat](#a-live-chat-with-each-agent) · [commands and pickers](#commands-models-and-modes) · [other models](#other-models-brigade) · [diffs and PRs](#diffs-and-pull-requests) · [quick new work](#quick-new-work) · [shortcuts](#notifications-and-shortcuts)
+- [The Mac app](#the-mac-app): [Claude chat](#claudes-live-chat) · [commands and pickers](#commands-models-and-modes) · [other models](#other-models-brigade) · [diffs and PRs](#diffs-and-pull-requests) · [quick new work](#quick-new-work) · [shortcuts](#notifications-and-shortcuts)
 - [Works](#works): tickets, links, hand-offs, finishing · [messages to the agent](#messages-to-the-agent)
 - [Workflows](#workflows)
 - [Review profiles](#review-profiles): profiles, takes, [pairing](#pair-with-a-review-profile)
@@ -74,13 +74,27 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
    lasagna setup
    ```
 
-   It checks Claude, `gh`, tmux and git, makes sure each repo Lasagna knows has its mise config trusted and any git-crypt repo unlocked, and works out how to reach Jira. It never touches your Claude settings.
+   It checks Claude Code, `gh`, tmux and git, makes sure each repo Lasagna knows has its mise config trusted and any git-crypt repo unlocked, and works out how to reach Jira. It never touches your Claude settings. Lasagna does not install or sign in to Codex, Muse or Antigravity for you.
 
 3. **Launch.** On a Mac, open **Lasagna** from Applications or Spotlight, or run `lasagna` (or `lasagna app`). Elsewhere, `lasagna` starts the daemon and prints the web UI's link. The first time, the app asks how you use Lasagna: **Everyday work** starts right away; **Developer** asks where your code lives. Lasagna doesn't scan that folder: it learns each repo the first time a work edits in it, and clones repos a work needs there. Change it later in Settings > Your Lasagna.
 
-4. **Start your first work.** ⌘N in the app (or **New work** in the web UI), say what the work is, press Enter. A Claude starts on it straight away.
+4. **Start your first work.** ⌘N in the app (or **New work** in the web UI), say what the work is, choose an installed agent if you want to override the machine default, then press Enter.
 
 5. **Add more machines (optional).** Got another Mac? Join it in two commands: see [More machines](#more-machines).
+
+### Choose an agent
+
+Set a default for this machine in **Settings > Agents** on Mac or **Settings > Your Lasagna** on the web. New work uses that choice unless you select another in its form. The CLI accepts the same per-work choice:
+
+```sh
+lasagna work new "Fix invoice retries" --agent codex
+```
+
+Use `claude`, `codex`, `muse` or `agy`. Lasagna checks the CLI on the machine that will run the work; a remote machine needs its own installation. Sign in by opening that CLI in a terminal on that machine, then refresh agent availability. Lasagna does not install or manage sign-in for the newer CLIs.
+
+Claude Code keeps Lasagna's chat, permission cards, plan mode, automatic write guard and Claude-specific workflow features. Codex, Muse and Antigravity run in their native terminal; they do not get Claude's chat, permission cards, plan mode, pairing, build-box routing or workflow-triggered typing. Their work instructions tell them to call `repo_add` before repository writes and to pause if it is unavailable. This relies on the agent following the instructions: Lasagna cannot prevent a non-Claude agent from writing to a shared checkout. Ordinary folders that are not repositories can be used directly.
+
+For newer agents, Lasagna stores the native conversation ID when the CLI reports it and uses that ID to resume. If no ID was reported, you can confirm **Start fresh** to keep the files and tickets and start another conversation. Child works inherit their parent’s agent unless you pick one explicitly.
 
 ## The Mac app
 
@@ -88,9 +102,9 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
   <img src="docs/images/chat-light.png" alt="The Mac app in light mode: the works sidebar, a chat with a table of the release PRs and a changes card, and the work's ticket, repo, PRs and reviewers on the right" width="100%">
 </p>
 
-The same works, with each agent shown as a chat. Lasagna reads Claude's transcript and lays it out as messages, collapsed tool calls ("Worked for 23s") and proper tables. The agents are still real Claude Code sessions in tmux, and ⌘T flips to the agent's terminal whenever you want it.
+The same works, with Claude Code shown as a chat and Codex, Muse and Antigravity in their native terminal. Every agent runs in tmux. The work list shows **Active** when terminal output changes, **Quiet** when the pane is open without recent output, and **Ended** when the pane exits. Quiet does not mean the work is finished.
 
-### A live chat with each agent
+### Claude's live chat
 
 <p align="center">
   <img src="docs/images/live-progress-dark.png" alt="A running command with a ticking timer, a subagent's calls nested under it, and a changes card" width="100%">
@@ -162,16 +176,16 @@ The app is ad-hoc signed. Installed by `install.sh` it opens straight away; down
 
 ## Works
 
-A *work* is one piece of work: a summary you can edit, a folder with one Claude in it, and any number of tickets, repos, PRs and docs.
+A *work* is one piece of work: a summary you can edit, a folder with one lead agent, and any number of tickets, repos, PRs and docs.
 
-- **Its own branch.** The first time Claude edits a repo, Lasagna gives that work its own worktree and branch, and refuses edits and git commands aimed at your main checkouts.
+- **Its own branch.** Claude's guard creates a worktree before edits and refuses writes aimed at a main checkout. Other agents are instructed to call `repo_add` and use its worktree before repository writes; this instruction is not an enforced guard.
 - **Tickets.** Put a key in the summary (`WEB-142 speed up login`) to link it, or name a Jira space to have one made. Lasagna uses `acli` if it's logged in, otherwise Claude's Atlassian connector.
 - **Links itself.** PRs the agent opens, pushes to or reviews, tickets it creates or edits, and artifacts, wiki pages and Google Docs it publishes appear in the work on their own.
-- **Screenshots.** Paste or drop them when you start a work, and Claude looks at them first.
+- **Screenshots.** Paste or drop them when you start a work. Claude reads them in chat; other agents receive the attachment path in their first prompt.
 - **PRs and tickets are Claude's.** The agent opens PRs with `gh pr create` and makes tickets with its own Jira tools, under Claude Code's permission mode, as it would outside Lasagna. Lasagna links them to the work.
 - **Hand-offs.** Tell Claude "make a new lasagna work for the flaky test" and it spins off a new work with a hand-off note and starts it. Say "queue it" or "for later" to leave it waiting for you.
 - **Finishing.** Complete a work and its agent stops, its worktrees and local branches go, and its summary, tickets, PRs and docs stay in History. If a branch holds work that isn't pushed anywhere, Lasagna says so and doesn't complete it.
-- **Nothing lost.** Quit the UI and the agents keep going. After a reboot, open a work and its Claude picks up the same conversation.
+- **Resume.** Quit the UI and agents keep going. After a restart, Lasagna reattaches to a live pane or resumes the saved native conversation ID when available. It does not replay chat history or guess an ID.
 
 ### Messages to the agent
 
@@ -179,7 +193,7 @@ A *work* is one piece of work: a summary you can edit, a folder with one Claude 
   <img src="docs/images/delivery-dark.png" alt="Three Before PR cards whose findings went to the agent: one still Sending to the agent, one Sent to the agent with a quiet Send again, and one that Didn't reach the agent, with a Send again button" width="70%">
 </p>
 
-Lasagna sends agents messages of its own: a Before round's findings, the concerns on a plan, a take's findings to fix, what a pairing review profile noted, a workflow's words and the note for a new screenshot. Each one is a delivery:
+For Claude works, Lasagna sends messages of its own: a Before round's findings, the concerns on a plan, a take's findings to fix, what a pairing review profile noted, a workflow's words and the note for a new screenshot. Each one is a delivery:
 
 - It goes in only at the agent's prompt, once the agent has finished its turn and its input box is empty, so it never types over a draft of yours.
 - It counts as delivered only when the agent's transcript shows a turn with it. Until then the card says **Sending to the agent…**, then **Sent to the agent**.
@@ -196,7 +210,7 @@ A workflow is a rule of your own: "when X happens to a work, do Y". Open **Workf
 
 - **When:** a plan is ready, PR opened, ready for review, new review comments, changes requested, approved, merged, closed without merging, checks failed or passed, a ticket's status changed (to any status, or a named one), or a ticket linked. Lasagna sees these between two polls of a work's PRs and tickets, so a work it has only just seen, or the first poll after a restart, fires nothing.
 - **In:** any work, a repo, tickets with a prefix (`BIL-`), or a machine.
-- **Do, in order:** tell the agent (with `{pr}` `{pr_url}` `{repo}` `{branch}` `{ticket}` `{ticket_status}` `{work}` `{ci_failures}`; it waits until the agent is free), have another model review the PR, request a reviewer, notify you, move the ticket, pin or unpin the work, mark it complete (never with unsaved changes), or switch its build box. **Get a review profile's take** names one or more built review profiles ("Get a take from Dana's and Priya's profiles"); their takes run side by side.
+- **Do, in order:** tell a Claude agent (with `{pr}` `{pr_url}` `{repo}` `{branch}` `{ticket}` `{ticket_status}` `{work}` `{ci_failures}`; it waits until Claude is free), have another model review the PR, request a reviewer, notify you, move the ticket, pin or unpin the work, mark it complete (never with unsaved changes), or switch its build box. **Get a review profile's take** names one or more built review profiles ("Get a take from Dana's and Priya's profiles"); their takes run side by side.
 - **Ask me first** puts a "wants to run" card in the work's chat with **Run now** and **Skip**. **Once per PR** (on by default) fires a rule at most once per PR and trigger, and no rule fires more than five times an hour on one work.
 - Each firing shows in the work's chat as a card saying why it ran and what it did. The web UI has the same page and cards.
 - Rules live in `~/.lasagna/workflows.yaml` on your main machine, and joined machines fire them for their own works. From a terminal: `lasagna workflow list|triggers|add "<sentence>"|on <name>|off <name>|rm <name>`.
@@ -210,7 +224,7 @@ A workflow is a rule of your own: "when X happens to a work, do Y". Open **Workf
   </tr>
 </table>
 
-Turn on **Plan mode** when you start a work (the New work sheet, the web UI's form, or `lasagna work new "…" --plan`) and its agent starts in Claude Code's plan mode: it shows you a plan before writing any code. The sheet remembers the last choice for the repo the summary names. While the agent plans, the work's header shows a **Plan mode** pill, and the sidebar says **Plan ready** once a plan waits for you.
+**Plan mode is a Claude Code feature.** Turn it on when you start a Claude work (the New work sheet, the web UI's form, or `lasagna work new "…" --plan`) and Claude shows you a plan before writing code. The sheet remembers the last choice for the repo the summary names. While Claude plans, the work's header shows a **Plan mode** pill, and the sidebar says **Plan ready** once a plan waits for you.
 
 When the agent presents its plan, Claude Code shows its own plan dialog, and the plan comes as a card above the composer too. Answer it in the terminal, or on the card: **Approve** answers the dialog the "manually approve edits" way, so it never turns on a looser mode for you, and **Send back** keeps planning with what you write. **Get takes** asks review profiles for their take on the plan, there and then.
 
@@ -316,12 +330,12 @@ Got a Mac mini under the desk, a Studio, an old laptop? Add them as Lasagna mach
   </tr>
 </table>
 
-Settings > Machines (⇧⌘M) lists your **Lasagna machines** (this Mac and every joined one, each running Lasagna with its own Claude and agents) and your **build boxes**. A Lasagna machine shows its CPU, memory, disk and battery, what it's running, and roughly how many more agents it has room for. New work shows that room under each **Run on** choice.
+Settings > Machines (⇧⌘M) lists your **Lasagna machines** (this Mac and every joined one, with their installed agent CLIs) and your **build boxes**. A Lasagna machine shows its CPU, memory, disk and battery, what it's running, and roughly how many more agents it has room for. New work shows that room under each **Run on** choice. Agent availability and defaults are per machine.
 
 To add one, set it up while you're sitting at it, then join it to your main Mac:
 
 ```sh
-# on the new Mac: install and check it, so its own Claude and gh work
+# on the new Mac: install and check it, then install any other agent CLI you want to use there
 curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
 lasagna setup
 
@@ -336,11 +350,11 @@ The part after the dot pins your main Mac's own certificate: the new Mac checks 
 
 - The new Mac dials out to the main one, so the main never needs its address. Its works appear on the main tagged `on mini`, live, and you drive them as if they were local: chat, terminal, approvals, diffs, completing.
 - If it drops off, its works go grey and pick up again when it's back. Nothing on the main ever stops an agent there.
-- Its agents use its own Claude and GitHub logins. When one expires, type `/login` in that work from the main, or run `claude auth login` on that Mac. Settings > Machines and `lasagna node ls` warn you.
+- Agents use the logins on the machine where they run. Sign in to Claude or another CLI in that machine's terminal; Lasagna does not manage sign-in for Codex, Muse or Antigravity. GitHub access uses that machine's `gh` login.
 - `lasagna node ls` lists machines, `lasagna node remove <name>` cuts one off (its certificate and token stop working), and `lasagna join --leave` disconnects a machine from its side.
 - A machine that joined before connections were encrypted keeps working, unencrypted, with a warning in `lasagna node ls` and Settings > Machines until you join it again (`lasagna node invite --name <name>`, then the command there). Cloud machines move over on their own.
 - Settings > Machines shows each machine's version. When one is behind, **Update** runs `lasagna update` on it from here (the same as running it there: it restarts that machine's daemon, and its agents keep running), and **Update all** does every machine that's behind. One update runs at a time on a machine. A machine on a release from before this was added says to update it on that machine.
-- **Move a work to another machine** with **Move to mini…** in the work's menu, while its agent is idle or ended. Its branches are pushed, the work is made again there with the same summary, tickets, docs, pin and build box (when that machine has the provider), on the same branches, and a fresh agent starts with a note in its CLAUDE.md saying where the work came from. The copy it left is completed, its folder and worktrees kept. Uncommitted changes stop the move: commit them first. If the other machine already has a branch of the same name with commits that were never pushed, the move sheet shows them before anything happens, and **Replace its branch and move** keeps those commits on a local `lasagna/backup/<branch>-<date>-<time>` branch there, removes a stale worktree it's checked out in (unless that has uncommitted changes), and moves; nothing but the work's own branches is pushed. Both machines need the repos, and a Lasagna with this feature. You can also ask the work's agent ("keep this going on mini"): Claude Code asks your OK for the call as it does for any tool, Lasagna checks the move as the Move sheet does and puts a card in the chat saying where it goes and why, and the work moves when the agent finishes its turn. Until then the work shows **Moving to mini after this turn** with **Cancel move**; a move that fails leaves the work where it was and says why in its chat. A work moved to the main machine this way still waits there for you to start it.
+- **Move a work to another machine** with **Move to mini…** in the work's menu, while its agent is idle or ended. The destination must have the work's selected CLI installed. Its branches are pushed, the work is made again there with the same summary, tickets, docs, pin and build box (when that machine has the provider), on the same branches, and the selected agent starts with a note in its instruction file saying where the work came from. The copy it left is completed, its folder and worktrees kept. Uncommitted changes stop the move: commit them first. If the other machine already has a branch of the same name with commits that were never pushed, the move sheet shows them before anything happens, and **Replace its branch and move** keeps those commits on a local `lasagna/backup/<branch>-<date>-<time>` branch there, removes a stale worktree it's checked out in (unless that has uncommitted changes), and moves; nothing but the work's own branches is pushed. Both machines need the repos, and a Lasagna with this feature. Asking an agent to move its work and the end-of-turn approval are Claude-specific. A move that fails leaves the work where it was. A work moved to the main machine from a node waits there for you to start it.
 
 ### Cloud machines
 
@@ -437,7 +451,7 @@ The choice is one per machine (`appearance.theme` and `appearance.mode` in `~/.l
 
 ## What the agent can do
 
-Each work's Claude can read the folder where your code lives, including its `CLAUDE.md`, and has a few Lasagna tools:
+Each work's agent gets instructions in `CLAUDE.md` or `AGENTS.md` and can use Lasagna's MCP tools. Tool availability differs by agent; Claude-only operations remain available only on Claude works.
 
 | Tool | Does |
 | --- | --- |
@@ -452,7 +466,7 @@ Each work's Claude can read the folder where your code lives, including its `CLA
 | `work_move` | Moves the work to another of your machines when you ask it to, after Claude Code asks for your OK; the move starts once the agent ends its turn |
 | `box_read`, `box_find`, `box_grep` | Read, list and search build output that stays on the work's build box |
 
-Scripts and other agents can drive the same thing from the command line: `lasagna work new|list|show|summary|link-ticket|attach|complete` (see `lasagna --help`).
+Create and manage work from the command line with `lasagna work new|list|show|summary|link-ticket|attach|complete`; `work new` accepts `--agent <id>` (see `lasagna --help`).
 
 ## Updating, stopping, removing
 
@@ -473,9 +487,9 @@ Scripts and other agents can drive the same thing from the command line: `lasagn
 
 ## How it works
 
-One daemon per machine owns the works. Each work is a folder with git worktrees in it and a tmux session running its Claude, and the state lives in SQLite under `~/.lasagna`. The Mac app and the web UI stream each agent's pane from there.
+One daemon per machine owns the works. Each work is a folder with its lead agent's instructions and a tmux session running the selected CLI; the state lives in SQLite under `~/.lasagna`. The Mac app and web UI stream each agent's pane from there.
 
-The Mac app, the web UI and the CLI all talk to the daemon over one API (HTTP, plus WebSockets for live events and terminal streams). Claude Code hooks report each agent's status and `lasagna mcp` serves its tools. Both are handed to each agent when it starts, so your own `~/.claude/settings.json` is never edited.
+The Mac app, web UI and CLI talk to the daemon over one API (HTTP, plus WebSockets for live events and terminal streams). Claude Code hooks provide richer status and the automatic write guard. Other agents use terminal output for Active/Quiet/Ended and receive per-work MCP configuration. Lasagna never edits your `~/.claude/settings.json`.
 
 More detail: [docs/install-and-onboarding.md](docs/install-and-onboarding.md) and [docs/mac-app.md](docs/mac-app.md).
 

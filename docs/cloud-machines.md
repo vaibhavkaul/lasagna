@@ -1,6 +1,6 @@
 # Cloud Lasagna machines: daemon API
 
-A **cloud Lasagna machine** is a box that runs agents, not only builds: Lasagna, Claude Code, gh and tmux are installed on it, its daemon joins this Mac as a node, and works run there like on any joined Mac. It is one of:
+A **cloud Lasagna machine** is a box that runs agents, not only builds: Lasagna, Claude Code, gh and tmux are installed on it, its daemon joins this Mac as a node, and works run there like on any joined Mac. Codex, Muse and Antigravity are not installed or signed in by Lasagna; install and sign in to a CLI yourself on the machine before selecting it. It is one of:
 
 - a box at a provider (Daytona for now): a new one, a build box turned into a machine, or a sandbox made elsewhere and adopted (Lasagna adds its labels);
 - a host from `~/.ssh/config` (provider `ssh`), which Lasagna can't start or stop.
@@ -17,6 +17,10 @@ A machine goes through four stages, in order. Each is safe to run again, and `PO
 | `connect` | starts the box's daemon (a systemd unit where it can, which leaves the agents' tmux running when the daemon restarts), opens the way back to this Mac, and joins it as a node | no |
 | `signin` | GitHub and Claude on the box | yes, until both are signed in |
 | `check` | runs `lasagna setup --checks-json --cloud` there | only when a required check fails |
+
+Agent discovery is per machine. A work can use a non-Claude agent only when that CLI is installed on its destination; a move checks this before transferring the work. In the Mac app or web UI, choose an agent in New Work or set that machine's default in Settings > Agents. Sign in by opening the CLI in a terminal on that machine, then refresh availability. Older Lasagna nodes that do not report agent availability cannot receive works explicitly assigned to a newer agent.
+
+Codex, Muse and Antigravity run in their native terminal and get per-work instructions and MCP configuration. They do not get Claude's chat, permission cards, plan mode or automatic write guard. Use `repo_add` before repository writes; the instruction to do this does not prevent edits in a shared checkout if an agent ignores it. Ordinary folders remain usable directly. Claude-specific setup and sign-in stages above still apply when using Claude.
 
 No repos are chosen up front. A machine's code folder is `~/work`. When a work moves there and the machine lacks one of its repos, `work.move.in` clones it from the origin the move carries (over https with the box's `gh` sign-in when it has one), runs `mise trust` and `mise install` when the repo has a mise config, and registers it; a git-crypt repo stays locked until its key comes. A work's agent asking for a repo the machine lacks (`repo_add`) gets the origin from the main with the `repo.origin` request and clones it the same way, then tells the main with `repo.cloned`. Either way the main then asks the user, on the work, whether to copy that repo's `.env` files and git-crypt key from the main's checkout (approval kind `repo_secrets`). Approved, they go in the body of `POST /works/{id}/repo-secrets` to the machine, which unlocks the checkout, decrypts the work's worktree and writes the `.env` files to both. Machines advertise this with the `clone-repos` feature; a work can't move to an older one that lacks a repo.
 
@@ -71,6 +75,8 @@ These wake a sleeping machine: opening, messaging or approving in a work there, 
 A message sent to a work there in the two minutes after a wake goes through the node's delivery ledger rather than straight to the terminal: it is typed in only when the agent shows its prompt, tried again if no turn starts, and marked failed (the app shows Send again) if the agent never gets to its prompt, for example because Claude is sitting on its sign-in screen. The send answers once the message is delivered or has failed, up to two and a half minutes.
 
 A work stuck starting because Claude isn't signed in on the machine doesn't count as busy, so a machine left signed out still sleeps.
+
+For terminal-only agents, **Active** and **Quiet** reflect recent terminal output while the pane remains open; **Ended** means the pane exited. Quiet does not establish that the agent finished or that the machine can sleep.
 
 `lasagna machine sleep <name> [--force]` sleeps a machine now.
 
