@@ -21,7 +21,7 @@ type Driver struct{}
 var _ agents.Driver = Driver{}
 
 func (Driver) Info() agents.Info {
-	return agents.Info{ID: agents.AGY, Name: "Antigravity", InstructionsFile: "AGENTS.md"}
+	return agents.Info{ID: agents.AGY, Name: "Antigravity (experimental)", InstructionsFile: "AGENTS.md"}
 }
 
 func (Driver) Discover(ctx context.Context) agents.Discovery {

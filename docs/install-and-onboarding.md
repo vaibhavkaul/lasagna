@@ -63,9 +63,10 @@ Lasagna resumes a saved native conversation ID when the agent reports one. If no
 
 | CLI | First launch and recovery |
 | --- | --- |
+| Claude Code 2.1.358 | Verified terminal startup, plan mode, MCP, write guard and exact resume with a local test server providing scripted model replies. Sign in to Claude Code in your terminal before use. |
 | Codex 0.180.0 | Trust the work folder and review the Lasagna hooks. The hooks capture the conversation ID, sometimes only after the first prompt. This version accepts per-work MCP overrides via `-c` but warns that this mechanism is deprecated. |
 | Muse 1.5.5 | Trust the workspace. The MCP connection supplies the conversation ID. Login status may show as unknown even when Muse works. |
-| Antigravity 1.6.4 | The first turn can start before MCP tools are available. Open `/mcp`, check that Lasagna is connected, then ask the agent to run `work_get` before continuing. Lasagna never resends the task automatically. |
+| Antigravity 1.6.4 (experimental) | The first turn can start before MCP tools are available. Open `/mcp`, check that Lasagna is connected, then ask the agent to run `work_get` before continuing. Lasagna never resends the task automatically. |
 
 
 **Repos are learned, not scanned.** Claude's guard can register a checkout on its first write and make the work's worktree. For other agents, call `repo_add` before repository edits and use the returned worktree. A repo a work needs on a machine that lacks it is cloned into that machine's code folder; see [cloud-machines.md](cloud-machines.md).

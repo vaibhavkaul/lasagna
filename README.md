@@ -1,7 +1,7 @@
 <h1 align="center">Lasagna</h1>
 
 <p align="center">
-  <b>Run Claude Code, Codex, Muse or Antigravity on one Mac or several, without losing track of any of them.</b>
+  <b>Run Claude Code, Codex or Muse on one Mac or several, without losing track of any of them.</b>
 </p>
 
 <p align="center">
@@ -84,6 +84,8 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 
 ### Choose an agent
 
+**Antigravity is experimental.** If its first turn cannot find Lasagna tools, open `/mcp` and check that Lasagna is connected. Ask it to run `work_get` before continuing. This can also happen after resuming.
+
 Set a default for this machine in **Settings > Agents** on Mac or **Settings > Your Lasagna** on the web. New work uses that choice unless you select another in its form. The CLI accepts the same per-work choice:
 
 ```sh
@@ -125,7 +127,7 @@ The same works, with Claude Code shown as a chat and Codex, Muse and Antigravity
 
 ### Other models (brigade)
 
-Claude leads each work, and with [brigade](https://github.com/sddamico/brigade) set up it can hand tasks to other models in their own CLIs: sol in Codex, neon in Antigravity and the rest of brigade's roster. Ask for a second opinion, a review or some research in parallel, and the reply comes back into the chat as its own card, with the model it ran on.
+When Claude leads a work, with [brigade](https://github.com/sddamico/brigade) set up it can hand tasks to other models in their own CLIs: sol in Codex, neon in Antigravity and the rest of brigade's roster. Ask for a second opinion, a review or some research in parallel, and the reply comes back into the chat as its own card, with the model it ran on.
 
 - **Settings > Models** shows what's set up (brigade, Codex CLI, Antigravity CLI) with the commands to install and log in to what's missing, brigade's roster with what each model is best for and whether it has room now, and which helpers works may use.
 - New work has a **Helpers** switch to turn them off for one work.
