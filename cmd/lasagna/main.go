@@ -77,7 +77,7 @@ const usage = `lasagna
                                            version the last update replaced
 
 for scripts and agents (the UI does all of this for you):
-  lasagna work new "<summary>" [--jira SPACE] [--command CMD] [--queue] [--plan] [--handoff-file F] [--parent ID] [--node NAME] [--pair LOGIN]
+  lasagna work new "<summary>" [--agent ID] [--jira SPACE] [--command CMD] [--queue] [--plan] [--handoff-file F] [--parent ID] [--node NAME] [--pair LOGIN]
                                            start a piece of work; keys in the summary are linked,
                                            else --jira creates a ticket in that Jira space
   lasagna work list                        list the works

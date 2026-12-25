@@ -135,6 +135,7 @@ var columns = []struct{ table, name, decl string }{
 	{"works", "completed_at", "INTEGER NOT NULL DEFAULT 0"},
 	{"works", "agent", "TEXT NOT NULL DEFAULT 'claude'"},
 	{"works", "agent_session_id", "TEXT"},
+	{"works", "agent_launch_id", "TEXT"},
 	{"works", "parent_id", "TEXT NOT NULL DEFAULT ''"},
 	{"works", "handoff", "TEXT NOT NULL DEFAULT ''"},
 	{"works", "ticket_space", "TEXT NOT NULL DEFAULT ''"},
@@ -1133,4 +1134,18 @@ func (s *Store) DeleteNode(id string) error {
 		return ErrNoNode
 	}
 	return nil
+}
+
+// BeginAgentLaunch keeps the correlation token across daemon restarts so a
+// late hook from an old pane cannot take over a work's conversation.
+func (s *Store) BeginAgentLaunch(id, launch string) error {
+	return s.exec("UPDATE works SET agent_launch_id=? WHERE id=?", launch, id)
+}
+
+// RecordLead binds the first matching ID atomically. A helper or stale launch
+// cannot overwrite a binding. Claude's /clear starts a new native session.
+func (s *Store) RecordLead(id, agent, launch, session string, clear bool) error {
+	_, err := s.db.Exec(`UPDATE works SET agent_session_id=? WHERE id=? AND agent=? AND agent_launch_id=?
+ AND status NOT IN ('completed','ended','queued') AND (agent_session_id IS NULL OR ?)`, session, id, agent, launch, clear)
+	return err
 }

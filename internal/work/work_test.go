@@ -128,6 +128,65 @@ func TestClaudeMD(t *testing.T) {
 	}
 }
 
+func TestInstructionFileSelection(t *testing.T) {
+	for _, tc := range []struct {
+		agent string
+		want  string
+	}{
+		{"", "CLAUDE.md"},
+		{"claude", "CLAUDE.md"},
+		{"legacy-custom-command", "CLAUDE.md"},
+		{"codex", "AGENTS.md"},
+		{"muse", "AGENTS.md"},
+		{"agy", "AGENTS.md"},
+	} {
+		if got := InstructionsFile(api.Work{Agent: tc.agent}); got != tc.want {
+			t.Errorf("InstructionsFile(%q) = %q, want %q", tc.agent, got, tc.want)
+		}
+	}
+}
+
+func TestNonClaudeInstructionsAndNotes(t *testing.T) {
+	dir := t.TempDir()
+	w := api.Work{ID: "w-2", Agent: "muse", Summary: "Fix the invoice retry", Folder: dir}
+	for _, note := range []struct{ name, body string }{
+		{MovedNote, "Moved from another machine."},
+		{HelpersNote, "Helper roster note."},
+		{ReviewersNote, "Reviewer preferences."},
+		{PairNote, "Pairing instructions."},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, note.name), []byte(note.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := WriteClaudeMD(w); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "AGENTS.md")
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Lasagna work w-2", "Fix the invoice retry", "call the lasagna `repo_add` tool",
+		"pause repository edits and report the problem", "Ordinary folders that are not repositories can be used directly",
+		"does not automatically guard", "or route its terminal commands to a build box",
+		"Moved from another machine.", "Helper roster note.", "Reviewer preferences.", "Pairing instructions.",
+	} {
+		if !strings.Contains(string(got), want) {
+			t.Fatalf("AGENTS.md lacks %q:\n%s", want, got)
+		}
+	}
+	for _, forbidden := range []string{"CLAUDE.md", "hook guard", "Lasagna sends them there", "--add-dir"} {
+		if strings.Contains(string(got), forbidden) {
+			t.Fatalf("AGENTS.md contains Claude-only or automatic-routing text %q:\n%s", forbidden, got)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "CLAUDE.md")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected CLAUDE.md was written (stat error %v)", err)
+	}
+}
+
 func TestAttachmentsInFirstPrompt(t *testing.T) {
 	w := api.Work{ID: "w-1", Summary: "Login is cut off"}
 	if got := FirstPromptFrom(w, ""); got != "Login is cut off" {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -408,5 +409,10 @@ func Run(ctx context.Context) error {
 		return errors.New("lasagna mcp runs inside a work: LASAGNA_WORK and LASAGNA_HOOK_SOCKET are not set")
 	}
 	c := client.Socket(socket)
+	if id := os.Getenv("MUSE_SESSION_ID"); id != "" && os.Getenv("LASAGNA_LAUNCH_ID") != "" {
+		report, cancel := context.WithTimeout(ctx, time.Second)
+		_ = c.WithContext(report).Hook(api.Hook{Work: workID, LaunchID: os.Getenv("LASAGNA_LAUNCH_ID"), Event: "agent-muse", Payload: map[string]any{"session_id": id}})
+		cancel()
+	}
 	return New(func(ctx context.Context) Backend { return c.WithContext(ctx) }, workID).Run(ctx, &mcp.StdioTransport{})
 }

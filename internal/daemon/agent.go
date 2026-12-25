@@ -107,13 +107,13 @@ func writeJSONFile(path string, v any) error {
 // work dir to read from, Lasagna's tools, and the settings. --add-dir and
 // --mcp-config each take several values, so each is followed by another
 // option and never by the prompt.
-func (s *Server) claudeFlags(w api.Work, workdir string) (string, error) {
+func (s *Server) claudeFlags(w api.Work, workdir string) ([]string, error) {
 	var flags []string
 	if workdir != "" {
-		flags = append(flags, "--add-dir", tmux.Quote(workdir))
+		flags = append(flags, "--add-dir", workdir)
 	}
 	if s.HookSocket == "" {
-		return strings.Join(flags, " "), nil
+		return flags, nil
 	}
 	mcp := filepath.Join(s.StateDir, "mcp", w.ID+".json")
 	cfg := MCPConfig(s.Exe, w.ID, s.HookSocket)
@@ -121,14 +121,14 @@ func (s *Server) claudeFlags(w api.Work, workdir string) (string, error) {
 		cfg["mcpServers"].(map[string]any)["brigade"] = helpers.MCPServer(path)
 	}
 	if err := writeJSONFile(mcp, cfg); err != nil {
-		return "", err
+		return nil, err
 	}
 	settings := filepath.Join(s.StateDir, "claude-settings.json")
 	if err := writeJSONFile(settings, Settings(s.Exe)); err != nil {
-		return "", err
+		return nil, err
 	}
-	flags = append(flags, "--mcp-config", tmux.Quote(mcp), "--settings", tmux.Quote(settings))
-	return strings.Join(flags, " "), nil
+	flags = append(flags, "--mcp-config", mcp, "--settings", settings)
+	return flags, nil
 }
 
 // Repos lists the work dir's repos.

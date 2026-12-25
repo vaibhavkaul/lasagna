@@ -196,6 +196,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	s.updateRoutes(mux, guard)
 	s.machineRoutes(mux, guard)
 	s.voiceRoutes(mux, guard)
+	mux.HandleFunc("GET /agents", guard(s.agentsHandler))
+	mux.HandleFunc("PUT /agents", guard(s.setAgentHandler))
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "socket": s.Tmux.Socket,
 			"version": s.Version, "latest_version": s.LatestVersion(),
@@ -462,6 +464,10 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 			return api.Work{}, fmt.Errorf("parent work %s: %w", req.ParentID, err)
 		}
 	}
+	agentID, err := s.chooseAgent(req, cfg.DefaultAgent)
+	if err != nil {
+		return api.Work{}, err
+	}
 	var mate api.Teammate
 	if req.Pair != "" {
 		if cfg.Remote.Main != "" {
@@ -539,7 +545,7 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	}
 	command := req.Command
 	if command == "" {
-		command = "claude"
+		command = agentID
 	}
 	if req.PlanMode && isClaude(command) {
 		command += " " + planModeFlag
@@ -551,7 +557,7 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	if req.Queue {
 		status = api.StatusQueued
 	}
-	if _, err := s.Store.Insert(api.Work{ID: id, Summary: summary, Folder: folder, Session: id, Status: status,
+	if _, err := s.Store.Insert(api.Work{ID: id, Summary: summary, Folder: folder, Session: id, Agent: agentID, Status: status,
 		ParentID: req.ParentID, Handoff: strings.TrimSpace(req.Handoff), TicketSpace: ticketSpace, Plain: plain}); err != nil {
 		_ = s.removeFolder(api.Work{Folder: folder})
 		return api.Work{}, err
@@ -663,14 +669,13 @@ func (s *Server) Start(id string) (api.Work, error) {
 		return w, nil
 	}
 	if queued {
-		// A queued work waits through daemon restarts, so its agent is
-		// always Claude.
-		command = "claude"
+		// Queued works keep the originally selected agent across restarts.
+		command = w.Agent
 		if s.takePlanMode(id) {
 			command += " " + planModeFlag
 		}
 		status := api.StatusRunning
-		if s.HookSocket != "" {
+		if !terminalAgent(w.Agent) && s.HookSocket != "" {
 			status = api.StatusStarting
 		}
 		if err := s.setStatus(id, status, ""); err != nil {
@@ -708,12 +713,15 @@ func (s *Server) Resume(id string) (api.Work, error) {
 	}
 	// An ended agent's session is normally gone; make sure.
 	_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
-	command, prompt := "claude", s.firstPrompt(w)
-	if HasConversation(w.Folder) {
+	command, prompt := w.Agent, s.firstPrompt(w)
+	if w.AgentSessionID != "" || terminalAgent(w.Agent) {
+		// No automatic replay when trust was declined or the first turn never started.
+		prompt = ""
+	} else if HasConversation(w.Folder) {
 		command, prompt = "claude --continue", ""
 	}
 	status := api.StatusRunning
-	if s.HookSocket != "" {
+	if !terminalAgent(w.Agent) && s.HookSocket != "" {
 		status = api.StatusStarting
 	}
 	if err := s.setStatus(id, status, ""); err != nil {
@@ -879,49 +887,12 @@ func repoRefs(cfg setup.Config) []work.RepoRef {
 // start opens the work's tmux session with the lead agent, its only pane.
 // Claude is given prompt as its first message.
 func (s *Server) start(w api.Work, command, prompt string) error {
-	var env []string
-	if isClaude(command) && s.HookSocket != "" {
+	if !terminalAgent(w.Agent) && isClaude(command) && s.HookSocket != "" {
 		s.watchStart(w.ID, command, prompt)
 	}
-	if isClaude(command) {
-		workdir := s.config().Workdir
-		if w.Plain {
-			workdir = ""
-		}
-		flags, err := s.claudeFlags(w, workdir)
-		if err != nil {
-			return err
-		}
-		if flags != "" {
-			command += " " + flags
-		}
-		if workdir != "" {
-			// Load the work dir's own CLAUDE.md, which --add-dir alone skips.
-			env = append(env, "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1")
-		}
-		if strings.TrimSpace(prompt) != "" {
-			// A positional prompt starts the interactive session with it as
-			// the first message; the hooks still run. A leading space keeps
-			// a summary that starts with "-" from reading as a flag.
-			if strings.HasPrefix(prompt, "-") {
-				prompt = " " + prompt
-			}
-			command += " " + tmux.Quote(prompt)
-		}
-		path := s.ClaudeConfig
-		if path == "" {
-			path = work.ClaudeConfigPath()
-		}
-		if err := work.PreTrust(path, w.Folder); err != nil {
-			return fmt.Errorf("pre-trusting %s for Claude: %w", w.Folder, err)
-		}
-		// By its absolute path: whichever claude the tmux server's PATH
-		// finds first may be another, older or quarantined one.
-		command = claudeCommand(command)
-	}
-	env = append(env, "LASAGNA_WORK="+w.ID)
-	if s.HookSocket != "" {
-		env = append(env, "LASAGNA_HOOK_SOCKET="+s.HookSocket)
+	command, env, err := s.leadCommand(w, command, prompt)
+	if err != nil {
+		return err
 	}
 	env = append(env, s.PaneEnv...)
 	args := []string{"new-session", "-d", "-s", w.Session, "-c", w.Folder, "-x", "220", "-y", "60", "-P", "-F", "#{pane_id}"}
@@ -1290,6 +1261,14 @@ func looksLikeList(p string) bool {
 
 // Hook applies one hook event.
 func (s *Server) Hook(h api.Hook) error {
+	if strings.HasPrefix(h.Event, "agent-") {
+		return s.recordLead(h, strings.TrimPrefix(h.Event, "agent-"))
+	}
+	if h.Event == "SessionStart" && h.LaunchID != "" {
+		if err := s.recordLead(h, "claude"); err != nil {
+			return err
+		}
+	}
 	// What waits to be sent goes in once this handler is done: Claude
 	// Code takes no input while its hook runs.
 	defer s.heardHook(h)

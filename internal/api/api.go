@@ -980,9 +980,10 @@ type Resize struct {
 
 // Hook is what `lasagna hook` posts for one Claude Code hook event.
 type Hook struct {
-	Work    string         `json:"work"`
-	Event   string         `json:"event"`
-	Payload map[string]any `json:"payload,omitempty"`
+	LaunchID string         `json:"launch_id,omitempty"`
+	Work     string         `json:"work"`
+	Event    string         `json:"event"`
+	Payload  map[string]any `json:"payload,omitempty"`
 }
 
 // Guard is what the PreToolUse guard hook asks the daemon about one tool
