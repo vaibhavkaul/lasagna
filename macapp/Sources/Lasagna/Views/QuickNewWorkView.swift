@@ -44,6 +44,9 @@ struct QuickNewWorkView: View {
             QuickPills(model: model)
                 .padding(.horizontal, 16)
                 .padding(.top, 14)
+            WorkAgentPicker(draft: draft)
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
             Rectangle().fill(QuickGlass.hairline).frame(height: 1)
                 .padding(.top, 14)
             footer
@@ -58,6 +61,7 @@ struct QuickNewWorkView: View {
                 .onAppear { onHeight(g.size.height) }
                 .onChange(of: g.size.height) { onHeight(g.size.height) }
         })
+        .task(id: [draft.node, String(model.focusToken)]) { await draft.loadAgents(store.client) }
     }
 
     private var header: some View {
@@ -71,7 +75,7 @@ struct QuickNewWorkView: View {
 
     private var footer: some View {
         HStack(spacing: 14) {
-            ForEach(QuickKey.hints(everyday: model.draft.everyday), id: \.key) { h in
+            ForEach(QuickKey.hints(everyday: model.draft.everyday || !model.draft.hasClaudeControls), id: \.key) { h in
                 HStack(spacing: 5) {
                     Text(h.key).font(.ui(size: 11, weight: .semibold)).foregroundStyle(Palette.muted)
                     Text(h.label).font(.ui(size: 11)).foregroundStyle(Palette.faint)
@@ -163,7 +167,7 @@ struct QuickPills: View {
     var body: some View {
         @Bindable var draft = model.draft
         FlowLayout(spacing: 8, lineSpacing: 8) {
-            let everyday = draft.everyday
+            let everyday = draft.everyday || !draft.hasClaudeControls
             if NewWorkSheet.picksMachine(store) {
             Menu {
                 Button { draft.node = "" } label: { check(draft.node.isEmpty, machineLine("This Mac", node: "")) }

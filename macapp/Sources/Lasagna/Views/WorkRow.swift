@@ -203,7 +203,7 @@ struct StatusPill: View {
         case .offline:
             label("Offline", symbol: "wifi.slash", Palette.faint)
         case .other:
-            Text(work.status.capitalized).foregroundStyle(Palette.faint)
+            Text(work.activityLabel ?? work.status.capitalized).foregroundStyle(Palette.faint)
         }
     }
 

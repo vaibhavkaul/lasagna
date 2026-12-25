@@ -197,16 +197,20 @@ struct WorkMenu: View {
             store.sheet = .addLink(work.id)
         }
         .disabled(work.isOffline)
-        Button("Show Terminal") {
-            store.reveal(work.id)
-            store.pane(for: work.id).showTerminal = true
+        if work.hasClaudeControls {
+            Button("Show Terminal") {
+                store.reveal(work.id)
+                store.pane(for: work.id).showTerminal = true
+            }
+            .disabled(work.isOffline)
         }
-        .disabled(work.isOffline)
         Button("Open Folder in Finder") { store.openFolder(work) }
             .disabled(work.isRemote || (work.folder ?? "").isEmpty)
-        Menu("Get a review profile's take") { TakeMenuItems(work: work) }
-        PairMenuItems(work: work)
-        ReviewMenuItems(work: work)
+        if work.hasClaudeControls {
+            Menu("Get a review profile's take") { TakeMenuItems(work: work) }
+            PairMenuItems(work: work)
+            ReviewMenuItems(work: work)
+        }
         Divider()
         AreaMenuItems(work: work)
         Divider()

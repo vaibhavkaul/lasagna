@@ -128,9 +128,11 @@ struct LasagnaCommands: Commands {
                 .keyboardShortcut(store.settings.newWorkHotKey.menuShortcut)
         }
         CommandMenu("Work") {
-            Button(pane.showTerminal ? "Show Chat" : "Show Terminal") { pane.showTerminal.toggle() }
-                .keyboardShortcut("t")
-                .disabled(current == nil || !(store.use.show.terminal || pane.showTerminal))
+            if current?.hasClaudeControls != false {
+                Button(pane.showTerminal ? "Show Chat" : "Show Terminal") { pane.showTerminal.toggle() }
+                    .keyboardShortcut("t")
+                    .disabled(current == nil || !(store.use.show.terminal || pane.showTerminal))
+            }
             Button("Edit Summary") { pane.editingSummary = true }
                 .keyboardShortcut("e")
                 .disabled(current == nil || current?.isOffline == true)

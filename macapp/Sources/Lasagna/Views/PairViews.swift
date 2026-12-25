@@ -10,7 +10,7 @@ struct RightPanel: View, Equatable {
     static func == (a: RightPanel, b: RightPanel) -> Bool { DetailsPanel(work: a.work) == DetailsPanel(work: b.work) }
 
     var body: some View {
-        if let pair = work.pair, !work.isRemote {
+        if work.hasClaudeControls, let pair = work.pair, !work.isRemote {
             let tab = PairPanel.shown(store.slot(work.id).rightTab, pair: pair)
             VStack(spacing: 0) {
                 PairTabBar(work: work, pair: pair, tab: tab)

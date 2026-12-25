@@ -53,9 +53,25 @@ struct Work: Codable, Identifiable, Hashable {
     /// The machine it moves to once its agent's turn ends: a move its
     /// agent asked for and the user approved.
     var movingTo: String?
+    var agent: String?
+    var agentSessionId: String?
+    var activity: String?
 
     var isPinned: Bool { pinned ?? false }
     var isRemote: Bool { node != nil && node != "" }
+    var agentID: String { agent.nonEmpty ?? "claude" }
+    var hasClaudeControls: Bool { agentID == "claude" }
+    var hasSavedConversation: Bool { agentSessionId.nonEmpty != nil }
+    func showsTerminal(requested: Bool) -> Bool { !hasClaudeControls || requested }
+    var activityLabel: String? {
+        guard !hasClaudeControls, status != Status.queued, status != Status.completed else { return nil }
+        if status == Status.ended { return "Ended" }
+        switch activity {
+        case "active": return "Active"
+        case "quiet": return "Quiet"
+        default: return nil
+        }
+    }
 
     /// The repos to name the work by: its own, or for a work that never
     /// edited code, the repos of its linked PRs (the PR's repo, else the
@@ -560,6 +576,8 @@ struct CreateWork: Codable, Equatable {
     var pair: String?
     /// The sidebar area it starts in, by id; nil is Unsorted.
     var area: String?
+    /// Nil takes the execution machine's selected default.
+    var agent: String?
 }
 
 /// Where a work's heavy commands run: a cloud machine at a provider. An

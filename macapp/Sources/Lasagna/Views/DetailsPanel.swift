@@ -17,6 +17,8 @@ struct DetailsPanel: View, Equatable {
         y.status = ""
         x.statusDetail = nil
         y.statusDetail = nil
+        x.activity = nil
+        y.activity = nil
         return x == y
     }
 
@@ -81,7 +83,7 @@ struct DetailsPanel: View, Equatable {
                     }
                 }
                 }
-                if !work.isRemote, let list = store.reviewers[work.id]?.reviewers, !list.isEmpty {
+                if work.hasClaudeControls, !work.isRemote, let list = store.reviewers[work.id]?.reviewers, !list.isEmpty {
                     ReviewersSection(work: work, list: list)
                 }
                 RunningSection(work: work)

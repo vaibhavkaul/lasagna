@@ -1235,13 +1235,14 @@ final class AppStore {
     }
 
     func opened(_ id: String) async {
+        guard work(id)?.hasClaudeControls != false else { return }
         await loadChat(id)
         await loadPrompt(id)
         await loadAgentState(id)
     }
 
     func loadChat(_ id: String) async {
-        if core.chats[id]?.loaded == true { return }
+        if work(id)?.hasClaudeControls == false || core.chats[id]?.loaded == true { return }
         do {
             let page = try await client.chat(id)
             var t = ChatThread()
@@ -1269,6 +1270,7 @@ final class AppStore {
     }
 
     func loadPrompt(_ id: String) async {
+        guard work(id)?.hasClaudeControls != false else { return }
         guard let p = try? await client.prompt(id) else { return }
         state.prompts[id] = p.isEmpty ? nil : p
     }
@@ -1352,7 +1354,7 @@ final class AppStore {
     /// Loads a work's slash commands for the "/" menu, once per work. A
     /// daemon or machine too old to list them gets Claude Code's own.
     func loadCommands(_ id: String) {
-        guard commands[id] == nil else { return }
+        guard work(id)?.hasClaudeControls != false, commands[id] == nil else { return }
         commands[id] = SlashMenu.builtins
         Task {
             if let list = try? await client.commands(id), !list.isEmpty {
@@ -1401,7 +1403,7 @@ final class AppStore {
     func agentState(_ id: String) -> AgentState? { agentStates[id] }
 
     func loadAgentState(_ id: String) async {
-        guard let w = work(id), !w.isOffline else { return }
+        guard let w = work(id), w.hasClaudeControls, !w.isOffline else { return }
         if let st = try? await client.mode(id) { agentStates[id] = st }
     }
 
@@ -1521,8 +1523,10 @@ final class AppStore {
         run { _ = try await self.client.deleteLink(id, n: link.n) }
     }
 
-    func resume(_ id: String) {
-        run { _ = try await self.client.resume(id) }
+    func resume(_ id: String, fresh: Bool = false) {
+        guard let w = work(id), w.status == Status.ended, !w.isOffline else { return }
+        guard w.hasClaudeControls ? !fresh : (fresh || w.hasSavedConversation) else { return }
+        run { _ = try await self.client.resume(id, fresh: fresh) }
     }
 
     /// Starts a queued work's agent.

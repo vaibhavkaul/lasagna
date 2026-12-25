@@ -12,6 +12,7 @@ struct SettingsView: View {
             AppearanceSettings().tabItem { Label("Appearance", systemImage: "paintpalette") }.tag(SettingsTab.appearance)
             WebSettings().tabItem { Label("Web", systemImage: "globe") }.tag(SettingsTab.web)
             MachinesSettings().tabItem { Label("Machines", systemImage: "desktopcomputer") }.tag(SettingsTab.machines)
+            AgentSettings().tabItem { Label("Agents", systemImage: "terminal") }.tag(SettingsTab.agents)
             ModelsSettings().tabItem { Label("Models", systemImage: "cpu") }.tag(SettingsTab.models)
             VoiceSettings().tabItem { Label("Voice", systemImage: "mic") }.tag(SettingsTab.voice)
             JiraSettings().tabItem { Label("Jira", systemImage: "ticket") }.tag(SettingsTab.jira)
@@ -32,6 +33,7 @@ enum SettingsTab {
     static let appearance = "appearance"
     static let web = "web"
     static let machines = "machines"
+    static let agents = "agents"
     static let models = "models"
     static let voice = "voice"
     static let jira = "jira"

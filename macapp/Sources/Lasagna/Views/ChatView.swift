@@ -7,6 +7,7 @@ struct WorkView: View {
     @Environment(AppStore.self) private var store
     @Environment(WorkPane.self) private var injectedPane: WorkPane?
     let work: Work
+    @State private var freshWorkID: String?
 
     /// This window's pane: a pop-out's own, else the main window's.
     private var pane: WorkPane { injectedPane ?? store.main }
@@ -14,10 +15,11 @@ struct WorkView: View {
     var body: some View {
         let _ = RenderCount.hit("WorkView")
         VStack(spacing: 0) {
-            WorkHeader(work: work)
+            WorkHeader(work: work, recover: recover)
                 .equatable()
-            if pane.showTerminal {
-                TerminalPane(work: work)
+            if work.showsTerminal(requested: pane.showTerminal) {
+                TerminalPane(work: work, recover: recover)
+                    .id(work.hasClaudeControls ? work.id : "\(work.id):\(work.status == Status.ended)")
                     .padding(.horizontal, 12)
                     .padding(.bottom, (work.approvals ?? []).isEmpty ? 12 : 8)
                 // Lasagna's own approvals (open a PR, create a ticket) aren't
@@ -75,6 +77,22 @@ struct WorkView: View {
         }
         .frame(maxWidth: .infinity)
         .background(Palette.canvas)
+        .alert("Start a fresh conversation?", isPresented: Binding(
+            get: { freshWorkID != nil }, set: { if !$0 { freshWorkID = nil } }
+        ), presenting: freshWorkID) { id in
+            Button("Start Fresh") { store.resume(id, fresh: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("The agent starts a new conversation in this work. Its files and tickets stay here.")
+        }
+    }
+
+    private func recover(fresh: Bool) {
+        if !work.hasClaudeControls && (fresh || !work.hasSavedConversation) {
+            freshWorkID = work.id
+        } else {
+            store.resume(work.id)
+        }
     }
 }
 
@@ -84,6 +102,7 @@ struct WorkHeader: View, Equatable {
     @Environment(AppStore.self) private var store
     @Environment(WorkPane.self) private var injectedPane: WorkPane?
     let work: Work
+    let recover: (Bool) -> Void
     @State private var draft = ""
     @FocusState private var editing: Bool
 
@@ -161,21 +180,31 @@ struct WorkHeader: View, Equatable {
                 .frame(height: 20)
                 .background(Palette.node.opacity(0.12), in: Pill())
             }
+            Text(AgentChoice.name(for: work.agentID))
+                .font(.ui(size: 12, weight: .medium))
+                .foregroundStyle(Palette.muted)
+                .lineLimit(1)
+                .fixedSize()
+            if let activity = work.activityLabel, !work.isOffline {
+                Text(activity).font(Theme.meta).foregroundStyle(Palette.muted).lineLimit(1)
+            }
             Spacer(minLength: 12)
-            PlanModePill(work: work)
-            if let n = work.workflows, n > 0 {
-                WorkflowsChip(count: n)
-            }
-            if !work.isRemote && (work.buildBox != nil || !store.buildBoxes.isEmpty) {
-                BuildsChip(work: work)
-            }
-            if !store.teammates.isEmpty {
-                TakeButton(work: work)
+            if work.hasClaudeControls {
+                PlanModePill(work: work)
+                if let n = work.workflows, n > 0 {
+                    WorkflowsChip(count: n)
+                }
+                if !work.isRemote && (work.buildBox != nil || !store.buildBoxes.isEmpty) {
+                    BuildsChip(work: work)
+                }
+                if !store.teammates.isEmpty {
+                    TakeButton(work: work)
+                }
             }
             if store.use.showsShip(work) {
                 ShipButton(work: work)
             }
-            if store.use.show.terminal || pane.showTerminal {
+            if work.hasClaudeControls && (store.use.show.terminal || pane.showTerminal) {
                 HStack(spacing: 2) {
                     IconButton(symbol: "bubble.left.and.text.bubble.right", help: "Chat", active: !pane.showTerminal) {
                         pane.showTerminal = false
@@ -205,8 +234,12 @@ struct WorkHeader: View, Equatable {
                     Button("Start") { store.start(work.id) }
                         .disabled(work.isOffline)
                 } else {
-                    Button("Resume") { store.resume(work.id) }
+                    Button(work.hasClaudeControls || work.hasSavedConversation ? "Resume" : "Start Fresh Conversation…") { recover(false) }
                         .disabled(work.status != Status.ended || work.isOffline)
+                    if !work.hasClaudeControls && work.status == Status.ended && work.hasSavedConversation {
+                        Button("Start Fresh Conversation…") { recover(true) }
+                            .disabled(work.isOffline)
+                    }
                 }
                 Button(work.isPinned ? "Unpin" : "Pin to Top") { store.pin(work.id, !work.isPinned) }
                     .disabled(work.isOffline)
@@ -214,9 +247,11 @@ struct WorkHeader: View, Equatable {
                     Button("Show Diff") { store.sheet = .diff(work.id) }
                         .disabled(work.isOffline)
                 }
-                Menu("Get a review profile's take") { TakeMenuItems(work: work) }
-                PairMenuItems(work: work)
-                ReviewMenuItems(work: work)
+                if work.hasClaudeControls {
+                    Menu("Get a review profile's take") { TakeMenuItems(work: work) }
+                    PairMenuItems(work: work)
+                    ReviewMenuItems(work: work)
+                }
                 Button("Open Folder in Finder") { store.openFolder(work) }
                     .disabled(work.isRemote || (work.folder ?? "").isEmpty)
                 Divider()

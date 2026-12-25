@@ -115,7 +115,7 @@ final class QuickNewWork {
             draft.error = "Lasagna isn't running. Start it from the menu bar, then try again."
             return
         }
-        let note = WorkStartedToast(workID: "", planning: !draft.everyday && (draft.planMode || plan),
+        let note = WorkStartedToast(workID: "", planning: !draft.everyday && draft.hasClaudeControls && (draft.planMode || plan),
                                     summary: draft.trimmedSummary.isEmpty ? "New work" : draft.trimmedSummary, detail: detail)
         guard let w = await make(draft, plan) else {
             if draft.error == nil { draft.error = "The work couldn't be made." }

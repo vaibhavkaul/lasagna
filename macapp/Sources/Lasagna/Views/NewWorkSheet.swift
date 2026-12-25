@@ -37,6 +37,7 @@ struct NewWorkSheet: View {
     var body: some View {
         @Bindable var draft = draft
         let developer = !store.use.isEveryday
+        let claudeOptions = developer && draft.hasClaudeControls
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 LasagnaMark()
@@ -69,7 +70,12 @@ struct NewWorkSheet: View {
                 }
             chips
             if Self.picksMachine(store) { runOn }
-            if developer {
+            WorkAgentPicker(draft: draft)
+            if store.cloudMachine(named: draft.node)?.isAsleep == true && draft.agentList == nil {
+                Text("This machine will use its default agent when it wakes.")
+                    .font(Theme.meta).foregroundStyle(Palette.muted)
+            }
+            if claudeOptions {
                 if let h = draft.helpers ?? previewHelpers, h.tool("brigade")?.installed == true {
                     HelpersToggle(helpers: h, on: $draft.useHelpers)
                 }
@@ -81,10 +87,10 @@ struct NewWorkSheet: View {
             DisclosureGroup("More options", isExpanded: $more) {
                 VStack(alignment: .leading, spacing: 12) {
                     saveIn
-                    if developer && draft.node.isEmpty && !store.buildBoxes.isEmpty {
+                    if claudeOptions && draft.node.isEmpty && !store.buildBoxes.isEmpty {
                         BuildsRunOnPicker(boxes: store.buildBoxes, chosen: $draft.buildBox)
                     }
-                    if developer && draft.keys.isEmpty {
+                    if claudeOptions && draft.keys.isEmpty {
                         TextField("", text: $draft.space, prompt: Text("Jira space for a new ticket (optional)").foregroundStyle(Palette.faint))
                             .lasagnaField()
                     }
@@ -109,6 +115,11 @@ struct NewWorkSheet: View {
         .frame(width: 520)
         .background(Palette.card)
         .task { await store.refreshMachines() }
+        .task(id: draft.node) {
+            if store.cloudMachine(named: draft.node)?.isAsleep != true {
+                await draft.loadAgents(store.client)
+            }
+        }
         .task(id: draft.node) { if developer { await loadHelpers() } }
         .onAppear {
             draft.everyday = !developer
