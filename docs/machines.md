@@ -31,7 +31,7 @@ lasagna node invite
 lasagna join 192.168.1.20:7433 3f9a1c2b7d04.Xq3v9Lk2bM0yH7tR1cWnPz8sDfGj4uAeKo6iVbYx5Nw
 ```
 
-The part after the dot pins your main Mac's own certificate: the new Mac checks it before sending anything, and the two talk over TLS with a certificate each. See [SECURITY.md](../SECURITY.md).
+The part after the dot pins the certificate authority on your main Mac: the new Mac checks it before sending anything, and the two talk over TLS with a certificate each. See [SECURITY.md](../SECURITY.md).
 
 - The new Mac dials out to the main one, so the main never needs its address. Its works appear on the main tagged `on mini`, live, and you drive them as if they were local: chat, terminal, approvals, diffs, completing.
 - If it drops off, its works go grey and pick up again when it's back. Nothing on the main ever stops an agent there.
@@ -43,22 +43,24 @@ The part after the dot pins your main Mac's own certificate: the new Mac checks 
 
 ### Cloud machines
 
-<table>
-  <tr>
-    <td width="50%"><img src="images/cloud-machine-signin-dark.png" alt="Machines with the AWS machine al-dente selected: its setup stages, waiting on a GitHub sign-in with a device code to approve"></td>
-    <td width="50%"><img src="images/new-machine-where-dark.png" alt="The New machine wizard asking where the machine should come from: Daytona, AWS or a box you can SSH to"><br><img src="images/new-work-cloud-dark.png" alt="New work on the sleeping machine zesty-orzo: it wakes in about 30s when you Create, and what it costs an hour while awake"></td>
-  </tr>
-</table>
+<img src="images/remote-machines-dark.png" width="100%" alt="Connected AWS machine with signed-in GitHub, agent choices and a one-hour sleep setting">
 
-A Lasagna machine doesn't have to be a Mac. It can be a box at Daytona, an EC2 instance in your AWS account, or any host in your `~/.ssh/config`, and this Mac sets it up for you.
+A Lasagna machine doesn't have to be a Mac. It can be a box at Daytona, an EC2 instance in your AWS account, or a Linux host in your `~/.ssh/config`, and this Mac sets it up for you.
 
-In **Machines** (⇧⌘M), choose **New machine…** and select **A Lasagna machine**. For an SSH host, choose an alias from `~/.ssh/config` and confirm its key. For AWS, choose a profile from `~/.aws`, check its permissions, then choose the network, size, image and tags. To use a box you already have, choose **Make it a Lasagna machine…** on a build box or **Add existing sandbox…**.
+In **Machines** (⇧⌘M), choose **New machine…** and select **A Lasagna machine**. For an SSH host, choose an alias from `~/.ssh/config` and confirm its key. For Daytona, save a key under **Providers → Daytona**. If the daemon has `DAYTONA_API_KEY` in its environment, that key takes precedence. For AWS, choose a profile from `~/.aws`, check its permissions, then choose the network, size, image and tags. To use a box you already have, choose **Make it a Lasagna machine…** on a build box or **Add existing sandbox…**.
 
 On **Review**, select one or more of **Claude Code**, **Muse** and **Codex**. Choose the default for new work. Lasagna starts with this Mac's default when supported. Expand **Developer tools** to adjust the selection of mise and git-crypt, which starts with the tools detected on this Mac. Lasagna installs the selected software, tmux, git, gh and Lasagna, then connects back over SSH.
 
-Sign in to GitHub and the default agent on the machine's page. Under **Agents on this machine**, install additional agents, sign in, or choose **Make default** for future work. **Refresh** picks up manual installations. New sessions open in Terminal so you can answer trust prompts. Switch to rich-text Chat from the work header or press ⌘T where supported.
+#### Remote sign-in
 
-For Muse and Codex, use the device code and approve in your browser. For Codex, first enable device code login in ChatGPT under **Settings → Security** or ask your workspace admin to enable it. For Claude, open the link and paste back the code. GitHub and Claude can also use a token. Your agent's login stays on that machine. If a step fails, use **Retry** to continue.
+1. **GitHub** — On the machine’s page, choose **Get a code** under **Sign in to GitHub**. Lasagna runs `gh auth login` on the remote machine. Choose **Copy code and open github.com**, then paste the code and approve in your Mac’s browser.
+2. **Default agent** — For Codex, first enable [device code login](https://developers.openai.com/codex/auth/) in ChatGPT under **Settings → Security**. A managed workspace may need an administrator to enable it. Lasagna runs `codex login --device-auth` remotely. For Codex or Muse, choose **Get a code** and approve in your browser. For Claude Code, open the link and paste the returned code into Lasagna. GitHub and Claude Code also support tokens.
+3. **Other agents** — Once the machine shows **Ready**, use **Agents on this machine** to install another agent, sign in or change the default. **Refresh** detects manual installations. If setup fails, **Retry** resumes it.
+4. **New work** — Press **⌘N**, select the machine under **Run on**, choose the agent and press **Start**. New sessions open in Terminal for trust prompts. Press **⌘T** to switch to Chat where supported.
+
+[GitHub and Codex sign-in screenshots](../README.md#remote-sign-in)
+
+#### Terminal setup
 
 You can make the same choice in the terminal. These are three separate examples.
 
@@ -70,6 +72,8 @@ lasagna machine add-ssh devbox --agent codex
 
 Without `--agent`, Lasagna asks in an interactive terminal. Scripts default to Claude Code. Use `lasagna machine status <name> --wait` to follow setup. For example, for the SSH host above, run `lasagna machine signin devbox github`, approve the code, then run `lasagna machine signin devbox codex`. For Claude, use `lasagna machine signin <name> claude` followed by `lasagna machine claude-code <name> <code>`.
 
+#### Repositories and idle sleep
+
 When a work moves to a machine without one of its repos, or its agent asks for one with `repo_add`, the machine clones it from its origin into its code folder (`~/work` on a cloud machine) with its own GitHub sign-in, installs the tools the repo's mise config names, and the work carries on. If this Mac's copy has `.env` files or a git-crypt key, the work then asks you whether to copy them there; nothing goes until you say yes. A machine with no GitHub sign-in is fine until it needs a repo.
 
 By default a cloud machine sleeps 60 minutes after its last work goes idle (`lasagna machine sleep-after <name> <minutes>`) and stays up while any agent there is working or waiting on you. Opening or messaging one of its works, approving there, or starting a new one on it wakes it. `lasagna machine destroy <name>` tries to sign a running machine out of GitHub and its selected agent before deleting the box. For an SSH host, Lasagna forgets the host and leaves it running. The daemon API for this is in [docs/cloud-machines.md](cloud-machines.md).
@@ -80,9 +84,9 @@ By default a cloud machine sleeps 60 minutes after its last work goes idle (`las
   <img src="images/machines-box-dark.png" alt="Machines with the build box crispy-rigatoni selected: its size, prices, the works building on it, sync state, forwarded ports and installed tools" width="70%">
 </p>
 
-Need more room for builds? A **build box** is a machine at a cloud provider (Daytona for now) that only runs commands: no Claude, no Lasagna and no secrets on it. Claude stays on your Lasagna machine. Each box gets a pasta name, like `crispy-rigatoni`.
+A **build box** runs selected commands while Claude Code stays on the Lasagna machine. The box receives the files it needs for the build. Review what you sync before sending a repository to a cloud provider.
 
-1. **Set up the provider.** In Machines, choose **Daytona** under Providers, paste an API key ("Get a key" opens the Daytona dashboard) and Save. Lasagna checks the key with Daytona, then keeps it in `~/.lasagna/providers`, readable only by you. A `DAYTONA_API_KEY` environment variable works too, and wins.
+1. **Set up the provider.** Use an [AWS profile](aws-provider.md#how-it-signs-in) or select **Daytona** under Providers and save an API key. Stop EC2 build boxes when you finish. The full Lasagna machine idle timer does not apply to them.
 2. **Make a box.** Choose **+ New machine…**, where it comes from, and **A build box**:
    - which repos it's for;
    - what they need, read from their version files, `package.json`, Gradle and compose files;

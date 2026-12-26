@@ -7,17 +7,20 @@ Start with a notification when a pull request needs attention. Add an automated 
 ## Workflows
 
 <p align="center">
-  <img src="images/workflows-page-dark.png" alt="The Workflows page: each rule as a sentence of dropdown pills" width="100%">
+  <img src="images/workflows-dark.png" alt="Workflows showing triggers, scope, actions and recent runs" width="100%">
 </p>
 
-A workflow is a rule of your own: "when X happens to a work, do Y". Open **Workflows** at the foot of the sidebar, type what you want ("when a PR is opened in api, have codex review it, then notify me") and press Return. Lasagna turns the sentence into a rule of dropdown pills, checks every part against what it can really do, and says what it can't ("Lasagna doesn't watch Slack. Closest: New review comments, Changes requested"). Or build it step by step from the pills.
+Open **Workflows → New workflow**. Describe the rule for Claude Code to draft, or choose **Build step by step**. For example, ask the agent to explain failing CI checks in Chat. Review the trigger, scope and actions before saving.
 
-- **When:** a plan is ready, PR opened, ready for review, new review comments, changes requested, approved, merged, closed without merging, checks failed or passed, a ticket's status changed (to any status, or a named one), or a ticket linked. Lasagna sees these between two polls of a work's PRs and tickets, so a work it has only just seen, or the first poll after a restart, fires nothing.
-- **In:** any work, a repo, tickets with a prefix (`BIL-`), or a machine.
-- **Do, in order:** tell a Claude agent (with `{pr}` `{pr_url}` `{repo}` `{branch}` `{ticket}` `{ticket_status}` `{work}` `{ci_failures}`; it waits until Claude is free), have another model review the PR, request a reviewer, notify you, move the ticket, pin or unpin the work, mark it complete (never with unsaved changes), or switch its build box. **Get a review profile's take** names one or more built review profiles ("Get a take from Dana's and Priya's profiles"); their takes run side by side.
-- **Ask me first** puts a "wants to run" card in the work's chat with **Run now** and **Skip**. **Once per PR** (on by default) fires a rule at most once per PR and trigger, and no rule fires more than five times an hour on one work.
-- Each firing shows in the work's chat as a card saying why it ran and what it did. The web UI has the same page and cards.
-- Rules live in `~/.lasagna/workflows.yaml` on your main machine, and joined machines fire them for their own works. From a terminal: `lasagna workflow list|triggers|add "<sentence>"|on <name>|off <name>|rm <name>`.
+- **Trigger** — For PR and ticket events, Lasagna compares successive observations of links on Claude Code works. A new work needs a baseline before a change can trigger the rule.
+- **Scope** — Choose any matching work, a repository, a ticket prefix such as `BIL-`, or a machine. Repository scope matches the work, which can contain more than one repository.
+- **Actions** — Send instructions to Claude, ask a helper for a review, request a reviewer, move a ticket or notify yourself. When choosing helper review, check whether you want a report in Chat, a PR comment or fixes. Review helpers require [Brigade](user-guide.md#other-models-brigade).
+- **Ask me first** — For PR and ticket rules, choose **Run now** or **Skip** in Chat. Plan and Before rules have their own controls.
+- **Run history** — A workflow can finish queuing instructions before the agent acts. A notification in the next action confirms the request, even if the review is still pending. Check Chat for the result.
+
+For PR and ticket events, you can limit a rule to one run per PR or ticket. Lasagna also limits each rule to five runs per work per hour. In action text, use `{pr}`, `{pr_url}`, `{repo}`, `{branch}`, `{ticket}`, `{ticket_status}`, `{work}` or `{ci_failures}` to include details from the event.
+
+In Terminal, run `lasagna workflow list` to see rules, `lasagna workflow triggers` to see events or `lasagna workflow add "<sentence>"` to draft a rule. Use `on`, `off` or `rm` with the rule ID to manage it. Rules live in `~/.lasagna/workflows.yaml` by default.
 
 ### A plan is ready
 
@@ -77,7 +80,7 @@ Review profiles are simulations of how the people you work with review and write
 - The profile page lets you edit, add or delete any line. Your edits are marked and kept apart from what was built, so they survive **Refresh…** and the automatic refresh every two weeks.
 - **Refresh…** can also change a profile's range or repos, say to go back 2 years; the new settings are kept for later refreshes. Option-click it, or use **Refresh now** in the **…** menu, to build it again as it is.
 
-**Built only from what your GitHub login can already see, and kept on this Mac. Profiles describe how someone reviews and writes code; they don't rate anyone.** (In code, the CLI and the API they are still called teammates.) Each profile is `~/.lasagna/teammates/<login>.md` (readable, with front matter) beside a JSON sidecar and their cached avatar.
+**What Claude Code receives.** Lasagna uses your GitHub access to collect examples and passes selected excerpts to Claude Code to build the profile. Lasagna stores the profile locally. Pairing can also pass the profile, recent chat, diffs and your questions to Claude Code. (In code, the CLI and the API they are still called teammates.) Each profile is `~/.lasagna/teammates/<login>.md` (readable, with front matter) beside a JSON sidecar and their cached avatar.
 
 **Get a review profile's take.** From a work's **Take** menu, its right-click menu in the sidebar, a profile's page, or a Workflows action, Lasagna reads the work against that profile, picking what to read from where the work is:
 
@@ -123,4 +126,4 @@ Each item has **Send to agent**, **Ask why** (answered under it, with links from
 
 Turn on **Auto-send** and new concerns and questions go to the agent on their own. What comes while the agent works waits, marked "Queued for the agent's next prompt", and goes as one checklist at its next prompt. Turning it on offers to send what already waits. The switch is kept with the pairing.
 
-**Nothing leaves the machine under their name.** Whatever reaches the agent from a profile (a note, an answer, a take, a checklist) is labelled "From Dana Ortiz's review profile (simulated)", and the agent is told, there and in its `CLAUDE.md`, never to @mention the person, never to attribute the words to them, never to post anything to GitHub or Jira as them, and to keep that label on any point it puts into a PR description, commit message, ticket or comment. Pairing runs on this Mac only for now: a joined machine's works can't have a pair yet.
+**Attribution.** Whatever reaches the agent from a profile (a note, an answer, a take, a checklist) is labelled "From Dana Ortiz's review profile (simulated)", and the agent is told, there and in its `CLAUDE.md`, never to @mention the person, never to attribute the words to them, never to post anything to GitHub or Jira as them, and to keep that label on any point it puts into a PR description, commit message, ticket or comment. Pairing runs on this Mac only for now: a joined machine's works can't have a pair yet.

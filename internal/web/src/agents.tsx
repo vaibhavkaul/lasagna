@@ -40,18 +40,20 @@ type AgentPickerProps = {
 };
 
 const choiceName = (agent: Agent) => agent.id === 'agy' ? 'Antigravity (Experimental)' : agent.name;
+const optionLabel = (agent: Agent) => choiceName(agent) +
+  (!agent.installed || agent.sign_in === 'signed_out' ? ' · ' + agentStatus(agent) : '');
 
 function AgentHint({ agent, machine }: { agent: Agent; machine: string }) {
   if (!agent.installed) return <span>Check that <code>{agent.id}</code> is installed on {machine} and available to Lasagna, then refresh.</span>;
   if (agent.sign_in === 'signed_out') return <span>Open <code>{agent.id}</code> in a terminal on {machine}, sign in, then refresh.</span>;
-  if (agent.chat && agent.sign_in === 'signed_in') return null;
-  return <span>{agent.sign_in === 'unknown' && <Fragment>If prompted, sign in from <code>{agent.id}</code> on {machine}. </Fragment>}{!agent.chat && 'This agent opens in its terminal.'}</span>;
+  return agent.chat ? null : <span>This agent opens in Terminal.</span>;
 }
 
 export function AgentPicker({ discovery, value, onChange, disabled, settings, machine }: AgentPickerProps) {
   const label = settings ? 'Default agent' : 'Lead agent';
   const id = settings ? 'settings-agent' : 'work-agent';
   const agent = selectedAgent(discovery.list, value);
+  const defaultAgent = selectedAgent(discovery.list, '');
   const installed = settings ? [] : discovery.list?.agents.filter((a) => a.installed) || [];
   return (
     <div class="agent-picker">
@@ -64,17 +66,45 @@ export function AgentPicker({ discovery, value, onChange, disabled, settings, ma
         <select id={id} class="field" value={value} aria-describedby={id + '-help'}
           disabled={disabled || !discovery.list || (settings && discovery.legacy)} onChange={(e: any) => onChange(e.currentTarget.value)}>
           {!discovery.list && <option value="">{discovery.loading ? 'Checking agents…' : 'Agents unavailable'}</option>}
-          {discovery.list && !settings && <option value="">Machine default · {discovery.list.default === 'agy' ? 'Antigravity (Experimental)' : agentName(discovery.list.default)}</option>}
+          {discovery.list && !settings && <option value="">Machine default · {defaultAgent ? optionLabel(defaultAgent) : agentName(discovery.list.default)}</option>}
           {discovery.list && settings && !discovery.list.agents.some((a) => a.id === value) && <option value={value}>{agentName(value)}</option>}
-          {discovery.list?.agents.map((a) => <option key={a.id} value={a.id}>{choiceName(a)}{a.version ? ' ' + a.version : ''} · {agentStatus(a)}</option>)}
+          {discovery.list?.agents.map((a) => <option key={a.id} value={a.id}>{optionLabel(a)}</option>)}
         </select>
         <button type="button" class="btn" disabled={disabled || discovery.loading} onClick={discovery.refresh}>Refresh</button>
       </div>
-      <div id={id + '-help'} class="small muted" role="status">
+      <div id={id + '-help'} class="agent-picker-status small muted" role="status">
         {discovery.error || (discovery.legacy ? 'Update Lasagna on this machine to choose other agents.' :
-          agent ? <AgentHint agent={agent} machine={machine} /> : discovery.list ? 'Choose an available agent.' : '')}
+          agent ? <Fragment>
+            <div>{agent.name}{agent.version ? ' · ' + agent.version : ''} · {agentStatus(agent)}</div>
+            <AgentHint agent={agent} machine={machine} />
+          </Fragment> : discovery.list ? 'Choose an available agent.' : '')}
       </div>
     </div>
+  );
+}
+
+function AgentAvailability({ agent, isDefault, machine }: { agent: Agent; isDefault: boolean; machine: string }) {
+  const state = !agent.installed ? 'missing' : agent.sign_in;
+  const symbol = state === 'signed_in' ? '✓' : state === 'signed_out' ? '!' : state === 'missing' ? '−' : '?';
+  return (
+    <li class="pref-agent-row">
+      <span class="pref-agent-swatch" data-agent={agent.id} aria-hidden="true" />
+      <div class="pref-agent-identity">
+        <div class="pref-agent-label">
+          <strong>{agent.id === 'agy' ? 'Antigravity' : agent.name}</strong>
+          {isDefault && <span class="pref-agent-default">Default</span>}
+          {agent.id === 'agy' && <span class="experimental-label">Experimental</span>}
+        </div>
+        {agent.version && <div class="pref-agent-version muted">{agent.version}</div>}
+      </div>
+      <span class="pref-agent-status muted" data-state={state}>
+        <span aria-hidden="true">{symbol}</span>{agent.installed ? agentStatus(agent) : 'Not installed'}
+      </span>
+      {(agent.id === 'agy' || !agent.installed || agent.sign_in === 'signed_out') && <div class="pref-agent-notes muted">
+        {agent.id === 'agy' && <div>Terminal only. Lasagna tools may need <code>/mcp</code>.</div>}
+        {(!agent.installed || agent.sign_in === 'signed_out') && <div><AgentHint agent={agent} machine={machine} /></div>}
+      </div>}
+    </li>
   );
 }
 
@@ -83,27 +113,46 @@ export function AgentSettings({ host }: { host: string }) {
   const [choice, setChoice] = useState('');
   const [busy, run] = useAction();
   const value = choice || discovery.list?.default || '';
-  const change = (id: string) => setChoice(id);
   const save = () => run(async () => {
     const list = await api('/agents', { method: 'PUT', body: { default: value } });
     discovery.update(list);
     setChoice('');
   });
   const machine = host === 'This Mac' ? 'this Mac' : 'this machine';
+  const agents = discovery.list?.agents || [];
   return (
-    <section class="set-sub">
-      <AgentPicker discovery={discovery} value={value} onChange={change} disabled={busy} settings machine={machine} />
-      {discovery.list?.agents.some(a => a.id === 'agy') && (
-        <div class="small muted agy-note">
-          <strong>Antigravity</strong> <span class="experimental-label">Experimental</span>
-          <div>Terminal only. If Lasagna tools are missing, check <code>/mcp</code> in Antigravity.</div>
+    <Fragment>
+      <section class="set-sub" aria-labelledby="pref-agent-default-title">
+        <h4 id="pref-agent-default-title" class="pref-section-title">New work on {machine}</h4>
+        <div class="set-card">
+          <div class="pref-agent-default-controls">
+            <label for="settings-agent">Default agent</label>
+            <select id="settings-agent" class="field" value={value}
+              disabled={busy || !discovery.list || discovery.legacy} onChange={(e: any) => setChoice(e.currentTarget.value)}>
+              {!discovery.list && <option value="">{discovery.loading ? 'Checking agents…' : 'Agents unavailable'}</option>}
+              {discovery.list && !agents.some(a => a.id === value) && <option value={value}>{agentName(value)}</option>}
+              {agents.map(a => <option key={a.id} value={a.id} disabled={!a.installed}>{optionLabel(a)}</option>)}
+            </select>
+            <button class="btn" disabled={busy || discovery.legacy || value === discovery.list?.default || !agentReady(selectedAgent(discovery.list, value))}
+              onClick={save}>Save default</button>
+          </div>
+          <div class="small muted">Choose another agent in New Work to override the default. Existing conversations keep their agent.</div>
         </div>
-      )}
-      <div class="row">
-        <button class="btn" disabled={busy || discovery.legacy || value === discovery.list?.default || !agentReady(selectedAgent(discovery.list, value))}
-          onClick={save}>Save default</button>
-        <span class="small muted">New works on {machine} use this agent unless you choose another.</span>
-      </div>
-    </section>
+      </section>
+      <section class="set-sub" aria-labelledby="pref-agent-availability-title">
+        <div class="pref-agent-heading">
+          <h4 id="pref-agent-availability-title" class="pref-section-title">Agent availability</h4>
+          {discovery.loading && <span class="spin" aria-hidden="true" />}
+          <button type="button" class="btn quiet" disabled={busy || discovery.loading} onClick={discovery.refresh}>Refresh</button>
+        </div>
+        <div class="pref-agent-card" aria-busy={discovery.loading}>
+          {agents.length > 0 && <ul class="pref-agent-list">{agents.map(agent =>
+            <AgentAvailability key={agent.id} agent={agent} isDefault={agent.id === discovery.list?.default} machine={machine} />)}</ul>}
+          {discovery.error && <p class="pref-agent-message c-danger" role="status">{discovery.error}</p>}
+          {discovery.legacy && <p class="pref-agent-message muted" role="status">Update Lasagna on this machine to choose other agents.</p>}
+          {!agents.length && !discovery.error && <p class="pref-agent-message muted" role="status">{discovery.loading ? 'Checking installed agents…' : 'No agents found.'}</p>}
+        </div>
+      </section>
+    </Fragment>
   );
 }

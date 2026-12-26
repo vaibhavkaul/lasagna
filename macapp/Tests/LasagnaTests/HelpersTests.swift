@@ -117,7 +117,7 @@ final class BrigadeUpdateTests: XCTestCase {
         XCTAssertTrue(auto)
         XCTAssertEqual(notes, [BrigadeUpdates.Note(version: "0.20.0", lines: ["Split the orchestrate skill out of the brigade skill"]),
                                BrigadeUpdates.Note(version: "0.19.1", lines: ["Move astra to a newer model"])])
-        XCTAssertEqual(BrigadeUpdates.sidebar(t), "0.18.0 → 0.20.0")
+        XCTAssertEqual(BrigadeUpdates.versionSummary(t), "0.18.0 → 0.20.0")
         XCTAssertEqual(BrigadeUpdates.state(t, .updating), .updating("0.20.0"))
         XCTAssertEqual(BrigadeUpdates.state(t, .updated("0.20.0")), .updated("0.20.0"))
         XCTAssertEqual(BrigadeUpdates.state(t, .failed(error: "e", output: "o", command: "c")), .failed(error: "e", output: "o", command: "c"))

@@ -3,6 +3,7 @@
 declare module 'preact/hooks' {
   type Update<S> = S | ((prev: S) => S);
   export function useState<S>(initial: S | (() => S)): [S, (v: Update<S>) => void];
+  export const useLayoutEffect: typeof useEffect;
   export function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
   export function useRef<T>(initial: T): { current: T };
   export function useRef<T>(initial: T | null): { current: T | null };

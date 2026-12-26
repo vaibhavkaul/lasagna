@@ -1,7 +1,7 @@
 // What the web UI's screens share: the API, formatting, the toast, and a
 // few small pieces drawn the same way everywhere.
 import { h, Component } from 'preact';
-import { useState, useEffect, useRef } from 'preact/hooks';
+import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { deliveryLine } from './logic';
 
 export const ls = {
@@ -215,6 +215,33 @@ export type DotKind = 'ok' | 'warn' | 'danger' | 'unknown';
 const dotVar = (k: DotKind) => (k === 'ok' ? 'var(--success)' : k === 'warn' ? 'var(--warning)' : k === 'danger' ? 'var(--danger)' : 'var(--faint)');
 export function Dot({ kind, size = 6 }: { kind: DotKind; size?: number }) {
   return <span class="dot" style={`background:${dotVar(kind)};width:${size}px;height:${size}px`} />;
+}
+
+type PageProps = {
+  title: string; onClose: () => void; backLabel?: string; cls?: string; children: any;
+  search?: { placeholder: string; value: string; change: (value: string) => void; submit?: () => void };
+};
+
+export function WorkspacePage({ title, onClose, backLabel, cls, children, search }: PageProps) {
+  useLayoutEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || document.querySelector('.backdrop, .menu, .pop')) return;
+      if (search?.value) search.change('');
+      else onClose();
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [onClose, search]);
+  return <main class="workspace-page" aria-label={title}>
+    <header class="set-head">
+      <button class="btn quiet" onClick={onClose} title="Go back (Esc)">‹ {backLabel || 'Back to work'}</button>
+      <h2>{title}</h2>
+      {search && <input type="search" class="field" placeholder={search.placeholder} aria-label={search.placeholder}
+        value={search.value} onInput={(e: any) => search.change(e.currentTarget.value)}
+        onKeyDown={(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.isComposing) search.submit?.(); }} />}
+    </header>
+    <div class={'sheet ' + (cls || '')}>{children}</div>
+  </main>;
 }
 
 export function Sheet({ title, onClose, wide, cls, children }: any) {
