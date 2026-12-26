@@ -12,6 +12,8 @@
 #                     the commit subjects since the last tag.
 #   --dry-run         everything except tagging and publishing; the built
 #                     files are left in the temp folder for a look.
+#   --rc N            build vX.Y.Z-rc.N from a stable target vX.Y.Z;
+#                     always implies --dry-run. N must be a positive integer.
 #   --skip-tests      don't run go vet, go test or swift test.
 #   --no-update-check don't ask the local daemon to look for the new release.
 #
@@ -37,7 +39,7 @@ usage() {
     exit "${1:-0}"
 }
 
-tag='' notes_file='' dry_run=0 skip_tests=0 update_check=1
+tag='' rc='' notes_file='' dry_run=0 skip_tests=0 update_check=1
 while [ $# -gt 0 ]; do
     case "$1" in
     --notes)
@@ -48,6 +50,19 @@ while [ $# -gt 0 ]; do
     --notes=*)
         notes_file="${1#--notes=}"
         shift
+        ;;
+    --rc | --rc=*)
+        [ -z "$rc" ] || die "--rc may only be given once"
+        if [ "$1" = --rc ]; then
+            [ $# -ge 2 ] || die "--rc needs a positive integer"
+            rc="$2"
+            shift 2
+        else
+            rc="${1#--rc=}"
+            shift
+        fi
+        [[ "$rc" =~ ^[1-9][0-9]*$ ]] || die "--rc needs a positive integer without leading zeros"
+        dry_run=1
         ;;
     --dry-run)
         dry_run=1
@@ -71,6 +86,11 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ -n "$tag" ] || usage 1
+if [ -n "$rc" ]; then
+    [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+        die "--rc needs a stable target like v1.2.3"
+    tag="${tag}-rc.${rc}"
+fi
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"

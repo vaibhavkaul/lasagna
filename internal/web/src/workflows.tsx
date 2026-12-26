@@ -4,7 +4,7 @@
 // step by step, and deletes them. The chat shows each firing as a card.
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, showToast, Sheet, Switch, HttpError, SentLine, usePopover, ago, useAction, safeHref } from './common';
+import { api, enc, wpath, fail, showToast, WorkspacePage, Switch, HttpError, SentLine, usePopover, ago, useAction, safeHref } from './common';
 import { profileOf, profilesOf } from './teammates';
 import { firstName } from './logic';
 
@@ -488,8 +488,11 @@ export function WorkflowsSheet({ list, focus, onClose }: { list: any; focus?: st
   const done = () => { setDraft(null); setText(''); setComposing(false); };
   const on = (rules || []).filter((r) => r.on).length;
   const empty = rules && rules.length === 0;
+  const [query, setQuery] = useState('');
+  const filtered = (rules || []).filter(r => [r.name, r.sentence, cat && summary(r, cat)].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   return (
-    <Sheet title="Workflows" onClose={onClose} cls="wf-sheet">
+    <WorkspacePage title="Workflows" onClose={onClose} cls="wf-sheet"
+      search={{ placeholder: 'Search workflows', value: query, change: setQuery }}>
       <div class="wf-pagehead">
         <div>
           <h2 class="wf-h">Workflows {rules && rules.length > 0 && <span class="faint small" style="font-weight:400">{on} on</span>}</h2>
@@ -497,7 +500,6 @@ export function WorkflowsSheet({ list, focus, onClose }: { list: any; focus?: st
         </div>
         <span class="grow" />
         {!composing && <button class="btn primary" onClick={() => begin()}>＋ New workflow</button>}
-        <button class="btn quiet" onClick={onClose}>Done</button>
       </div>
       {composing && !draft && (
         <div class="surface wf-composer">
@@ -523,8 +525,9 @@ export function WorkflowsSheet({ list, focus, onClose }: { list: any; focus?: st
           {examples.map((ex) => <button key={ex} class="btn wf-example" onClick={() => begin(ex)}><span>{ex}</span><span class="faint" aria-hidden="true">↖</span></button>)}
         </div>
       )}
-      {cat && (rules || []).map((r) => <RuleCard key={r.id} rule={r} cat={cat} focus={focus === r.id} />)}
-    </Sheet>
+      {cat && rules && !empty && !filtered.length && <div class="empty">No matching workflows</div>}
+      {cat && filtered.map((r) => <RuleCard key={r.id} rule={r} cat={cat} focus={focus === r.id} />)}
+    </WorkspacePage>
   );
 }
 

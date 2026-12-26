@@ -12,11 +12,18 @@ The release notes are the GitHub release's body, which the Mac app's update wind
 
 ## Local release candidates
 
-Give a candidate the version it targets and an increasing suffix, such as `v0.8.1-rc.1`. Use the same tag for the CLI, the Mac app and both Linux binaries. From the branch under test, run `scripts/release.sh v0.8.1-rc.1 --dry-run --notes notes.md` to build the files locally. The dry run leaves tags and GitHub releases untouched.
+From the branch under test, give the candidate its intended stable target and a positive candidate number:
+
+```sh
+scripts/release.sh v0.8.1 --rc 1 --notes notes.md  # builds v0.8.1-rc.1 locally
+scripts/release.sh v0.8.1 --rc 2 --notes notes.md  # next candidate for the same target
+```
+
+`--rc` always implies `--dry-run` and never tags or publishes. Candidate numbers start at 1 and cannot have leading zeros. If the intended stable version changes, change the target too, for example `v0.8.2 --rc 1`. The script uses the same full version for the CLI, the Mac app and both Linux binaries. An explicit tag such as `v0.8.1-rc.1 --dry-run` also works.
 
 For remote setup tests, put the matching `lasagna-linux-arm64` and `lasagna-linux-amd64` files in `~/.lasagna/machine-bin/`. The daemon uploads the matching architecture because the local candidate has no published assets.
 
-Leave updates on Stable. The updater skips older versions such as `v0.8.0` and offers `v0.8.1` as soon as it sees that release.
+Leave updates on Stable when testing the transition to the intended stable release. A candidate targeting `v0.8.1` can receive stable `v0.8.1`; a candidate targeting a later version cannot. Use **Check Now** to request a check after publishing. A normal publish asks the running local daemon to check automatically, unless `--no-update-check` is given. A dry run, including `--rc`, does not publish or request that check.
 
 ## What it does
 

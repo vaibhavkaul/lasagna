@@ -106,7 +106,7 @@ A *work* is one piece of work: a summary you can edit, a folder with one lead ag
 - **Screenshots.** Paste or drop one when starting a work. Claude can read it in chat. Other agents receive its path in their first prompt.
 - **Hand-offs.** Ask the agent to create a new work for a separate task. It can include a hand-off note and queue the work for later. A child work inherits its parent’s agent unless you pick another.
 - **Resume.** Closing the UI leaves the agent running. Lasagna reconnects to the live terminal when possible. If the process has exited, resume the saved conversation. With no saved ID, confirm **Start fresh** to keep the work’s files and tickets and start another conversation.
-- **Finish.** Save any output you want to keep and push your commits before choosing **Complete**. Completion stops the agent and cleans up the work’s temporary folder, worktrees and local branches. History retains its summary, tickets and links. Lasagna warns you about changes that exist only in the work.
+- **Finish.** Save any output you want to keep and push your commits before choosing **Complete**. Completion stops the agent and cleans up the work’s temporary folder, worktrees and local branches. Open **Completed** and select a card to see its details, links, and any saved local conversation. Return opens the first search result. Back takes you to the same search and filter. Terminal-only work has no saved Chat transcript, and viewing a completed work leaves remote machines asleep. Lasagna warns you about changes that exist only in the work.
 
 ### Messages to the agent
 

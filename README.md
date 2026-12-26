@@ -1,45 +1,90 @@
 <h1 align="center">Lasagna</h1>
 
 <p align="center">
-  <strong>Run Claude Code, Codex and Muse side by side on your own machines.</strong>
+  <strong>A native Mac app for running coding agents side by side, built with Swift and SwiftUI.</strong>
 </p>
 
 <p align="center">
   <a href="#install">Install</a> ·
-  <a href="#your-first-work">Your first work</a> ·
-  <a href="#choose-an-agent">Compare agents</a> ·
-  <a href="docs/user-guide.md">User guide</a> ·
-  <a href="https://github.com/vaibhavkaul/lasagna/releases/latest">Latest release</a>
+  <a href="#choose-an-agent">Agents</a> ·
+  <a href="#run-work-on-remote-machines">Remote machines</a> ·
+  <a href="#pair-with-a-review-profile">Review profiles</a> ·
+  <a href="#automate-the-follow-up">Workflows</a> ·
+  <a href="#connect-your-phone">Phone</a> ·
+  <a href="docs/user-guide.md">User guide</a>
 </p>
 
-Ask Codex to investigate duplicate payments, Claude Code to plan a search fix, and Muse to draft release notes. Each task gets its own folder, conversation and terminal. The sidebar shows each task’s agent and status. Open any task to see its messages, files, tickets and pull requests together.
+Ask Codex to trace a duplicate payment, Claude Code to fix the retry logic, and Muse to draft release notes. Follow all three from one Mac window. The sidebar shows who’s working and who needs you. Select a task to see its conversation, terminal, code changes and pull requests together.
 
-<img src="docs/images/agents-dark.png" width="100%" alt="Lasagna for Mac with Claude, Codex and Muse works in the sidebar, a Codex conversation and model menu in the center, and the selected work’s details on the right">
+<img src="docs/images/agents-dark.png" width="100%" alt="Lasagna for Mac with Claude Code, Codex and Muse in the sidebar, a Codex conversation in the center, and the work’s details on the right">
 
-Lasagna calls each task a **work**. The agent runs in tmux, so you can close the Mac app, check in from your phone and come back to the same conversation. For writing, research or planning, you can start without a Git repository.
+Lasagna calls each task a **work**. It has its own folder and agent session. Close the window and the agent keeps running in tmux. You can check in from your phone, or give the next task a bigger machine without leaving the Mac app.
 
 ## Install
 
-The Mac app requires macOS 14 or later. The web UI runs on macOS and Linux. You’ll need Git, tmux 3.4 or later, and at least one supported agent CLI. Install that CLI and sign in through your terminal on the machine where you’ll run it.
+You’ll need macOS 14 or later, Git, tmux 3.4 or later, and at least one supported agent CLI. Sign in to that CLI in Terminal.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
 ```
 
-The installer downloads the [latest release](https://github.com/vaibhavkaul/lasagna/releases/latest) and offers to run `lasagna setup`. If prompted, add `~/.local/bin` to your `PATH`. Then run `lasagna` to start the daemon and open the Mac app or get your local web link.
+The installer downloads the [latest release](https://github.com/vaibhavkaul/lasagna/releases/latest) and offers to run `lasagna setup`. Add `~/.local/bin` to your `PATH` if prompted, then run `lasagna` to open the app. Sign in to `gh` for GitHub features. [Setup and troubleshooting](docs/install-and-onboarding.md#setup)
 
-You can rerun `lasagna setup` to check dependencies. Sign in to `gh` for GitHub features. Jira and remote builds have their own [setup steps](docs/install-and-onboarding.md#setup).
-
-> The installer follows published releases. Features described on this branch may be ahead of the latest release. [Build from this checkout](#build-from-source) to try them.
+> This README follows the current branch. [Build from source](#build-from-source) to try changes that haven’t shipped yet.
 
 ## Your first work
 
-1. Choose **Everyday work** to save output under `~/Documents/Lasagna`, or **Developer** to tell Lasagna where your repositories live. Change this later in **Settings → Workspace**.
-2. Open **Settings → Agents**. Lasagna detects the CLIs on each machine. Claude Code is the initial default. You can choose Codex or Muse without installing Claude.
-3. Press **⌘N** or click **New Work**. Describe the task, choose the machine and pick an agent. The buttons show installed agents, and the menu shows all choices.
-4. Open **Chat** to read formatted replies. Use the model menu below the message box to switch models. Press **⌘T** to open the same agent in **Terminal** for setup, native commands or approvals.
+1. In **Settings → Workspace**, choose **Developer** and point Lasagna at your repositories, or choose **Everyday work** for writing, research and planning without a repository.
+2. In **Settings → Agents**, choose the default agent for this Mac. Each machine has its own installed agents and sign-ins.
+3. Press **⌘N**, describe what you need, and pick a machine and agent. Try “Find where we retry payments and explain what happens if the first request times out.”
+4. Use **Terminal** for trust prompts and sign-in. Press **⌘T** to switch between Terminal and formatted **Chat** in the same session.
 
-From the command line, start one task now and queue another for later. Run these commands after starting Lasagna.
+## Choose an agent
+
+Run several works in parallel and choose a different lead for each one. Changing the default leaves existing conversations with their original agent.
+
+| Agent | CLI ID | Views | Where to handle approvals |
+| --- | --- | --- | --- |
+| Claude Code | `claude` | Chat and Terminal | Chat cards or Terminal |
+| Codex | `codex` | Chat and Terminal | Terminal, including the first hook review |
+| Muse | `muse` | Chat and Terminal | Terminal |
+| Antigravity (experimental) | `agy` | Terminal | Terminal |
+
+Use the model menu below the Chat composer to switch models. On Mac you can also [dictate a message locally](docs/user-guide.md#voice) and edit it before sending.
+
+## Run work on remote machines
+
+When your Mac is full, press **⇧⌘M** and choose **New machine**. Connect another Mac or Linux host over SSH, or provision a machine with **AWS EC2** or **Daytona**. Choose the CPU, memory, agents and developer tools, then follow setup and sign-in from the Mac app.
+
+The **Machines** page shows available capacity. Pick a remote machine in **New Work** to run the whole agent there, or send just Claude’s builds and tests to a [build box](docs/machines.md#build-boxes). Cloud machines sleep after 60 idle minutes by default. Storage can still cost money while they sleep. [Configure a remote machine](docs/machines.md#cloud-machines)
+
+## Pair with a review profile
+
+Build a **Review profile** from a teammate’s GitHub reviews and pull requests. Choose **Pair with** in a Claude Code work to get feedback while you code. For the payment fix, you might ask “Would Dana expect a test for a retry after a timeout?” Inspect the examples behind a suggestion, send it to Claude, or ignore it.
+
+<img src="docs/images/hero-pair-dark.png" width="100%" alt="A Claude Code work with a simulated pairing suggestion and controls to send it to the agent or ignore it">
+
+The feedback is a simulation. Lasagna uses history your GitHub account can read, keeps the profile on your Mac and never posts as your teammate. [Build and use a review profile](docs/workflows-and-reviews.md#pair-with-a-review-profile)
+
+## Automate the follow-up
+
+Open **Workflows** and describe a rule in plain language. For example, “When a PR opens in the payments repo, have Codex review it and notify me.” Check the trigger, scope and actions before saving. Enable **Ask me first** if you want to approve each run. The work’s conversation records what triggered the rule and what it did. [Workflow examples](docs/workflows-and-reviews.md#workflows)
+
+## Connect your phone
+
+Turn on access from other devices in **Settings → Connections**. Choose **Open on Phone** and scan the QR code to open the same work in your phone’s browser. Read replies, answer prompts or review a diff while the agent keeps running on its machine. The link contains a sign-in token. Keep it private and use a trusted network or VPN. [Phone setup](docs/user-guide.md#web-and-phone)
+
+## Make the workspace yours
+
+- **Appearance** — Choose a [theme](docs/user-guide.md#themes) in **Settings → Appearance** and set light or dark mode.
+- **Work areas** — Group tasks by project, drag works between areas, and pin the ones you check most. Use **⌥⌘N** for [Quick New Work](docs/user-guide.md#quick-new-work) from another Mac app.
+- **Context** — Press **⌘L** to attach a PR, ticket or document. Keep the spec and review discussion beside the conversation as you [inspect changes and open a pull request](docs/user-guide.md#diffs-and-pull-requests).
+- **Completed** — Save your output and push changes before completing a work. Open its card later to revisit links and any saved conversation without restarting the agent. [Work lifecycle](docs/user-guide.md#works)
+
+<details>
+<summary>CLI, worktrees and folder trust</summary>
+
+The CLI and browser also run on Linux. After starting Lasagna, you can start one work and queue another from a terminal.
 
 ```sh
 lasagna work new "Find out why invoice retries run twice" --agent codex
@@ -47,43 +92,13 @@ lasagna work new "Draft a release checklist" --agent muse --queue
 lasagna work list
 ```
 
-## Choose an agent
+Lasagna creates Git worktrees as needed. Claude Code’s write guard blocks edits to a shared checkout and points Claude to the worktree. Codex, Muse and Antigravity receive instructions to request a worktree with `repo_add` before editing. They can still write to a shared checkout if they ignore those instructions.
 
-| Lead agent | CLI ID | Views | Where to handle approvals |
-| --- | --- | --- | --- |
-| Claude Code | `claude` | Chat and Terminal | Chat cards or Terminal |
-| Codex | `codex` | Chat and Terminal | Terminal, including the first hook review |
-| Muse | `muse` | Chat and Terminal | Terminal |
-| Antigravity **(experimental)** | `agy` | Terminal | Terminal |
+Lasagna skips the trust question only for its own work directories. Repositories and output folders keep their existing trust settings.
 
-**Claude Code** also supports plan approval, pairing with a simulated review profile, automatic messages from workflows and routing build commands to a build box.
+[Agent setup and recovery](docs/install-and-onboarding.md#choose-an-agent) · [Lasagna MCP tools](docs/user-guide.md#what-the-agent-can-do) · [Updates and removal](docs/user-guide.md#updating-stopping-removing)
 
-**Model selection.** Codex and Muse show the active model and choices from the CLI’s local catalog. If a choice needs confirmation, Lasagna opens Terminal. If the agent is busy or a prompt is in the way, your draft stays in Chat.
-
-**Voice on Mac.** Set up local transcription in **Settings → Voice**. Hold Right Option or use the microphone in Chat. Edit the text before you send it. [Voice setup and shortcuts](docs/user-guide.md#voice)
-
-**Git worktrees.** Lasagna creates worktrees as needed. Claude Code’s write guard blocks edits to a shared checkout and points Claude to the worktree. Codex, Muse and Antigravity receive instructions to request a worktree with `repo_add` before editing. They can still write to a shared checkout if they ignore those instructions.
-
-**Folder trust.** Lasagna skips the trust question only for its own work directories. Repositories and output folders keep their existing trust settings. [Agent setup and recovery](docs/install-and-onboarding.md#choose-an-agent)
-
-## Pick up where you left off
-
-- **Resume a conversation.** Lasagna reconnects to the running terminal or resumes the saved conversation ID. If no ID was saved, **Start fresh** keeps the files and tickets and starts a new conversation.
-- **Check in from your phone.** Enable **Settings → Connections → Web access**, then choose **Open on Phone**. The QR code and link contain a sign-in token. Keep them private and use a trusted network or VPN. [Web access](docs/user-guide.md#web-and-phone)
-- **Run work elsewhere.** Open **Machines** with ⇧⌘M to see capacity and connect another Mac, Linux host or cloud machine. Each machine uses its own CLI installations and logins. [Connect a machine](docs/machines.md)
-- **Finish a work.** Save the output you want to keep and push your changes before choosing **Complete**. Lasagna stops the agent, cleans up the temporary folder and worktrees, and keeps a record in History. [Work lifecycle](docs/user-guide.md#works)
-
-## Go further
-
-| I want to… | Guide |
-| --- | --- |
-| Start a task from any Mac app | [Quick New Work with ⌥⌘N](docs/user-guide.md#quick-new-work) |
-| Review a diff or open a pull request | [Diffs and pull requests](docs/user-guide.md#diffs-and-pull-requests) |
-| Get notified when checks fail | [Workflows](docs/workflows-and-reviews.md#workflows) |
-| Get a simulated review based on past GitHub feedback | [Review profiles](docs/workflows-and-reviews.md#review-profiles) |
-| Run Claude’s builds on a separate machine | [Build boxes](docs/machines.md#build-boxes) |
-| Understand the tools agents can call | [Lasagna MCP tools](docs/user-guide.md#what-the-agent-can-do) |
-| Update, roll back or remove Lasagna | [Maintenance](docs/user-guide.md#updating-stopping-removing) |
+</details>
 
 ## Build from source
 

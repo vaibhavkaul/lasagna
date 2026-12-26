@@ -7,7 +7,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'preact/hooks'
 import { Terminal } from '@xterm/xterm';
 import {
   ls, setSignedOut, HttpError, api, enc, safeHref, wpath, wsURL, isPhone, usePhone, isWide, when, ago, took, since, useNow, plural, useAction,
-  showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText, tapFocus, Boundary, composing, memo, usePopover,
+  showToast, Toast, fail, Mark, Badge, Sheet, WorkspacePage, Switch, copyText, tapFocus, Boundary, composing, memo, usePopover,
 } from './common';
 import { Machines, Settings, Welcome, onVoiceEvent } from './settings';
 import { WorkflowsSheet, WorkflowCard } from './workflows';
@@ -54,8 +54,8 @@ function matchWorks(works: Work[], q: string): Work[] {
   if (!s) return works;
   return works.filter((w) => {
     const hay: string[] = [w.summary, w.id, ...repoNames(w)];
-    for (const t of w.tickets || []) hay.push(t.key, t.title || '');
-    for (const p of allPRs(w)) hay.push('#' + p.number, p.title || '', p.url);
+    for (const t of w.tickets || []) hay.push(t.key, t.title || '', t.url || '');
+    for (const p of allPRs(w)) hay.push('#' + p.number, p.repo || '', p.title || '', p.url);
     return hay.some((x) => (x || '').toLowerCase().includes(s));
   });
 }
@@ -473,22 +473,45 @@ function roomHint(stats: any): { text: string; color: string; full: boolean } {
   };
 }
 
+const pageKinds = ['settings', 'machines', 'history', 'workflows', 'teammates'];
+const macKeyboard = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+const navigationIcons = {
+  history: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M8 12l3 4 5-8',
+  workflows: 'M7 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M22 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M14.5 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M10 6h.1 M14 6h.1 M7 10h.1 M9 13h.1 M17 10h.1 M15 13h.1',
+  machines: 'M3 3h18q1 0 1 1v12q0 1-1 1H3q-1 0-1-1V4q0-1 1-1 M12 17v4 M8 21h8',
+  teammates: 'M12 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M1 20c0-8 14-8 14 0H1 M16 4a3.5 3.5 0 0 1 0 7 M17 14q6 1 6 6h-5',
+  settings: 'M10 2h4l.6 2.6 2 .9 2.4-1.3 2.8 2.9-1.4 2.4.7 2 2 .6v3l-2.6.6-.9 1.8 1.1 2-2.8 2.3-2.4-1.5-1.6.5-.6 2.2H10l-.6-2.6-2-.9L5 20.8 2.2 18l1.4-2.5-.7-2-2-.6v-3l2.6-.6.9-1.8-1.1-2L6 3.2l2.4 1.5L10 4z M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+};
+
+function NavRow({ icon, label, active, onClick, title, children }: any) {
+  return <button class="btn quiet" aria-current={active ? 'page' : undefined} onClick={onClick} title={title || label}>
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d={navigationIcons[icon as keyof typeof navigationIcons]} />
+    </svg>
+    <span>{label}</span>
+    <span class="side-foot-count">{children}</span>
+  </button>;
+}
+
 // The machines at the sidebar's foot: how many, with a dot coloured by the
 // one with the least room, amber when a machine's login ran out.
-function MachinesButton({ machines, nodes, onOpen }: any) {
+function MachinesButton({ machines, nodes, onOpen, active }: any) {
   const count = Math.max(machines.length, nodes.length + 1);
   const stats = machines.map((m: any) => m.stats).filter(Boolean);
   const lowest = stats.length ? stats.reduce((a: any, b: any) => (b.room < a.room ? b : a)) : null;
   const warn = nodes.some((n: any) => n.connected && (n.logins || []).length > 0);
+  const room = roomHint(lowest);
+  const status = warn ? "a machine's login ran out" : room.text;
   return (
-    <button class="btn quiet machines-btn" onClick={onOpen} aria-label="Machines" title={'Machines' + (warn ? ": a machine's login ran out" : '')}>
-      <span class="dot" style={`background:${warn ? 'var(--warning)' : roomHint(lowest).color}`} />
-      Machines <span class="faint">{count}</span>
-    </button>
+    <NavRow icon="machines" label="Machines" active={active} onClick={onOpen} title={status ? `Machines: ${status}` : 'Machines'}>
+      <span class="dot" style={`background:${warn ? 'var(--warning)' : room.color}`} />
+      {count}{status && <span class="sr">{status}</span>}
+    </NavRow>
   );
 }
 
-function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn, tmCount, onTeammates, onPick, onMenu, onNew, onHistory, onWorkflows, onMachines, onSettings, onCollapse, top }: any) {
+function Sidebar({ page, works, sel, live, activity, nodes, machines, completed, wfOn, tmCount, onTeammates, onPick, onMenu, onNew, onHistory, onWorkflows, onMachines, onSettings, onCollapse, top }: any) {
   const [q, setQ] = useState('');
   // Ages read in minutes: every half minute is often enough.
   const now = useNow(true, 30000);
@@ -499,8 +522,11 @@ function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn,
   );
   return (
     <nav class="side" aria-label="Works">
-      <div class="brand"><Mark /> Lasagna <span class={'conn' + (live ? ' on' : '')} title={live ? 'live' : 'reconnecting'} />
-        <span class="grow" />{onCollapse && <button class="icon side-toggle" onClick={onCollapse} title="Hide sidebar" aria-label="Hide sidebar">◧</button>}</div>
+      <div class="brand">
+        <Mark /> Lasagna <span class={'conn' + (live ? ' on' : '')} title={live ? 'live' : 'reconnecting'} />
+        <span class="grow" />
+        {onCollapse && <button class="icon side-toggle" onClick={onCollapse} title="Hide sidebar" aria-label="Hide sidebar">◧</button>}
+      </div>
       {top}
       <div class="search">
         <label><span aria-hidden="true">⌕</span><span class="sr">Search</span>
@@ -523,12 +549,13 @@ function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn,
         )}
       </div>
       <div class="side-foot">
-        <button class="btn quiet" onClick={onWorkflows} title="Workflows">Workflows{wfOn !== null && <span class="faint" style="font-weight:400">{wfOn}</span>}</button>
-        <button class="btn quiet" onClick={onTeammates} title="Review profiles">Review profiles{tmCount !== null && <span class="faint" style="font-weight:400">{tmCount}</span>}</button>
-        <button class="btn quiet" onClick={onHistory}>Completed{completed !== null && <span class="faint" style="font-weight:400">{completed}</span>} <span class="faint">›</span></button>
-        <span class="grow" />
-        <MachinesButton machines={machines} nodes={nodes} onOpen={onMachines} />
-        <button class="icon" onClick={onSettings} title="Settings" aria-label="Settings">⚙</button>
+        <NavRow icon="history" label="Completed" active={page === 'history'} onClick={onHistory}>{completed}</NavRow>
+        <NavRow icon="workflows" label="Workflows" active={page === 'workflows'} onClick={onWorkflows}>{wfOn ? wfOn + ' on' : null}</NavRow>
+        <MachinesButton active={page === 'machines'} machines={machines} nodes={nodes} onOpen={onMachines} />
+        <NavRow icon="teammates" label="Review profiles" active={page === 'teammates'} onClick={onTeammates}>{tmCount || null}</NavRow>
+        <NavRow icon="settings" label="Settings" active={page === 'settings'} onClick={onSettings}>
+          <span class="shortcut" aria-hidden="true">{macKeyboard ? '⌘,' : 'Ctrl+,'}</span>
+        </NavRow>
       </div>
     </nav>
   );
@@ -1002,7 +1029,7 @@ function PromptCard({ w, p, onTerminal, onReload }: any) {
       if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.defaultPrevented) return;
       const t = e.target as HTMLElement;
       if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.isContentEditable)) return;
-      if (document.querySelector('.backdrop')) return;
+      if (document.querySelector('.backdrop, .workspace-page')) return;
       if ((p.kind === 'permission' || !p.multi) && (p.options || []).some((o: any) => o.key === e.key)) { e.preventDefault(); answer({ choose: e.key }); }
     };
     window.addEventListener('keydown', k);
@@ -1279,9 +1306,9 @@ function ChipMenu({ label, title, disabled, open, onToggle, onClose, children }:
   const ref = useRef<HTMLSpanElement>(null);
   usePopover(ref, open, onClose);
   return (
-    <span ref={ref} style="position:relative">
+    <span ref={ref} class="chip-menu">
       <button class="chip" disabled={disabled} onClick={onToggle} aria-haspopup="menu" aria-expanded={open} title={title}>{label} <span class="faint" style="font-size:9px">▾</span></button>
-      {open && <div class="pop" role="menu" style="bottom:calc(100% + 6px);left:0;min-width:180px">{children}</div>}
+      {open && <div class="pop" role="menu">{children}</div>}
     </span>
   );
 }
@@ -1566,7 +1593,7 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
       <div class="bar">
         <label class="icon" title="Attach an image (or paste or drop one)" style={disabled ? 'opacity:.5' : ''}>⌁
           <input type="file" accept="image/*,application/pdf" multiple class="sr" disabled={disabled} onChange={(e: any) => { upload([...e.target.files]); e.target.value = ''; }} /></label>
-        <ChipMenu label={<Fragment><span aria-hidden="true">◇</span> {modelName(st.model)}</Fragment>} disabled={disabled} open={pop === 'model'}
+        <ChipMenu label={<Fragment><span aria-hidden="true">◇</span><span class="model-label">{modelName(st.model)}</span></Fragment>} disabled={disabled} open={pop === 'model'}
           title={st.model ? `Model: ${st.model}. Choosing one sends /model.` : 'The model shows once the agent has answered.'}
           onToggle={() => setPop(pop === 'model' ? '' : 'model')} onClose={() => setPop('')}>
           {modelChoices(st.model, models).map(([id, label]) => (
@@ -1576,7 +1603,7 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
           <hr />
           <button role="menuitem" onClick={() => { setPop(''); setOther(''); }}><span class="check" />Other…</button>
         </ChipMenu>
-        <ChipMenu label={<Fragment><span aria-hidden="true">{switching ? '…' : modeSymbol(st.mode)}</span> {switching ? 'Switching…' : modeKnown ? modeLabel(st.mode) : 'Mode'}</Fragment>}
+        <ChipMenu label={<Fragment><span aria-hidden="true">{switching ? '…' : modeSymbol(st.mode)}</span><span class="model-label">{switching ? 'Switching…' : modeKnown ? modeLabel(st.mode) : 'Mode'}</span></Fragment>}
           disabled={disabled || !modeKnown || switching} open={pop === 'mode'}
           title={modeKnown ? 'Permission mode. Choosing one presses Shift+Tab until Claude shows it.' : "Claude's mode shows when its input box is on screen."}
           onToggle={() => setPop(pop === 'mode' ? '' : 'mode')} onClose={() => setPop('')}>
@@ -1644,7 +1671,8 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: (fresh?: boolean) => vo
   fitRef.current = fit;
   const sendFit = useCallback(() => {
     const el = box.current; const s = ws.current;
-    if (!el || !s || s.readyState !== 1) return;
+    // A page temporarily hides the work pane. Don't resize the live PTY to zero.
+    if (!el?.clientWidth || !el.clientHeight || !s || s.readyState !== 1) return;
     if (!fitRef.current) { s.send(JSON.stringify({ t: 'unfit' })); return; }
     const cols = Math.floor((el.clientWidth - 8) / (FIT_FONT * CHAR_W));
     const rows = Math.floor((el.clientHeight - 8) / (FIT_FONT * LINE_H));
@@ -1653,7 +1681,7 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: (fresh?: boolean) => vo
 
   const scale = () => {
     const el = box.current; const t = term.current;
-    if (!el || !t || !size.current.cols) return;
+    if (!el?.clientWidth || !el.clientHeight || !t || !size.current.cols) return;
     const fs = Math.max(6, Math.min(15, Math.floor(Math.min(
       (el.clientWidth - 8) / (size.current.cols * CHAR_W),
       (el.clientHeight - 8) / (size.current.rows * LINE_H)) * 10) / 10));
@@ -1841,13 +1869,13 @@ function BuildsChip({ w, machines, act, host }: any) {
   const on = !!w.build_box;
   return (
     <span class="builds" ref={ref} style="position:relative">
-      <button class={'pill-builds' + (on ? ' on' : '')} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="Where this work's builds and tests run">
+      <button class={'pill-builds' + (on ? ' on' : '')} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} aria-label={`Builds: ${on ? boxTitle(w.build_box) : host}`} title="Where this work's builds and tests run">
         <span aria-hidden="true">{on ? '▤' : '▭'}</span><span class="builds-label">Builds: {on ? boxTitle(w.build_box) : host}</span>
         {ports.length > 0 && <span class="muted builds-label">· {ports.length} port{ports.length === 1 ? '' : 's'}</span>}
       </button>
       {on && act && (act.running > 0 || act.waking) && <BoxActivityPill a={act} />}
       {open && (
-        <div class="pop" role="menu" style="top:calc(100% + 6px);right:0;min-width:220px">
+        <div class="pop" role="menu" style="top:calc(100% + 6px);min-width:220px">
           <div class="pop-h">Builds run on</div>
           <button role="menuitemradio" aria-checked={!on} onClick={() => { setOpen(false); if (on) setBuildBox(w, null); }}><span class="check">{!on ? '✓' : ''}</span>▭ {host}</button>
           {boxes.map((m) => (
@@ -1913,21 +1941,21 @@ function Header({ w, machines, boxAct, host, shipping, term, setTerm, details, s
           <span class="sum" title={canEdit ? 'Double-click to edit' : ''} onDblClick={() => canEdit && setEditing(true)}>{w.summary || w.id}</span>
         )}
         <span class="pill-agent">{agentName(w.agent)}</span>
-        {w.node && <span class="pill-node">▣ {w.node}</span>}
+        {w.node && <span class="pill-node" title={w.node}>▣ {w.node}</span>}
         {planMode && <span class="pill-plan" title="The agent plans before it writes code">Plan mode</span>}
         {isClaude(w) && w.workflows > 0 && <span class="faint small wf-count" title="Workflows that watch this work">{w.workflows} workflow{w.workflows === 1 ? '' : 's'}</span>}
       </div>
       {isClaude(w) && <TakeMenu w={w} tms={tms} />}
       {isClaude(w) && !w.node && (w.build_box || buildBoxes(machines).length > 0) && <BuildsChip w={w} machines={machines} act={boxAct} host={host} />}
       {isClaude(w) && !w.node && (w.repos || []).length > 0 && w.status !== 'completed' && Use.showsShip(use, w) && (
-        <button class="btn quiet ship" onClick={onShip} disabled={shipping || !ship}
+        <button class="btn quiet ship" aria-label={shipping ? "Waiting for OK" : "Commit & PR"} onClick={onShip} disabled={shipping || !ship}
           title={ship ? 'Commit, push and open a PR, after your OK' : "No worktree yet: the agent's first edit in a repo makes one"}>
           {shipping ? <Fragment><span class="spin" /> <span class="ship-label">Waiting for OK</span></Fragment> : <Fragment>⇡ <span class="ship-label">Commit &amp; PR</span></Fragment>}
         </button>
       )}
       {(hasNativeChat(w) || (isClaude(w) && (use.show.terminal || term))) && <span class="seg" role="group" aria-label="View">
-        <button class={'icon' + (!term ? ' on' : '')} onClick={() => setTerm(false)} title="Chat" aria-pressed={!term}>◱</button>
-        <button class={'icon' + (term ? ' on' : '')} onClick={() => setTerm(true)} title="Terminal" aria-pressed={term}>▣</button>
+        <button class={'icon' + (!term ? ' on' : '')} onClick={() => setTerm(false)} title="Rich Text" aria-label="Rich Text" aria-pressed={!term}>◱</button>
+        <button class={'icon' + (term ? ' on' : '')} onClick={() => setTerm(true)} title="Terminal" aria-label="Terminal" aria-pressed={term}>▣</button>
       </span>}
       {use.show.results && <button class={'icon' + (details ? ' on' : '')} onClick={() => setDetails(!details)} title="Details" aria-pressed={details}>◨</button>}
       <button class="icon" onClick={(e: any) => { const r = e.currentTarget.getBoundingClientRect(); onMore(r.right - 200, r.bottom + 4); }} title="More" aria-label="More">⋯</button>
@@ -2564,7 +2592,7 @@ function MoveSheet({ w, to, label, onClose, onMoved }: any) {
   };
   const n = (c: any) => c.unpushed === 1 ? '1 commit that was' : c.unpushed + ' commits that were';
   if (done) return (
-    <Sheet title={'Moved to ' + label} onClose={() => onMoved(done.id)}>
+    <Sheet title={'Moved to ' + label} onClose={() => onMoved(done.id)} cls="move-sheet">
       <h2>Moved to {label}</h2>
       <span>The commits of the branches it replaced are kept on {label}, on these local branches:</span>
       <pre class="mono surface" style="margin:0;padding:8px;background:var(--canvas);white-space:pre-wrap;overflow-wrap:anywhere">{done.backups.map((b: any) => b.backup + '  (' + b.repo + ')').join('\n')}</pre>
@@ -2572,7 +2600,7 @@ function MoveSheet({ w, to, label, onClose, onMoved }: any) {
     </Sheet>
   );
   return (
-    <Sheet title={'Move to ' + label + '?'} onClose={onClose}>
+    <Sheet title={'Move to ' + label + '?'} onClose={onClose} cls="move-sheet">
       <h2>Move to {label}?</h2>
       <div style="color:var(--text2)">{w.summary}</div>
       <div class="surface" style="padding:12px;display:flex;flex-direction:column;gap:8px;font-size:13px;background:var(--canvas)">
@@ -2594,30 +2622,161 @@ function MoveSheet({ w, to, label, onClose, onMoved }: any) {
       <div class="acts">
         <button class="btn" onClick={onClose}>Cancel</button>
         {checkErr ? <button class="btn primary" onClick={check}>Check again</button> : conflicts && conflicts.length > 0
-          ? <button class="btn primary" disabled={busy || blocked} onClick={() => go(true)}>{busy ? 'Moving…' : 'Replace ' + label + "'s " + (conflicts.length === 1 ? 'branch' : 'branches') + ' and move'}</button>
+          ? <button class="btn primary" disabled={busy || blocked} onClick={() => go(true)}>{busy ? 'Moving…' : conflicts.length === 1 ? 'Replace branch and move' : 'Replace branches and move'}</button>
           : <button class="btn primary" disabled={busy || conflicts === null} onClick={() => go(false)}>{busy ? 'Moving…' : conflicts === null ? 'Checking…' : 'Move'}</button>}
       </div>
     </Sheet>
   );
 }
 
+// Completed work has no live session. Keep its history out of the active
+// chat store and never route a transcript request to a sleeping machine.
+function CompletedDetail({ w }: { w: Work }) {
+  const remote = !!w.node || w.id.includes(':');
+  const terminalOnly = w.agent === 'agy';
+  const [items, setItems] = useState<Item[]>([]);
+  const [cursor, setCursor] = useState('');
+  const [busy, setBusy] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [request, setRequest] = useState(0);
+  useEffect(() => {
+    if (remote || terminalOnly) return;
+    let closed = false;
+    setBusy(true);
+    setFailed(false);
+    api(wpath(w.id) + '/chat?limit=100' + (cursor ? '&after=' + enc(cursor) : '')).then(page => {
+      if (closed) return;
+      setItems(current => [...(page.items || []), ...current]);
+      setCursor(page.cursor === cursor ? '' : page.cursor || '');
+    }).catch(error => {
+      if (!closed && (cursor || ![404, 409].includes(error.status))) setFailed(true);
+    }).finally(() => { if (!closed) setBusy(false); });
+    return () => { closed = true; };
+  }, [request]);
+
+  const links = [
+    ...allPRs(w).map(p => ({ url: p.url, label: [p.repo, '#' + p.number, p.title].filter(Boolean).join(' ') })),
+    ...(w.tickets || []).map((t: any) => ({ url: t.url, label: [t.key, t.title].filter(Boolean).join(' ') })),
+    ...(w.links || []).map((l: any) => ({ url: l.url, label: l.title || l.url })),
+  ];
+  const info = [agentName(w.agent), w.node, repoNames(w).join(', '), w.completed > 0 && new Date(w.completed * 1000).toLocaleDateString()];
+  return (
+    <article class="completed-detail">
+      <div>
+        <h2>{w.summary || w.id}</h2>
+        <div class="small muted">{info.filter(Boolean).join(' · ')}</div>
+      </div>
+      {links.length > 0 && <div class="surface completed-links">{links.map(({ url, label }, i) =>
+        safeHref(url) ? <a key={i} href={safeHref(url)} target="_blank" rel="noopener">{label} ↗</a> : <span key={i}>{label}</span>
+      )}</div>}
+      <h3>Saved conversation</h3>
+      {remote ? <div class="muted">This conversation is stored on the machine that ran the work.</div>
+        : terminalOnly ? <div class="muted">Antigravity runs in Terminal only. There’s no saved conversation to display.</div>
+        : busy ? <div role="status"><span class="spin" /> Loading messages…</div>
+        : failed ? <div role="alert">Couldn’t load messages. <button class="btn" onClick={() => setRequest(n => n + 1)}>Retry</button></div>
+        : cursor ? <button class="btn" onClick={() => setRequest(n => n + 1)}>Load older messages</button>
+        : !items.length && <div class="muted">No saved conversation for this work.</div>}
+      {items.map(it => {
+        // Live action cards would offer controls for work that's finished.
+        const record = it.workflow ? [it.workflow.rule_name, it.workflow.why, ...(it.workflow.plan || []), ...(it.workflow.did || []), it.workflow.error]
+          : it.pair ? [it.pair.display, it.pair.question, it.pair.say, it.pair.error]
+          : it.prereview ? [it.prereview.display, it.prereview.on, ...(it.prereview.findings || []).map((f: any) => f.say), it.prereview.error]
+          : it.kind === 'question' ? [it.prompt, ...(it.options || [])] : null;
+        return record ? <div key={it.id} class="surface completed-record">{record.filter(Boolean).join('\n')}</div>
+          : <ChatItem key={it.id} it={it} now={w.completed} bx={{}} />;
+      })}
+    </article>
+  );
+}
+
 function History({ onClose }: any) {
   const [list, setList] = useState<Work[] | null>(null);
-  useEffect(() => { api('/works?status=completed').then((l: any) => setList((l || []).sort((a: Work, b: Work) => (b.completed || 0) - (a.completed || 0)))).catch(fail); }, []);
-  const link = (w: Work) => safeHref(allPRs(w)[0]?.url || (w.tickets || []).find((t: any) => t.url)?.url);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<'all' | 'pr' | 'ticket' | 'unlinked'>('all');
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let closed = false;
+    api('/works?status=completed').then((works: Work[] | null) => {
+      if (!closed) setList([...(works || [])].sort((a, b) => (b.completed || 0) - (a.completed || 0)));
+    }).catch(() => {
+      if (!closed) setError('Could not load completed work.');
+    });
+    return () => { closed = true; };
+  }, [attempt]);
+
+  const matches = useMemo(() => query.trim().split(/\s+/).reduce(matchWorks, list || []), [query, list]);
+  const filters = [
+    { id: 'all', label: 'All', works: matches },
+    { id: 'pr', label: 'Has PR', works: matches.filter((w) => allPRs(w).length > 0) },
+    { id: 'ticket', label: 'Has ticket', works: matches.filter((w) => (w.tickets || []).length > 0) },
+    { id: 'unlinked', label: 'No links', works: matches.filter((w) => !allPRs(w).length && !w.tickets?.length && !w.links?.length) },
+  ] as const;
+  const shown = filters.find((choice) => choice.id === filter)?.works || [];
+  const [selected, select] = useState<Work | null>(null);
+  const returnTo = useRef('');
+  const open = (work: Work) => { returnTo.current = work.id; select(work); };
+  useEffect(() => {
+    if (!selected && returnTo.current) document.getElementById('completed-' + returnTo.current)?.focus();
+  }, [selected]);
+  if (selected) {
+    const back = () => select(null);
+    return <WorkspacePage title="Work details" backLabel="Back to Completed" onClose={back} key="detail">
+      <CompletedDetail w={selected} />
+    </WorkspacePage>;
+  }
   return (
-    <Sheet title="Completed" onClose={onClose}>
-      <h2>Completed {list && <span class="faint" style="font-weight:400;font-size:14px">{list.length}</span>}<span class="grow" /><button class="btn" onClick={onClose}>Done</button></h2>
-      {!list && <div class="empty"><span class="spin" /></div>}
-      {list && list.length === 0 && <div class="empty"><b>Nothing completed yet</b>Completed works show here with their tickets and PRs.</div>}
-      <div style="display:flex;flex-direction:column;gap:2px">{list?.map((w) => (
-        <a key={w.id} class={'row-w' + (link(w) ? '' : ' nolink')} href={link(w) || undefined} target="_blank" rel="noopener" style="text-decoration:none">
-          <div class="l1">{repoNames(w)[0] && <Badge name={repoNames(w)[0]} />}<span class="grow" /><span class="faint">{w.completed ? new Date(w.completed * 1000).toLocaleDateString() : ''}</span></div>
-          <div class="l2">{w.summary}</div>
-          <div class="l3"><span>{[(w.tickets || [])[0]?.key, ...allPRs(w).slice(0, 3).map((p) => '#' + p.number)].filter(Boolean).join('  ·  ')}</span></div>
-        </a>
-      ))}</div>
-    </Sheet>
+    <WorkspacePage title="Completed" onClose={onClose} key="list" cls="history-page"
+      search={{ placeholder: 'Search completed', value: query, change: setQuery, submit: () => { if (shown.length) open(shown[0]); } }}>
+      <div class="completed-history">
+        <div class="completed-filters" role="group" aria-label="Completed work filters">
+          {filters.map((choice) => (
+            <button key={choice.id} type="button" class="btn quiet" aria-pressed={filter === choice.id} onClick={() => setFilter(choice.id)}>
+              {choice.label}{list && <span class="completed-count">{choice.works.length}</span>}
+            </button>
+          ))}
+        </div>
+        <div class="completed-results">
+          <div class="completed-heading">
+            <h2>Completed</h2>
+            <div class="muted">Browse completed work, saved conversations, and links.</div>
+          </div>
+          {error ? (
+            <div class="empty" role="status">
+              <b>{error}</b>
+              <button type="button" class="btn" onClick={() => { setError(''); setAttempt((n) => n + 1); }}>Retry</button>
+            </div>
+          ) : !list ? (
+            <div class="empty" role="status"><span class="spin" />Loading completed work…</div>
+          ) : list.length === 0 ? (
+            <div class="empty"><b>Nothing completed yet</b>Completed works show here with their tickets and PRs.</div>
+          ) : shown.length === 0 ? (
+            <div class="empty"><b>No matching work</b></div>
+          ) : (
+            <ul class="completed-list">
+              {shown.map(w => {
+                const meta = [repoLine(w), ...(w.tickets || []).slice(0, 2).map((t: any) => t.key), ...allPRs(w).slice(0, 3).map(p => '#' + p.number)]
+                  .filter(Boolean).join(' · ');
+                return <li key={w.id}>
+                  <button id={'completed-' + w.id} class="completed-row surface" onClick={() => open(w)}>
+                    <span class="completed-item">
+                      <span class="completed-meta small muted">
+                        <span class="pref-agent-swatch" data-agent={w.agent || 'claude'} aria-hidden="true" />
+                        {agentName(w.agent)}
+                        {w.completed > 0 && <time>{new Date(w.completed * 1000).toLocaleDateString()}</time>}
+                      </span>
+                      <span class="completed-summary">{w.summary || w.id}</span>
+                      {meta && <span class="small muted">{meta}</span>}
+                    </span>
+                    <span aria-hidden="true" class="muted">›</span>
+                  </button>
+                </li>;
+              })}
+            </ul>
+          )}
+        </div>
+      </div>
+    </WorkspacePage>
   );
 }
 
@@ -2783,6 +2942,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
   const detailsOn = details && use.show.results;
   const [drawer, setDrawer] = useState(false);
   const [sheet, setSheet] = useState<any>(() => settingsDestination(location.search, location.hash));
+  const page = pageKinds.includes(sheet?.kind) ? sheet.kind : null;
   const [menu, setMenu] = useState<any>(null);
   const [nodes, setNodes] = useState<any[]>([]);
   // This machine, the joined ones and the build boxes, with their room.
@@ -2887,6 +3047,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
       history.replaceState({ lasagna: 'list' }, '', location.pathname);
       history.pushState({ lasagna: 'work' }, '', location.pathname + workHash(id));
     }
+    setSheet((current: any) => pageKinds.includes(current?.kind) ? null : current);
     setSel(id); setDrawer(false); setScreen('work'); setTerm(false); if (!isWide()) setDetails(false);
   };
   const back = () => {
@@ -2975,9 +3136,9 @@ function Main({ onLogout }: { onLogout: () => void }) {
   const nav = useRef({ works, sel, sheet });
   nav.current = { works, sel, sheet };
   useEffect(() => {
-    const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
     const k = (e: KeyboardEvent) => {
-      const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+      const mod = macKeyboard ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
       if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setSwitcher((on) => !on); return; }
       // Opening another sheet would discard the current draft.
       if (nav.current.sheet) return;
@@ -3020,7 +3181,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
   };
 
   return (
-    <div class={`app screen-${screen}` + (drawer ? ' drawer' : '') + (detailsOn && w ? '' : ' no-details') + (sideHidden ? ' side-hidden' : '') + (sideAnim ? ' side-anim' : '')} style={`--side-w:${sideHidden && isWide() ? 0 : sideW}px;--details-w:${detailsW}px`}>
+    <div class={`app screen-${screen}` + (page ? ' showing-page' : '') + (drawer ? ' drawer' : '') + (detailsOn && w && !page ? '' : ' no-details') + (sideHidden ? ' side-hidden' : '') + (sideAnim ? ' side-anim' : '')} style={`--side-w:${sideHidden && isWide() ? 0 : sideW}px;--preferred-details-w:${detailsW}px`}>
       {everLive && !live && (
         <div class="conn-banner" role="status">
           <span class="spin" />Lost connection to Lasagna, reconnecting…
@@ -3029,12 +3190,12 @@ function Main({ onLogout }: { onLogout: () => void }) {
       )}
       <UpdateNotice live={live} tick={updateTick} />
       {!sideHidden && <Resizer pane={PANES.side} width={sideW} dir={1} style="left:var(--side-w)" onWidth={setSideW} />}
-      {w && detailsOn && <Resizer pane={PANES.details} width={detailsW} dir={-1} style="left:calc(100% - var(--details-w))" onWidth={setDetailsW} />}
-      <Sidebar works={works} sel={sel} live={live} activity={activity} nodes={nodes} machines={machines} completed={completed}
+      {!page && w && detailsOn && <Resizer pane={PANES.details} width={detailsW} dir={-1} style="left:calc(100% - var(--details-w))" onWidth={setDetailsW} />}
+      <Sidebar page={page} works={works} sel={page ? null : sel} live={live} activity={activity} nodes={nodes} machines={machines} completed={completed}
         wfOn={wfList ? wfList.on || 0 : null} onWorkflows={() => { setDrawer(false); setSheet({ kind: 'workflows' }); }}
         tmCount={tms ? tms.length : null} onTeammates={() => { setDrawer(false); setSheet({ kind: 'teammates' }); }}
         onCollapse={isWide() ? () => setSideHidden(true) : undefined}
-        onPick={pick} onMenu={workMenu} onNew={() => setSheet({ kind: 'new' })} onHistory={() => setSheet({ kind: 'history' })}
+        onPick={pick} onMenu={workMenu} onNew={() => setSheet({ kind: 'new' })} onHistory={() => { setDrawer(false); setSheet({ kind: 'history' }); }}
         onMachines={openMachines} onSettings={openSettings} top={barInSide ? bar : null} />
       <div class="scrim" onClick={() => setDrawer(false)} />
       <main class="center">
@@ -3092,7 +3253,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
       {w && detailsOn && <RightPanel w={w} works={works} machines={machines} host={host} diff={diff} onPick={pick} onLink={() => setSheet({ kind: 'link', w })}
         onDiff={() => setSheet({ kind: 'diff', w })} tms={tms} pairing={pairs[w.id]} onPair={onPair(w.id)} loadPair={loadPair}
         onClose={isWide() ? undefined : () => setDetails(false)} />}
-      {w && detailsOn && !isWide() && <div class="scrim" style="display:block;position:fixed;inset:0;z-index:21;background:rgba(0,0,0,.3)" onClick={() => setDetails(false)} />}
+      {!page && w && detailsOn && !isWide() && <div class="scrim" style="display:block;position:fixed;inset:0;z-index:21;background:rgba(0,0,0,.3)" onClick={() => setDetails(false)} />}
       {menu && <Menu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       {sheet?.kind === 'new' && <NewWork nodes={nodes} machines={machines} host={host} tms={tms} onClose={() => setSheet(null)} onMade={(id: string) => { setSheet(null); pick(id); }} />}
       {sheet?.kind === 'link' && <AddLink w={sheet.w} onClose={() => setSheet(null)} />}

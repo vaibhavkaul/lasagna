@@ -5,7 +5,7 @@
 // take" menu, the take's chat card, and "Who will review this".
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { api, enc, wpath, fail, showToast, Sheet, SentLine, usePopover, ago, plural, useAction, initials, hue, safeHref } from './common';
+import { api, enc, wpath, fail, showToast, WorkspacePage, SentLine, usePopover, ago, plural, useAction, initials, hue, safeHref } from './common';
 import { firstName, display, hasProfile } from './logic';
 
 type Teammate = any;
@@ -86,11 +86,15 @@ export function useTeammates(live: boolean, fromEvent: any) {
 export function TeammatesSheet({ list, works, open: openLogin, onClose }: { list: Teammate[] | null; works: any[]; open?: string; onClose: () => void }) {
   const [view, setView] = useState<{ kind: 'list' } | { kind: 'add' } | { kind: 'profile'; login: string } | { kind: 'refresh'; login: string; back: 'list' | 'profile' }>(
     openLogin ? { kind: 'profile', login: openLogin } : { kind: 'list' });
+  const [query, setQuery] = useState('');
   const tms = list || [];
+  const filtered = tms.filter(t => (display(t) + ' @' + t.login).toLowerCase().includes(query.trim().toLowerCase()));
   const cur = view.kind === 'profile' || view.kind === 'refresh' ? tms.find((t) => t.login.toLowerCase() === view.login.toLowerCase()) : null;
   const refreshing = (login: string, back: 'list' | 'profile') => setView({ kind: 'refresh', login, back });
   return (
-    <Sheet title="Teammates" onClose={onClose} cls="wf-sheet tm-sheet">
+    <WorkspacePage title="Review profiles" onClose={onClose} cls="wf-sheet tm-sheet"
+      search={view.kind === 'list' ? { placeholder: 'Search profiles', value: query, change: setQuery,
+        submit: () => { if (filtered.length) setView({ kind: 'profile', login: filtered[0].login }); } } : undefined}>
       {view.kind === 'refresh' && cur ? (
         <RefreshTeammate t={cur} onDone={() => setView(view.back === 'profile' ? { kind: 'profile', login: cur.login } : { kind: 'list' })} />
       ) : view.kind === 'profile' && cur ? (
@@ -102,10 +106,9 @@ export function TeammatesSheet({ list, works, open: openLogin, onClose }: { list
           <div class="wf-pagehead">
             <div style="flex:1;min-width:240px">
               <h2 class="wf-h">Review profiles</h2>
-              <div class="muted small">Simulations of how the people you work with review and write code, built from their GitHub history. Lasagna uses them when your agents plan, and for a take on your work based on how they usually review. What a profile says is never posted anywhere as the person.</div>
+              <div class="muted small">See how teammates might review your work based on their GitHub history. Feedback is simulated and never posted as them.</div>
             </div>
-            <button class="btn primary" onClick={() => setView({ kind: 'add' })}>＋ Add review profile</button>
-            <button class="btn quiet" onClick={onClose}>Done</button>
+            {tms.length > 0 && <button class="btn primary" onClick={() => setView({ kind: 'add' })}>＋ Add review profile</button>}
           </div>
           {list === null ? <div class="empty"><span class="spin" /></div>
             : tms.length === 0 ? (
@@ -116,13 +119,14 @@ export function TeammatesSheet({ list, works, open: openLogin, onClose }: { list
               </div>
             ) : (
               <div class="tm-grid">
-                {tms.map((t) => <Card key={t.login} t={t} onOpen={() => setView({ kind: 'profile', login: t.login })} onRefresh={() => refreshing(t.login, 'list')} />)}
+                {!filtered.length && <div class="empty">No matching profiles</div>}
+                {filtered.map((t) => <Card key={t.login} t={t} onOpen={() => setView({ kind: 'profile', login: t.login })} onRefresh={() => refreshing(t.login, 'list')} />)}
               </div>
             )}
           <p class="small muted" style="margin:0">Built only from what your GitHub login can already see, and kept on this Mac. Profiles describe how someone reviews and writes code; they don't rate anyone.</p>
         </Fragment>
       )}
-    </Sheet>
+    </WorkspacePage>
   );
 }
 

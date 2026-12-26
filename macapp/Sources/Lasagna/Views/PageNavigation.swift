@@ -6,6 +6,7 @@ struct PageNavigation<Sidebar: View, Detail: View>: View {
     let title: String
     let prompt: String
     @Binding var query: String
+    var backTitle: String? = nil
     let back: () -> Void
     let submit: () -> Void
     @ViewBuilder let sidebar: () -> Sidebar
@@ -13,7 +14,8 @@ struct PageNavigation<Sidebar: View, Detail: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: title, prompt: prompt, query: $query, back: back, submit: submit)
+            PageHeader(title: title, prompt: prompt, query: $query, backTitle: backTitle,
+                       back: back, submit: submit)
             Palette.border.frame(height: 1)
             GeometryReader { proxy in
                 HStack(spacing: 0) {
@@ -42,6 +44,7 @@ private struct PageHeader: View {
     let title: String
     let prompt: String
     @Binding var query: String
+    let backTitle: String?
     let back: () -> Void
     let submit: () -> Void
 
@@ -52,11 +55,13 @@ private struct PageHeader: View {
                 IconButton(symbol: "sidebar.left", help: "Show Sidebar (⌃⌘S)") { store.toggleSidebar() }
             }
             Button(action: back) {
-                Label(store.previousPage == .work ? "Back to work" : "Back to \(store.previousPage.title)", systemImage: "chevron.left")
+                Label(backTitle ?? (store.previousPage == .work ? "Back to work" : "Back to \(store.previousPage.title)"),
+                      systemImage: "chevron.left")
                     .frame(height: 30)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .keyboardShortcut(!store.showSwitcher && (query.isEmpty || backTitle != nil) ? .cancelAction : nil)
             .help("Return to the previous page (Esc)")
             Palette.border.frame(width: 1, height: 18)
             Text(title)
@@ -92,10 +97,8 @@ private struct PageHeader: View {
         .padding(.horizontal, 24)
         .onReceive(NotificationCenter.default.publisher(for: .focusPageSearch)) { _ in searching = true }
         .background {
-            if !store.showSwitcher {
-                Button("Clear search or return") {
-                    if query.isEmpty { back() } else { query = "" }
-                }
+            if !store.showSwitcher && !query.isEmpty && backTitle == nil {
+                Button("Clear search") { query = "" }
                 .keyboardShortcut(.cancelAction)
                 .opacity(0)
                 .accessibilityHidden(true)
