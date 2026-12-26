@@ -501,7 +501,7 @@ final class WorkSlot {
 }
 
 enum MainPage: Equatable {
-    case work, workflows, teammates, machines
+    case work, workflows, teammates, machines, settings
 }
 
 @Observable
@@ -629,7 +629,13 @@ final class AppStore {
     var workflows: [Workflow] = []
     var workflowsOn = 0
     var catalog = WorkflowCatalog.standard
-    private(set) var mainPage: MainPage = .work
+    private(set) var mainPage: MainPage = .work {
+        didSet {
+            // Navigating away from Settings discards its return destination.
+            if oldValue == .settings && mainPage != .settings { pageBeforeSettings = nil }
+        }
+    }
+    @ObservationIgnored private var pageBeforeSettings: MainPage?
     var showWorkflows: Bool {
         get { mainPage == .workflows }
         set {
@@ -716,10 +722,27 @@ final class AppStore {
     @ObservationIgnored private var launched = false
     /// Opens the main window again after it was closed; set by the window.
     @ObservationIgnored var openMainWindow: (() -> Void)?
+    /// Opens Settings in the main window, keeping the current page for Back.
+    func openSettings() {
+        if mainPage != .settings {
+            pageBeforeSettings = mainPage
+            mainPage = .settings
+        }
+        bringForward()
+    }
+
+    func closeSettings() {
+        guard mainPage == .settings else { return }
+        mainPage = pageBeforeSettings ?? .work
+    }
+
     /// Opens Machines in the main window, optionally at a specific row.
     func showMachines(selection: String? = nil) {
         if mainPage != .machines {
-            pageBeforeMachines = mainPage
+            // Leaving Settings for Machines must not make Back return to
+            // Settings, or overwrite the destination from an earlier visit.
+            let previous = mainPage == .settings ? pageBeforeSettings ?? .work : mainPage
+            if previous != .machines { pageBeforeMachines = previous }
             machineDestination = selection
         } else if let selection {
             machineDestination = selection

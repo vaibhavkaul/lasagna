@@ -31,14 +31,6 @@ struct LasagnaApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 920, height: 780)
 
-        Settings {
-            SettingsView()
-                .environment(store)
-        }
-        .defaultSize(width: 770, height: 625)
-        .windowResizability(.contentMinSize)
-        .windowToolbarStyle(.unified(showsTitle: false))
-
         Window("Software Update", id: "update") {
             UpdateWindow()
                 .environment(store)
@@ -121,6 +113,10 @@ struct LasagnaCommands: Commands {
         CommandGroup(replacing: .appInfo) {
             AppMenuItems(store: store)
         }
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") { store.openSettings() }
+                .keyboardShortcut(",")
+        }
         CommandGroup(replacing: .newItem) {
             // Always in the main window, brought forward.
             Button("New Work…") {
@@ -175,8 +171,11 @@ struct LasagnaCommands: Commands {
             // has its own window brings that window forward.
             Button("Go to Work…") { inMain { store.showSwitcher = true } }
                 .keyboardShortcut("k")
-            Button("Search Works") { NotificationCenter.default.post(name: .focusSearch, object: nil) }
-                .keyboardShortcut("f")
+            Button(store.mainPage == .settings && !pane.isPopout ? "Search Settings" : "Search Works") {
+                let settings = store.mainPage == .settings && !pane.isPopout
+                NotificationCenter.default.post(name: settings ? .focusSettingsSearch : .focusSearch, object: nil)
+            }
+            .keyboardShortcut("f")
             Button("History") { store.sheet = .history }
             Button("Workflows") { store.openWorkflows() }
             Button("Machines") { store.showMachines() }
@@ -193,7 +192,7 @@ struct LasagnaCommands: Commands {
                 .disabled(pane.isPopout)
             Button(pane.showDetails ? "Hide Details" : "Show Details") { pane.showDetails.toggle() }
                 .keyboardShortcut("0", modifiers: [.command, .option])
-                .disabled(!store.use.show.results)
+                .disabled(!store.use.show.results || (!pane.isPopout && store.mainPage == .settings))
             Divider()
             Button("Arrange Work Windows") { store.arrangeWorkWindows() }
                 .disabled(store.popouts.isEmpty)
@@ -205,6 +204,7 @@ struct LasagnaCommands: Commands {
 }
 
 extension Notification.Name {
+    static let focusSettingsSearch = Notification.Name("LasagnaFocusSettingsSearch")
     static let focusSearch = Notification.Name("LasagnaFocusSearch")
 }
 
@@ -229,12 +229,12 @@ struct RootView: View {
         }
         .background {
             // ⌘[ and ⌘], the older keys for the previous and next work.
-            Group {
+            if store.mainPage != .settings {
                 Button("") { store.selectNext(-1) }.keyboardShortcut("[")
+                    .opacity(0).accessibilityHidden(true)
                 Button("") { store.selectNext(1) }.keyboardShortcut("]")
+                    .opacity(0).accessibilityHidden(true)
             }
-            .opacity(0)
-            .accessibilityHidden(true)
         }
         .background(Palette.canvas)
         .ignoresSafeArea(.container, edges: .top)
@@ -257,13 +257,15 @@ struct RootView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if store.daemonDown && store.mainPage != .machines {
+        if store.daemonDown && store.mainPage != .machines && store.mainPage != .settings {
             OfflineView()
         } else {
             GeometryReader { geometry in
                 let showRight = store.showDetails && store.use.show.results && store.selected != nil && store.mainPage == .work
+                // Keep both Settings columns accessible without changing the saved sidebar width.
+                let sidebar = store.mainPage == .settings ? min(store.sidebarWidth, max(PaneWidth.sidebar.min, geometry.size.width - 660)) : store.sidebarWidth
                 let sizes = PaneWidth.fitting(window: geometry.size.width,
-                                              left: store.sidebarCollapsed ? 0 : store.sidebarWidth,
+                                              left: store.sidebarCollapsed ? 0 : sidebar,
                                               right: showRight ? store.detailsWidth : 0)
                 panels(left: sizes.left, right: sizes.right)
             }
@@ -282,7 +284,9 @@ struct RootView: View {
             if !store.sidebarCollapsed {
                 ResizeHandle(width: $store.sidebarWidth, pane: .sidebar, direction: 1)
             }
-            if store.mainPage == .machines {
+            if store.mainPage == .settings {
+                SettingsView()
+            } else if store.mainPage == .machines {
                 MachinesPage()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if store.showTeammates {

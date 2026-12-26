@@ -19,29 +19,40 @@ struct SettingsPaneHeader: View {
     }
 
     var body: some View {
-        Section {
-            VStack(spacing: 3) {
-                Image(systemName: pane.icon.symbol)
-                    .font(.system(size: 26, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: 46, height: 46)
-                    .background(pane.icon.color.gradient, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(.white.opacity(0.2)))
-                    .shadow(color: .black.opacity(0.12), radius: 1, y: 1)
-                    .padding(.bottom, 7)
-                    .accessibilityHidden(true)
-                Text(pane.title)
-                    .font(.title.bold())
-                    .accessibilityAddTraits(.isHeader)
-                Text(summary)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 13)
-            .frame(maxWidth: .infinity)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(pane.title)
+                .font(.ui(size: 24, weight: .bold))
+                .foregroundStyle(Palette.text)
+                .accessibilityAddTraits(.isHeader)
+            Text(summary)
+                .font(.ui(size: 13))
+                .foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Keep native grouped controls on the app canvas, aligned with Workspace.
+struct SettingsForm<Content: View>: View {
+    let pane: SettingsPane
+    let content: Content
+
+    init(_ pane: SettingsPane, @ViewBuilder content: () -> Content) {
+        self.pane = pane
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SettingsPaneHeader(pane)
+                .padding(.horizontal, 34)
+                .padding(.top, 25)
+            Form { content }
+                .formStyle(.grouped)
+                .scrollContentBackground(.hidden)
+                .padding(.horizontal, 14)
+        }
+        .frame(maxWidth: 888)
     }
 }

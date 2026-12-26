@@ -16,26 +16,14 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         }
     }
 
-    var icon: (symbol: String, color: Color) {
+    var symbol: String {
         switch self {
-        case .workspace: return ("folder.fill", .blue)
-        case .agents: return ("terminal.fill", .indigo)
-        case .general: return ("gearshape.fill", .gray)
-        case .appearance: return ("paintpalette.fill", .purple)
-        case .voice: return ("waveform", .red)
-        case .connections: return ("network", .teal)
-        }
-    }
-
-    var label: some View {
-        Label {
-            Text(title)
-        } icon: {
-            Image(systemName: icon.symbol)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.white)
-                .frame(width: 20, height: 20)
-                .background(icon.color.gradient, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        case .workspace: return "folder.fill"
+        case .agents: return "terminal.fill"
+        case .general: return "gearshape.fill"
+        case .appearance: return "paintpalette.fill"
+        case .voice: return "waveform"
+        case .connections: return "network"
         }
     }
 
@@ -101,81 +89,141 @@ struct SettingsView: View {
     @State private var history = SettingsPaneHistory()
     @State private var query = ""
 
+    @Environment(AppStore.self) private var store
+    @FocusState private var searching: Bool
+    @State private var hovered: SettingsPane?
+
     private var pane: SettingsPane { SettingsPane(saved: saved) }
 
     var body: some View {
-        NavigationSplitView(columnVisibility: .constant(.all)) {
-            sidebar
-        } detail: {
-            detail
-                .frame(minWidth: 490, maxWidth: .infinity, maxHeight: .infinity)
-                .navigationTitle("Settings")
-                .toolbar { navigationButtons }
+        VStack(spacing: 0) {
+            header
+            Palette.border.frame(height: 1)
+            GeometryReader { proxy in
+                HStack(spacing: 0) {
+                    categories.frame(width: proxy.size.width < 760 ? 178 : 196)
+                    Palette.border.frame(width: 1)
+                    detail
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .tint(Palette.accent)
+                }
+            }
         }
-        .navigationSplitViewStyle(.balanced)
-        .frame(minWidth: 715, idealWidth: 770, minHeight: 500, idealHeight: 625)
-        .onAppear { if saved != pane.rawValue { saved = pane.rawValue } }
+        .font(.ui(size: 13))
+        .foregroundStyle(Palette.text)
+        .background(Palette.canvas)
+        .background {
+            Group {
+                if !store.showSwitcher {
+                    Button("Dismiss settings search or return") {
+                        if query.isEmpty { store.closeSettings() } else { query = "" }
+                    }
+                    .keyboardShortcut(.cancelAction)
+                }
+                Button("Previous settings page") {
+                    if let previous = history.goBack(from: pane) { restore(previous) }
+                }
+                .keyboardShortcut("[")
+                .disabled(!history.canGoBack)
+                Button("Next settings page") {
+                    if let next = history.goForward(from: pane) { restore(next) }
+                }
+                .keyboardShortcut("]")
+                .disabled(!history.canGoForward)
+            }
+            .opacity(0)
+            .accessibilityHidden(true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .focusSettingsSearch)) { _ in searching = true }
     }
 
-    private var sidebar: some View {
+    private var header: some View {
+        HStack(spacing: 12) {
+            if store.sidebarCollapsed {
+                Spacer().frame(width: 60)
+                IconButton(symbol: "sidebar.left", help: "Show Sidebar (⌃⌘S)") { store.toggleSidebar() }
+            }
+            Button { store.closeSettings() } label: {
+                Label("Back to work", systemImage: "chevron.left")
+                    .frame(height: 30)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Return to the previous page (Esc)")
+            Palette.border.frame(width: 1, height: 18)
+            Text("Settings")
+                .font(.ui(size: 16, weight: .semibold))
+                .foregroundStyle(Palette.text)
+            Spacer()
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                TextField("Search settings", text: $query)
+                    .textFieldStyle(.plain)
+                    .focused($searching)
+                    .foregroundStyle(Palette.text)
+                    .onSubmit {
+                        if let first = SettingsPane.matching(query).first { select(first) }
+                    }
+                if !query.isEmpty {
+                    Button { query = ""; searching = true } label: {
+                        Image(systemName: "xmark.circle.fill")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(width: 205, height: 30)
+            .background(Palette.card, in: RoundedRectangle(cornerRadius: Theme.r(8)))
+            .overlay(RoundedRectangle(cornerRadius: Theme.r(8)).stroke(searching ? Palette.accent : .clear))
+        }
+        .foregroundStyle(Palette.muted)
+        .frame(height: 58)
+        .padding(.horizontal, 24)
+    }
+
+    private var categories: some View {
         let matches = SettingsPane.matching(query)
-        return List(selection: Binding<SettingsPane?>(
-            get: { matches.contains(pane) ? pane : nil },
-            set: { if let new = $0 { select(new) } }
-        )) {
-            ForEach(matches) { item in
-                item.label
-                    .frame(minHeight: 26)
-                    .listRowInsets(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8))
-                    .tag(item)
+        return ScrollView {
+            VStack(spacing: 4) {
+                ForEach(matches) { item in
+                    let active = pane == item
+                    Button { select(item) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: item.symbol).frame(width: 19)
+                            Text(item.title).fontWeight(active ? .semibold : .medium)
+                                .lineLimit(1).minimumScaleFactor(0.85)
+                            Spacer(minLength: 0)
+                        }
+                        .foregroundStyle(active ? Palette.accent : Palette.muted)
+                        .padding(.horizontal, 12)
+                        .frame(height: 37)
+                        .background(active ? Palette.accent.opacity(0.14) : (hovered == item ? Palette.hover : .clear),
+                                    in: RoundedRectangle(cornerRadius: Theme.r(8)))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                    .onHover { over in hovered = over ? item : nil }
+                }
+                if matches.isEmpty {
+                    Text("No matching settings").foregroundStyle(Palette.muted)
+                }
             }
-            if matches.isEmpty {
-                Text("No matching settings")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 22)
         }
-        .listStyle(.sidebar)
-        .searchable(text: $query, placement: .sidebar, prompt: "Search")
-        .onSubmit(of: .search) {
-            if !matches.contains(pane), let first = matches.first { select(first) }
-        }
-        .frame(minWidth: 220, idealWidth: 225)
-        .navigationSplitViewColumnWidth(min: 220, ideal: 225, max: 260)
-        .toolbar(removing: .sidebarToggle)
     }
 
-    @ToolbarContentBuilder private var navigationButtons: some ToolbarContent {
-        ToolbarItemGroup(placement: .navigation) {
-            Button {
-                if let previous = history.goBack(from: pane) {
-                    query = ""
-                    saved = previous.rawValue
-                }
-            } label: {
-                Label("Back", systemImage: "chevron.left")
-            }
-            .keyboardShortcut("[")
-            .help("Back")
-            .disabled(!history.canGoBack)
-
-            Button {
-                if let next = history.goForward(from: pane) {
-                    query = ""
-                    saved = next.rawValue
-                }
-            } label: {
-                Label("Forward", systemImage: "chevron.right")
-            }
-            .keyboardShortcut("]")
-            .help("Forward")
-            .disabled(!history.canGoForward)
-        }
+    private func restore(_ destination: SettingsPane) {
+        query = ""
+        searching = false
+        saved = destination.rawValue
     }
 
     private func select(_ destination: SettingsPane) {
         history.visit(destination, from: pane)
-        saved = destination.rawValue
+        restore(destination)
     }
 
     @ViewBuilder private var detail: some View {
@@ -199,8 +247,7 @@ struct GeneralSettings: View {
 
     var body: some View {
         @Bindable var settings = store.settings
-        Form {
-            SettingsPaneHeader(.general)
+        SettingsForm(.general) {
             Section("Startup") {
                 Toggle("Open Lasagna at login", isOn: Binding(get: { loginItem }, set: { on in
                     do {
@@ -244,7 +291,6 @@ struct GeneralSettings: View {
             }
             UpdateSettingsSection()
         }
-        .formStyle(.grouped)
         .task { await store.updates.refresh() }
     }
 }
@@ -298,8 +344,7 @@ struct AppearanceSettings: View {
 
     var body: some View {
         let themes = ThemeStore.shared
-        Form {
-            SettingsPaneHeader(.appearance)
+        SettingsForm(.appearance) {
             Section {
                 Picker("Appearance", selection: Binding(get: { themes.mode }, set: { set(mode: $0) })) {
                     ForEach(modes, id: \.0) { Text($0.1).tag($0.0) }
@@ -324,7 +369,6 @@ struct AppearanceSettings: View {
                 .font(Theme.meta).foregroundStyle(.secondary)
             if let error { ErrorText(error) }
         }
-        .formStyle(.grouped)
         .task { if preview == nil { await store.loadAppearance() } }
     }
 
@@ -388,8 +432,7 @@ struct ConnectionsSettings: View {
     @State private var busy = false
 
     var body: some View {
-        Form {
-            SettingsPaneHeader(.connections)
+        SettingsForm(.connections) {
             Section {
                 if let web {
                     Toggle("Allow access from other devices", isOn: Binding(get: { web.enabled }, set: set))
@@ -418,7 +461,6 @@ struct ConnectionsSettings: View {
             }
             JiraSettings()
         }
-        .formStyle(.grouped)
         .task { await load() }
     }
 

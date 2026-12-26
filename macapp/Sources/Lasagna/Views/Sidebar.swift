@@ -111,13 +111,9 @@ struct Sidebar: View {
                         help: "Review profiles · simulations of how the people you work with review", active: store.showTeammates) {
                     Text(store.teammates.isEmpty ? "" : "\(store.teammates.count)").foregroundStyle(Palette.faint)
                 } action: { store.openTeammates() }
-                SettingsLink {
-                    FootLabel(symbol: "gearshape", title: "Settings", active: false) {
-                        Text("⌘,").foregroundStyle(Palette.faint)
-                    }
-                }
-                .buttonStyle(.plain)
-                .help("Settings (⌘,)")
+                FootRow(symbol: "gearshape", title: "Settings", help: "Settings (⌘,)", active: store.mainPage == .settings) {
+                    Text("⌘,").foregroundStyle(Palette.faint)
+                } action: { store.openSettings() }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 8)

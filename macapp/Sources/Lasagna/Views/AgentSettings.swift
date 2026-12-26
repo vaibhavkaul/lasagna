@@ -9,8 +9,7 @@ struct AgentSettings: View {
     @State private var showModels = false
 
     var body: some View {
-        Form {
-            SettingsPaneHeader(.agents)
+        SettingsForm(.agents) {
             Section {
                 if let list {
                     Picker("Default agent", selection: Binding(get: { list.defaultAgent }, set: setDefault)) {
@@ -79,7 +78,6 @@ struct AgentSettings: View {
                 }
             }
         }
-        .formStyle(.grouped)
         .task { await refresh() }
         .sheet(isPresented: $showModels) {
             VStack(spacing: 0) {

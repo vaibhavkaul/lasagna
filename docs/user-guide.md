@@ -20,7 +20,7 @@
 
 **Activity.** Active means the terminal recently produced output. Quiet means the terminal is open with no recent output. An agent can be quiet while it waits for input. Ended means the agent process exited. Antigravity is experimental and uses Terminal only.
 
-**Settings.** Press ⌘, for Workspace, Agents, General, Appearance, Voice and Connections. Find helper models under Agents and web access and Jira under Connections. Machines has its own sidebar entry and shortcut, ⇧⌘M.
+**Settings.** Press ⌘, or choose Settings in the sidebar. Settings fills the main window beside your work list. Choose Workspace, Agents, General, Appearance, Voice or Connections on the left. Press ⌘F to search settings. Use Back to work or Esc to return, or pick another work directly. Find helper models under Agents and web access and Jira under Connections. Machines has its own sidebar entry and shortcut, ⇧⌘M.
 
 ### Claude's live chat
 

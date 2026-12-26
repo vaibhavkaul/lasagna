@@ -10,8 +10,7 @@ struct VoiceSettings: View {
 
     var body: some View {
         let v = store.voice
-        Form {
-            SettingsPaneHeader(.voice)
+        SettingsForm(.voice) {
             Section {
                 if let v {
                     LabeledContent("Status", value: v.isSetUp ? "Ready" : "Not set up")
@@ -42,7 +41,6 @@ struct VoiceSettings: View {
             }
             if let error { ErrorText(error) }
         }
-        .formStyle(.grouped)
         .task {
             do { store.voice = try await store.client.voice() } catch { self.error = error.localizedDescription }
         }
