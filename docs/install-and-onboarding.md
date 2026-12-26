@@ -43,17 +43,19 @@ lasagna setup
 
 With `acli`, the daemon creates tickets and refreshes their status. With the connector, the agents do both with their own Atlassian tools and report tickets through `ticket_link`; the daemon never runs `claude mcp list` and doesn't refresh those tickets. Run setup again after connecting either.
 
-**Where your code lives.** The first time the Mac app or the web UI opens, it asks how you use Lasagna. Everyday work starts at once in `~/Documents/Lasagna`. Developer asks where your code lives (a folder picker on the Mac, a typed path on the web) and saves it as `workdir` in the config; change it later in Settings > Your Lasagna. A Developer without one is asked again the next time the app opens. None of this depends on the folder Lasagna was started from. On a machine without the apps, `lasagna setup --code-folder <dir>` saves it.
+**Where your code lives.** The first time the Mac app or the web UI opens, it asks how you use Lasagna. Everyday work starts at once in `~/Documents/Lasagna`. Developer asks where your code lives (a folder picker on the Mac, a typed path on the web) and saves it as `workdir` in the config; change it later in Settings > Workspace. A Developer without one is asked again the next time the app opens. None of this depends on the folder Lasagna was started from. On a machine without the apps, `lasagna setup --code-folder <dir>` saves it.
 
 ## Choose an agent
 
-The New Work form discovers installed agents on the machine selected to run the work. Use **Settings > Agents** on Mac or **Settings > Your Lasagna** on the web to set that machine's default, or choose an agent for one work. The CLI accepts the same per-work choice:
+The New Work form discovers installed agents on the machine selected to run the work. Use **Settings > Agents** to set that machine's lead-agent default, or choose an agent for one work. Agents also contains Helper models. The CLI accepts the same per-work choice:
 
 ```sh
 lasagna work new "Fix invoice retries" --agent muse
 ```
 
 The IDs are `claude`, `codex`, `muse` and `agy` (Antigravity). Install Codex, Muse or Antigravity yourself on each machine where you need it. Lasagna does not manage those installations or accounts. To sign in, open the CLI in a terminal on its machine, complete its own sign-in, then refresh agent availability in Settings or New Work. An installed CLI is not proof that it is signed in; the status may be unknown.
+
+Mac Settings are organized into **Workspace**, **Agents**, **General**, **Appearance**, **Voice**, and **Connections** (Web access and Jira). **Machines** is in the main sidebar, opened with ⇧⌘M. The web UI and phone use the same organization where those controls are available; Mac-only General options are not shown on the web.
 
 Claude Code keeps the app's chat, permission cards, plan mode, automatic write guard and Claude-specific workflow features. Codex, Muse and Antigravity open in their native terminal and do not have Claude's chat or automatic write guard. They receive work-specific `AGENTS.md` instructions and MCP configuration. Those instructions ask the agent to call `repo_add` before repository writes and to stop and report if the tool is unavailable. The instruction cannot prevent an agent from writing to a shared checkout if it ignores it. Ordinary folders that are not repositories can be used directly without a worktree.
 

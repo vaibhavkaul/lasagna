@@ -6,9 +6,11 @@ struct AgentSettings: View {
     @State private var error: String?
     @State private var busy = false
 
+    @State private var showModels = false
+
     var body: some View {
         Form {
-            Section("Lead agent on this Mac") {
+            Section {
                 if let list {
                     Picker("Default agent", selection: Binding(get: { list.defaultAgent }, set: setDefault)) {
                         if list.choice(list.defaultAgent) == nil {
@@ -19,33 +21,65 @@ struct AgentSettings: View {
                         }
                     }
                     .disabled(busy)
-                    Text("New works on this Mac use this agent unless you choose another in New Work.")
-                        .font(Theme.meta).foregroundStyle(.secondary)
                 }
-                Button("Refresh") { Task { await refresh() } }.disabled(busy)
+                if busy && list == nil { ProgressView().controlSize(.small) }
                 if let error { ErrorText(error) }
-                if busy { ProgressView().controlSize(.small) }
+            } header: {
+                Text("New work on this Mac")
+            } footer: {
+                Text("Choose another agent in New Work to override this default. Existing conversations keep their agent.")
             }
-            if let list {
-                Section("Installed CLIs") {
+            Section {
+                if let list {
                     ForEach(list.agents) { agent in
-                        LabeledContent(agent.name) {
-                            VStack(alignment: .trailing, spacing: 3) {
-                                Text([agent.status, agent.version].compactMap { $0 }.joined(separator: " · "))
-                                if let guidance = agent.guidance(on: "this Mac") {
-                                    Text(guidance).font(Theme.meta)
-                                }
+                        LabeledContent {
+                            Text(agent.status)
+                                .foregroundStyle(agent.signIn == "signed_out" ? Color.orange : .secondary)
+                        } label: {
+                            Text(agent.name)
+                            if let guidance = agent.guidance(on: "this Mac") {
+                                Text(guidance)
+                            } else if let version = agent.version {
+                                Text(version)
                             }
-                            .foregroundStyle(.secondary)
                         }
                     }
-                    Text("Open the agent in a terminal on this Mac to sign in, then refresh to check its status.")
-                        .font(Theme.meta).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Text("Sign in using Terminal, then refresh.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    Spacer()
+                    if busy { ProgressView().controlSize(.small) }
+                    Button("Refresh") { Task { await refresh() } }.disabled(busy)
+                }
+            } header: {
+                Text("Agent availability")
+            }
+            Section("Helpers") {
+                LabeledContent {
+                    Button("Helper Models…") { showModels = true }
+                } label: {
+                    Text("Claude Code")
+                    Text("Choose which models Claude can ask for help through Brigade.")
                 }
             }
         }
         .formStyle(.grouped)
         .task { await refresh() }
+        .sheet(isPresented: $showModels) {
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Helper Models").font(.headline)
+                    Spacer()
+                    Button("Done") { showModels = false }
+                        .keyboardShortcut(.defaultAction)
+                }
+                .padding()
+                Divider()
+                ModelsSettings()
+            }
+            .frame(width: 820, height: 540)
+        }
     }
 
     private func refresh() async {
@@ -79,33 +113,56 @@ struct WorkAgentPicker: View {
     @Environment(AppStore.self) private var store
     @Bindable var draft: NewWorkDraft
 
+    /// Both entry points use the same selection and machine-specific list.
+    /// Keep unavailable choices in the menu so the pills stay actionable.
     var body: some View {
         if let list = draft.agentList {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Picker("Agent", selection: $draft.agent) {
-                        let name = list.choice(list.defaultAgent)?.name ?? AgentChoice.name(for: list.defaultAgent)
-                        Text("Machine default · \(name)").tag(nil as String?)
-                        ForEach(list.agents) { choice in
-                            Text(choice.installed ? choice.name : "\(choice.name) (not installed)")
-                                .tag(Optional(choice.id))
-                                .disabled(!choice.installed)
+            VStack(alignment: .leading, spacing: 5) {
+                FlowLayout(spacing: 6, lineSpacing: 6) {
+                    SectionLabel(text: "Agent")
+                    ForEach(list.installed) { agent in
+                        let selected = agent.id == draft.selectedAgentID
+                        Button { draft.agent = agent.id } label: {
+                            HStack(spacing: 5) {
+                                if selected { Image(systemName: "checkmark").font(.caption.bold()) }
+                                Text(agent.shortName)
+                            }
+                            .quickPill(on: selected)
                         }
+                        .buttonStyle(.plain)
+                        .help("\(agent.name) · \(agent.status)")
+                        .accessibilityLabel(agent.name)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
-                    .fixedSize()
-                    Button {
-                        Task { await draft.loadAgents(store.client) }
+                    Menu {
+                        Picker("Agent", selection: $draft.agent) {
+                            let name = list.choice(list.defaultAgent)?.name ?? AgentChoice.name(for: list.defaultAgent)
+                            Text("Machine default · \(name)").tag(nil as String?)
+                            ForEach(list.agents) { choice in
+                                Text("\(choice.name) · \(choice.status)")
+                                    .tag(Optional(choice.id))
+                                    .disabled(!choice.installed)
+                            }
+                        }
+                        .pickerStyle(.inline)
+                        Divider()
+                        Button("Refresh Agents") { Task { await draft.loadAgents(store.client) } }
                     } label: {
-                        Image(systemName: "arrow.clockwise")
+                        HStack(spacing: 5) {
+                            Text("All")
+                            Image(systemName: "chevron.down").font(.caption2.bold())
+                        }
+                        .quickPill()
                     }
-                    .help("Refresh agent availability")
-                    .accessibilityLabel("Refresh agent availability")
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel("All agents and machine default")
+                    if draft.loadingAgents { ProgressView().controlSize(.mini) }
                 }
                 .disabled(draft.busy || draft.loadingAgents)
                 if let guidance = draft.selectedAgent?.guidance(on: draft.machineName) {
                     Text(guidance).font(Theme.meta).foregroundStyle(Palette.muted)
                 } else if let choice = draft.selectedAgent, choice.installed, !choice.chat {
-                    Text("Opens in the terminal").font(Theme.meta).foregroundStyle(Palette.muted)
+                    Text(choice.id == "agy" ? "Antigravity is experimental. Check /mcp if tools are missing." : "Opens in the terminal").font(Theme.meta).foregroundStyle(Palette.muted)
                 }
             }
         } else if draft.loadingAgents {

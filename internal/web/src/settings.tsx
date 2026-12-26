@@ -1,14 +1,12 @@
-// Settings, as the Mac app's: Machines (this machine, joined ones, build
-// boxes and the cloud providers, with the New build box wizard), Models
-// (the helpers Claude can hand tasks to), Web, Voice and Appearance.
-// Machines and Models are a sidebar with the chosen row's details beside
-// it; on a phone, the list and then the row.
+// Workspace, agents, appearance, voice and connection settings, plus the
+// independent Machines view for joined machines and build boxes.
 import { h, Fragment } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
-import { ls, api, enc, fail, Badge, Sheet, Switch, Dot, DotKind, copyText, useNow, ago, safeHref } from './common';
+import { ls, api, enc, fail, Badge, Sheet, Switch, Dot, DotKind, copyText, useNow, ago, safeHref, usePhone } from './common';
 import * as Look from './theme';
 import * as Use from './use';
 import { AgentSettings } from './agents';
+import { settingsSection, type SettingsSection } from './route';
 
 // ---- formatting ------------------------------------------------------------
 
@@ -113,32 +111,55 @@ function seen(at?: number) {
 
 // ---- the frame -------------------------------------------------------------
 
-const TABS: [string, string][] = [['use', 'Your Lasagna'], ['machines', 'Machines'], ['models', 'Models'], ['web', 'Web'], ['voice', 'Voice'], ['appearance', 'Appearance']];
+const SECTIONS: [SettingsSection, string, string][] = [
+  ['workspace', 'Workspace', '▱'], ['agents', 'Agents', '⌘'], ['appearance', 'Appearance', '◐'],
+  ['voice', 'Voice', '♩'], ['connections', 'Connections', '↔'],
+];
 
-export function Settings({ tab: asked, machines, nodes, works, host, onRefresh, onPick, onLogout, onClose }: any) {
-  const [tab, setTab] = useState(asked || ls.get('settingsTab') || 'use');
-  useEffect(() => { ls.set('settingsTab', tab); }, [tab]);
+export function Settings({ section: asked, host, onLogout, onClose }: { section?: SettingsSection; host: string; onLogout: () => void; onClose: () => void }) {
+  const [section, setSection] = useState<SettingsSection>(asked || settingsSection(ls.get('settingsTab')) || 'workspace');
+  const [showMain, setShowMain] = useState(!!asked);
+  const phone = usePhone();
+  useEffect(() => { ls.set('settingsTab', section); }, [section]);
+  useEffect(() => { if (asked) { setSection(asked); setShowMain(true); } }, [asked]);
+  useEffect(() => {
+    if (phone && showMain) document.getElementById('settings-section-title')?.focus();
+  }, [phone, showMain, section]);
+  const choose = (id: SettingsSection) => { setSection(id); setShowMain(true); };
+  const title = SECTIONS.find(([id]) => id === section)?.[1];
   return (
     <Sheet title="Settings" onClose={onClose} wide cls="settings">
       <div class="set-head">
         <h2>Settings</h2>
-        <div class="seg set-tabs" role="tablist">
-          {TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} class={'tabb' + (tab === k ? ' on' : '')} onClick={() => setTab(k)}>{l}</button>)}
-        </div>
         <span class="grow" />
         <button class="btn" onClick={onClose}>Done</button>
       </div>
-      {tab === 'use' && <UseSettings host={host} />}
-      {tab === 'machines' && <MachinesSettings machines={machines} nodes={nodes} works={works} host={host} onRefresh={onRefresh} onPick={onPick} />}
-      {tab === 'models' && <ModelsSettings />}
-      {tab === 'web' && <WebSettings onLogout={onLogout} />}
-      {tab === 'voice' && <VoiceSettings />}
-      {tab === 'appearance' && <AppearanceSettings />}
+      <div class={'set-body pref-body' + (showMain ? ' detail' : '')}>
+        <nav class="set-side" aria-label="Settings sections">
+          {SECTIONS.map(([id, label, icon]) => <button key={id} class={'set-row' + (!phone && section === id ? ' on' : '')}
+            aria-current={!phone && section === id ? 'true' : undefined} onClick={() => choose(id)}>
+            <span class="set-dot muted" aria-hidden="true">{icon}</span><span class="grow">{label}</span><span class="pref-chevron muted" aria-hidden="true">›</span>
+          </button>)}
+        </nav>
+        <section class="set-main pref-detail" aria-labelledby="settings-section-title">
+          {(!phone || showMain) && <Fragment>
+            <div class="pref-heading">
+              {phone && <button class="btn quiet" onClick={() => setShowMain(false)}>‹ Settings</button>}
+              <h3 id="settings-section-title" tabIndex={-1}>{title}</h3>
+            </div>
+            {section === 'workspace' && <WorkspaceSettings />}
+            {section === 'agents' && <div class="set-pad set-stack"><AgentSettings host={host} /><HelperSettings /></div>}
+            {section === 'connections' && <ConnectionsSettings onLogout={onLogout} />}
+            {section === 'voice' && <VoiceSettings />}
+            {section === 'appearance' && <AppearanceSettings />}
+          </Fragment>}
+        </section>
+      </div>
     </Sheet>
   );
 }
 
-// ---- Your Lasagna ----------------------------------------------------------
+// ---- Workspace -------------------------------------------------------------
 
 const MODES: [string, string, string][] = [
   ['everyday', '▤', 'Research, docs, tickets and answers. Code tools stay out of the way.'],
@@ -155,7 +176,7 @@ const SWITCHES: [keyof Use.UseShow, string, string][] = [
 
 // The way Lasagna is used: a mode sets every switch to its preset, and each
 // switch can then be changed. Kept by the daemon, so every app matches.
-function UseSettings({ host }: { host: string }) {
+function WorkspaceSettings() {
   const u = Use.useUse();
   const [folder, setFolder] = useState(u.folder);
   useEffect(() => { Use.load(); }, []);
@@ -163,7 +184,6 @@ function UseSettings({ host }: { host: string }) {
   const set = (req: any) => Use.change(req).catch(fail);
   return (
     <div class="set-pad set-stack">
-      <AgentSettings host={host} />
       <div class="set-sub">
         <div class="set-sh">How do you use Lasagna?</div>
         <div class="themes" role="radiogroup" aria-label="Mode">
@@ -264,7 +284,7 @@ export function Welcome() {
                 </button>
               ))}
             </div>
-            <div class="small muted">You can change this later in Settings, Your Lasagna.</div>
+            <div class="small muted">You can change this later in Settings › Workspace.</div>
           </Fragment>
         )}
       </div>
@@ -316,7 +336,7 @@ function VoiceSettings() {
   return (
     <div class="set-pad set-stack">
       <div class="set-sub">
-        <div class="set-sh">Voice</div>
+        <div class="set-sh">Speech recognition</div>
         <div class="small muted">Talk instead of typing. Whisper runs on this Mac, so nothing you say leaves it.</div>
         <div class="helpers-t">
           <Dot kind={ready ? 'ok' : 'unknown'} />
@@ -364,7 +384,7 @@ function AppearanceSettings() {
   return (
     <div class="set-pad set-stack">
       <div class="set-sub">
-        <div class="set-sh">Appearance</div>
+        <div class="set-sh">Color mode</div>
         <div class="seg" role="radiogroup" aria-label="Appearance" style="align-self:flex-start">
           {[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) =>
             <button key={k} role="radio" aria-checked={a.mode === k} class={'tabb' + (a.mode === k ? ' on' : '')} onClick={() => pick({ mode: k })}>{l}</button>)}
@@ -419,6 +439,17 @@ function SideRow({ dot, busy, icon, title, hint, selected, onClick }: any) {
 }
 
 // ---- Machines --------------------------------------------------------------
+
+export function Machines({ machines, nodes, works, host, onRefresh, onPick, onClose }: any) {
+  return (
+    <Sheet title="Machines" onClose={onClose} wide cls="settings">
+      <div class="set-head">
+        <h2>Machines</h2><span class="grow" /><button class="btn" onClick={onClose}>Done</button>
+      </div>
+      <MachinesSettings machines={machines} nodes={nodes} works={works} host={host} onRefresh={onRefresh} onPick={onPick} />
+    </Sheet>
+  );
+}
 
 const selID = (m: any) => (m.this ? 'this' : m.cloud ? 'cloud:' + m.cloud.id : 'node:' + m.name);
 const isBuild = (m: any) => m.kind === 'build' || !!m.cloud;
@@ -636,7 +667,7 @@ function NodeUpdateSection({ node, onRefresh }: any) {
   );
 }
 
-// Settings > Machines > Build boxes > Commands that run on the box:
+// Machines > Build boxes > Commands that run on the box:
 // Lasagna's own heavy commands, each with a switch, the ones added, and
 // the Mac-only ones for context. Each change is saved at once, and the
 // next command a work runs follows it.
@@ -1131,15 +1162,14 @@ const Status = {
   cost: (a: any) => (a.cost_per_task > 0 ? '$' + a.cost_per_task.toFixed(2) + '/task' : '–'),
 };
 
-// The sidebar's note for brigade: its version, and the newer one when out.
+// brigade's version, and the newer one when out.
 const brigadeHint = (t: any) => (t?.version && t.latest?.newer ? `${t.version} → ${t.latest.version}` : t?.version);
 
-function ModelsSettings() {
+function HelperSettings() {
   const [hh, setHh] = useState<any>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [stored, setStored] = useState(ls.get('modelsProvider'));
-  const [showMain, setShowMain] = useState(false);
   const [phase, setPhase] = useState<any>(null);
   const load = () => api('/helpers').then((x: any) => { setHh(x); setError(''); }).catch((e: any) => setError(e.message || String(e)));
   // Check again on brigade also looks up its newest release.
@@ -1162,14 +1192,16 @@ function ModelsSettings() {
     try { setHh(await api('/helpers', { method: 'POST', body: { enabled, allowed } })); } catch (e: any) { setError(e.message || String(e)); }
     setBusy(false);
   };
-  if (!hh) return <div class="empty">{error ? <span class="c-danger">{error}</span> : <span class="spin" />}</div>;
+  if (!hh) return <section class="set-sub"><div class="set-sh">Helper models</div>
+    {error ? <div class="small c-danger">{error} <button class="btn" onClick={load}>Try again</button></div> : <span class="spin" aria-label="Loading helper models" />}
+  </section>;
   const gs = groups(hh);
   const brigadeOK = tool(hh, 'brigade')?.installed;
   // The remembered provider while listed, else brigade when it needs
   // attention, else the first with a problem, else Claude.
   const chosen = stored === 'brigade' || gs.some((g) => g.id === stored) ? stored
     : brigadeDot(hh) === 'warn' ? 'brigade' : gs.find((g) => groupDot(g, hh) === 'warn')?.id || 'claude';
-  const choose = (id: string) => { setStored(id); ls.set('modelsProvider', id); setShowMain(true); };
+  const choose = (id: string) => { setStored(id); ls.set('modelsProvider', id); };
   // The allowed list after one helper is switched; all on is empty.
   const toggle = (name: string, on: boolean) => {
     const set = new Set<string>((hh.allowed || []).length ? hh.allowed : (hh.roster || []).map((a: any) => a.name));
@@ -1177,28 +1209,30 @@ function ModelsSettings() {
     save(hh.enabled, set.size === (hh.roster || []).length ? [] : [...set].sort());
   };
   const g = gs.find((x) => x.id === chosen);
-  const side = (
-    <Fragment>
-      <SideHeading text="Providers" />
-      {gs.map((x) => <SideRow key={x.id} dot={groupDot(x, hh)} title={x.title} hint={onCount(x, hh.allowed)} selected={x.id === chosen} onClick={() => choose(x.id)} />)}
-      <SideHeading text="Engine" />
-      <SideRow dot={brigadeDot(hh)} title="brigade" hint={brigadeHint(tool(hh, 'brigade'))} selected={chosen === 'brigade'} onClick={() => choose('brigade')} />
-    </Fragment>
-  );
   const main = chosen === 'brigade' ? <BrigadeDetail t={tool(hh, 'brigade')} check={checkBrigade} update={updateBrigade} phase={phase} />
     : g ? <ProviderDetail g={g} hh={hh} enabled={hh.enabled && brigadeOK && !busy} check={load} toggle={toggle} /> : null;
   return (
-    <div class="models">
-      <div class="master">
+    <section class="set-stack helper-settings" aria-labelledby="helper-settings-title">
+      <div class="set-sh" id="helper-settings-title">Helper models</div>
+      <div class="helpers-t">
         <div class="grow">
           <div style="font-weight:500">Let Claude hand tasks to other models</div>
-          <div class="small muted">Claude stays in charge of each work, and can ask the models switched on below for a second opinion, a review or some research. You can still turn this off for one work when you create it.</div>
+          <div class="small muted">For Claude works. Enabled models can review or research tasks. New Work can override the setting for each work.</div>
         </div>
         <Switch on={hh.enabled} disabled={busy || !brigadeOK} label="Let Claude hand tasks to other models" onChange={(on) => save(on, hh.allowed || [])} />
       </div>
-      {error && <div class="small c-danger" style="padding:0 18px">{error}</div>}
-      <Split side={side} main={<div class="set-stack">{main}</div>} showMain={showMain} onBack={() => setShowMain(false)} backLabel="Models" />
-    </div>
+      {error && <div class="small c-danger">{error}</div>}
+      <div class="set-sub">
+        <label for="helper-provider" class="lbl">Model provider or engine</label>
+        <select id="helper-provider" class="field" value={chosen} onChange={(e: any) => choose(e.currentTarget.value)}>
+          <optgroup label="Providers">
+            {gs.map((x) => { const count = onCount(x, hh.allowed); return <option key={x.id} value={x.id}>{x.title}{count ? ` · ${count}` : ''}</option>; })}
+          </optgroup>
+          <optgroup label="Engine"><option value="brigade">brigade {brigadeHint(tool(hh, 'brigade')) || ''}</option></optgroup>
+        </select>
+      </div>
+      {main}
+    </section>
   );
 }
 
@@ -1235,7 +1269,7 @@ function ProviderDetail({ g, hh, enabled, check, toggle }: any) {
         <div class="small muted">{subtitle}</div>
       </div>
       {t && <SetupBox t={t} check={check} />}
-      {!tool(hh, 'brigade')?.installed ? <div class="muted">Install brigade (under Engine) to see this provider's models.</div>
+      {!tool(hh, 'brigade')?.installed ? <div class="muted">Choose brigade under Engine for installation instructions.</div>
         : !g.models.length ? <div class="muted">{hh.error || 'brigade offers no models here yet.'}</div>
           : <Fragment>
             <div class="roster">
@@ -1312,9 +1346,9 @@ function CopyLine({ cmd }: any) {
   );
 }
 
-// ---- Web -----------------------------------------------------------------------
+// ---- Connections -------------------------------------------------------------
 
-function WebSettings({ onLogout }: any) {
+function ConnectionsSettings({ onLogout }: { onLogout: () => void }) {
   const [web, setWeb] = useState<any>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1327,6 +1361,7 @@ function WebSettings({ onLogout }: any) {
   const url = web ? web.url_network || web.url_local || '' : '';
   return (
     <div class="set-pad set-stack">
+      <div class="set-sh">Web and phone</div>
       {web ? (
         <div class="set-card">
           <div class="row" style="flex-wrap:nowrap"><span class="grow">Serve the web UI to other devices</span><Switch on={!!web.enabled} disabled={busy} label="Serve the web UI to other devices" onChange={set} /></div>

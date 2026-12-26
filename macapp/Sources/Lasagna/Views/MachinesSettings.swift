@@ -1,10 +1,39 @@
 import AppKit
 import SwiftUI
 
-/// Settings > Machines: every machine Lasagna can run works or builds on,
-/// and the cloud providers, as a sidebar with the chosen one's details
-/// beside it (like Settings > Models). This Mac comes first, then joined
-/// machines, then cloud machines; "+ New machine…" opens the wizard.
+/// Machines in the main window, with a way back even if the work sidebar
+/// is hidden.
+struct MachinesPage: View {
+    @Environment(AppStore.self) private var store
+    var live = true
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                if store.sidebarCollapsed {
+                    Spacer().frame(width: 60)
+                    IconButton(symbol: "sidebar.left", help: "Show Sidebar (⌃⌘S)") { store.toggleSidebar() }
+                        .accessibilityLabel("Show Sidebar")
+                }
+                IconButton(symbol: "chevron.left", help: "Back") { store.closeMachines() }
+                    .accessibilityLabel("Back from Machines")
+                Text("Machines").font(Theme.title).foregroundStyle(Palette.text)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+            .frame(height: Theme.topBar)
+            .background(Palette.canvas)
+            Divider()
+            MachinesSettings(live: live)
+            if let error = store.error {
+                ErrorBar(message: error) { store.error = nil }
+            }
+        }
+    }
+}
+
+/// Machine, build-box, and provider management with a list and details.
 struct MachinesSettings: View {
     @Environment(AppStore.self) private var store
     /// Off in previews and snapshots, which show the store as it is.
@@ -20,15 +49,15 @@ struct MachinesSettings: View {
 
     var body: some View {
         let rows = MachinesSelection.rows(store.machines)
-        let chosen = MachinesSelection.resolve(previewSelection ?? stored, rows: rows, providers: store.providers)
+        let chosen = MachinesSelection.resolve(previewSelection ?? store.machineDestination ?? stored, rows: rows, providers: store.providers)
         HStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     SidebarHeading(text: "Lasagna machines")
                     ForEach(rows.filter { !$0.build }) { r in
-                        MachineSidebarRow(row: r, selected: r.id == chosen) { stored = r.id }
+                        MachineSidebarRow(row: r, selected: r.id == chosen) { choose(r.id) }
                     }
-                    SidebarActionRow(symbol: "plus", title: "Add a sandbox you made",
+                    SidebarActionRow(symbol: "plus", title: "Add existing sandbox…",
                                      help: "Make a sandbox you made in your provider's dashboard a Lasagna machine") { adopting = true }
                     let updatable = store.nodes.filter { $0.canUpdate && !$0.isUpdating }
                     if !updatable.isEmpty {
@@ -38,35 +67,36 @@ struct MachinesSettings: View {
                     }
                     SidebarHeading(text: "Build boxes").padding(.top, 10)
                     ForEach(rows.filter(\.build)) { r in
-                        MachineSidebarRow(row: r, selected: r.id == chosen) { stored = r.id }
+                        MachineSidebarRow(row: r, selected: r.id == chosen) { choose(r.id) }
                     }
                     NewMachineRow { wizard = true }
                     MachineSidebarRow(row: MachinesSelection.Row(id: MachinesSelection.commands, title: "Box commands",
                                                                  dot: .unknown, symbol: "terminal"),
                                       selected: chosen == MachinesSelection.commands, showsDot: false) {
-                        stored = MachinesSelection.commands
+                        choose(MachinesSelection.commands)
                     }
                     SidebarHeading(text: "Providers").padding(.top, 10)
                     ForEach(store.providers) { p in
                         ProviderSidebarRow(title: p.title, dot: MachinesSelection.dot(p),
                                            count: MachinesSelection.providerState(p),
                                            selected: chosen == MachinesSelection.provider(p.name)) {
-                            stored = MachinesSelection.provider(p.name)
+                            choose(MachinesSelection.provider(p.name))
                         }
                     }
                 }
                 .padding(10)
             }
-            .frame(width: 270)
+            .frame(width: 246)
             .background(Palette.pane)
             Divider()
             ScrollView {
                 detail(chosen)
                     .padding(20)
+                    .frame(maxWidth: 840, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Palette.canvas)
         .task {
             guard live else { return }
             await store.refreshProviders()
@@ -79,7 +109,7 @@ struct MachinesSettings: View {
         .sheet(isPresented: $wizard) {
             NewMachineWizard(live: live) { box in
                 wizard = false
-                if let box { stored = MachinesSelection.cloud(box.id) }
+                if let box { choose(MachinesSelection.cloud(box.id)) }
             }
             .environment(store)
             .padding(22)
@@ -89,7 +119,7 @@ struct MachinesSettings: View {
         .sheet(isPresented: $adopting) {
             AdoptSandboxSheet(live: live) { id in
                 adopting = false
-                if let id { stored = MachinesSelection.cloud(id) }
+                if let id { choose(MachinesSelection.cloud(id)) }
             }
             .environment(store)
         }
@@ -99,6 +129,11 @@ struct MachinesSettings: View {
         } message: {
             Text("Its works leave this Mac's list, and it can no longer connect until it joins again.")
         }
+    }
+
+    private func choose(_ id: String) {
+        stored = id
+        store.machineDestination = nil
     }
 
     @ViewBuilder private func detail(_ chosen: String) -> some View {
@@ -220,7 +255,7 @@ struct MachinesSettings: View {
         Task {
             do {
                 try await store.client.removeNode(n.id)
-                stored = MachinesSelection.thisMac
+                choose(MachinesSelection.thisMac)
                 await store.refreshSide()
                 await store.refreshMachines()
             } catch {
@@ -338,7 +373,7 @@ struct NewMachineRow: View {
     }
 }
 
-/// The Machines tab's rows and what is selected: "this" for this Mac,
+/// The Machines page's rows and what is selected: "this" for this Mac,
 /// "node:<name>" for a joined machine, "cloud:<id>" for a cloud machine and
 /// "provider:<name>" for a provider.
 enum MachinesSelection {
@@ -464,10 +499,10 @@ struct MachineSidebarRow: View {
                 }
                 .frame(width: 12)
                 Image(systemName: row.symbol).font(.ui(size: 11)).foregroundStyle(.secondary).frame(width: 14)
-                Text(row.title).lineLimit(1).foregroundStyle(Palette.label).layoutPriority(1)
+                Text(row.title).lineLimit(1).foregroundStyle(Palette.label).truncationMode(.middle)
                 if let chip = row.chip { ProviderChip(provider: chip, small: true) }
                 Spacer(minLength: 4)
-                if let hint = row.hint { Text(hint).font(Theme.meta).foregroundStyle(.secondary).lineLimit(1) }
+                if let hint = row.hint { Text(hint).font(Theme.meta).foregroundStyle(.secondary).lineLimit(1).fixedSize() }
             }
             .padding(.horizontal, 10)
             .frame(height: 30)
@@ -477,10 +512,11 @@ struct MachineSidebarRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .help(row.title)
     }
 }
 
-/// Settings > Machines: the Claude Code a machine's agents launch, and how
+/// The Claude Code a machine's agents launch, and how
 /// to fix what's wrong with its install. A frozen agent at start is often a
 /// quarantined or duplicate claude.
 struct ClaudeInstallSection: View {

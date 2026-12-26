@@ -9,13 +9,13 @@ import {
   ls, setSignedOut, HttpError, api, enc, safeHref, wpath, wsURL, isPhone, usePhone, isWide, when, ago, took, since, useNow, plural, useAction,
   showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText, tapFocus, Boundary, composing, memo, usePopover,
 } from './common';
-import { Settings, Welcome, onVoiceEvent } from './settings';
+import { Machines, Settings, Welcome, onVoiceEvent } from './settings';
 import { WorkflowsSheet, WorkflowCard } from './workflows';
 import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, takeBlocker, Avatar, possessive, profileOf, profilesOf } from './teammates';
 import * as Look from './theme';
 import { AreaList, areaMenuItems, newWorkArea, noteOpened, openAreaEditor, setAreas } from './areas';
 import * as Use from './use';
-import { workFromHash, workFromLocation, workHash, keepWork } from './route';
+import { workFromHash, workFromLocation, workHash, keepDestination, settingsFromLocation } from './route';
 import { ApprovalBar, ApprovalCard, ApproveBadge, MovingCard } from './approvals';
 import {
   PairTabs, PairTab, PairChatCard, MentionList, PairPicker, PairFace, mentionsFor, pairBlocker, pairPeople, startPair, endPair,
@@ -180,7 +180,7 @@ function Login({ onDone }: { onDone: () => void }) {
     try {
       const r = await fetch('/session', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token.trim() }) });
       // Keep the work a link named, so it opens once signed in.
-      if (r.ok) { history.replaceState(null, '', keepWork(location.search, location.hash)); onDone(); }
+      if (r.ok) { history.replaceState(null, '', keepDestination(location.search, location.hash)); onDone(); }
       else setErr(r.status === 401 ? 'That token is not right.' : `Couldn't sign in (${r.status}).`);
     } catch {
       setErr("Couldn't reach Lasagna. Check this device can reach the machine, then try again.");
@@ -450,9 +450,9 @@ function MachinesButton({ machines, nodes, onOpen }: any) {
   const lowest = stats.length ? stats.reduce((a: any, b: any) => (b.room < a.room ? b : a)) : null;
   const warn = nodes.some((n: any) => n.connected && (n.logins || []).length > 0);
   return (
-    <button class="btn quiet machines-btn" onClick={onOpen} title={'Machines' + (warn ? ": a machine's login ran out" : '')}>
+    <button class="btn quiet machines-btn" onClick={onOpen} aria-label="Machines" title={'Machines' + (warn ? ": a machine's login ran out" : '')}>
       <span class="dot" style={`background:${warn ? 'var(--warning)' : roomHint(lowest).color}`} />
-      {count === 1 ? '1 machine' : `${count} machines`}
+      Machines <span class="faint">{count}</span>
     </button>
   );
 }
@@ -2263,7 +2263,7 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
               <span class="lbl">Save in</span>
               {node ? <span class="small muted">On {node}, in its own Lasagna folder.</span> : <Fragment>
                 <span class="mono small">{use.folder}</span>
-                <span class="small muted">Each work gets a folder here, named for it, the first time it saves something. Change it in Settings, Your Lasagna.</span>
+                <span class="small muted">Each work gets a folder here, named for it, the first time it saves something. Change it in Settings › Workspace.</span>
               </Fragment>}
             </div>
             {!everyday && claude && !node && boxes.length > 0 && <div style="display:flex;flex-direction:column;gap:6px">
@@ -2625,6 +2625,12 @@ function App() {
   return <Main onLogout={async () => { await fetch('/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {}); setState('out'); }} />;
 }
 
+function settingsDestination(search: string, hash: string) {
+  const section = settingsFromLocation(search, hash);
+  if (section === 'machines') return { kind: 'machines' };
+  return section ? { kind: 'settings', section } : null;
+}
+
 function Main({ onLogout }: { onLogout: () => void }) {
   const { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, updateTick, wfList, setWfList, tmEvent, loadChat, loadOlder, loadPrompt, pairs, loadPair, setPair, mergeChat } = useLive(true);
   const tms = useTeammates(live, tmEvent);
@@ -2638,7 +2644,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
   // The details panel is the Results and sources panel of Your Lasagna.
   const detailsOn = details && use.show.results;
   const [drawer, setDrawer] = useState(false);
-  const [sheet, setSheet] = useState<any>(null);
+  const [sheet, setSheet] = useState<any>(() => settingsDestination(location.search, location.hash));
   const [menu, setMenu] = useState<any>(null);
   const [nodes, setNodes] = useState<any[]>([]);
   // This machine, the joined ones and the build boxes, with their room.
@@ -2684,7 +2690,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
     return () => { window.removeEventListener('lasagna:open-teammate', tm); window.removeEventListener('lasagna:open-work', wk); };
   }, []);
   // Build boxes change state on their own (starting, stopping, installing).
-  useEffect(() => { const t = setInterval(refreshMachines, sheet?.kind === 'settings' ? 4000 : 30000); return () => clearInterval(t); }, [sheet?.kind]);
+  useEffect(() => { const t = setInterval(refreshMachines, sheet?.kind === 'machines' ? 4000 : 30000); return () => clearInterval(t); }, [sheet?.kind]);
   useEffect(() => { api('/web/claude-models').then(setModels).catch(() => {}); }, []);
   // New work shows each machine's room: read it fresh.
   useEffect(() => { if (sheet?.kind === 'new') refreshMachines(); }, [sheet?.kind]);
@@ -2692,7 +2698,12 @@ function Main({ onLogout }: { onLogout: () => void }) {
   // works list or work) stays as it was.
   useEffect(() => { history.replaceState(history.state, '', location.pathname + (sel ? workHash(sel) : '')); }, [sel]);
   useEffect(() => {
-    const on = () => { const id = workFromHash(location.hash); if (id) pick(id); };
+    const on = () => {
+      const id = workFromHash(location.hash);
+      if (id) pick(id);
+      const destination = settingsDestination('', location.hash);
+      if (destination) { setDrawer(false); setSheet(destination); }
+    };
     // On a phone, the browser's back (or the swipe back) goes from a work
     // to the works list, as the ‹ button does.
     const pop = (e: PopStateEvent) => { if (e.state?.lasagna === 'list') { setScreen('list'); setDetails(false); } };
@@ -2811,9 +2822,8 @@ function Main({ onLogout }: { onLogout: () => void }) {
       { label: 'Complete…', danger: true, run: () => setSheet({ kind: 'complete', w: x }), disabled: !!x.offline },
     ],
   });
-  // The machines count opens Settings > Machines on this machine, as the
-  // Mac app's does; the gear opens the tab last shown.
-  const openSettings = (tab: string) => { if (tab === 'machines') ls.set('machinesSelection', 'this'); setDrawer(false); setSheet({ kind: 'settings', tab }); };
+  const openMachines = () => { ls.set('machinesSelection', 'this'); setDrawer(false); setSheet({ kind: 'machines' }); };
+  const openSettings = () => { setDrawer(false); setSheet({ kind: 'settings' }); };
 
   // Keys for moving between works. ⌘K (Ctrl+K off a Mac) opens the
   // switcher; ⌥↑ and ⌥↓ pick the previous and next work and ⌥1 to ⌥9 the
@@ -2826,7 +2836,11 @@ function Main({ onLogout }: { onLogout: () => void }) {
     const k = (e: KeyboardEvent) => {
       const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
       if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setSwitcher((on) => !on); return; }
-      if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || nav.current.sheet) return;
+      // Opening another sheet would discard the current draft.
+      if (nav.current.sheet) return;
+      if (mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); openMachines(); return; }
+      if (mod && !e.altKey && !e.shiftKey && e.key === ',') { e.preventDefault(); openSettings(); return; }
+      if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
       const t = e.target as HTMLInputElement;
       if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.isContentEditable) && t.value) return;
       const list = sidebarOrder(nav.current.works);
@@ -2878,7 +2892,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
         tmCount={tms ? tms.length : null} onTeammates={() => { setDrawer(false); setSheet({ kind: 'teammates' }); }}
         onCollapse={isWide() ? () => setSideHidden(true) : undefined}
         onPick={pick} onMenu={workMenu} onNew={() => setSheet({ kind: 'new' })} onHistory={() => setSheet({ kind: 'history' })}
-        onMachines={() => openSettings('machines')} onSettings={() => openSettings('')} top={barInSide ? bar : null} />
+        onMachines={openMachines} onSettings={openSettings} top={barInSide ? bar : null} />
       <div class="scrim" onClick={() => setDrawer(false)} />
       <main class="center">
         {!barInSide && bar}
@@ -2943,8 +2957,9 @@ function Main({ onLogout }: { onLogout: () => void }) {
       {sheet?.kind === 'workflows' && <WorkflowsSheet list={wfList} focus={sheet.focus} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'diff' && <DiffSheet w={sheet.w} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'ship' && <ShipSheet w={sheet.w} onClose={() => setSheet(null)} onShipping={(on: boolean) => setShipping((s) => ({ ...s, [sheet.w.id]: on }))} />}
-      {sheet?.kind === 'settings' && <Settings tab={sheet.tab} machines={machines} nodes={nodes} works={works} host={host}
-        onRefresh={refreshSide} onPick={(id: string) => { setSheet(null); pick(id); }} onLogout={onLogout} onClose={() => setSheet(null)} />}
+      {sheet?.kind === 'settings' && <Settings section={sheet.section} host={host} onLogout={onLogout} onClose={() => setSheet(null)} />}
+      {sheet?.kind === 'machines' && <Machines machines={machines} nodes={nodes} works={works} host={host}
+        onRefresh={refreshSide} onPick={(id: string) => { setSheet(null); pick(id); }} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'plan' && w && claude && <PlanSheet onClose={() => setSheet(null)}>
         {(prompt?.kind === 'plan' || round) ? <PlanCard w={w} p={prompt?.kind === 'plan' ? prompt : null} round={round} tms={tms} expanded
           onTerminal={() => { setSheet(null); setTerm(true); }} onReload={() => loadPrompt(w.id)} /> : null}

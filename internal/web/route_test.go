@@ -26,3 +26,19 @@ console.log('ok');
 `
 	runChecks(t, "route_check.ts", checks)
 }
+
+func TestSettingsDestination(t *testing.T) {
+	runChecks(t, "settings_route_check.ts", `
+import { keepDestination, settingsFromLocation, settingsSection } from './route';
+const eq = (got: string, want: string) => { if (got !== want) throw new Error(JSON.stringify(got) + ' != ' + JSON.stringify(want)); };
+eq(settingsSection('use'), 'workspace');
+eq(settingsSection('models'), 'agents');
+eq(settingsSection('web'), 'connections');
+eq(settingsSection('machines'), '');
+eq(settingsFromLocation('?settings=machines', ''), 'machines');
+eq(settingsFromLocation('?settings=web', '#settings=voice'), 'voice');
+eq(settingsFromLocation('?settings=general', ''), '');
+eq(keepDestination('?login=bad&settings=models', '#work=mini%3Aw-92fa'), '/?work=mini%3Aw-92fa&settings=agents');
+console.log('ok');
+`)
+}

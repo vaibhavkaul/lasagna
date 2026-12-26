@@ -1,6 +1,6 @@
 # AWS as a cloud provider
 
-Lasagna can make its cloud machines as EC2 instances in the person's own AWS account. This page is for the app's Settings > Machines > Add AWS screens: what the daemon offers, and what each call does.
+Lasagna can make its cloud machines as EC2 instances in the person's own AWS account. This page is for the app's Machines > Add AWS screens: what the daemon offers, and what each call does.
 
 ## How it signs in
 

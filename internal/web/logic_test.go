@@ -89,7 +89,7 @@ func TestWebLogic(t *testing.T) {
 	runChecks(t, "logic_check.ts", `
 import { viewportFrame, mentionQuery, mentionCandidates, mentionRoute, approvalVerb, approvalPlace, approvalTitle, pendingApprovals,
   deliveryLine, pairSendable, pairLabel, pairPlace, pairUnread, mergePairItem, shortLink, markdown, prStacks } from './logic';
-import { keepWork } from './route';
+import { keepDestination } from './route';
 const eq = (got: any, want: any, what: string) => {
   const g = JSON.stringify(got), w = JSON.stringify(want);
   if (g !== w) throw new Error(what + ': ' + g + ' != ' + w);
@@ -164,8 +164,8 @@ eq(markdown('See [a_b_c](https://x.dev/a**b**c) and *\x60x*y\x60*'),
 eq(markdown('**[_why_](https://x.dev)** <b>'), '<p><strong><a href="https://x.dev" target="_blank" rel="noopener"><em>why</em></a></strong> &lt;b&gt;</p>', 'markdown link text');
 eq(markdown('a \u00007\u0000 b'), '<p>a 7 b</p>', 'markdown NUL');
 
-eq(keepWork('?work=mini%3Aw-92fa&login=bad', ''), '/?work=mini%3Aw-92fa', 'keeps the work');
-eq(keepWork('?login=bad', ''), '/', 'nothing to keep');
+eq(keepDestination('?work=mini%3Aw-92fa&login=bad', ''), '/?work=mini%3Aw-92fa', 'keeps the work');
+eq(keepDestination('?login=bad', ''), '/', 'nothing to keep');
 console.log('ok');
 `)
 }

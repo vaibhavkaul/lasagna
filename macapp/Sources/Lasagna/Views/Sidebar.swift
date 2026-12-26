@@ -51,7 +51,7 @@ struct Sidebar: View {
             // The list reads only the works' ids: a status change redraws
             // that work's row alone.
             let ids = store.shownIDs
-            let pageOpen = store.showWorkflows || store.showTeammates
+            let pageOpen = store.mainPage != .work
             ScrollViewReader { proxy in
                 ScrollView {
                     if store.search.isEmpty {
@@ -103,11 +103,11 @@ struct Sidebar: View {
                         help: "Workflows · \(store.workflowsOn) on", active: store.showWorkflows) {
                     Text(store.workflowsOn == 0 ? "" : "\(store.workflowsOn) on").foregroundStyle(Palette.faint)
                 } action: { store.openWorkflows() }
+                MachinesButton()
                 FootRow(symbol: TeammateSymbol.name, title: "Review profiles",
                         help: "Review profiles · simulations of how the people you work with review", active: store.showTeammates) {
                     Text(store.teammates.isEmpty ? "" : "\(store.teammates.count)").foregroundStyle(Palette.faint)
                 } action: { store.openTeammates() }
-                MachinesButton()
                 SettingsLink {
                     FootLabel(symbol: "gearshape", title: "Settings", active: false) {
                         Text("⌘,").foregroundStyle(Palette.faint)
@@ -255,7 +255,7 @@ struct EmptyNote: View {
 
 /// The machines at the sidebar's foot: how many, with a dot coloured by
 /// the one with the least room, amber when a machine's login ran out.
-/// Opens Settings > Machines.
+/// Opens the Machines page in the main window.
 struct MachinesButton: View {
     @Environment(AppStore.self) private var store
 
@@ -264,7 +264,7 @@ struct MachinesButton: View {
         let count = max(store.machines.count, store.nodes.count + 1)
         let lowest = store.machines.compactMap(\.stats).min { $0.room < $1.room }
         let warn = store.nodes.contains { $0.connected && !($0.logins ?? []).isEmpty }
-        FootRow(symbol: "desktopcomputer", title: "Machines", help: "", active: false) {
+        FootRow(symbol: "desktopcomputer", title: "Machines", help: "", active: store.mainPage == .machines) {
             HStack(spacing: 5) {
                 Circle()
                     .fill(warn ? Palette.warning : RoomHint(lowest).color)

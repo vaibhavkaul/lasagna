@@ -466,6 +466,10 @@ final class WorkSlot {
     }
 }
 
+enum MainPage: Equatable {
+    case work, workflows, teammates, machines
+}
+
 @Observable
 @MainActor
 final class AppStore {
@@ -530,7 +534,7 @@ final class AppStore {
     var wakingMachines: Set<String> = []
     var completedCount = 0
     var search = ""
-    /// Settings > Your Lasagna, as the daemon last said.
+    /// Settings > Workspace, as the daemon last said.
     var use = UseInfo.initial
     /// The machine's speech-to-text (Settings > Voice); nil until asked.
     var voice: VoiceInfo?
@@ -591,8 +595,17 @@ final class AppStore {
     var workflows: [Workflow] = []
     var workflowsOn = 0
     var catalog = WorkflowCatalog.standard
-    /// The Workflows page fills the main area instead of a work.
-    var showWorkflows = false
+    private(set) var mainPage: MainPage = .work
+    var showWorkflows: Bool {
+        get { mainPage == .workflows }
+        set {
+            if newValue { mainPage = .workflows }
+            else if mainPage == .workflows { mainPage = .work }
+        }
+    }
+    /// The machine, build box, or provider requested by a direct link.
+    var machineDestination: String?
+    @ObservationIgnored private var pageBeforeMachines: MainPage = .work
     /// A rule the Workflows page scrolls to and opens for editing.
     var revealRule: String?
     /// Ask-first firings being run or skipped now.
@@ -622,7 +635,13 @@ final class AppStore {
 
     /// Teammates, and the Teammates page (with a profile open, by login).
     var teammates: [Teammate] = []
-    var showTeammates = false
+    var showTeammates: Bool {
+        get { mainPage == .teammates }
+        set {
+            if newValue { mainPage = .teammates }
+            else if mainPage == .teammates { mainPage = .work }
+        }
+    }
     var openTeammate: String?
     /// Avatars as loaded, by login.
     var avatars: [String: NSImage] = [:]
@@ -663,20 +682,21 @@ final class AppStore {
     @ObservationIgnored private var launched = false
     /// Opens the main window again after it was closed; set by the window.
     @ObservationIgnored var openMainWindow: (() -> Void)?
-    /// Opens the Settings window; set by the main window.
-    @ObservationIgnored var openSettingsWindow: (() -> Void)?
-
-    /// Settings, on the Machines tab, with this Mac chosen (⇧⌘M, the
-    /// sidebar's machine count, the menu).
-    func showMachines() {
-        UserDefaults.standard.set(SettingsTab.machines, forKey: SettingsTab.key)
-        UserDefaults.standard.set(MachinesSelection.thisMac, forKey: MachinesSelection.key)
-        if let open = openSettingsWindow {
-            open()
-        } else {
-            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+    /// Opens Machines in the main window, optionally at a specific row.
+    func showMachines(selection: String? = nil) {
+        if mainPage != .machines {
+            pageBeforeMachines = mainPage
+            machineDestination = selection
+        } else if let selection {
+            machineDestination = selection
         }
-        NSApp.activate(ignoringOtherApps: true)
+        mainPage = .machines
+        bringForward()
+    }
+
+    func closeMachines() {
+        guard mainPage == .machines else { return }
+        mainPage = pageBeforeMachines
     }
 
     /// Works waiting on the user, for the menu bar and the dock.
@@ -900,13 +920,13 @@ final class AppStore {
         if let a = try? await client.appearance() { ThemeStore.shared.apply(a) }
     }
 
-    /// Reads Your Lasagna from the daemon. One from before the setting has
+    /// Reads Workspace settings from the daemon. One from before the setting has
     /// none, and the app stays as it was.
     func loadUse() async {
         if let u = try? await client.use() { use = u }
     }
 
-    /// Changes Your Lasagna; every UI on the machine follows.
+    /// Changes Workspace settings; every UI on the machine follows.
     func setUse(mode: String? = nil, show: UseShow? = nil, folder: String? = nil, codeFolder: String? = nil) async throws {
         use = try await client.setUse(mode: mode, show: show, folder: folder, codeFolder: codeFolder)
     }
@@ -1097,7 +1117,7 @@ final class AppStore {
         return Self.frontWork(active: app.isActive,
                               keyPopout: key.flatMap { k in popoutWindows.first(where: { $0.value.window === k })?.key },
                               keyIsMain: key?.identifier?.rawValue.hasPrefix("main") == true,
-                              mainShowsWork: !showWorkflows && !showTeammates, selected: selectedID)
+                              mainShowsWork: mainPage == .work, selected: selectedID)
     }
 
     /// The work Lasagna's frontmost window shows: a pop-out's, or the main
@@ -1209,10 +1229,7 @@ final class AppStore {
             focusWorkWindow(id)
             return
         }
-        if id != nil {
-            showWorkflows = false
-            showTeammates = false
-        }
+        if id != nil { mainPage = .work }
         guard id != selectedID else { return }
         selectedID = id
         editingSummary = false

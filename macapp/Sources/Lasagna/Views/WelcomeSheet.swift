@@ -14,7 +14,7 @@ struct WelcomeSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             if developer || use.ask == UseInfo.askCode {
                 Text("Where does your code live?").font(.ui(size: 18, weight: .semibold))
-                Text("Pick the folder your repos are in, or where new ones should go. Lasagna clones repos a work needs into it and learns each repo the first time a work edits in it. You can change it later in Your Lasagna.")
+                Text("Pick the folder your repos are in, or where new ones should go. Lasagna clones repos a work needs into it and learns each repo the first time a work edits in it. You can change it later in Settings > Workspace.")
                     .font(Theme.meta).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     if use.ask == UseInfo.askMode {
@@ -37,7 +37,7 @@ struct WelcomeSheet: View {
                         }
                     }
                 }
-                Text("You can change this later in Settings, Your Lasagna.").font(Theme.meta).foregroundStyle(.secondary)
+                Text("You can change this later in Settings > Workspace.").font(Theme.meta).foregroundStyle(.secondary)
             }
             if let error { ErrorText(error) }
         }

@@ -39,6 +39,8 @@ type AgentPickerProps = {
   machine: string;
 };
 
+const quickName = (agent: Agent) => agent.id === 'agy' ? 'AGY' : agent.id === 'claude' ? 'Claude' : agent.name;
+
 function AgentHint({ agent, machine }: { agent: Agent; machine: string }) {
   if (!agent.installed) return <span>Check that <code>{agent.id}</code> is installed on {machine} and available to Lasagna, then refresh.</span>;
   if (agent.sign_in === 'signed_out') return <span>Open <code>{agent.id}</code> in a terminal on {machine}, sign in, then refresh.</span>;
@@ -50,9 +52,14 @@ export function AgentPicker({ discovery, value, onChange, disabled, settings, ma
   const label = settings ? 'Default agent' : 'Lead agent';
   const id = settings ? 'settings-agent' : 'work-agent';
   const agent = selectedAgent(discovery.list, value);
+  const installed = settings ? [] : discovery.list?.agents.filter((a) => a.installed) || [];
   return (
     <div class="agent-picker">
       <label class="lbl" for={id}>{label}</label>
+      {installed.length > 0 && <div class="chips agent-pills" role="group" aria-label="Installed lead agents">
+        {installed.map((a) => <button key={a.id} type="button" class={agent?.id === a.id ? 'on' : ''} aria-pressed={agent?.id === a.id}
+          aria-describedby={id + '-help'} title={a.name + ' · ' + agentStatus(a)} disabled={disabled} onClick={() => onChange(a.id)}>{quickName(a)}</button>)}
+      </div>}
       <div class="agent-picker-controls">
         <select id={id} class="field" value={value} aria-describedby={id + '-help'}
           disabled={disabled || !discovery.list || (settings && discovery.legacy)} onChange={(e: any) => onChange(e.currentTarget.value)}>
@@ -82,13 +89,14 @@ export function AgentSettings({ host }: { host: string }) {
     discovery.update(list);
     setChoice('');
   });
+  const machine = host === 'This Mac' ? 'this Mac' : 'this machine';
   return (
     <section class="set-sub">
-      <AgentPicker discovery={discovery} value={value} onChange={change} disabled={busy} settings machine={host.toLowerCase()} />
+      <AgentPicker discovery={discovery} value={value} onChange={change} disabled={busy} settings machine={machine} />
       <div class="row">
         <button class="btn" disabled={busy || discovery.legacy || value === discovery.list?.default || !agentReady(selectedAgent(discovery.list, value))}
           onClick={save}>Save default</button>
-        <span class="small muted">New works on {host.toLowerCase()} use this agent unless you choose another.</span>
+        <span class="small muted">New works on {machine} use this agent unless you choose another.</span>
       </div>
     </section>
   );

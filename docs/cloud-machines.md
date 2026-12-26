@@ -5,7 +5,7 @@ A **cloud Lasagna machine** is a box that runs agents, not only builds: Lasagna,
 - a box at a provider (Daytona for now): a new one, a build box turned into a machine, or a sandbox made elsewhere and adopted (Lasagna adds its labels);
 - a host from `~/.ssh/config` (provider `ssh`), which Lasagna can't start or stop.
 
-This page lists the main daemon's endpoints for the Settings > Machines UI. Types are in `internal/api/lasagnamachines.go`, client methods in `internal/client/lasagnamachines.go`, and `lasagna machine help` drives the same calls from a terminal. All of them take the usual auth.
+This page lists the main daemon's endpoints for the Machines UI. Types are in `internal/api/lasagnamachines.go`, client methods in `internal/client/lasagnamachines.go`, and `lasagna machine help` drives the same calls from a terminal. All of them take the usual auth.
 
 ## Stages
 
@@ -80,4 +80,4 @@ For terminal-only agents, **Active** and **Quiet** reflect recent terminal outpu
 
 `lasagna machine sleep <name> [--force]` sleeps a machine now.
 
-Settings > Machines can show each machine's provider and `role`, `asleep`, and the price per hour from `GET /machines/adoptable` or the existing `CloudBox` fields.
+The Machines view shows each machine's provider, `role`, `asleep` state and hourly price, from `GET /machines/adoptable` or the existing `CloudBox` fields.

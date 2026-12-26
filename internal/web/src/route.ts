@@ -20,10 +20,32 @@ export function workFromLocation(search: string, hash: string): string {
   return workFromHash(hash) || new URLSearchParams(search).get('work') || '';
 }
 
-// The address to show after signing in: the root, keeping only the work a
-// link named (?work=), so a link from another device still opens it once
-// the token is pasted.
-export function keepWork(search: string, hash: string): string {
+export type SettingsSection = 'workspace' | 'agents' | 'appearance' | 'voice' | 'connections';
+
+// Read the names saved by older web settings and the current sections.
+export function settingsSection(value: string): SettingsSection | '' {
+  switch (value) {
+    case 'use': case 'workspace': return 'workspace';
+    case 'models': case 'agents': return 'agents';
+    case 'web': case 'connections': return 'connections';
+    case 'appearance': case 'voice': return value;
+    default: return '';
+  }
+}
+
+export function settingsFromLocation(search: string, hash: string): SettingsSection | 'machines' | '' {
+  const value = new URLSearchParams(hash.replace(/^#/, '')).get('settings') || new URLSearchParams(search).get('settings') || '';
+  return value === 'machines' ? value : settingsSection(value);
+}
+
+// The address to show after signing in, retaining only a named work or
+// settings destination from the link.
+export function keepDestination(search: string, hash: string): string {
+  const query = new URLSearchParams();
   const id = workFromLocation(search, hash);
-  return '/' + (id ? '?work=' + encodeURIComponent(id) : '');
+  const settings = settingsFromLocation(search, hash);
+  if (id) query.set('work', id);
+  if (settings) query.set('settings', settings);
+  const params = query.toString().replace(/\+/g, '%20');
+  return '/' + (params ? '?' + params : '');
 }

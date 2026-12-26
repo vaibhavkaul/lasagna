@@ -24,6 +24,19 @@ final class AgentSelectionTests: XCTestCase {
         XCTAssertTrue(draft.canCreate)
     }
 
+    func testAgentPillsFollowTheSameSelectionAsTheMenu() throws {
+        let draft = NewWorkDraft()
+        let choices = try list(defaultAgent: "codex", installed: ["codex", "muse", "agy"])
+        draft.agentList = choices
+        XCTAssertEqual(choices.installed.map(\.shortName), ["Codex", "Muse", "AGY"])
+        XCTAssertEqual(draft.selectedAgentID, "codex")
+        draft.agent = choices.installed.last?.id
+        XCTAssertEqual(draft.request(buildBoxes: []).createWork.agent, "agy")
+        draft.agent = nil
+        XCTAssertEqual(draft.request(buildBoxes: []).createWork.agent, "codex")
+        XCTAssertFalse(draft.hasClaudeControls)
+    }
+
     func testTerminalAgentOmitsClaudeLaunchOptions() throws {
         let draft = NewWorkDraft()
         draft.agentList = try list(defaultAgent: "codex", installed: ["codex", "claude"])

@@ -9,6 +9,8 @@ struct AgentList: Decodable, Equatable {
         case agents
     }
 
+    var installed: [AgentChoice] { agents.filter(\.installed) }
+
     func choice(_ id: String) -> AgentChoice? { agents.first { $0.id == id } }
 }
 
@@ -19,6 +21,14 @@ struct AgentChoice: Decodable, Equatable, Identifiable {
     var version: String?
     var signIn: String
     var chat: Bool
+
+    var shortName: String {
+        switch id {
+        case "claude": return "Claude"
+        case "agy": return "AGY"
+        default: return name
+        }
+    }
 
     var status: String {
         guard installed else { return "Not installed" }

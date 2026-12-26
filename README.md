@@ -24,7 +24,7 @@ You've got five things on the go: a bug, two PRs waiting on review, a ticket nob
 | --- | --- |
 | **One agent per piece of work** | Choose Claude Code, Codex, Muse or Antigravity per work, with its own folder and branch. [More](#works) |
 | **Chat or terminal** | Claude Code has the full chat and approval experience. Other agents open in their native terminal. [More](#the-mac-app) |
-| **More machines, more agents** | Add your other Macs and send work to whichever has room. Settings > Machines shows each one's CPU, memory and room for more agents. [More](#more-machines) |
+| **More machines, more agents** | Add your other Macs and send work to whichever has room. Machines shows each one's CPU, memory and room for more agents. [More](#more-machines) |
 | **Links itself** | Tickets, PRs, docs and screenshots attach to the right work as the agent goes. [More](#works) |
 | **Review profiles** | Simulations of how the people you work with review, built from GitHub. Agents plan with them in mind, and you can get a profile's take on a plan, diff or PR first. Never posted anywhere as the person. [More](#review-profiles) |
 | **Workflows** | "When checks fail, tell the agent to fix them." Your own rules for what happens when a PR or ticket changes. [More](#workflows) |
@@ -76,7 +76,7 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 
    It checks Claude Code, `gh`, tmux and git, makes sure each repo Lasagna knows has its mise config trusted and any git-crypt repo unlocked, and works out how to reach Jira. It never touches your Claude settings. Lasagna does not install or sign in to Codex, Muse or Antigravity for you.
 
-3. **Launch.** On a Mac, open **Lasagna** from Applications or Spotlight, or run `lasagna` (or `lasagna app`). Elsewhere, `lasagna` starts the daemon and prints the web UI's link. The first time, the app asks how you use Lasagna: **Everyday work** starts right away; **Developer** asks where your code lives. Lasagna doesn't scan that folder: it learns each repo the first time a work edits in it, and clones repos a work needs there. Change it later in Settings > Your Lasagna.
+3. **Launch.** On a Mac, open **Lasagna** from Applications or Spotlight, or run `lasagna` (or `lasagna app`). Elsewhere, `lasagna` starts the daemon and prints the web UI's link. The first time, the app asks how you use Lasagna: **Everyday work** starts right away; **Developer** asks where your code lives. Lasagna doesn't scan that folder: it learns each repo the first time a work edits in it, and clones repos a work needs there. Change it later in Settings > Workspace.
 
 4. **Start your first work.** ⌘N in the app (or **New work** in the web UI), say what the work is, choose an installed agent if you want to override the machine default, then press Enter.
 
@@ -86,7 +86,7 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 
 **Antigravity is experimental.** If its first turn cannot find Lasagna tools, open `/mcp` and check that Lasagna is connected. Ask it to run `work_get` before continuing. This can also happen after resuming.
 
-Set a default for this machine in **Settings > Agents** on Mac or **Settings > Your Lasagna** on the web. New work uses that choice unless you select another in its form. The CLI accepts the same per-work choice:
+Set a default for this machine in **Settings > Agents**. New work uses that choice unless you select another in its form. The CLI accepts the same per-work choice:
 
 ```sh
 lasagna work new "Fix invoice retries" --agent codex
@@ -105,6 +105,8 @@ For newer agents, Lasagna stores the native conversation ID when the CLI reports
 </p>
 
 The same works, with Claude Code shown as a chat and Codex, Muse and Antigravity in their native terminal. Every agent runs in tmux. The work list shows **Active** when terminal output changes, **Quiet** when the pane is open without recent output, and **Ended** when the pane exits. Quiet does not mean the work is finished.
+
+Press ⌘, for Settings. On Mac, the sections are **Workspace**, **Agents** (lead agent and Helper models), **General**, **Appearance**, **Voice**, and **Connections** (Web access and Jira). **Machines** is now a main-sidebar destination; ⇧⌘M opens it. The web UI and phone use the same organization where those settings are available; Mac-only **General** options do not appear on the web.
 
 ### Claude's live chat
 
@@ -129,7 +131,7 @@ The same works, with Claude Code shown as a chat and Codex, Muse and Antigravity
 
 When Claude leads a work, with [brigade](https://github.com/sddamico/brigade) set up it can hand tasks to other models in their own CLIs: sol in Codex, neon in Antigravity and the rest of brigade's roster. Ask for a second opinion, a review or some research in parallel, and the reply comes back into the chat as its own card, with the model it ran on.
 
-- **Settings > Models** shows what's set up (brigade, Codex CLI, Antigravity CLI) with the commands to install and log in to what's missing, brigade's roster with what each model is best for and whether it has room now, and which helpers works may use.
+- **Settings > Agents** shows the lead agent and **Helper models** (brigade, Codex CLI, Antigravity CLI), with the helper roster and which helpers works may use.
 - New work has a **Helpers** switch to turn them off for one work.
 - Lasagna hands brigade's tools to each agent itself, so there's no Claude plugin to install and your Claude settings stay as they are.
 
@@ -172,7 +174,7 @@ Press ⌥⌘N in any app and a floating panel opens over whatever is in front, o
   </tr>
 </table>
 
-- ⌘N new work · ⌘E edit · ⌘L link · ⌘⌫ complete · ⌘K go to a work · ⌘F search · ⌘1 to ⌘9 jump · ⌥⌘↑ ⌥⌘↓ previous and next · ⌘T terminal · ⇧⌘M Settings > Machines · ⌃⌘S hide or show the sidebar · ⌥⌘L bring Lasagna forward from anywhere · ⌥⌘N quick new work from anywhere (a floating panel; ↩ start, ⇧↩ plan first, ⌘↩ start and open) · ⌘, settings.
+- ⌘N new work · ⌘E edit · ⌘L link · ⌘⌫ complete · ⌘K go to a work · ⌘F search · ⌘1 to ⌘9 jump · ⌥⌘↑ ⌥⌘↓ previous and next · ⌘T terminal · ⇧⌘M Machines · ⌃⌘S hide or show the sidebar · ⌥⌘L bring Lasagna forward from anywhere · ⌥⌘N quick new work from anywhere (a floating panel; ↩ start, ⇧↩ plan first, ⌘↩ start and open) · ⌘, settings.
 
 The app is ad-hoc signed. Installed by `install.sh` it opens straight away; downloaded in a browser, macOS wants you to click **Open Anyway** once in System Settings > Privacy & Security.
 
@@ -327,12 +329,12 @@ Got a Mac mini under the desk, a Studio, an old laptop? Add them as Lasagna mach
 
 <table>
   <tr>
-    <td width="55%"><img src="docs/images/machines-dark.png" alt="Settings > Machines: each Lasagna machine's CPU, memory, disk and room for more agents, and the build boxes"></td>
+    <td width="55%"><img src="docs/images/machines-dark.png" alt="Machines: each Lasagna machine's CPU, memory, disk and room for more agents, and the build boxes"></td>
     <td width="45%"><img src="docs/images/new-work-room-dark.png" alt="New work: pick which machine runs it, with each one's room"></td>
   </tr>
 </table>
 
-Settings > Machines (⇧⌘M) lists your **Lasagna machines** (this Mac and every joined one, with their installed agent CLIs) and your **build boxes**. A Lasagna machine shows its CPU, memory, disk and battery, what it's running, and roughly how many more agents it has room for. New work shows that room under each **Run on** choice. Agent availability and defaults are per machine.
+Machines (⇧⌘M) lists your **Lasagna machines** (this Mac and every joined one, with their installed agent CLIs) and your **build boxes**. A Lasagna machine shows its CPU, memory, disk and battery, what it's running, and roughly how many more agents it has room for. New work shows that room under each **Run on** choice. Agent availability and defaults are per machine.
 
 To add one, set it up while you're sitting at it, then join it to your main Mac:
 
@@ -354,22 +356,22 @@ The part after the dot pins your main Mac's own certificate: the new Mac checks 
 - If it drops off, its works go grey and pick up again when it's back. Nothing on the main ever stops an agent there.
 - Agents use the logins on the machine where they run. Sign in to Claude or another CLI in that machine's terminal; Lasagna does not manage sign-in for Codex, Muse or Antigravity. GitHub access uses that machine's `gh` login.
 - `lasagna node ls` lists machines, `lasagna node remove <name>` cuts one off (its certificate and token stop working), and `lasagna join --leave` disconnects a machine from its side.
-- A machine that joined before connections were encrypted keeps working, unencrypted, with a warning in `lasagna node ls` and Settings > Machines until you join it again (`lasagna node invite --name <name>`, then the command there). Cloud machines move over on their own.
-- Settings > Machines shows each machine's version. When one is behind, **Update** runs `lasagna update` on it from here (the same as running it there: it restarts that machine's daemon, and its agents keep running), and **Update all** does every machine that's behind. One update runs at a time on a machine. A machine on a release from before this was added says to update it on that machine.
+- A machine that joined before connections were encrypted keeps working, unencrypted, with a warning in `lasagna node ls` and Machines until you join it again (`lasagna node invite --name <name>`, then the command there). Cloud machines move over on their own.
+- Machines shows each machine's version. When one is behind, **Update** runs `lasagna update` on it from here (the same as running it there: it restarts that machine's daemon, and its agents keep running), and **Update all** does every machine that's behind. One update runs at a time on a machine. A machine on a release from before this was added says to update it on that machine.
 - **Move a work to another machine** with **Move to mini…** in the work's menu, while its agent is idle or ended. The destination must have the work's selected CLI installed. Its branches are pushed, the work is made again there with the same summary, tickets, docs, pin and build box (when that machine has the provider), on the same branches, and the selected agent starts with a note in its instruction file saying where the work came from. The copy it left is completed, its folder and worktrees kept. Uncommitted changes stop the move: commit them first. If the other machine already has a branch of the same name with commits that were never pushed, the move sheet shows them before anything happens, and **Replace its branch and move** keeps those commits on a local `lasagna/backup/<branch>-<date>-<time>` branch there, removes a stale worktree it's checked out in (unless that has uncommitted changes), and moves; nothing but the work's own branches is pushed. Both machines need the repos, and a Lasagna with this feature. Asking an agent to move its work and the end-of-turn approval are Claude-specific. A move that fails leaves the work where it was. A work moved to the main machine from a node waits there for you to start it.
 
 ### Cloud machines
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/cloud-machine-signin-dark.png" alt="Settings > Machines with the AWS machine al-dente selected: its setup stages, waiting on a GitHub sign-in with a device code to approve"></td>
+    <td width="50%"><img src="docs/images/cloud-machine-signin-dark.png" alt="Machines with the AWS machine al-dente selected: its setup stages, waiting on a GitHub sign-in with a device code to approve"></td>
     <td width="50%"><img src="docs/images/new-machine-where-dark.png" alt="The New machine wizard asking where the machine should come from: Daytona, AWS or a box you can SSH to"><br><img src="docs/images/new-work-cloud-dark.png" alt="New work on the sleeping machine zesty-orzo: it wakes in about 30s when you Create, and what it costs an hour while awake"></td>
   </tr>
 </table>
 
 A Lasagna machine doesn't have to be a Mac. It can be a box at Daytona, an EC2 instance in your AWS account, or any host in your `~/.ssh/config`, and this Mac sets it up for you.
 
-In the app, **New machine…** in Settings > Machines asks where it comes from and what it's for (a build box, or a Lasagna machine that runs agents). AWS goes through a profile in `~/.aws` (SSO, keys, a role or a credential helper; **Set up SSO…** and **Paste access keys…** write one for you), checks with dry runs what that access may do, and asks for the network, size, image and tags. A box you can SSH to is picked from `~/.ssh/config`, with whether it answers. You don't pick repos: a new machine starts as a base (Lasagna, Claude Code, its GitHub sign-in and the secure connection back), and each repo is cloned there when a work first needs it. The machine's page shows each stage as it runs, with Retry when one fails, and cards for its GitHub and Claude sign-ins: a device code to copy, a link and a code to paste back, or a token. The same cards come back if a sign-in there runs out. **Make it a Lasagna machine…** on a build box's page, and **Add a sandbox you made**, start from a box you already have.
+In the app, **New machine…** in Machines asks where it comes from and what it's for (a build box, or a Lasagna machine that runs agents). AWS goes through a profile in `~/.aws` (SSO, keys, a role or a credential helper; **Set up SSO…** and **Paste access keys…** write one for you), checks with dry runs what that access may do, and asks for the network, size, image and tags. A box you can SSH to is picked from `~/.ssh/config`, with whether it answers. You don't pick repos: a new machine starts as a base (Lasagna, Claude Code, its GitHub sign-in and the secure connection back), and each repo is cloned there when a work first needs it. The machine's page shows each stage as it runs, with Retry when one fails, and cards for its GitHub and Claude sign-ins: a device code to copy, a link and a code to paste back, or a token. The same cards come back if a sign-in there runs out. **Make it a Lasagna machine…** on a build box's page, and **Add existing sandbox…**, start from a box you already have.
 
 From the command line:
 
@@ -389,12 +391,12 @@ A box sleeps 30 minutes after its last work goes idle (`lasagna machine sleep-af
 ## Build boxes
 
 <p align="center">
-  <img src="docs/images/machines-box-dark.png" alt="Settings > Machines with the build box crispy-rigatoni selected: its size, prices, the works building on it, sync state, forwarded ports and installed tools" width="70%">
+  <img src="docs/images/machines-box-dark.png" alt="Machines with the build box crispy-rigatoni selected: its size, prices, the works building on it, sync state, forwarded ports and installed tools" width="70%">
 </p>
 
 Need more room for builds? A **build box** is a machine at a cloud provider (Daytona for now) that only runs commands: no Claude, no Lasagna and no secrets on it. Claude stays on your Lasagna machine. Each box gets a pasta name, like `crispy-rigatoni`.
 
-1. **Set up the provider.** In Settings > Machines, choose **Daytona** under Providers, paste an API key ("Get a key" opens the Daytona dashboard) and Save. Lasagna checks the key with Daytona, then keeps it in `~/.lasagna/providers`, readable only by you. A `DAYTONA_API_KEY` environment variable works too, and wins.
+1. **Set up the provider.** In Machines, choose **Daytona** under Providers, paste an API key ("Get a key" opens the Daytona dashboard) and Save. Lasagna checks the key with Daytona, then keeps it in `~/.lasagna/providers`, readable only by you. A `DAYTONA_API_KEY` environment variable works too, and wins.
 2. **Make a box.** Choose **+ New machine…**, where it comes from, and **A build box**:
    - which repos it's for;
    - what they need, read from their version files, `package.json`, Gradle and compose files;
@@ -406,7 +408,7 @@ Need more room for builds? A **build box** is a machine at a cloud provider (Day
 
    Providers can't resize a box, so **Resize…** replaces it: pick the new size with the same sliders and prices, and Lasagna makes a new box with the same repos, tools, Docker and auto-stop under a new pasta name, waits for its setup, moves every work building on the old box to it, then deletes the old one. If any step fails, the old box and its works stay as they were. The size the wizard suggests reads `gradle.properties` too: a repo that gives the Gradle daemon `-Xmx6g` and the Kotlin daemon `-Xmx12g` is offered 32 GiB, not 16.
 
-4. **Build a work on it.** New work asks where **Builds run on**: This Mac (the default) or one of your boxes. The work's header has the same **Builds** chip to switch any time. Claude keeps running on this Mac; its heavy commands (Gradle, Maven, npm, pnpm, yarn, bun, tsc, jest, pytest, uv, poetry, deno, dotnet, go, cargo, make and the like) run on the box, and the chat marks each one **on crispy-rigatoni**. Settings > Machines > **Commands that run on the box** turns any of these off, adds your own (`just`, say) and resets to the defaults; the next command follows it. A repo can add programs of its own too: in `~/.lasagna/config.yaml`, give its entry under `repos:` a `build_box: {heavy: [buf]}`. A line that also needs this Mac (`npm test && git push`, or a path outside the work's worktrees) stays here, and Claude is told why so it can split it. Put `LASAGNA_LOCAL=1` in front of a command to keep it here.
+4. **Build a work on it.** New work asks where **Builds run on**: This Mac (the default) or one of your boxes. The work's header has the same **Builds** chip to switch any time. Claude keeps running on this Mac; its heavy commands (Gradle, Maven, npm, pnpm, yarn, bun, tsc, jest, pytest, uv, poetry, deno, dotnet, go, cargo, make and the like) run on the box, and the chat marks each one **on crispy-rigatoni**. Machines > **Commands that run on the box** turns any of these off, adds your own (`just`, say) and resets to the defaults; the next command follows it. A repo can add programs of its own too: in `~/.lasagna/config.yaml`, give its entry under `repos:` a `build_box: {heavy: [buf]}`. A line that also needs this Mac (`npm test && git push`, or a path outside the work's worktrees) stays here, and Claude is told why so it can split it. Put `LASAGNA_LOCAL=1` in front of a command to keep it here.
 
    A stopped box wakes on the first command ("Waking crispy-rigatoni… (about 30s)"). The work's worktrees are kept in sync with [Mutagen](https://mutagen.io) (setup offers to install it), two ways, with this Mac's copy winning a conflict; `node_modules`, build output and `.env` files stay where they are. Servers a command starts on the box are forwarded to `localhost`, and the work's details and the box show them, with each sync's health. A box can't be stopped while a command runs on it. Lasagna keeps its own Mutagen sessions (`~/.lasagna/mutagen`) and ssh setup (`~/.lasagna/ssh`), and never touches yours.
 
@@ -416,7 +418,7 @@ Need more room for builds? A **build box** is a machine at a cloud provider (Day
   <img src="docs/images/phone-sheet-dark.png" width="40%" alt="The Open on Phone sheet for a work: a QR code of the web UI's link on the VPN address 100.101.102.103, an Address picker, Copy link and Share">
 </p>
 
-Lasagna's web UI works on the machine itself, at `http://127.0.0.1:7433`, all the time. To open it from your phone or another device, turn on **Serve the web UI to other devices** in Settings > Web, or run `lasagna web on` (`lasagna web off` turns it off again, and `lasagna web` prints the links).
+Lasagna's web UI works on the machine itself, at `http://127.0.0.1:7433`, all the time. To open it from your phone or another device, turn on **Serve the web UI to other devices** in Settings > Connections > Web access, or run `lasagna web on` (`lasagna web off` turns it off again, and `lasagna web` prints the links).
 
 It does what the Mac app does: the works, the chat with its cards, the `/` menu and pickers, diffs and Commit & PR, the approval bar, pairing with Send all, Auto-send and `@` mentions, the plan opened full size, messages that didn't reach the agent with Send again, and **New work**. On a phone you get the works list, then a work's chat sized to sit above the keyboard, with the terminal one tap away and the keys a phone keyboard lacks (Esc, Ctrl-C, arrows, Shift-Tab, 1/2/3, y/n).
 
@@ -481,7 +483,7 @@ Create and manage work from the command line with `lasagna work new|list|show|su
 
 | To | Do |
 | --- | --- |
-| Update | In the Mac app, **Lasagna > Check for Updates…**. It shows the release notes and installs with **Install and Relaunch**: download, check against the release's checksums, install, relaunch. Agents keep running; only the app and the daemon restart. Without the app, `lasagna update`. Joined machines that are behind are listed with **Update it too**, and **Update all** in Settings > Machines updates them from the main. |
+| Update | In the Mac app, **Lasagna > Check for Updates…**. It shows the release notes and installs with **Install and Relaunch**: download, check against the release's checksums, install, relaunch. Agents keep running; only the app and the daemon restart. Without the app, `lasagna update`. Joined machines that are behind are listed with **Update it too**, and **Update all** in Machines updates them from the main. |
 | Choose how | Settings > General > Updates: check automatically (on by default), download and install automatically (then the sidebar shows **Restart to update** and nothing restarts by itself), and the channel: Stable, or Beta for pre-releases too. |
 | Go back | Settings > General > Updates > **Revert to vX**, or `lasagna update --revert`. The last update keeps the version it replaced in `~/.lasagna/previous/`. |
 | Stop everything | `lasagna stop`. It lists what it will end and asks first. Your works are kept, and opening one resumes it. |

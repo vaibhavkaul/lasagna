@@ -102,7 +102,10 @@ struct LasagnaCommands: Commands {
 
     private var pane: WorkPane { focusedPane ?? store.main }
     /// The work the window in front shows.
-    private var current: Work? { (pane.popout ?? store.selectedID).flatMap { store.work($0) } }
+    private var current: Work? {
+        if let id = pane.popout { return store.work(id) }
+        return store.mainPage == .work ? store.selected : nil
+    }
 
     /// Moving between works happens in the main window: from a pop-out it
     /// comes forward first.
@@ -168,9 +171,9 @@ struct LasagnaCommands: Commands {
                 .keyboardShortcut("f")
             Button("History") { store.sheet = .history }
             Button("Workflows") { store.openWorkflows() }
-            Button("Review Profiles") { store.openTeammates() }
             Button("Machines") { store.showMachines() }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
+            Button("Review Profiles") { store.openTeammates() }
         }
         CommandGroup(after: .help) {
             // For a bug report: the app's works next to the daemon's.
@@ -201,7 +204,6 @@ struct RootView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
-    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         let _ = RenderCount.hit("RootView")
@@ -233,7 +235,6 @@ struct RootView: View {
         .onAppear {
             store.openMainWindow = { openWindow(id: "main") }
             store.openWorkWindow = { openWindow(id: "work", value: $0) }
-            store.openSettingsWindow = { openSettings() }
             store.updates.openWindow = {
                 openWindow(id: "update")
                 NSApp.activate(ignoringOtherApps: true)
@@ -249,7 +250,7 @@ struct RootView: View {
 
     @ViewBuilder private var content: some View {
         @Bindable var store = store
-        if store.daemonDown {
+        if store.daemonDown && store.mainPage != .machines {
             OfflineView()
         } else {
             HStack(spacing: 0) {
@@ -262,7 +263,10 @@ struct RootView: View {
                 if !store.sidebarCollapsed {
                     ResizeHandle(width: $store.sidebarWidth, pane: .sidebar, direction: 1)
                 }
-                if store.showTeammates {
+                if store.mainPage == .machines {
+                    MachinesPage()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if store.showTeammates {
                     TeammatesPage()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .overlay(alignment: .topLeading) { ShowSidebarButton() }
@@ -296,7 +300,7 @@ struct RootView: View {
                     // Over the work, clear of the sidebar.
                     ApprovalBar()
                         .padding(.leading, store.sidebarCollapsed ? 0 : store.sidebarWidth)
-                        .padding(.trailing, store.showDetails && store.use.show.results && store.selected != nil && !store.showWorkflows && !store.showTeammates
+                        .padding(.trailing, store.showDetails && store.use.show.results && store.selected != nil && store.mainPage == .work
                                  ? store.detailsWidth : 0)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }

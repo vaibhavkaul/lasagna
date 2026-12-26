@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// ⌘N: a new work. One box says what's needed, or is left empty to just
 /// start; files go into the box and ticket keys in it are linked. Run on
-/// shows when another machine is there. Developer (Your Lasagna) adds Plan
+/// shows when another machine is there. Developer mode adds Plan
 /// mode, a pair and helpers, and under More options the build box and a
 /// Jira space for a new ticket. The Quick new work panel makes works
 /// through the same NewWorkDraft.
@@ -210,14 +210,14 @@ struct NewWorkSheet: View {
         }
     }
 
-    /// Where works save: Your Lasagna's folder, set in Settings.
+    /// Where works save: the folder chosen in Workspace settings.
     @ViewBuilder private var saveIn: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("Save in").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
             if draft.node.isEmpty {
                 Text((store.use.folder as NSString).abbreviatingWithTildeInPath)
                     .font(Theme.mono).foregroundStyle(Palette.text2).lineLimit(1).truncationMode(.middle)
-                Text("Each work gets a folder here, named for it, the first time it saves something. Change it in Settings > Your Lasagna.")
+                Text("Each work gets a folder here, named for it, the first time it saves something. Change it in Settings > Workspace.")
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("On \(draft.node), in its own Lasagna folder.").font(.ui(size: 12)).foregroundStyle(Palette.muted)

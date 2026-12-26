@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Settings > Your Lasagna: the way the app is used. A mode sets every
+/// Settings > Workspace: the way the app is used. A mode sets every
 /// switch below it to its preset; each switch can then be changed. The
 /// daemon keeps it, so the web UI and the phone match.
 struct YourLasagnaSettings: View {
@@ -24,83 +24,82 @@ struct YourLasagnaSettings: View {
 
     var body: some View {
         let use = store.use
+        let enabled = Self.switches.filter { use.show[keyPath: $0.key] }.count
         Form {
             Section {
-                HStack(spacing: 12) {
-                    ForEach(Self.modes, id: \.id) { m in
-                        ModeCard(title: UseInfo.title(m.id), symbol: m.symbol, about: m.about, on: use.mode == m.id) {
-                            save { try await store.setUse(mode: m.id) }
-                        }
+                Picker("Mode", selection: Binding(
+                    get: { use.mode },
+                    set: { mode in save { try await store.setUse(mode: mode) } }
+                )) {
+                    ForEach(Self.modes, id: \.id) { mode in
+                        Text(UseInfo.title(mode.id)).tag(mode.id)
                     }
                 }
+                .pickerStyle(.segmented)
             } header: {
-                Text("How do you use Lasagna?")
+                Text("Workspace mode")
             } footer: {
-                Text("Switching only changes what you see and how new works start. Nothing is uninstalled and running works keep going. A hidden part still shows on a work that has it, such as a pull request.")
-                    .font(Theme.meta).foregroundStyle(.secondary)
+                Text(use.isEveryday
+                     ? "Start with research, documents and tickets. Customize the features below."
+                     : "Start with repositories, code changes and pull requests. Customize the features below.")
             }
+
+            Section("New work") {
+                if use.mode == UseInfo.developer || use.show.repos {
+                    folderRow("Code folder", path: use.codeFolder, action: chooseCodeFolder)
+                }
+                if !use.show.repos {
+                    folderRow("Save work in", path: use.folder, action: chooseFolder)
+                }
+                let kinds = use.kinds ?? []
+                LabeledContent("Suggestions") {
+                    Text(kinds.isEmpty ? "None" : kinds.map(\.label).joined(separator: " · "))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
+                }
+            }
+
             Section {
-                ForEach(Self.switches, id: \.title) { s in
-                    Toggle(isOn: Binding(get: { use.show[keyPath: s.key] }, set: { on in
-                        var show = use.show
-                        show[keyPath: s.key] = on
-                        save { try await store.setUse(show: show) }
-                    })) {
-                        Text(s.title)
-                        Text(s.about)
+                DisclosureGroup {
+                    ForEach(Self.switches, id: \.title) { s in
+                        Toggle(isOn: Binding(get: { use.show[keyPath: s.key] }, set: { on in
+                            var show = use.show
+                            show[keyPath: s.key] = on
+                            save { try await store.setUse(show: show) }
+                        })) {
+                            Text(s.title)
+                            Text(s.about)
+                        }
                     }
+                } label: {
+                    LabeledContent("Visible features", value: "\(enabled) of \(Self.switches.count)")
+                }
+                if use.custom {
+                    Button("Reset to \(UseInfo.title(use.mode))") { save { try await store.setUse(mode: use.mode) } }
                 }
             } header: {
-                HStack {
-                    Text("What you see")
-                    Spacer()
-                    if use.custom {
-                        Text("Custom ·").foregroundStyle(.secondary)
-                        Button("Reset to \(UseInfo.title(use.mode))") { save { try await store.setUse(mode: use.mode) } }
-                            .buttonStyle(.link)
-                    }
-                }
-            }
-            Section(use.show.repos ? "New works start in" : "New works save in") {
-                if use.show.repos {
-                    Text("Your repos: each work picks the repo it needs and gets a worktree of its own.")
-                } else {
-                    LabeledContent {
-                        Button("Choose…") { chooseFolder() }
-                    } label: {
-                        Text((use.folder as NSString).abbreviatingWithTildeInPath).font(Theme.mono).textSelection(.enabled)
-                        Text("Each work gets a folder here, named for it, the first time it saves something.")
-                    }
-                }
-            }
-            if use.mode == UseInfo.developer {
-                Section {
-                    LabeledContent {
-                        Button("Choose…") { chooseCodeFolder() }
-                    } label: {
-                        if let code = use.codeFolder, !code.isEmpty {
-                            Text((code as NSString).abbreviatingWithTildeInPath).font(Theme.mono).textSelection(.enabled)
-                        } else {
-                            Text("Not chosen yet").foregroundStyle(.secondary)
-                        }
-                        Text("Repos a work needs are cloned here, and agents can read it. Lasagna learns each repo the first time a work edits in it.")
-                    }
-                } header: {
-                    Text("Where your code lives")
-                }
-            }
-            Section("New work suggests") {
-                let kinds = use.kinds ?? []
-                if kinds.isEmpty {
-                    Text("Nothing: you describe each work yourself.").foregroundStyle(.secondary)
-                } else {
-                    Text(kinds.map(\.label).joined(separator: " · "))
-                }
+                Text("Work view")
+            } footer: {
+                Text("Changing modes leaves running work in place. Linked items such as pull requests stay visible.")
             }
             if let error { ErrorText(error) }
         }
         .formStyle(.grouped)
         .task { await store.loadUse() }
+    }
+
+    private func folderRow(_ title: String, path: String?, action: @escaping () -> Void) -> some View {
+        LabeledContent {
+            Button("Choose…", action: action)
+        } label: {
+            Text(title)
+            if let path, !path.isEmpty {
+                Text((path as NSString).abbreviatingWithTildeInPath)
+                    .lineLimit(1).truncationMode(.middle).help(path).textSelection(.enabled)
+            } else {
+                Text("Not chosen yet")
+            }
+        }
     }
 
     private func save(_ change: @escaping () async throws -> Void) {

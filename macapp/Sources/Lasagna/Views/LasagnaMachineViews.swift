@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// A cloud Lasagna machine's page in Settings > Machines: what it is, the
+// A cloud Lasagna machine's page on the Machines page: what it is, the
 // stages that bring it up (with the sign-in cards when they wait on the
 // person), sleeping and waking, and Destroy.
 
@@ -150,7 +150,7 @@ struct StageRow: View {
 
 // MARK: - The machine page
 
-/// A cloud Lasagna machine in Settings > Machines.
+/// A cloud Lasagna machine on the Machines page.
 struct LasagnaMachineCard: View {
     @Environment(AppStore.self) private var store
     let machine: Machine
@@ -522,7 +522,7 @@ struct MakeMachineSheet: View {
     }
 }
 
-/// "Add a sandbox you made": the boxes in each provider's account that
+/// "Add existing sandbox": the boxes in each provider's account that
 /// Lasagna didn't make, to adopt as Lasagna machines.
 struct AdoptSandboxSheet: View {
     @Environment(AppStore.self) private var store
@@ -536,7 +536,7 @@ struct AdoptSandboxSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Add a sandbox you made").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+            Text("Add existing sandbox").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
             Text("Sandboxes in your accounts that Lasagna didn't make. Lasagna installs itself on the one you pick and walks you through the rest.")
                 .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)

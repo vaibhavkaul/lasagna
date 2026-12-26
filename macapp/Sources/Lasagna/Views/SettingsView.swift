@@ -1,42 +1,82 @@
 import AppKit
 import SwiftUI
 
-/// ⌘,: the app's settings, and the daemon's web UI, machines and Jira.
-struct SettingsView: View {
-    @AppStorage(SettingsTab.key) private var tab = SettingsTab.yourLasagna
+enum SettingsPane: String, CaseIterable, Identifiable {
+    case workspace, agents, general, appearance, voice, connections
 
-    var body: some View {
-        TabView(selection: $tab) {
-            YourLasagnaSettings().tabItem { Label("Your Lasagna", systemImage: "square.stack.3d.up") }.tag(SettingsTab.yourLasagna)
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsTab.general)
-            AppearanceSettings().tabItem { Label("Appearance", systemImage: "paintpalette") }.tag(SettingsTab.appearance)
-            WebSettings().tabItem { Label("Web", systemImage: "globe") }.tag(SettingsTab.web)
-            MachinesSettings().tabItem { Label("Machines", systemImage: "desktopcomputer") }.tag(SettingsTab.machines)
-            AgentSettings().tabItem { Label("Agents", systemImage: "terminal") }.tag(SettingsTab.agents)
-            ModelsSettings().tabItem { Label("Models", systemImage: "cpu") }.tag(SettingsTab.models)
-            VoiceSettings().tabItem { Label("Voice", systemImage: "mic") }.tag(SettingsTab.voice)
-            JiraSettings().tabItem { Label("Jira", systemImage: "ticket") }.tag(SettingsTab.jira)
+    var id: Self { self }
+    var title: String { rawValue.capitalized }
+
+    /// Keep the last destination across the move from toolbar tabs to a sidebar.
+    init(saved: String) {
+        switch saved {
+        case "models": self = .agents
+        case "web", "jira": self = .connections
+        default: self = Self(rawValue: saved) ?? .workspace
         }
-        .frame(width: 820, height: 600)
-        .onAppear {
-            // Approvals was a tab before.
-            if tab == "approvals" { tab = SettingsTab.yourLasagna }
+    }
+
+    private var icon: (symbol: String, color: Color) {
+        switch self {
+        case .workspace: return ("folder.fill", .blue)
+        case .agents: return ("terminal.fill", .indigo)
+        case .general: return ("gearshape.fill", .gray)
+        case .appearance: return ("paintpalette.fill", .purple)
+        case .voice: return ("waveform", .red)
+        case .connections: return ("network", .teal)
+        }
+    }
+
+    var label: some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: icon.symbol)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: 22, height: 22)
+                .background(icon.color.gradient, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
         }
     }
 }
 
-/// The Settings tabs, remembered so ⇧⌘M can open Machines.
-enum SettingsTab {
-    static let key = "settingsTab"
-    static let yourLasagna = "yourLasagna"
-    static let general = "general"
-    static let appearance = "appearance"
-    static let web = "web"
-    static let machines = "machines"
-    static let agents = "agents"
-    static let models = "models"
-    static let voice = "voice"
-    static let jira = "jira"
+struct SettingsView: View {
+    @AppStorage("settingsTab") private var saved = SettingsPane.workspace.rawValue
+
+    private var pane: SettingsPane { SettingsPane(saved: saved) }
+
+    var body: some View {
+        NavigationSplitView {
+            List(SettingsPane.allCases, selection: Binding<SettingsPane?>(
+                get: { pane },
+                set: { if let new = $0 { saved = new.rawValue } }
+            )) { item in
+                item.label.padding(.vertical, 3).tag(item)
+            }
+            .listStyle(.sidebar)
+            .navigationTitle("Settings")
+            .navigationSplitViewColumnWidth(min: 172, ideal: 190, max: 235)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            detail
+                .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
+                .navigationTitle(pane.title)
+        }
+        .navigationSplitViewStyle(.balanced)
+        .frame(minWidth: 740, idealWidth: 850, minHeight: 510, idealHeight: 620)
+        .onAppear { if saved != pane.rawValue { saved = pane.rawValue } }
+    }
+
+    @ViewBuilder private var detail: some View {
+        switch pane {
+        case .workspace: YourLasagnaSettings()
+        case .agents: AgentSettings()
+        case .general: GeneralSettings()
+        case .appearance: AppearanceSettings()
+        case .voice: VoiceSettings()
+        case .connections: ConnectionsSettings()
+        }
+    }
 }
 
 struct GeneralSettings: View {
@@ -49,7 +89,7 @@ struct GeneralSettings: View {
     var body: some View {
         @Bindable var settings = store.settings
         Form {
-            Section {
+            Section("Startup") {
                 Toggle("Open Lasagna at login", isOn: Binding(get: { loginItem }, set: { on in
                     do {
                         try LoginItem.set(on)
@@ -69,7 +109,7 @@ struct GeneralSettings: View {
                     Text("Works you opened in their own window come back where they were.")
                 }
             }
-            Section {
+            Section("Keyboard shortcuts") {
                 LabeledContent("Bring Lasagna forward") {
                     HotKeyRecorder(combo: $settings.hotKey)
                         .onChange(of: settings.hotKey) { hotKeyTaken = !store.registerHotKey() }
@@ -228,7 +268,7 @@ struct ThemeSwatch: View {
     }
 }
 
-struct WebSettings: View {
+struct ConnectionsSettings: View {
     @Environment(AppStore.self) private var store
     @State private var web: WebStatus?
     @State private var error: String?
@@ -236,32 +276,46 @@ struct WebSettings: View {
 
     var body: some View {
         Form {
-            if let web {
-                Toggle("Serve the web UI to other devices", isOn: Binding(get: { web.enabled }, set: set))
-                    .disabled(busy)
-                LabeledContent("Link") {
-                    HStack {
-                        Text(web.url).font(Theme.mono).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                        Button("Copy") {
-                            Pasteboard.copy(web.url)
+            Section {
+                if let web {
+                    Toggle("Allow access from other devices", isOn: Binding(get: { web.enabled }, set: set))
+                        .disabled(busy)
+                    if !web.url.isEmpty {
+                        LabeledContent("Web address") {
+                            Text(Self.address(web.url))
+                                .lineLimit(1).truncationMode(.middle)
+                                .foregroundStyle(.secondary)
+                            Button("Copy Link") { Pasteboard.copy(web.url) }
+                            Button("Open") { store.open(web.url) }
                         }
-                        Button("Open") { store.open(web.url) }
                     }
+                    if let e = web.error, !e.isEmpty { ErrorText(e) }
+                } else if error == nil {
+                    ProgressView().controlSize(.small)
                 }
-                if let u = web.urlNetwork, !u.isEmpty {
-                    Text("Open from your other devices: \(u). Make sure they can reach this machine.")
-                        .font(Theme.meta).foregroundStyle(.secondary).textSelection(.enabled)
+                if let error {
+                    ErrorText(error)
+                    Button("Retry") { Task { await load() } }
                 }
-                Text("The link holds the daemon's token: keep it to your own devices.")
-                    .font(Theme.meta).foregroundStyle(.secondary)
-                if let e = web.error, !e.isEmpty { ErrorText(e) }
-            } else if error == nil {
-                ProgressView()
+            } header: {
+                Text("Web and phone")
+            } footer: {
+                Text("Use Open on Phone to connect a device. The copied link includes a sign-in token. Keep it private.")
             }
-            if let error { ErrorText(error) }
+            JiraSettings()
         }
         .formStyle(.grouped)
         .task { await load() }
+    }
+
+    /// Keep the bearer token out of the visible label and accessibility tree.
+    static func address(_ url: String) -> String {
+        guard var parts = URLComponents(string: url), parts.host != nil else { return "Lasagna" }
+        parts.query = nil
+        parts.fragment = nil
+        parts.user = nil
+        parts.password = nil
+        return parts.string ?? "Lasagna"
     }
 
     private func load() async {
@@ -269,12 +323,13 @@ struct WebSettings: View {
             web = try await store.client.web()
             error = nil
         } catch {
-            self.error = error.localizedDescription
+            if !Task.isCancelled { self.error = error.localizedDescription }
         }
     }
 
     private func set(_ on: Bool) {
         busy = true
+        error = nil
         Task {
             do { web = try await store.client.setWeb(on) } catch { self.error = error.localizedDescription }
             busy = false
@@ -282,19 +337,19 @@ struct WebSettings: View {
     }
 }
 
-struct JiraSettings: View {
+private struct JiraSettings: View {
     @Environment(AppStore.self) private var store
-    /// config.yaml's jira.via, read off the main thread on appear.
     @State private var via: String?
     @State private var loaded = false
 
     var body: some View {
-        Form {
-            LabeledContent("Jira through", value: loaded ? JiraConfig.describe(via) : "")
-            Text("`lasagna setup` finds this and keeps it in config.yaml. Run it again after connecting Claude's Atlassian connector or logging in to acli.")
-                .font(Theme.meta).foregroundStyle(.secondary)
+        Section {
+            LabeledContent("Ticket access", value: loaded ? JiraConfig.describe(via) : "Checking…")
+        } header: {
+            Text("Jira")
+        } footer: {
+            Text("Run **lasagna setup** in Terminal after connecting Claude’s Atlassian connector or signing in to acli.")
         }
-        .formStyle(.grouped)
         .task {
             let home = store.client.config.home
             via = await Task.detached { JiraConfig.via(home: home) }.value
