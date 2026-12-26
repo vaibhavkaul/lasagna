@@ -38,6 +38,8 @@ type Check struct {
 
 // CheckOptions changes what Checks looks for.
 type CheckOptions struct {
+	// Agent selects the CLI provisioned by remote setup, even if other CLIs exist.
+	Agent string
 	// Cloud is a cloud Lasagna machine: Mutagen (build boxes are the
 	// Mac's business) and Jira are optional there.
 	Cloud bool
@@ -99,13 +101,17 @@ func ConnectorConnected(out string) bool {
 // in, else Claude's Atlassian connector. It also says whether acli is
 // installed, so a fix can offer its login.
 func DetectJira(run Runner) (via string, acliInstalled bool) {
+	return detectJira(run, true)
+}
+
+func detectJira(run Runner, allowClaude bool) (via string, acliInstalled bool) {
 	if _, err := LookPath("acli"); err == nil {
 		acliInstalled = true
 		if _, err := run("", "acli", "jira", "auth", "status"); err == nil {
 			return JiraACLI, true
 		}
 	}
-	if _, err := LookPath("claude"); err == nil {
+	if _, err := LookPath("claude"); allowClaude && err == nil {
 		if out, err := run("", "claude", "mcp", "list"); err == nil && ConnectorConnected(out) {
 			return JiraConnector, acliInstalled
 		}
@@ -162,10 +168,11 @@ func ChecksWith(run Runner, repos []Repo, o CheckOptions) []Check {
 	if tool("git", install(goos, "git", "git")) {
 		checks = append(checks, Check{Name: "git", OK: true})
 	}
-	// Managed cloud machines keep the existing Claude bootstrap. Locally,
-	// an already installed native CLI can be the only lead on the machine.
+	// A managed machine must have the exact selected CLI. Locally, an
+	// already installed native CLI can be the only lead on the machine.
+	native := o.Agent == "codex" || o.Agent == "muse"
 	alternative := ""
-	if !o.Cloud {
+	if !o.Cloud && o.Agent == "" {
 		for _, name := range []string{"codex", "muse", "agy"} {
 			if _, err := LookPath(name); err == nil {
 				alternative = name
@@ -173,7 +180,18 @@ func ChecksWith(run Runner, repos []Repo, o CheckOptions) []Check {
 			}
 		}
 	}
-	if _, err := LookPath("claude"); err != nil && alternative != "" {
+	if native {
+		// Device sign-in is checked separately in the Sign in stage. Keep
+		// command output out of the response, even for a broken installation.
+		if tool(o.Agent, "") {
+			_, err := run("", o.Agent, "--version")
+			check := Check{Name: o.Agent, OK: err == nil}
+			if err != nil {
+				check.Detail = "could not run " + o.Agent + " --version"
+			}
+			checks = append(checks, check)
+		}
+	} else if _, err := LookPath("claude"); err != nil && alternative != "" {
 		checks = append(checks, Check{Name: "lead agent", OK: true, Detail: alternative + " installed. Sign in from your terminal and select it in Settings > Agents."})
 	} else if tool("claude", "curl -fsSL https://claude.ai/install.sh | bash") {
 		out, err := run("", "claude", "auth", "status", "--json")
@@ -201,7 +219,7 @@ func ChecksWith(run Runner, repos []Repo, o CheckOptions) []Check {
 	checks = append(checks, mc)
 	// Tickets go through acli when it's logged in, else through Claude's
 	// Atlassian connector; either will do.
-	via, acliInstalled := DetectJira(run)
+	via, acliInstalled := detectJira(run, !native)
 	jira := Check{Name: "Jira", OK: via != JiraNone, Value: via, Optional: o.Cloud}
 	switch via {
 	case JiraACLI:
@@ -217,6 +235,12 @@ func ChecksWith(run Runner, repos []Repo, o CheckOptions) []Check {
 		if acliInstalled {
 			jira.Fix = "acli jira auth login --web, or connect the Atlassian connector in Claude (claude.ai → Settings → Connectors, or /mcp in Claude Code)"
 			jira.Run = []string{"acli", "jira", "auth", "login", "--web"}
+		}
+	}
+	if native && !jira.OK {
+		jira.Fix = "install acli and run acli jira auth login --web"
+		if acliInstalled {
+			jira.Fix = "acli jira auth login --web"
 		}
 	}
 	checks = append(checks, jira)

@@ -11,6 +11,15 @@ enum MachineRole {
     static let machine = "machine"
 }
 
+/// Agents that remote Lasagna machines can install during setup.
+enum RemoteMachineAgent: String, CaseIterable, Identifiable {
+    case claude, muse, codex
+
+    var id: String { rawValue }
+    var name: String { AgentChoice.name(for: rawValue) }
+    var signInName: String { AgentChoice.shortName(for: rawValue) }
+}
+
 enum StageName {
     static let install = "install"
     static let connect = "connect"
@@ -63,6 +72,9 @@ struct MachineSetup: Codable, Hashable {
     var lastBusy: Int64?
     var signin: MachineSignIns
     var checks: [MachineCheck]?
+    var agent: String?
+
+    var selectedAgent: RemoteMachineAgent { agent.flatMap(RemoteMachineAgent.init(rawValue:)) ?? .claude }
 
     func stage(_ name: String) -> MachineStage? { stages.first { $0.name == name } }
 
@@ -76,6 +88,16 @@ struct MachineSetup: Codable, Hashable {
 struct MachineSignIns: Codable, Hashable {
     var github: SignIn
     var claude: SignIn
+    var muse: SignIn?
+    var codex: SignIn?
+
+    func forAgent(_ agent: RemoteMachineAgent) -> SignIn {
+        switch agent {
+        case .claude: claude
+        case .muse: muse ?? SignIn(state: "")
+        case .codex: codex ?? SignIn(state: "")
+        }
+    }
 }
 
 /// Sign-in states.
@@ -86,9 +108,9 @@ enum SignInState {
     static let failed = "failed"
 }
 
-/// One sign-in on a machine. While waiting, GitHub's has the device code to
-/// enter at url; Claude's has the url to open, and the code its page shows
-/// goes back with sendClaudeCode.
+/// One sign-in on a machine. A device sign-in has the code to enter at its
+/// URL. Claude's has the URL to open, and the code its page shows goes back
+/// with sendClaudeCode.
 struct SignIn: Codable, Hashable {
     var state: String
     var code: String?
@@ -127,6 +149,7 @@ struct MakeMachine: Codable, Hashable {
     /// An SSH host's key, as the person confirmed it: Lasagna pins it and
     /// requires it on every connection.
     var hostKey: String?
+    var agent: String?
 }
 
 /// GET /machines/adoptable: a box in a provider's account that can become a
@@ -289,7 +312,17 @@ extension DaemonClient {
         "/machines/cloud/" + Self.escape(provider) + "/" + Self.escape(id) + "/machine"
     }
 
-    func makeLasagnaMachine(_ req: MakeMachine) async throws -> MachineSetup { try await call("POST", "/machines/lasagna", req) }
+    func makeLasagnaMachine(_ req: MakeMachine) async throws -> MachineSetup {
+        // Older daemons ignore an agent field on the original route and install Claude.
+        guard let agent = req.agent, !agent.isEmpty, agent != RemoteMachineAgent.claude.rawValue else {
+            return try await call("POST", "/machines/lasagna", req)
+        }
+        do {
+            return try await call("POST", "/machines/lasagna/agent", req)
+        } catch DaemonError.http(404, "404 page not found") {
+            throw DaemonError.http(404, "Update the Lasagna daemon on this Mac to set up a remote machine with \(AgentChoice.name(for: agent)).")
+        }
+    }
     func adoptableBoxes() async throws -> [AdoptableBox] { (try await get("/machines/adoptable") as [AdoptableBox]?) ?? [] }
     func sshHosts() async throws -> [SSHHostOption] { (try await get("/machines/ssh-hosts") as [SSHHostOption]?) ?? [] }
     func sshHostKey(_ alias: String) async throws -> SSHHostKey {
@@ -315,8 +348,8 @@ extension DaemonClient {
     func machineSignIns(_ provider: String, _ id: String, probe: Bool = false) async throws -> MachineSignIns {
         try await get(machinePath(provider, id) + "/signin", query: probe ? [URLQueryItem(name: "probe", value: "1")] : [])
     }
-    /// Starts GitHub's or Claude's sign-in on the box; with a token, signs
-    /// in with it. The token goes to the box only.
+    /// Starts a sign-in on the box. GitHub and Claude can also sign in
+    /// with a token sent to that box.
     func startSignIn(_ provider: String, _ id: String, tool: String, _ req: StartSignIn = StartSignIn()) async throws -> SignIn {
         var r = request("POST", machinePath(provider, id) + "/signin/" + tool, body: try JSON.encoder.encode(req))
         r.timeoutInterval = 120
@@ -371,6 +404,7 @@ extension DaemonClient {
 extension CloudBox {
     /// A Lasagna machine (agents run there), not only a build box.
     var isLasagnaMachine: Bool { role == MachineRole.machine }
+    var selectedAgent: RemoteMachineAgent { machine?.selectedAgent ?? .claude }
     var isAsleep: Bool { asleep ?? machine?.asleep ?? false }
     /// Destroy was pressed and the daemon is signing it out and deleting
     /// it; it stays so until the box is gone, whichever page is open.
@@ -395,11 +429,11 @@ enum CloudMachineFormat {
     /// How long a machine at a provider takes to wake.
     static func wakeTime(_ provider: String) -> String { provider == "aws" ? "about a minute" : "about 30s" }
 
-    static func stageTitle(_ name: String) -> String {
+    static func stageTitle(_ name: String, agent: RemoteMachineAgent) -> String {
         switch name {
-        case StageName.install: return "Install Lasagna, tmux, git, gh and Claude Code"
+        case StageName.install: return "Install Lasagna, tmux, git, gh and \(agent.name)"
         case StageName.connect: return "Connect back to this Mac"
-        case StageName.signIn: return "Sign in to GitHub and Claude"
+        case StageName.signIn: return "Sign in to GitHub and \(agent.signInName)"
         case StageName.check: return "Check it like lasagna setup would"
         default: return name.capitalized
         }

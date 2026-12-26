@@ -124,9 +124,23 @@ enum SafeURL {
         return ok ? u : nil
     }
 
-    /// Where a box's GitHub and Claude sign-ins may send the browser.
+    /// Where a remote machine's sign-ins may send the browser.
     static let gitHubSignIn = ["github.com"]
     static let claudeSignIn = ["claude.ai", "anthropic.com", "*.anthropic.com"]
+
+    static func agentDeviceSignIn(_ link: String, agent: RemoteMachineAgent) -> URL? {
+        let host: String
+        let path: String
+        switch agent {
+        case .codex: (host, path) = ("auth.openai.com", "/codex/device")
+        case .muse: (host, path) = ("auth.meta.com", "/oauth/device")
+        case .claude: return nil
+        }
+        guard let url = web(link, hosts: [host]), url.user == nil, url.password == nil, url.port == nil,
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.percentEncodedPath == path || components.percentEncodedPath == path + "/" else { return nil }
+        return url
+    }
 
     /// For links in the agent's markdown: web pages open, the rest don't.
     static let action = OpenURLAction { url in

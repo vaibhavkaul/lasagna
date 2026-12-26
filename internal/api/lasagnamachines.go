@@ -59,6 +59,8 @@ const (
 // MachineSetup is a Lasagna machine's own state: GET
 // /machines/cloud/{provider}/{id}/machine.
 type MachineSetup struct {
+	// Agent is the CLI selected at provisioning. Older machines use Claude.
+	Agent    string         `json:"agent"`
 	Provider string         `json:"provider"`
 	ID       string         `json:"id"`
 	Name     string         `json:"name"`
@@ -96,6 +98,8 @@ type MachineSetup struct {
 // Lasagna build box, or another one, which is adopted), Alias (provider
 // "ssh": a host from ~/.ssh/config) or New (a new box) is set.
 type MakeMachine struct {
+	// Agent selects one CLI to install. Omitted means Claude Code.
+	Agent    string      `json:"agent,omitempty"`
 	Provider string      `json:"provider"`
 	ID       string      `json:"id,omitempty"`
 	Alias    string      `json:"alias,omitempty"`
@@ -179,9 +183,38 @@ const (
 type MachineSignIns struct {
 	GitHub SignIn `json:"github"`
 	Claude SignIn `json:"claude"`
+	Codex  SignIn `json:"codex,omitzero"`
+	Muse   SignIn `json:"muse,omitzero"`
 }
 
-// SignIn is one sign-in on a machine. While waiting, GitHub's has the
+// Agent returns the selected CLI's sign-in, including for legacy machines.
+func (s MachineSignIns) Agent(agent string) SignIn {
+	switch agent {
+	case "codex":
+		return s.Codex
+	case "muse":
+		return s.Muse
+	default:
+		return s.Claude
+	}
+}
+
+// MachineAgentName names only agents that remote setup can install.
+// Empty is the legacy Claude default. Unknown selections have no name.
+func MachineAgentName(agent string) string {
+	switch agent {
+	case "", "claude":
+		return "Claude"
+	case "codex":
+		return "Codex"
+	case "muse":
+		return "Muse"
+	default:
+		return ""
+	}
+}
+
+// SignIn is one sign-in on a machine. While waiting, GitHub, Codex and Muse have a
 // device Code to enter at URL; Claude's has the URL to open, and the code
 // it shows is sent back with POST .../signin/claude/code. Secrets are never
 // part of it.
@@ -196,7 +229,7 @@ type SignIn struct {
 	Error string `json:"error,omitempty"`
 }
 
-// StartSignIn is POST .../machine/signin/github and .../signin/claude.
+// StartSignIn is POST .../machine/signin/{tool}.
 // Empty starts the device-code or sign-in-link flow. Token signs in with a
 // token instead: a GitHub token (gh auth login --with-token), or for Claude
 // a CLAUDE_CODE_OAUTH_TOKEN, or an ANTHROPIC_API_KEY when TokenKind is

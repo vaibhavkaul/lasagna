@@ -20,6 +20,59 @@ final class MachinesTests: XCTestCase {
         XCTAssertEqual(m[1].lastSeen, 1796000000)
     }
 
+    func testRemoteMachineAgentDecoding() throws {
+        let response = """
+        {"provider":"ssh","id":"dev","name":"dev","stages":[],"connected":true,"transport_up":true,
+         "sleep_minutes":30,"can_sleep":false,"asleep":false,
+         "signin":{"github":{"state":"signed-in"},"claude":{"state":"signed-out"}}
+        }
+        """
+
+        let oldSetup = try JSON.decoder.decode(MachineSetup.self, from: Data(response.utf8))
+        XCTAssertEqual(oldSetup.selectedAgent, .claude)
+        XCTAssertEqual(oldSetup.signin.forAgent(oldSetup.selectedAgent).state, SignInState.signedOut)
+        XCTAssertFalse(oldSetup.signin.forAgent(.codex).isKnown)
+        XCTAssertFalse(oldSetup.signin.forAgent(.muse).isKnown)
+
+        let signIns = """
+        {"github":{"state":"signed-in"},"claude":{"state":""},
+         "codex":{"state":"waiting","code":"CODEX","url":"https://auth.openai.com/codex/device","via":"device"},
+         "muse":{"state":"signed-in","account":"sample","via":"device"}}
+        """
+        let decoded = try JSON.decoder.decode(MachineSignIns.self, from: Data(signIns.utf8))
+        var setup = oldSetup
+        setup.signin = decoded
+        setup.agent = ""
+        XCTAssertEqual(setup.selectedAgent, .claude)
+        setup.agent = "codex"
+        XCTAssertEqual(setup.selectedAgent, .codex)
+        XCTAssertTrue(setup.signin.forAgent(setup.selectedAgent).isWaiting)
+        XCTAssertEqual(setup.signin.forAgent(setup.selectedAgent).code, "CODEX")
+        setup.agent = "muse"
+        XCTAssertEqual(setup.selectedAgent, .muse)
+        XCTAssertTrue(setup.signin.forAgent(setup.selectedAgent).isSignedIn)
+    }
+
+    func testRemoteAgentCreationWithOlderDaemon() async {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [OlderMachineDaemon.self]
+        let client = DaemonClient(config: DaemonConfig(home: URL(fileURLWithPath: "/tmp"), addr: "127.0.0.1:9", token: "sample"),
+                                  session: URLSession(configuration: config))
+        for agent in [nil, "", "claude", "muse", "codex"] {
+            do {
+                _ = try await client.makeLasagnaMachine(MakeMachine(provider: "ssh", alias: "dev", agent: agent))
+                XCTFail("Expected the stub daemon to return an error")
+            } catch {
+                switch agent {
+                case "muse"?, "codex"?:
+                    XCTAssertTrue(error.localizedDescription.hasPrefix("Update the Lasagna daemon"))
+                default:
+                    XCTAssertEqual(error.localizedDescription, "Original endpoint reached")
+                }
+            }
+        }
+    }
+
     /// What qol-2's daemon adds: a box's resize, a joined machine's
     /// features and update, the heavy-command list, and which works can
     /// move where.
@@ -147,6 +200,36 @@ final class NewMachineDraftTests: XCTestCase {
         XCTAssertEqual(CloudFormat.hourly(0.6624), "$0.66/h")
     }
 
+    func testChooseOneRemoteAgent() throws {
+        XCTAssertEqual(RemoteMachineAgent.allCases, [.claude, .muse, .codex])
+        var draft = NewMachineDraft()
+        draft.role = MachineRole.machine
+        draft.provider = "daytona"
+        XCTAssertEqual(draft.machineRequest().agent, "claude")
+
+        draft.agent = .muse
+        let cloud = draft.machineRequest()
+        XCTAssertNotNil(cloud.new)
+        XCTAssertEqual(cloud.agent, "muse")
+
+        draft.provider = "ssh"
+        draft.sshHost = "dev"
+        draft.agent = .codex
+        let ssh = draft.machineRequest()
+        XCTAssertEqual(ssh.alias, "dev")
+        XCTAssertEqual(ssh.agent, "codex")
+
+        let adopted = MakeMachine(provider: "daytona", id: "sb-1", agent: "muse")
+        let object = try JSONSerialization.jsonObject(with: JSON.encoder.encode(adopted)) as? [String: Any]
+        XCTAssertEqual(object?["agent"] as? String, "muse")
+        XCTAssertEqual(object?["id"] as? String, "sb-1")
+
+        draft.provider = "daytona"
+        draft.role = MachineRole.build
+        let build = try JSONSerialization.jsonObject(with: JSON.encoder.encode(draft.request())) as? [String: Any]
+        XCTAssertNil(build?["agent"])
+    }
+
     /// An SSH host goes on only once its key is fetched and confirmed, and
     /// that key goes with the request; choosing another host starts over.
     func testSSHHostNeedsAConfirmedKey() {
@@ -170,4 +253,27 @@ final class NewMachineDraftTests: XCTestCase {
         XCTAssertEqual(destroyWorks(1), " 1 work builds here; it'll move back to this Mac.")
         XCTAssertEqual(destroyWorks(2), " 2 works build here; they'll move back to this Mac.")
     }
+}
+
+/// Emulate the original creation route and the default 404 for the new route.
+private final class OlderMachineDaemon: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let url = request.url!
+        let status: Int
+        let body: String
+        switch (request.httpMethod, url.path) {
+        case ("POST", "/machines/lasagna"): (status, body) = (400, "Original endpoint reached")
+        case ("POST", "/machines/lasagna/agent"): (status, body) = (404, "404 page not found")
+        default: (status, body) = (500, "Unexpected request")
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

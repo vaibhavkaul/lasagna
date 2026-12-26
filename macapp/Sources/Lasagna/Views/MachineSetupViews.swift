@@ -1,23 +1,42 @@
 import AppKit
 import SwiftUI
 
-// The step of a Lasagna machine's setup that needs the person: the GitHub
-// and Claude sign-ins (cards with a code or a link, never a terminal).
+// Device-code and browser sign-in during remote machine setup.
+
+struct RemoteMachineAgentPicker: View {
+    @Binding var agent: RemoteMachineAgent
+
+    var body: some View {
+        HStack {
+            Text("Agent to install")
+                .font(.ui(size: 13)).foregroundStyle(Palette.muted)
+                .frame(width: 110, alignment: .leading)
+            Picker("Agent to install", selection: $agent) {
+                ForEach(RemoteMachineAgent.allCases) { choice in
+                    Text(choice.name).tag(choice)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .fixedSize()
+        }
+    }
+}
 
 // MARK: - Sign-in cards
 
-/// GitHub's and Claude's sign-in cards for a machine, with the calls that
-/// drive them. The same cards come back when a sign-in there runs out.
+/// GitHub and the selected agent's sign-ins during setup and after expiry.
 struct MachineSignInSection: View {
     @Environment(AppStore.self) private var store
     let name: String
     let box: CloudBox
+    let agent: RemoteMachineAgent
     let signIns: MachineSignIns
     /// The machine was signed in before: these sign-ins ran out.
     var expired = false
     var live = true
     @State private var github: SignIn?
-    @State private var claude: SignIn?
+    @State private var agentSignIn: SignIn?
     @State private var codeShownAt: Date?
     @State private var busy: String?
     @State private var tokenFor: String?
@@ -25,13 +44,20 @@ struct MachineSignInSection: View {
 
     var body: some View {
         let gh = github ?? signIns.github
-        let cl = claude ?? signIns.claude
+        let selected = agentSignIn ?? signIns.forAgent(agent)
+        let waitingOnGitHub = !expired && !gh.isSignedIn && !selected.isWaiting
+        let waiting = gh.isWaiting || selected.isWaiting
         VStack(alignment: .leading, spacing: 10) {
             GitHubSignInCard(machine: name, signIn: gh, codeShownAt: codeShownAt, expired: expired, busy: busy == "github",
                              start: { start("github") }, useToken: { tokenFor = "github" })
-            ClaudeSignInCard(machine: name, signIn: cl, waitingOnGitHub: !expired && !gh.isSignedIn && !cl.isWaiting,
-                             expired: expired, busy: busy == "claude",
-                             start: { start("claude") }, send: sendCode, useToken: { tokenFor = "claude" })
+            if agent == .claude {
+                ClaudeSignInCard(machine: name, signIn: selected, waitingOnGitHub: waitingOnGitHub,
+                                 expired: expired, busy: busy == agent.rawValue,
+                                 start: { start(agent.rawValue) }, send: sendCode, useToken: { tokenFor = agent.rawValue })
+            } else {
+                AgentDeviceSignInCard(machine: name, agent: agent, signIn: selected, waitingOnGitHub: waitingOnGitHub,
+                                      expired: expired, busy: busy == agent.rawValue, start: { start(agent.rawValue) })
+            }
             if let error {
                 ErrorText(error)
             }
@@ -42,19 +68,19 @@ struct MachineSignInSection: View {
                 if let token { signIn(t.id, token: token, kind: kind) }
             }
         }
-        .task(id: gh.isWaiting || cl.isWaiting) {
-            // While a flow waits on the person, look again every few
-            // seconds: it finishes on its own once they approve.
-            guard live, gh.isWaiting || cl.isWaiting else { return }
+        .task(id: waiting) {
+            // Device sign-ins finish once the person approves in the browser.
+            guard live, waiting else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled else { return }
                 if let s = try? await store.client.machineSignIns(box.provider, box.id) {
+                    let selected = s.forAgent(agent)
+                    let finished = !s.github.isWaiting && !selected.isWaiting
+                    if finished { await store.refreshMachines() }
                     github = s.github
-                    claude = s.claude
-                    if !s.github.isWaiting && !s.claude.isWaiting {
-                        await store.refreshMachines()
-                        break
-                    }
+                    agentSignIn = selected
+                    if finished { break }
                 }
             }
         }
@@ -73,8 +99,9 @@ struct MachineSignInSection: View {
                     github = s
                     codeShownAt = Date()
                 } else {
-                    claude = s
+                    agentSignIn = s
                 }
+                if !s.isWaiting { await store.refreshMachines() }
             } catch {
                 self.error = error.localizedDescription
             }
@@ -88,7 +115,7 @@ struct MachineSignInSection: View {
         error = nil
         Task {
             do {
-                claude = try await store.client.sendClaudeCode(box.provider, box.id, code: code)
+                agentSignIn = try await store.client.sendClaudeCode(box.provider, box.id, code: code)
                 await store.refreshMachines()
             } catch {
                 self.error = error.localizedDescription
@@ -104,7 +131,7 @@ struct MachineSignInSection: View {
         Task {
             do {
                 let s = try await store.client.startSignIn(box.provider, box.id, tool: tool, StartSignIn(token: token, tokenKind: kind))
-                if tool == "github" { github = s } else { claude = s }
+                if tool == "github" { github = s } else { agentSignIn = s }
                 await store.refreshMachines()
             } catch {
                 self.error = error.localizedDescription
@@ -152,7 +179,6 @@ struct GitHubSignInCard: View {
     var busy = false
     let start: () -> Void
     let useToken: () -> Void
-    @State private var copied = false
 
     var body: some View {
         SignInFrame(title: "Sign in to GitHub", symbol: "person.badge.key", signedIn: signIn.isSignedIn, account: signIn.account) {
@@ -160,37 +186,9 @@ struct GitHubSignInCard: View {
                 Text("\(machine) asks GitHub for a sign-in of its own. Enter this code in your browser:")
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(code)
-                    .font(.system(size: 28, weight: .semibold, design: .monospaced))
-                    .tracking(4)
-                    .foregroundStyle(Palette.text)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(10), style: .continuous))
-                HStack(spacing: 8) {
-                    Button {
-                        Pasteboard.copy(code)
-                        copied = true
-                        if let u = SafeURL.web(signIn.url ?? "https://github.com/login/device", hosts: SafeURL.gitHubSignIn) {
-                            NSWorkspace.shared.open(u)
-                        }
-                        Task {
-                            try? await Task.sleep(for: .seconds(4))
-                            copied = false
-                        }
-                    } label: {
-                        Label(copied ? "Code copied: paste it on github.com" : "Copy code and open github.com",
-                              systemImage: copied ? "checkmark" : "doc.on.doc")
-                    }
-                    .buttonStyle(LasagnaButton(kind: .primary))
-                    Button("Use a token instead…", action: useToken).buttonStyle(LasagnaButton(kind: .quiet))
-                }
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Waiting for you to approve… " + CloudMachineFormat.expiresIn(since: codeShownAt))
-                        .font(.ui(size: 12)).foregroundStyle(Palette.text2)
-                }
+                DeviceCodeView(code: code, url: SafeURL.web(signIn.url ?? "https://github.com/login/device", hosts: SafeURL.gitHubSignIn),
+                               waitingMessage: "Waiting for you to approve… " + CloudMachineFormat.expiresIn(since: codeShownAt),
+                               useToken: useToken)
                 Text("You can revoke this sign-in on GitHub without touching this Mac's.")
                     .font(.ui(size: 12)).foregroundStyle(Palette.faint)
             } else {
@@ -210,6 +208,90 @@ struct GitHubSignInCard: View {
                 }
             }
         }
+    }
+}
+
+private struct AgentDeviceSignInCard: View {
+    let machine: String
+    let agent: RemoteMachineAgent
+    let signIn: SignIn
+    let waitingOnGitHub: Bool
+    let expired: Bool
+    let busy: Bool
+    let start: () -> Void
+
+    var body: some View {
+        SignInFrame(title: "Sign in to \(agent.signInName)", symbol: "sparkles", signedIn: signIn.isSignedIn, account: signIn.account) {
+            if signIn.isWaiting, let code = signIn.code,
+               let url = signIn.url.flatMap({ SafeURL.agentDeviceSignIn($0, agent: agent) }) {
+                Text("Enter this code in your browser to sign \(machine) in to \(agent.signInName).")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                DeviceCodeView(code: code, url: url)
+            } else {
+                if signIn.isWaiting {
+                    ErrorText("The device sign-in link is unavailable.")
+                } else if signIn.state == SignInState.failed, let error = signIn.error {
+                    ErrorText(error)
+                } else if expired {
+                    Text("\(machine)'s \(agent.signInName) sign-in ran out. Sign in again to run work on it.")
+                        .font(.ui(size: 12)).foregroundStyle(Palette.warning).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(waitingOnGitHub ? "Next, sign in to \(agent.signInName) once GitHub is signed in."
+                         : "Approve \(machine)'s \(agent.signInName) sign-in in this Mac's browser.")
+                        .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+                }
+                Button(busy ? "Starting…" : "Get a code", action: start)
+                    .buttonStyle(LasagnaButton(kind: waitingOnGitHub ? .secondary : .primary))
+                    .disabled(busy)
+            }
+        }
+    }
+}
+
+/// Show a device code to copy and enter on the verified sign-in page.
+private struct DeviceCodeView: View {
+    let code: String
+    let url: URL?
+    var waitingMessage = "Waiting for you to approve…"
+    var useToken: (() -> Void)?
+    @State private var copied = false
+
+    var body: some View {
+        Text(code)
+            .font(.system(size: 28, weight: .semibold, design: .monospaced))
+            .tracking(4)
+            .foregroundStyle(Palette.text)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(10), style: .continuous))
+        HStack(spacing: 8) {
+            Button {
+                Pasteboard.copy(code)
+                copied = true
+                if let url { NSWorkspace.shared.open(url) }
+                Task {
+                    try? await Task.sleep(for: .seconds(4))
+                    copied = false
+                }
+            } label: {
+                Label(buttonTitle, systemImage: copied ? "checkmark" : "doc.on.doc")
+            }
+            .buttonStyle(LasagnaButton(kind: .primary))
+            if let useToken {
+                Button("Use a token instead…", action: useToken).buttonStyle(LasagnaButton(kind: .quiet))
+            }
+        }
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(waitingMessage).font(.ui(size: 12)).foregroundStyle(Palette.text2)
+        }
+    }
+
+    private var buttonTitle: String {
+        guard let host = url?.host else { return copied ? "Code copied" : "Copy code" }
+        return copied ? "Code copied. Paste it on \(host)" : "Copy code and open \(host)"
     }
 }
 

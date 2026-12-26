@@ -28,6 +28,7 @@ struct NewMachineDraft: Equatable {
     /// A build box or a Lasagna machine. A box you can SSH to is always a
     /// machine.
     var role = MachineRole.build
+    var agent: RemoteMachineAgent = .claude
     var repos: Set<String> = []
     var needs: [Need] = []
     var skipped: Set<String> = []
@@ -116,8 +117,11 @@ struct NewMachineDraft: Equatable {
 
     /// POST /machines/lasagna for a new Lasagna machine.
     func machineRequest() -> MakeMachine {
-        if isSSH { return MakeMachine(provider: "ssh", alias: sshHost, hostKey: sshKeyConfirmed ? sshHostKey?.key : nil) }
-        return MakeMachine(provider: provider ?? "", new: request(), sleepMinutes: sleepMinutes)
+        if isSSH {
+            return MakeMachine(provider: "ssh", alias: sshHost, hostKey: sshKeyConfirmed ? sshHostKey?.key : nil,
+                               agent: agent.rawValue)
+        }
+        return MakeMachine(provider: provider ?? "", new: request(), sleepMinutes: sleepMinutes, agent: agent.rawValue)
     }
 }
 
@@ -279,7 +283,7 @@ struct NewMachineWizard: View {
             OptionCard(title: "A build box", detail: "Heavy commands run there. Claude stays on this Mac. No sign-ins on it.",
                        on: draft.role == MachineRole.build) { draft.role = MachineRole.build }
             OptionCard(title: "A Lasagna machine",
-                       detail: "Agents run there, with its own Claude and GitHub sign-ins. You can send it work like any other machine.",
+                       detail: "Runs an agent you choose, with its own agent and GitHub sign-ins. You can send it work like any other machine.",
                        on: draft.role == MachineRole.machine) { draft.role = MachineRole.machine }
         }
         if draft.role == MachineRole.machine {
@@ -443,7 +447,10 @@ struct NewMachineWizard: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 reviewRow("Where", whereText)
-                if !draft.isMachine {
+                if draft.isMachine {
+                    RemoteMachineAgentPicker(agent: $draft.agent)
+                        .disabled(creating)
+                } else {
                     reviewRow("Installs", draft.request().needs.map { $0.name + ($0.version.map { " \($0)" } ?? "") }.joined(separator: ", "))
                 }
                 if !draft.isSSH {
@@ -504,7 +511,10 @@ struct NewMachineWizard: View {
 
     private var footnote: String {
         if draft.isMachine {
-            return "Next it installs Lasagna and Claude Code, connects back to this Mac, then asks you to sign in to GitHub and Claude on it. Your Claude setup follows. Each repo is cloned there when a work first needs it."
+            let agent = draft.agent
+            let claudeSetup = agent == .claude ? " Your Claude setup follows." : ""
+            return "Next it installs Lasagna and \(agent.name), connects back to this Mac, then asks you to sign in to GitHub and \(agent.signInName) on it."
+                + claudeSetup + " Each repo is cloned there when a work first needs it."
         }
         return "No agent and no secrets go to the machine. Its tools install at first boot, which takes a few minutes."
     }

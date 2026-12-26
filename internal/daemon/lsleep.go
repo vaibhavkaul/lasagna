@@ -49,7 +49,7 @@ func (s *Server) machineBusy(name string) bool {
 		}
 		for _, w := range nw.works {
 			switch {
-			case w.Status == api.StatusStarting && blocked && len(w.Approvals) == 0:
+			case w.Status == api.StatusStarting && (w.Agent == "" || w.Agent == "claude") && blocked && len(w.Approvals) == 0:
 			case w.Status == api.StatusWorking, w.Status == api.StatusStarting, w.Status == api.StatusNeedsInput,
 				w.Status == api.StatusRunning, len(w.Approvals) > 0:
 				return true
@@ -289,7 +289,7 @@ func (s *Server) wakeForNode(ctx context.Context, name string) bool {
 	return on
 }
 
-// signOutMachine signs a machine out of GitHub and Claude and forgets its
+// signOutMachine signs a machine out of GitHub and its provisioned agent and forgets its
 // node, before it's deleted (or, for an SSH host, forgotten).
 func (s *Server) signOutMachine(p cloud.Provider, id string) {
 	rec, ok := s.boxRecord(id)
@@ -299,7 +299,7 @@ func (s *Server) signOutMachine(p cloud.Provider, id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if m, err := p.Get(ctx, id); err == nil && m.State == cloud.Running {
-		_, _ = s.boxSSH(ctx, p, id, cloud.SignOutScript, nil)
+		_, _ = s.boxSSH(ctx, p, id, cloud.MachineSignOutScript(rec.Machine.agent()), nil)
 	}
 	s.stopTransport(id)
 	if _, err := s.Store.FindNode(rec.Machine.Name); err == nil {

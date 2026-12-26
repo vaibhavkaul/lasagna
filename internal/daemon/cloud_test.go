@@ -324,3 +324,72 @@ func waitFor(t *testing.T, ok func() bool, what string) {
 	}
 	t.Fatalf("waited for %s", what)
 }
+
+// Capture provisioning at the provider boundary. Stop at the end of the
+// upload so a test can never SSH to an actual machine.
+type provisioningBox struct{ fakeCloud }
+
+func (b provisioningBox) Run(ctx context.Context, id, cmd string, timeout time.Duration) (cloud.Result, error) {
+	if strings.Contains(cmd, "| base64 -d") {
+		_, _ = b.fakeCloud.Run(ctx, id, cmd, timeout)
+		return cloud.Result{ExitCode: 1}, nil
+	}
+	return cloud.Result{}, errors.New("unexpected provider command")
+}
+
+func TestRemoteProvisioningSelection(t *testing.T) {
+	var mu sync.Mutex
+	var ran []string
+	machines := map[string]*cloud.Machine{
+		"existing": {ID: "existing", Name: "build-box", State: cloud.Running, Labels: map[string]string{cloud.Label: "1", cloud.LabelName: "build-box"}},
+	}
+	box := provisioningBox{fakeCloud{key: "dtn_sample_123", mu: &mu, ms: machines, ran: &ran, polls: map[string]int{}}}
+	defer daemon.UseProvider(func(_, _ string) cloud.Provider { return box })()
+	t.Setenv("DAYTONA_API_KEY", "dtn_sample_123")
+	c, _ := start(t)
+	if _, err := c.MakeMachine(api.MakeMachine{Provider: "daytona", Agent: "agy", New: &api.NewMachine{Name: "bad", VCPU: 2, MemoryGiB: 4}}); err == nil {
+		t.Fatal("created an unsupported agent")
+	}
+	if len(machines) != 1 {
+		t.Fatal("created a box before validating the agent")
+	}
+	for _, tc := range []struct {
+		agent, want string
+		convert     bool
+	}{
+		{"muse", "dev.meta.ai/install.sh", false},
+		{"codex", "chatgpt.com/codex/install.sh", true},
+		{"", "claude.ai/install.sh", false},
+	} {
+		req := api.MakeMachine{Provider: "daytona", Agent: tc.agent}
+		if tc.convert {
+			req.ID = "existing"
+		} else {
+			req.New = &api.NewMachine{Name: "new-box" + tc.agent, VCPU: 2, MemoryGiB: 4}
+		}
+		ms, err := c.MakeMachine(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := tc.agent
+		if want == "" {
+			want = "claude"
+		}
+		if ms.Agent != want {
+			t.Fatalf("got %q, want %q", ms.Agent, want)
+		}
+		waitFor(t, func() bool {
+			status, err := c.MachineSetup("daytona", ms.ID)
+			return err == nil && status.Agent == want && len(status.Stages) > 0 && status.Stages[0].State == api.StageFailed
+		}, "installer upload")
+		mu.Lock()
+		scripts := strings.Join(ran, "\n")
+		ran = nil
+		mu.Unlock()
+		for _, installer := range []string{"claude.ai/install.sh", "dev.meta.ai/install.sh", "chatgpt.com/codex/install.sh"} {
+			if strings.Contains(scripts, installer) != (installer == tc.want) {
+				t.Errorf("wrong installer choice for %s: %s", want, installer)
+			}
+		}
+	}
+}

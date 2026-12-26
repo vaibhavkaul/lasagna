@@ -175,3 +175,60 @@ func TestSetupWithoutClaude(t *testing.T) {
 		t.Fatal("Muse not detected")
 	}
 }
+
+func TestManagedAgentIsCheckedAndSaved(t *testing.T) {
+	old := LookPath
+	t.Cleanup(func() { LookPath = old })
+	for _, agent := range []string{"muse", "codex"} {
+		t.Run(agent, func(t *testing.T) {
+			home := t.TempDir()
+			installed := true
+			LookPath = func(name string) (string, error) {
+				if name == agent && !installed {
+					return "", exec.ErrNotFound
+				}
+				return "/bin/true", nil
+			}
+			run := func(_, name string, args ...string) (string, error) {
+				switch name {
+				case "claude":
+					t.Fatal("unrelated Claude installation should not be probed")
+				case "muse", "codex":
+					if name != agent || strings.Join(args, " ") != "--version" {
+						t.Fatalf("unexpected command %s %v", name, args)
+					}
+					return "1.2.3", nil
+				case "tmux":
+					return "tmux 3.5a", nil
+				case "acli":
+					return "", errors.New("signed out")
+				}
+				return "", nil
+			}
+			if _, err := Run(Options{Home: home, Agent: agent, CodeFolder: filepath.Join(home, "work"), Out: io.Discard, In: strings.NewReader(""), Run: run}); err != nil {
+				t.Fatal(err)
+			}
+			if cfg, err := Load(home); err != nil || cfg.DefaultAgent != agent {
+				t.Fatalf("default agent = %q, %v", cfg.DefaultAgent, err)
+			}
+			for _, ok := range []bool{true, false} {
+				installed = ok
+				found := false
+				for _, c := range ChecksWith(run, nil, CheckOptions{Cloud: true, Agent: agent}) {
+					if c.Name == agent {
+						found = true
+						if c.OK != ok || c.Optional {
+							t.Fatalf("installed=%v check=%+v", ok, c)
+						}
+					}
+					if strings.Contains(c.Name, "claude") {
+						t.Errorf("unexpected Claude check %v", c)
+					}
+				}
+				if !found {
+					t.Fatal("selected CLI was not checked")
+				}
+			}
+		})
+	}
+}

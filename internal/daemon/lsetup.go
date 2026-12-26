@@ -50,7 +50,14 @@ func (s *Server) machineCheck(id string) error {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := s.boxSSH(ctx, p, id, cloud.LasagnaBin+" setup --checks-json --cloud", nil)
+	cmd := cloud.LasagnaBin + " setup --checks-json --cloud"
+	switch rec.Machine.agent() {
+	case "codex":
+		cmd += " --agent codex"
+	case "muse":
+		cmd += " --agent muse"
+	}
+	out, err := s.boxSSH(ctx, p, id, cmd, nil)
 	if err != nil {
 		if wasDone {
 			// Couldn't reach the box this time: the last result stands.
