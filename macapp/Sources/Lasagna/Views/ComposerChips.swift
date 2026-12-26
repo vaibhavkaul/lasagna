@@ -1,26 +1,12 @@
 import SwiftUI
 
-/// The look of a chip under the composer that opens a menu (the model or
-/// the mode). A borderless menu draws only its label's icon and text, so
-/// the capsule and the chevron go around the menu.
+/// Draw the menu's custom label as a plain button.
 struct ChipStyle: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .modifier(ThemedMenuStyle())
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
-            .fixedSize()
-            .padding(.leading, 9)
-            .padding(.trailing, 21)
-            .overlay(alignment: .trailing) {
-                Image(systemName: "chevron.down")
-                    .font(.ui(size: 8, weight: .semibold))
-                    .foregroundStyle(Palette.faint)
-                    .padding(.trailing, 9)
-                    .allowsHitTesting(false)
-            }
-            .frame(height: 24)
-            .background(Palette.raised, in: Pill())
-            .overlay(Pill().strokeBorder(Palette.border))
             .fixedSize()
     }
 }
@@ -28,14 +14,30 @@ struct ChipStyle: ViewModifier {
 struct ChipLabel: View {
     let symbol: String
     let text: String
+    var maxLabelWidth: CGFloat?
 
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: symbol)
-            Text(text)
+            Text(text).lineLimit(1)
         }
         .font(.ui(size: 12, weight: .medium))
         .foregroundStyle(Palette.text2)
+        .frame(maxWidth: maxLabelWidth)
+        .fixedSize()
+        .padding(.leading, 9)
+        .padding(.trailing, 21)
+        .overlay(alignment: .trailing) {
+            Image(systemName: "chevron.down")
+                .font(.ui(size: 8, weight: .semibold))
+                .foregroundStyle(Palette.faint)
+                .padding(.trailing, 9)
+                .accessibilityHidden(true)
+        }
+        .frame(height: 24)
+        .background(Palette.raised, in: Pill())
+        .overlay(Pill().strokeBorder(Palette.border))
+        .contentShape(Rectangle())
     }
 }
 
@@ -128,9 +130,7 @@ struct NativeModelChip: View {
             if menu?.choices.isEmpty == false { Divider() }
             Button("Choose in Terminal…", action: openTerminal)
         } label: {
-            ChipLabel(symbol: "cpu", text: change == nil ? model ?? "Model" : "Switching…")
-                .lineLimit(1)
-                .frame(maxWidth: 170)
+            ChipLabel(symbol: "cpu", text: change == nil ? model ?? "Model" : "Switching…", maxLabelWidth: 170)
         }
         .modifier(ChipStyle())
         .disabled(disabled || change != nil)
