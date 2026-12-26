@@ -23,32 +23,31 @@ struct AgentSettings: View {
                     }
                     .disabled(busy)
                 }
-                if busy && list == nil { ProgressView().controlSize(.small) }
-                if let error { ErrorText(error) }
             } header: {
                 Text("New work on this Mac")
             } footer: {
                 Text("Choose another agent in New Work to override this default. Existing conversations keep their agent.")
             }
             Section {
-                if let list {
+                if let list, !list.agents.isEmpty {
                     ForEach(list.agents) { agent in
                         AgentAvailabilityRow(agent: agent, isDefault: agent.id == list.defaultAgent)
                     }
+                } else if error == nil {
+                    Text(list == nil || busy ? "Checking installed agents…" : "No agents found.")
+                        .foregroundStyle(.secondary)
                 }
+                if let error { ErrorText(error) }
+            } header: {
                 HStack(spacing: 12) {
-                    Text("Sign in using Terminal, then refresh.")
-                        .font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Agent availability")
                     Spacer(minLength: 0)
                     if busy { ProgressView().controlSize(.small) }
                     Button("Refresh") { Task { await refresh() } }
+                        .buttonStyle(.borderless)
                         .disabled(busy)
                         .fixedSize()
                 }
-                .padding(.vertical, 4)
-            } header: {
-                Text("Agent availability")
             }
             Section("Helpers") {
                 LabeledContent {
@@ -107,6 +106,9 @@ private struct AgentAvailabilityRow: View {
     let agent: AgentChoice
     let isDefault: Bool
 
+    private let swatchSize: CGFloat = 10
+    private let nameSpacing: CGFloat = 8
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ViewThatFits(in: .horizontal) {
@@ -117,17 +119,20 @@ private struct AgentAvailabilityRow: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     nameAndBadges
-                    status
+                    status.padding(.leading, swatchSize + nameSpacing)
                 }
             }
-            if let version = agent.version, !version.isEmpty {
-                Text(version).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                    .textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 6) {
+                if let version = agent.version, !version.isEmpty {
+                    Text(version).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+                if agent.isExperimental {
+                    note("Terminal only. Lasagna tools may need /mcp.")
+                }
+                if let guidance = agent.guidance(on: "this Mac") { note(guidance) }
             }
-            if agent.isExperimental {
-                note("Terminal only. Lasagna tools may need /mcp.")
-            }
-            if let guidance = agent.guidance(on: "this Mac") { note(guidance) }
+            .padding(.leading, swatchSize + nameSpacing)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 8)
@@ -135,10 +140,35 @@ private struct AgentAvailabilityRow: View {
 
     private var nameAndBadges: some View {
         FlowLayout(spacing: 8, lineSpacing: 4) {
-            Text(agent.settingsName).font(.headline)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: nameSpacing) {
+                swatch
+                Text(agent.settingsName).font(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if isDefault { badge("Default", color: Palette.accent) }
             if agent.isExperimental { badge("Experimental", color: Palette.warning) }
+        }
+    }
+
+    private var swatch: some View {
+        let colors = swatchColors
+        return HStack(spacing: 0) {
+            ForEach(colors.indices, id: \.self) { index in
+                colors[index]
+            }
+        }
+        .frame(width: swatchSize, height: swatchSize)
+        .clipShape(.rect(cornerRadius: 3))
+        .accessibilityHidden(true)
+    }
+
+    private var swatchColors: [Color] {
+        switch agent.id {
+        case "claude": return [Color(hex: 0xCC785C)]
+        case "codex": return [Color(hex: 0x448AE7)]
+        case "muse": return [Color(hex: 0x7165DF)]
+        case "agy": return [Color(hex: 0x4285F4), Color(hex: 0xEA4335), Color(hex: 0xFBBC05), Color(hex: 0x34A853)]
+        default: return [Palette.muted]
         }
     }
 

@@ -42,6 +42,7 @@ func stubLeads(t *testing.T, dir string) {
 		script := `#!/bin/sh
 case "$1" in
 --version) echo "CLI 1.2"; exit 0 ;;
+usage) echo '{"schemaVersion":1,"allowance":null,"reason":"no_allowance"}'; exit 0 ;;
 login|auth) echo '{"loggedIn":true}';exit 0 ;;
 esac
 if [ -n "$LASAGNA_TEST_MUSE_ENV" ]; then
@@ -191,13 +192,14 @@ func TestLeadDiscoveryAndUnknownConversation(t *testing.T) {
 		Agents  []struct {
 			ID        string
 			Installed bool
+			SignIn    string `json:"sign_in"`
 		}
 	}
 	if err := json.Unmarshal(raw, &list); err != nil || list.Default != "codex" || len(list.Agents) != 4 {
 		t.Fatalf("%s: %v", raw, err)
 	}
 	for _, a := range list.Agents {
-		if !a.Installed {
+		if !a.Installed || (a.ID == "muse" && a.SignIn != "signed_in") {
 			t.Fatal(a)
 		}
 	}

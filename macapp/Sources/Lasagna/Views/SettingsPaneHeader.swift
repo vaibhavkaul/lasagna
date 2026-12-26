@@ -44,13 +44,16 @@ struct SettingsForm<Content: View>: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             SettingsPaneHeader(pane)
                 .padding(.horizontal, 34)
                 .padding(.top, 25)
             Form { content }
                 .formStyle(.grouped)
                 .scrollContentBackground(.hidden)
+                // macOS centers grouped rows after they reach 704 pt.
+                // Keep the form and its two 20 pt insets at the leading edge.
+                .frame(maxWidth: 744)
                 .padding(.horizontal, 14)
         }
         .frame(maxWidth: 888)
