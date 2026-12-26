@@ -23,7 +23,7 @@ import {
 } from './pairing';
 import { viewportFrame, mentionQuery, mentionRoute, mergePairItem, markdown, firstName, hasProfile, prStacks } from './logic';
 import { AgentPicker, useAgents } from './agents';
-import { activityLabel, agentName, agentReady, belongsToNativeChat, hasNativeChat, isClaude, selectedAgent, showTerminal } from './agent-selection';
+import { activityLabel, agentName, agentReady, belongsToNativeChat, compactAgentName, hasNativeChat, isClaude, selectedAgent, showTerminal } from './agent-selection';
 
 type Work = any;
 type Item = any;
@@ -432,6 +432,8 @@ function Status({ w, age }: { w: Work; age: string }) {
 function WorkRow({ w, sel, age, onPick, onMenu, dnd, cls }: any) {
   const first = repoNames(w)[0];
   const use = Use.useUse();
+  const metadata = secondLine(w, use.show.branches);
+  const agent = agentName(w.agent);
   return (
     <button class={'row-w' + (sel ? ' sel' : '') + (w.offline ? ' off' : '') + (cls || '')} onClick={onPick} aria-current={sel ? 'true' : undefined} {...dnd}
       title={w.offline ? `${w.node || 'That machine'} is offline` : undefined}
@@ -447,7 +449,10 @@ function WorkRow({ w, sel, age, onPick, onMenu, dnd, cls }: any) {
         <Status w={w} age={age} />
       </div>
       <div class="l2">{w.summary || w.id}</div>
-      <div class={'l3' + (w.node ? ' node' : '')}>{(use.show.branches || secondLine(w, false)) && <span aria-hidden="true">{secondIcon(w)}</span>}<span>{secondLine(w, use.show.branches)}</span></div>
+      <div class={'l3' + (w.node ? ' node' : '')}>
+        {metadata && <Fragment><span aria-hidden="true">{secondIcon(w)}</span><span class="row-meta">{metadata}</span></Fragment>}
+        <span class="row-agent" title={agent}><span aria-hidden="true">{compactAgentName(w.agent)}</span><span class="sr">{agent}</span></span>
+      </div>
     </button>
   );
 }

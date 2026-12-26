@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// One work in the sidebar, laid out like a thread in T3 Code: its repo and
-/// status on top, the summary, then its branch or ticket and age.
+/// status on top, the summary, then its metadata and agent.
 struct WorkRow: View {
     let work: Work
     var lastActive: Date?
@@ -83,8 +83,7 @@ struct WorkRow: View {
 
             HStack(spacing: 5) {
                 let line = Self.secondLine(work, branches: branches)
-                // With branches hidden, an empty line shows no icon either.
-                if branches || !line.isEmpty {
+                if !line.isEmpty {
                     Image(systemName: Self.secondIcon(work, branches: branches))
                         .font(.ui(size: 10, weight: .medium))
                 }
@@ -93,8 +92,14 @@ struct WorkRow: View {
                     .truncationMode(.tail)
                 if let c = cloud {
                     ProviderChip(provider: c.provider, small: true)
-                    if c.waking { Text("· waking").foregroundStyle(Palette.warning) }
                 }
+                Spacer(minLength: 0)
+                Text(AgentChoice.shortName(for: work.agentID))
+                    .font(.ui(size: 11, weight: .semibold))
+                    .foregroundStyle(selectedText ?? Palette.muted)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                    .accessibilityLabel(AgentChoice.name(for: work.agentID))
             }
             .font(.ui(size: 12))
             .foregroundStyle(selectedText ?? (work.isRemote ? Palette.node : Palette.faint))

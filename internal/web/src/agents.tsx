@@ -1,7 +1,7 @@
 import { h, Fragment } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { api, enc, HttpError, useAction } from './common';
-import { agentName, agentReady, agentStatus, selectedAgent, type Agent, type Agents } from './agent-selection';
+import { agentName, agentReady, agentStatus, compactAgentName, selectedAgent, type Agent, type Agents } from './agent-selection';
 
 const legacy: Agents = { default: 'claude', agents: [{ id: 'claude', name: 'Claude Code', installed: true, sign_in: 'unknown', chat: true }] };
 
@@ -40,7 +40,6 @@ type AgentPickerProps = {
 };
 
 const choiceName = (agent: Agent) => agent.id === 'agy' ? 'Antigravity (Experimental)' : agent.name;
-const quickName = (agent: Agent) => agent.id === 'agy' ? 'AGY' : agent.id === 'claude' ? 'Claude' : agent.name;
 
 function AgentHint({ agent, machine }: { agent: Agent; machine: string }) {
   if (!agent.installed) return <span>Check that <code>{agent.id}</code> is installed on {machine} and available to Lasagna, then refresh.</span>;
@@ -59,7 +58,7 @@ export function AgentPicker({ discovery, value, onChange, disabled, settings, ma
       <label class="lbl" for={id}>{label}</label>
       {installed.length > 0 && <div class="chips agent-pills" role="group" aria-label="Installed lead agents">
         {installed.map((a) => <button key={a.id} type="button" class={agent?.id === a.id ? 'on' : ''} aria-pressed={agent?.id === a.id}
-          aria-describedby={id + '-help'} title={choiceName(a) + ' · ' + agentStatus(a)} disabled={disabled} onClick={() => onChange(a.id)}>{quickName(a)}</button>)}
+          aria-describedby={id + '-help'} title={choiceName(a) + ' · ' + agentStatus(a)} disabled={disabled} onClick={() => onChange(a.id)}>{compactAgentName(a.id, a.name)}</button>)}
       </div>}
       <div class="agent-picker-controls">
         <select id={id} class="field" value={value} aria-describedby={id + '-help'}

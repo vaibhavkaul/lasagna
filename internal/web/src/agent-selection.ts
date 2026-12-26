@@ -12,6 +12,7 @@ export type Agents = { default: string; agents: Agent[] };
 const names: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', muse: 'Muse', agy: 'Antigravity' };
 export const agentName = (id?: string) => names[id || 'claude'] || id;
 export const isClaude = (w: { agent?: string }) => !w.agent || w.agent === 'claude';
+export const compactAgentName = (id?: string, fallback = agentName(id)) => isClaude({ agent: id }) ? 'Claude' : id === 'agy' ? 'AGY' : fallback;
 type ChatWork = { agent?: string; status?: string; native_chat?: boolean };
 
 export const hasNativeChat = (w: ChatWork) => w.native_chat === true && w.status === 'running' && (w.agent === 'codex' || w.agent === 'muse');

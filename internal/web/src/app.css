@@ -228,6 +228,8 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
 .row-w .l3 { color: var(--faint); }
 .row-w .l3 span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-w .l3.node { color: var(--node); }
+.row-w .l3 .row-meta { min-width: 0; }
+.row-w .l3 .row-agent { flex: none; margin-inline-start: auto; color: var(--muted); font-size: 11px; font-weight: 600; }
 .badge {
   display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; flex: none;
   font: 700 8px/1 ui-rounded, -apple-system, sans-serif;
@@ -543,6 +545,7 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
 .t-title .head .icon:hover { background: rgba(255, 255, 255, .15); }
 /* The selected row's own colours: muted text takes them too. */
 .t-sel .row-w.sel .l1 .repo, .t-sel .row-w.sel .l3, .t-sel .row-w.sel .muted, .t-sel .row-w.sel .faint, .t-sel .row-w.sel .pin { color: inherit; opacity: .85; }
+.t-sel .row-w.sel .l3 .row-agent { color: inherit; }
 .t-sel .set-row.on { background: var(--sel-bg); color: var(--sel-fg); }
 /* Raised 3D edges on cards, buttons and the selected row. */
 .t-bevel .surface, .t-bevel .btn:not(.quiet), .t-bevel .row-w.sel, .t-bevel .sheet, .t-bevel .menu, .t-bevel .pop,

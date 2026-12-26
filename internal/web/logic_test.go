@@ -43,7 +43,7 @@ func runChecks(t *testing.T, name, checks string) {
 
 func TestAgentSelection(t *testing.T) {
 	runChecks(t, "agent_selection_check.ts", `
-import { activityLabel, agentName, agentReady, agentStatus, belongsToNativeChat, isClaude, selectedAgent, showTerminal, type Agent } from './agent-selection';
+import { activityLabel, agentName, agentReady, agentStatus, belongsToNativeChat, compactAgentName, isClaude, selectedAgent, showTerminal, type Agent } from './agent-selection';
 const eq = (got: unknown, want: unknown) => {
   if (got !== want) throw new Error(String(got) + ' != ' + String(want));
 };
@@ -68,6 +68,13 @@ eq(agentStatus(muse), 'Signed out');
 eq(agentStatus(agy), 'Signed in');
 eq(agentName(), 'Claude Code');
 eq(agentName('agy'), 'Antigravity');
+eq(compactAgentName(), 'Claude');
+eq(compactAgentName(''), 'Claude');
+eq(compactAgentName('claude'), 'Claude');
+eq(compactAgentName('codex'), 'Codex');
+eq(compactAgentName('muse'), 'Muse');
+eq(compactAgentName('agy'), 'AGY');
+eq(compactAgentName('custom', 'Custom agent'), 'Custom agent');
 eq(isClaude({}), true);
 eq(showTerminal({}, false), false);
 eq(showTerminal({ agent: 'claude' }, true), true);

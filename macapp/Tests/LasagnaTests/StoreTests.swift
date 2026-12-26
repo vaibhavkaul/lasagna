@@ -214,6 +214,15 @@ final class ViewHelperTests: XCTestCase {
         XCTAssertEqual(WorkRow.secondLine(remote), "on mini")
     }
 
+    func testSidebarAgentLabel() {
+        var work = Work(id: "a", summary: "", status: Status.running)
+        XCTAssertEqual(AgentChoice.shortName(for: work.agentID), "Claude")
+        for (id, label) in [("", "Claude"), ("claude", "Claude"), ("codex", "Codex"), ("muse", "Muse"), ("agy", "AGY")] {
+            work.agent = id
+            XCTAssertEqual(AgentChoice.shortName(for: work.agentID), label)
+        }
+    }
+
     func testStatusPill() {
         XCTAssertEqual(StatusPill.kind(Work(id: "a", summary: "", status: Status.needsInput)), .asked)
         XCTAssertEqual(StatusPill.kind(Work(id: "a", summary: "", status: Status.working)), .working)
