@@ -12,6 +12,7 @@
   <a href="#review-profiles">Review profiles</a> ·
   <a href="#workflows">Workflows</a> ·
   <a href="#phone-access">Phone</a> ·
+  <a href="#themes">Themes</a> ·
   <a href="docs/user-guide.md">User guide</a>
 </p>
 
@@ -135,14 +136,23 @@ A QR code opens the same conversation in a phone browser. The web app supports r
 
 <br>
 
-## Workspace and appearance
+## Workspace
 
 - **Work areas** group tasks by project, with drag-and-drop organization and pinned tasks.
 - **Context** keeps tickets, [pull requests](docs/user-guide.md#diffs-and-pull-requests), reviewers and documents beside the conversation.
-- **Appearance** includes [themes](docs/user-guide.md#themes) with light and dark modes.
 - **Input** supports keyboard shortcuts, [Quick New Work](docs/user-guide.md#quick-new-work) from other apps and [local dictation](docs/user-guide.md#voice).
 
 <img src="docs/images/workspace-dark.png" width="100%" alt="Lasagna in the Dracula theme with Billing release and Web work areas on the left and tickets, pull requests, reviewers and documents on the right">
+
+<br>
+
+## Themes
+
+Lasagna includes [**13 built-in themes**](docs/user-guide.md#themes), each with light and dark variants. The Mac app and web UI share the same theme, and both can follow the system appearance.
+
+<p align="center">
+  <img src="docs/images/appearance-dark.png" width="772" alt="The Mac Appearance pane with Dracula selected. Other themes include Lasagna, Solarized, Gruvbox, Monokai, Terminal, MS-DOS, C64, Windows 95, Windows 3.1, Workers Unite, Comrade and High contrast.">
+</p>
 
 <br>
 
