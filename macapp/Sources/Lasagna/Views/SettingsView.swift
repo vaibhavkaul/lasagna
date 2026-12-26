@@ -16,7 +16,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         }
     }
 
-    private var icon: (symbol: String, color: Color) {
+    var icon: (symbol: String, color: Color) {
         switch self {
         case .workspace: return ("folder.fill", .blue)
         case .agents: return ("terminal.fill", .indigo)
@@ -32,39 +32,150 @@ enum SettingsPane: String, CaseIterable, Identifiable {
             Text(title)
         } icon: {
             Image(systemName: icon.symbol)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.white)
-                .frame(width: 22, height: 22)
+                .frame(width: 20, height: 20)
                 .background(icon.color.gradient, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
         }
+    }
+
+    static func matching(_ query: String) -> [Self] {
+        func words(_ text: String) -> [Substring] {
+            text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                .split { !$0.isLetter && !$0.isNumber }
+        }
+
+        let terms = words(query)
+        return allCases.filter { pane in
+            let keywords = words(pane.title + " " + pane.keywords)
+            return terms.allSatisfy { term in keywords.contains { $0.hasPrefix(term) } }
+        }
+    }
+
+    private var keywords: String {
+        switch self {
+        case .workspace:
+            "workspace mode everyday developer new work code folder save suggestions repositories worktree branches terminal pull requests results sources"
+        case .agents:
+            "default agent availability install sign in login Claude Code Muse Codex Antigravity helper models Brigade"
+        case .general:
+            "startup launch login items daemon reopen work windows keyboard shortcuts hotkeys notifications alerts software updates"
+        case .appearance:
+            "theme color light dark system swatch"
+        case .voice:
+            "microphone dictation whisper voice model hold to talk transcription"
+        case .connections:
+            "web phone mobile browser other devices link network Jira Atlassian"
+        }
+    }
+}
+
+struct SettingsPaneHistory {
+    private var back: [SettingsPane] = []
+    private var forward: [SettingsPane] = []
+
+    var canGoBack: Bool { !back.isEmpty }
+    var canGoForward: Bool { !forward.isEmpty }
+
+    mutating func visit(_ pane: SettingsPane, from current: SettingsPane) {
+        guard pane != current else { return }
+        back.append(current)
+        forward.removeAll()
+    }
+
+    mutating func goBack(from current: SettingsPane) -> SettingsPane? {
+        guard let pane = back.popLast() else { return nil }
+        forward.append(current)
+        return pane
+    }
+
+    mutating func goForward(from current: SettingsPane) -> SettingsPane? {
+        guard let pane = forward.popLast() else { return nil }
+        back.append(current)
+        return pane
     }
 }
 
 struct SettingsView: View {
     @AppStorage("settingsTab") private var saved = SettingsPane.workspace.rawValue
+    @State private var history = SettingsPaneHistory()
+    @State private var query = ""
 
     private var pane: SettingsPane { SettingsPane(saved: saved) }
 
     var body: some View {
-        NavigationSplitView {
-            List(SettingsPane.allCases, selection: Binding<SettingsPane?>(
-                get: { pane },
-                set: { if let new = $0 { saved = new.rawValue } }
-            )) { item in
-                item.label.padding(.vertical, 3).tag(item)
-            }
-            .listStyle(.sidebar)
-            .navigationTitle("Settings")
-            .navigationSplitViewColumnWidth(min: 172, ideal: 190, max: 235)
-            .toolbar(removing: .sidebarToggle)
+        NavigationSplitView(columnVisibility: .constant(.all)) {
+            sidebar
         } detail: {
             detail
-                .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
-                .navigationTitle(pane.title)
+                .frame(minWidth: 490, maxWidth: .infinity, maxHeight: .infinity)
+                .navigationTitle("Settings")
+                .toolbar { navigationButtons }
         }
         .navigationSplitViewStyle(.balanced)
-        .frame(minWidth: 740, idealWidth: 850, minHeight: 510, idealHeight: 620)
+        .frame(minWidth: 715, idealWidth: 770, minHeight: 500, idealHeight: 625)
         .onAppear { if saved != pane.rawValue { saved = pane.rawValue } }
+    }
+
+    private var sidebar: some View {
+        let matches = SettingsPane.matching(query)
+        return List(selection: Binding<SettingsPane?>(
+            get: { matches.contains(pane) ? pane : nil },
+            set: { if let new = $0 { select(new) } }
+        )) {
+            ForEach(matches) { item in
+                item.label
+                    .frame(minHeight: 26)
+                    .listRowInsets(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8))
+                    .tag(item)
+            }
+            if matches.isEmpty {
+                Text("No matching settings")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .listStyle(.sidebar)
+        .searchable(text: $query, placement: .sidebar, prompt: "Search")
+        .onSubmit(of: .search) {
+            if !matches.contains(pane), let first = matches.first { select(first) }
+        }
+        .frame(minWidth: 220, idealWidth: 225)
+        .navigationSplitViewColumnWidth(min: 220, ideal: 225, max: 260)
+        .toolbar(removing: .sidebarToggle)
+    }
+
+    @ToolbarContentBuilder private var navigationButtons: some ToolbarContent {
+        ToolbarItemGroup(placement: .navigation) {
+            Button {
+                if let previous = history.goBack(from: pane) {
+                    query = ""
+                    saved = previous.rawValue
+                }
+            } label: {
+                Label("Back", systemImage: "chevron.left")
+            }
+            .keyboardShortcut("[")
+            .help("Back")
+            .disabled(!history.canGoBack)
+
+            Button {
+                if let next = history.goForward(from: pane) {
+                    query = ""
+                    saved = next.rawValue
+                }
+            } label: {
+                Label("Forward", systemImage: "chevron.right")
+            }
+            .keyboardShortcut("]")
+            .help("Forward")
+            .disabled(!history.canGoForward)
+        }
+    }
+
+    private func select(_ destination: SettingsPane) {
+        history.visit(destination, from: pane)
+        saved = destination.rawValue
     }
 
     @ViewBuilder private var detail: some View {
@@ -89,6 +200,7 @@ struct GeneralSettings: View {
     var body: some View {
         @Bindable var settings = store.settings
         Form {
+            SettingsPaneHeader(.general)
             Section("Startup") {
                 Toggle("Open Lasagna at login", isOn: Binding(get: { loginItem }, set: { on in
                     do {
@@ -187,6 +299,7 @@ struct AppearanceSettings: View {
     var body: some View {
         let themes = ThemeStore.shared
         Form {
+            SettingsPaneHeader(.appearance)
             Section {
                 Picker("Appearance", selection: Binding(get: { themes.mode }, set: { set(mode: $0) })) {
                     ForEach(modes, id: \.0) { Text($0.1).tag($0.0) }
@@ -276,6 +389,7 @@ struct ConnectionsSettings: View {
 
     var body: some View {
         Form {
+            SettingsPaneHeader(.connections)
             Section {
                 if let web {
                     Toggle("Allow access from other devices", isOn: Binding(get: { web.enabled }, set: set))

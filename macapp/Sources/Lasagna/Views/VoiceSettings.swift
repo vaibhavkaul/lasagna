@@ -11,9 +11,8 @@ struct VoiceSettings: View {
     var body: some View {
         let v = store.voice
         Form {
+            SettingsPaneHeader(.voice)
             Section {
-                Text("Talk instead of typing. Whisper runs on this Mac, so nothing you say leaves it.")
-                    .font(Theme.meta).foregroundStyle(.secondary)
                 if let v {
                     LabeledContent("Status", value: v.isSetUp ? "Ready" : "Not set up")
                     LabeledContent("Engine") {

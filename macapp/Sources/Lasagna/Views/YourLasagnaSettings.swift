@@ -26,6 +26,7 @@ struct YourLasagnaSettings: View {
         let use = store.use
         let enabled = Self.switches.filter { use.show[keyPath: $0.key] }.count
         Form {
+            SettingsPaneHeader(.workspace)
             Section {
                 Picker("Mode", selection: Binding(
                     get: { use.mode },
@@ -36,12 +37,10 @@ struct YourLasagnaSettings: View {
                     }
                 }
                 .pickerStyle(.segmented)
-            } header: {
-                Text("Workspace mode")
             } footer: {
                 Text(use.isEveryday
-                     ? "Start with research, documents and tickets. Customize the features below."
-                     : "Start with repositories, code changes and pull requests. Customize the features below.")
+                     ? "Everyday work starts with research, documents, and tickets."
+                     : "Developer mode starts with repositories, code changes, and pull requests.")
             }
 
             Section("New work") {
@@ -80,7 +79,7 @@ struct YourLasagnaSettings: View {
             } header: {
                 Text("Work view")
             } footer: {
-                Text("Changing modes leaves running work in place. Linked items such as pull requests stay visible.")
+                Text("Switching modes keeps your work running and linked items visible.")
             }
             if let error { ErrorText(error) }
         }

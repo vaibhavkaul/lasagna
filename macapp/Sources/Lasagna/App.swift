@@ -35,6 +35,9 @@ struct LasagnaApp: App {
             SettingsView()
                 .environment(store)
         }
+        .defaultSize(width: 770, height: 625)
+        .windowResizability(.contentMinSize)
+        .windowToolbarStyle(.unified(showsTitle: false))
 
         Window("Software Update", id: "update") {
             UpdateWindow()

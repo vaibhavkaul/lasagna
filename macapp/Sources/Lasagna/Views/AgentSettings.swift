@@ -10,6 +10,7 @@ struct AgentSettings: View {
 
     var body: some View {
         Form {
+            SettingsPaneHeader(.agents)
             Section {
                 if let list {
                     Picker("Default agent", selection: Binding(get: { list.defaultAgent }, set: setDefault)) {
