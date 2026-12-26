@@ -53,6 +53,12 @@ func (t Tmux) Run(args ...string) (string, error) {
 	return strings.TrimRight(string(out), "\n"), nil
 }
 
+// ListAllPanes preserves tab separators in formatted rows. Without -u, tmux
+// can replace tabs with underscores when a service has no UTF-8 locale.
+func (t Tmux) ListAllPanes(format string) (string, error) {
+	return t.Run("-u", "list-panes", "-a", "-F", format)
+}
+
 // NoServer reports whether err means the server isn't running yet.
 func NoServer(err error) bool {
 	if err == nil {

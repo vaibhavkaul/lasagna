@@ -93,6 +93,10 @@ func TestNativeChatLifecycle(t *testing.T) {
 	if ev := next("chat"); ev.ID != w.ID || len(ev.Items) != 1 || ev.Items[0].ID != p.Items[0].ID {
 		t.Fatal(ev)
 	}
+	// Losing the tmux agent option must not stop live transcript delivery.
+	if _, err := s.Tmux.Run("set-option", "-u", "-t", "="+w.Session+":", "@lasagna_agent"); err != nil {
+		t.Fatal(err)
+	}
 	appendTo(id, "\n")
 	s.Reap()
 	if ev := next("chat"); ev.ID != w.ID || len(ev.Items) != 1 || ev.Items[0].Markdown != "**Hi**" {

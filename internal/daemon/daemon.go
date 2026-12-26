@@ -1458,7 +1458,7 @@ func (s *Server) reap() {
 	// killed, is found by its pane.
 	panes := map[string]bool{}
 	agents := map[string]string{}
-	if out, err := s.Tmux.Run("list-panes", "-a", "-F", "#{session_name}\t#{pane_id}\t#{@lasagna_agent}\t#{window_activity}"); err == nil {
+	if out, err := s.Tmux.ListAllPanes("#{session_name}\t#{pane_id}\t#{@lasagna_agent}\t#{window_activity}"); err == nil {
 		for _, l := range strings.Split(out, "\n") {
 			f := strings.Split(l, "\t")
 			if len(f) != 4 {
@@ -1479,9 +1479,14 @@ func (s *Server) reap() {
 		if !alive[w.Session] || (known && !panes[agent]) {
 			s.activity.Delete(w.ID)
 			_ = s.endAgent(w)
-		} else if terminalAgent(w.Agent) && w.Status == api.StatusRunning && activity[agent] > 0 {
+		} else if terminalAgent(w.Agent) && w.Status == api.StatusRunning {
+			// The transcript is bound to the agent session and can advance
+			// even when tmux has no pane or activity metadata for it.
 			if hasNativeChat(w.Agent) {
 				s.nativeNews(w)
+			}
+			if activity[agent] <= 0 {
+				continue
 			}
 			level := "quiet"
 			if time.Since(time.Unix(activity[agent], 0)) < 15*time.Second {
