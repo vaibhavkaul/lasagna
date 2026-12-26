@@ -122,7 +122,7 @@ func (f Finder) Check() api.ClaudeInstall {
 	use := f.Resolve()
 	if use == "" {
 		return api.ClaudeInstall{Issues: []api.ClaudeIssue{{
-			Problem: "Claude Code isn't installed, so works can't start their agents",
+			Problem: "Install Claude Code to start work with Claude",
 			Fix:     "curl -fsSL https://claude.ai/install.sh | bash",
 		}}}
 	}

@@ -52,22 +52,27 @@ The part after the dot pins your main Mac's own certificate: the new Mac checks 
 
 A Lasagna machine doesn't have to be a Mac. It can be a box at Daytona, an EC2 instance in your AWS account, or any host in your `~/.ssh/config`, and this Mac sets it up for you.
 
-In the app, **New machine…** in Machines asks where it comes from and what it's for (a build box, or a Lasagna machine that runs agents). AWS goes through a profile in `~/.aws` (SSO, keys, a role or a credential helper; **Set up SSO…** and **Paste access keys…** write one for you), checks with dry runs what that access may do, and asks for the network, size, image and tags. A box you can SSH to is picked from `~/.ssh/config`, with whether it answers. You don't pick repos: a new machine starts as a base (Lasagna, Claude Code, its GitHub sign-in and the secure connection back), and each repo is cloned there when a work first needs it. The machine's page shows each stage as it runs, with Retry when one fails, and cards for its GitHub and Claude sign-ins: a device code to copy, a link and a code to paste back, or a token. The same cards come back if a sign-in there runs out. **Make it a Lasagna machine…** on a build box's page, and **Add existing sandbox…**, start from a box you already have.
+In **Machines** (⇧⌘M), choose **New machine…** and select **A Lasagna machine**. For an SSH host, choose an alias from `~/.ssh/config` and confirm its key. For AWS, choose a profile from `~/.aws`, check its permissions, then choose the network, size, image and tags. To use a box you already have, choose **Make it a Lasagna machine…** on a build box or **Add existing sandbox…**.
 
-From the command line:
+On **Review**, select one or more of **Claude Code**, **Muse** and **Codex**. Choose the default for new work. Lasagna starts with this Mac's default when supported. Expand **Developer tools** to adjust the selection of mise and git-crypt, which starts with the tools detected on this Mac. Lasagna installs the selected software, tmux, git, gh and Lasagna, then connects back over SSH.
+
+Sign in to GitHub and the default agent on the machine's page. Under **Agents on this machine**, install additional agents, sign in, or choose **Make default** for future work. **Refresh** picks up manual installations. New sessions open in Terminal so you can answer trust prompts. Switch to rich-text Chat from the work header or press ⌘T where supported.
+
+For Muse and Codex, use the device code and approve in your browser. For Codex, first enable device code login in ChatGPT under **Settings → Security** or ask your workspace admin to enable it. For Claude, open the link and paste back the code. GitHub and Claude can also use a token. Your agent's login stays on that machine. If a step fails, use **Retry** to continue.
+
+You can make the same choice in the terminal. These are three separate examples.
 
 ```sh
-lasagna machine new daytona --vcpu 4 --memory 8   # a new box
-lasagna machine make daytona <box-id>             # a build box, or a sandbox you made elsewhere
-lasagna machine add-ssh devbox                    # a host from ~/.ssh/config, once you confirm its key
-lasagna machine status <name> --wait
+lasagna machine new daytona --vcpu 4 --memory 8 --agent muse
+lasagna machine make daytona <box-id> --agent claude
+lasagna machine add-ssh devbox --agent codex
 ```
 
-It goes through Install (tmux, git, gh, Claude Code, this Mac's Lasagna version), Connect (its daemon joins this Mac, back over ssh, so the box never needs a public address), Sign in and Check, and each step can be run again. Signing in is yours to do: `lasagna machine signin <name> github` prints GitHub's device code, and `... claude` a link whose code you send back with `lasagna machine claude-code`. A token works too (`--token-file`).
+Without `--agent`, Lasagna asks in an interactive terminal. Scripts default to Claude Code. Use `lasagna machine status <name> --wait` to follow setup. For example, for the SSH host above, run `lasagna machine signin devbox github`, approve the code, then run `lasagna machine signin devbox codex`. For Claude, use `lasagna machine signin <name> claude` followed by `lasagna machine claude-code <name> <code>`.
 
 When a work moves to a machine without one of its repos, or its agent asks for one with `repo_add`, the machine clones it from its origin into its code folder (`~/work` on a cloud machine) with its own GitHub sign-in, installs the tools the repo's mise config names, and the work carries on. If this Mac's copy has `.env` files or a git-crypt key, the work then asks you whether to copy them there; nothing goes until you say yes. A machine with no GitHub sign-in is fine until it needs a repo.
 
-By default a cloud machine sleeps 30 minutes after its last work goes idle (`lasagna machine sleep-after <name> <minutes>`) and stays up while any agent there is working or waiting on you. Opening or messaging one of its works, approving there, or starting a new one on it wakes it. `lasagna machine destroy <name>` signs it out of GitHub and Claude before deleting the box. The daemon API for this is in [docs/cloud-machines.md](cloud-machines.md).
+By default a cloud machine sleeps 60 minutes after its last work goes idle (`lasagna machine sleep-after <name> <minutes>`) and stays up while any agent there is working or waiting on you. Opening or messaging one of its works, approving there, or starting a new one on it wakes it. `lasagna machine destroy <name>` tries to sign a running machine out of GitHub and its selected agent before deleting the box. For an SSH host, Lasagna forgets the host and leaves it running. The daemon API for this is in [docs/cloud-machines.md](cloud-machines.md).
 
 ## Build boxes
 

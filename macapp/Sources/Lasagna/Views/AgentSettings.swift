@@ -9,7 +9,7 @@ struct AgentSettings: View {
     @State private var showModels = false
 
     var body: some View {
-        Form {
+        SettingsForm(.agents) {
             Section {
                 if let list {
                     Picker("Default agent", selection: Binding(get: { list.defaultAgent }, set: setDefault)) {
@@ -33,39 +33,20 @@ struct AgentSettings: View {
             Section {
                 if let list {
                     ForEach(list.agents) { agent in
-                        LabeledContent {
-                            Text(agent.status)
-                                .foregroundStyle(agent.signIn == "signed_out" ? Color.orange : .secondary)
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(agent.settingsName)
-                                if agent.isExperimental {
-                                    Text("Experimental")
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(Color.orange)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.orange.opacity(0.12), in: Capsule())
-                                }
-                            }
-                            if agent.isExperimental {
-                                Text("Terminal only. Lasagna tools may need /mcp.")
-                            }
-                            if let guidance = agent.guidance(on: "this Mac") {
-                                Text(guidance)
-                            } else if let version = agent.version {
-                                Text(version)
-                            }
-                        }
+                        AgentAvailabilityRow(agent: agent, isDefault: agent.id == list.defaultAgent)
                     }
                 }
-                HStack {
+                HStack(spacing: 12) {
                     Text("Sign in using Terminal, then refresh.")
                         .font(.callout).foregroundStyle(.secondary)
-                    Spacer()
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
                     if busy { ProgressView().controlSize(.small) }
-                    Button("Refresh") { Task { await refresh() } }.disabled(busy)
+                    Button("Refresh") { Task { await refresh() } }
+                        .disabled(busy)
+                        .fixedSize()
                 }
+                .padding(.vertical, 4)
             } header: {
                 Text("Agent availability")
             }
@@ -78,7 +59,6 @@ struct AgentSettings: View {
                 }
             }
         }
-        .formStyle(.grouped)
         .task { await refresh() }
         .sheet(isPresented: $showModels) {
             VStack(spacing: 0) {
@@ -120,6 +100,79 @@ struct AgentSettings: View {
                 self.error = error.localizedDescription
             }
         }
+    }
+}
+
+private struct AgentAvailabilityRow: View {
+    let agent: AgentChoice
+    let isDefault: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 20) {
+                    nameAndBadges.fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
+                    status.frame(minWidth: 128, alignment: .leading).fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    nameAndBadges
+                    status
+                }
+            }
+            if let version = agent.version, !version.isEmpty {
+                Text(version).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+            if agent.isExperimental {
+                note("Terminal only. Lasagna tools may need /mcp.")
+            }
+            if let guidance = agent.guidance(on: "this Mac") { note(guidance) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 8)
+    }
+
+    private var nameAndBadges: some View {
+        FlowLayout(spacing: 8, lineSpacing: 4) {
+            Text(agent.settingsName).font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
+            if isDefault { badge("Default", color: Palette.accent) }
+            if agent.isExperimental { badge("Experimental", color: Palette.warning) }
+        }
+    }
+
+    private var status: some View {
+        let appearance = statusAppearance
+        return HStack(spacing: 7) {
+            Image(systemName: appearance.symbol)
+                .foregroundStyle(appearance.color)
+                .frame(width: 14)
+                .accessibilityHidden(true)
+            Text(agent.status).foregroundStyle(.secondary)
+        }
+        .font(.callout)
+    }
+
+    private var statusAppearance: (symbol: String, color: Color) {
+        guard agent.installed else { return ("minus.circle", Palette.muted) }
+        switch agent.signIn {
+        case "signed_in": return ("checkmark.circle.fill", Palette.success)
+        case "signed_out": return ("exclamationmark.circle.fill", Palette.warning)
+        default: return ("questionmark.circle", Palette.muted)
+        }
+    }
+
+    private func badge(_ title: String, color: Color) -> some View {
+        Text(title).font(.caption.weight(.medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(color.opacity(0.12), in: Capsule())
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(.callout).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -173,7 +226,13 @@ struct WorkAgentPicker: View {
                     if draft.loadingAgents { ProgressView().controlSize(.mini) }
                 }
                 .disabled(draft.busy || draft.loadingAgents)
-                if let guidance = draft.selectedAgent?.guidance(on: draft.machineName) {
+                if list.installed.isEmpty {
+                    Text("No supported agents found on \(draft.machineName). Install an agent there, then refresh the list.")
+                        .font(Theme.meta).foregroundStyle(Palette.muted)
+                } else if draft.selectedAgent?.installed != true {
+                    Text("Choose an installed agent to start this work.")
+                        .font(Theme.meta).foregroundStyle(Palette.muted)
+                } else if let guidance = draft.selectedAgent?.guidance(on: draft.machineName) {
                     Text(guidance).font(Theme.meta).foregroundStyle(Palette.muted)
                 } else if let choice = draft.selectedAgent, choice.installed, !choice.chat {
                     Text(choice.isExperimental ? "Antigravity is experimental. Check /mcp if tools are missing." : "Opens in the terminal").font(Theme.meta).foregroundStyle(Palette.muted)

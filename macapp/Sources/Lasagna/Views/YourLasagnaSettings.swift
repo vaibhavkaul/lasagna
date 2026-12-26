@@ -7,99 +7,197 @@ import SwiftUI
 struct YourLasagnaSettings: View {
     @Environment(AppStore.self) private var store
     @State private var error: String?
+    @State private var visibleFeaturesExpanded = true
 
     static let modes: [(id: String, symbol: String, about: String)] = [
         (UseInfo.everyday, "doc.text.magnifyingglass", "Research, docs, tickets and answers. Code tools stay out of the way."),
         (UseInfo.developer, "chevron.left.forwardslash.chevron.right", "Everything: repos, code changes, pull requests, branches and the terminal."),
     ]
 
-    private static let switches: [(key: WritableKeyPath<UseShow, Bool>, title: String, about: String)] = [
-        (\.results, "Results and sources panel", "Docs, sources and linked items beside a work."),
-        (\.repos, "Repos in New work", "Off: works start without repos and save what they make in your folder."),
-        (\.changes, "Code changes", "The diff and changed files on a work."),
-        (\.prs, "Pull requests", "The PR button and PR card on a work."),
-        (\.branches, "Branches and worktrees", "The branch on a work and in the list of works."),
-        (\.terminal, "Terminal", "The Chat and Terminal switch on a work."),
+    private static let switches: [(key: WritableKeyPath<UseShow, Bool>, title: String, symbol: String, about: String)] = [
+        (\.results, "Results and sources panel", "sidebar.right", "Docs, sources and linked items beside a work."),
+        (\.repos, "Repos in New work", "folder", "When this is off, works start without repos and save what they make in your folder."),
+        (\.changes, "Code changes", "plusminus", "The diff and changed files on a work."),
+        (\.prs, "Pull requests", "arrow.triangle.pull", "The PR button and PR card on a work."),
+        (\.branches, "Branches and worktrees", "arrow.triangle.branch", "The branch on a work and in the list of works."),
+        (\.terminal, "Terminal", "terminal", "The Chat and Terminal switch on a work."),
     ]
 
     var body: some View {
         let use = store.use
-        let enabled = Self.switches.filter { use.show[keyPath: $0.key] }.count
-        Form {
-            Section {
-                Picker("Mode", selection: Binding(
-                    get: { use.mode },
-                    set: { mode in save { try await store.setUse(mode: mode) } }
-                )) {
-                    ForEach(Self.modes, id: \.id) { mode in
-                        Text(UseInfo.title(mode.id)).tag(mode.id)
-                    }
-                }
-                .pickerStyle(.segmented)
-            } header: {
-                Text("Workspace mode")
-            } footer: {
-                Text(use.isEveryday
-                     ? "Start with research, documents and tickets. Customize the features below."
-                     : "Start with repositories, code changes and pull requests. Customize the features below.")
-            }
-
-            Section("New work") {
-                if use.mode == UseInfo.developer || use.show.repos {
-                    folderRow("Code folder", path: use.codeFolder, action: chooseCodeFolder)
-                }
-                if !use.show.repos {
-                    folderRow("Save work in", path: use.folder, action: chooseFolder)
-                }
-                let kinds = use.kinds ?? []
-                LabeledContent("Suggestions") {
-                    Text(kinds.isEmpty ? "None" : kinds.map(\.label).joined(separator: " · "))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.trailing)
-                }
-            }
-
-            Section {
-                DisclosureGroup {
-                    ForEach(Self.switches, id: \.title) { s in
-                        Toggle(isOn: Binding(get: { use.show[keyPath: s.key] }, set: { on in
-                            var show = use.show
-                            show[keyPath: s.key] = on
-                            save { try await store.setUse(show: show) }
-                        })) {
-                            Text(s.title)
-                            Text(s.about)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                SettingsPaneHeader(.workspace)
+                group("Workspace mode") {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 16) {
+                            modeLabel.fixedSize(horizontal: true, vertical: false)
+                            Spacer(minLength: 0)
+                            modePicker(use)
                         }
+                        VStack(alignment: .leading, spacing: 12) {
+                            modeLabel
+                            modePicker(use)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                } label: {
-                    LabeledContent("Visible features", value: "\(enabled) of \(Self.switches.count)")
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 68)
                 }
-                if use.custom {
-                    Button("Reset to \(UseInfo.title(use.mode))") { save { try await store.setUse(mode: use.mode) } }
+
+                group("New work") {
+                    if use.mode == UseInfo.developer || use.show.repos {
+                        folderRow("Code folder", path: use.codeFolder, action: chooseCodeFolder)
+                        rule
+                    }
+                    if !use.show.repos {
+                        folderRow("Save work in", path: use.folder, action: chooseFolder)
+                        rule
+                    }
+                    let kinds = use.kinds ?? []
+                    HStack(spacing: 12) {
+                        Text("Suggestions").fixedSize()
+                        Spacer(minLength: 0)
+                        Text(kinds.isEmpty ? "None" : kinds.map(\.label).joined(separator: " · "))
+                            .foregroundStyle(Palette.muted)
+                            .multilineTextAlignment(.trailing)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 8)
+                    .frame(minHeight: 45)
+                    .accessibilityElement(children: .combine)
                 }
-            } header: {
-                Text("Work view")
-            } footer: {
-                Text("Changing modes leaves running work in place. Linked items such as pull requests stay visible.")
+
+                group("Work view") {
+                    featureDisclosure(use)
+                    if use.custom {
+                        rule
+                        Button("Reset to \(UseInfo.title(use.mode))") { save { try await store.setUse(mode: use.mode) } }
+                            .buttonStyle(LasagnaButton())
+                            .frame(maxWidth: .infinity, minHeight: 45, alignment: .leading)
+                    }
+                }
+
+                if let error { ErrorText(error) }
             }
-            if let error { ErrorText(error) }
+            .font(.ui(size: 13))
+            .foregroundStyle(Palette.text)
+            .frame(maxWidth: 820, alignment: .leading)
+            .padding(.horizontal, 34)
+            .padding(.vertical, 25)
+            .frame(maxWidth: .infinity)
         }
-        .formStyle(.grouped)
         .task { await store.loadUse() }
     }
 
-    private func folderRow(_ title: String, path: String?, action: @escaping () -> Void) -> some View {
-        LabeledContent {
-            Button("Choose…", action: action)
-        } label: {
-            Text(title)
-            if let path, !path.isEmpty {
-                Text((path as NSString).abbreviatingWithTildeInPath)
-                    .lineLimit(1).truncationMode(.middle).help(path).textSelection(.enabled)
-            } else {
-                Text("Not chosen yet")
+    private var modeLabel: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Mode").accessibilityHidden(true)
+            Text("Switching modes keeps your work running.")
+                .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func modePicker(_ use: UseInfo) -> some View {
+        Picker("Mode", selection: Binding(
+            get: { use.mode },
+            set: { mode in save { try await store.setUse(mode: mode) } }
+        )) {
+            ForEach(Self.modes, id: \.id) { mode in
+                Text(UseInfo.title(mode.id)).tag(mode.id)
             }
         }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .tint(Palette.primary)
+        .fixedSize()
+    }
+
+    private func featureDisclosure(_ use: UseInfo) -> some View {
+        let enabled = Self.switches.filter { use.show[keyPath: $0.key] }.count
+        let count = "\(enabled) of \(Self.switches.count)"
+        return VStack(spacing: 0) {
+            Button {
+                visibleFeaturesExpanded.toggle()
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: visibleFeaturesExpanded ? "chevron.down" : "chevron.right")
+                        .font(.ui(size: 11, weight: .semibold))
+                        .frame(width: 12)
+                        .foregroundStyle(Palette.muted)
+                        .accessibilityHidden(true)
+                    Text("Visible features").fontWeight(.medium)
+                    Spacer()
+                    Text(count).foregroundStyle(Palette.muted).fixedSize()
+                }
+                .frame(minHeight: 46)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Visible features")
+            .accessibilityValue(visibleFeaturesExpanded ? "\(count) enabled, expanded" : "\(count) enabled, collapsed")
+            if visibleFeaturesExpanded {
+                ForEach(Self.switches, id: \.title) { feature in
+                    rule
+                    Toggle(isOn: Binding(get: { use.show[keyPath: feature.key] }, set: { on in
+                        var show = store.use.show
+                        show[keyPath: feature.key] = on
+                        save { try await store.setUse(show: show) }
+                    })) {
+                        Label {
+                            Text(feature.title).fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: feature.symbol)
+                                .frame(width: 18)
+                                .foregroundStyle(Palette.muted)
+                                .accessibilityHidden(true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .tint(Palette.primary)
+                    .frame(minHeight: 43)
+                    .help(feature.about)
+                    .accessibilityHint(feature.about)
+                }
+            }
+        }
+    }
+
+    private func folderRow(_ title: String, path: String?, action: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            Text(title).fixedSize()
+            Spacer(minLength: 0)
+            if let path, !path.isEmpty {
+                Text((path as NSString).abbreviatingWithTildeInPath)
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1).truncationMode(.middle).help(path).textSelection(.enabled)
+            } else {
+                Text("Not chosen yet").foregroundStyle(Palette.muted)
+            }
+            Button("Choose…", action: action)
+                .buttonStyle(LasagnaButton())
+                .fixedSize()
+                .accessibilityLabel("Choose \(title.lowercased())")
+        }
+        .padding(.vertical, 7)
+        .frame(minHeight: 49)
+    }
+
+    private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.ui(size: 14, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0, content: content)
+                .padding(.horizontal, 16)
+                .surface()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var rule: some View {
+        Palette.border.frame(height: 1).accessibilityHidden(true)
     }
 
     private func save(_ change: @escaping () async throws -> Void) {

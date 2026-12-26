@@ -71,6 +71,7 @@ struct WorkRow: View {
                     CloudSleepPill(waking: c.waking)
                 } else {
                     StatusPill(work: work, age: Self.age(work, last: lastActive))
+                        .fixedSize()
                 }
             }
             .font(.ui(size: 12))
@@ -80,6 +81,7 @@ struct WorkRow: View {
                 .foregroundStyle(selectedText ?? (work.isOffline ? Palette.muted : Palette.text))
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .help(work.summary)
 
             HStack(spacing: 5) {
                 let line = Self.secondLine(work, branches: branches)

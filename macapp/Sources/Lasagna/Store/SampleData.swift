@@ -259,7 +259,7 @@ enum SampleData {
         var d = NewMachineDraft()
         d.provider = "daytona"
         d.repos = ["api", "web"]
-        d.apply(scan, provider: providersConnected[0])
+        d.apply(scan)
         d.skipped = ["service/postgres"]
         d.name = "crispy-rigatoni"
         d.step = step

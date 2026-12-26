@@ -119,19 +119,19 @@ func (l *lockedBuffer) String() string {
 // awsSignInWait is how long AWSSignIn waits for the CLI's first lines.
 var awsSignInWait = 3 * time.Second
 
-// AWSSignIn starts `aws sso login` for a profile, which opens the
-// browser on this Mac, and returns its first lines. It runs on (up to ten
-// minutes) until the person approves; the provider is checked again then.
+// AWSSignIn opens the browser on this Mac through the AWS CLI and
+// returns its first lines. The CLI has up to ten minutes to finish, and
+// a successful sign-in refreshes the provider check.
 func (s *Server) AWSSignIn(name string) (api.AWSSignInStarted, error) {
 	p, err := s.awsProfile(name)
 	if err != nil {
 		return api.AWSSignInStarted{}, err
 	}
-	if p.Kind != api.AWSKindSSO {
-		return api.AWSSignInStarted{}, badRequest(name + " doesn't sign in through SSO")
+	if p.Kind != api.AWSKindSSO && p.Kind != api.AWSKindLogin {
+		return api.AWSSignInStarted{}, badRequest(name + " doesn't use browser sign-in")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	cmd, err := cloud.AWSSignInCommand(ctx, name)
+	cmd, err := cloud.AWSSignInCommand(ctx, name, p.Kind)
 	if err != nil {
 		cancel()
 		return api.AWSSignInStarted{}, err
@@ -142,15 +142,21 @@ func (s *Server) AWSSignIn(name string) (api.AWSSignInStarted, error) {
 		cancel()
 		return api.AWSSignInStarted{}, err
 	}
-	done := make(chan struct{})
+	done := make(chan error, 1)
 	go func() {
-		defer cancel()
-		_ = cmd.Wait()
-		close(done)
-		s.check(context.Background(), "aws", true)
+		err := cmd.Wait()
+		cancel()
+		done <- err
+		if err == nil {
+			s.check(context.Background(), "aws", true)
+		}
 	}()
 	select {
-	case <-done:
+	case err := <-done:
+		if err != nil {
+			command := strings.Join(cmd.Args[1:len(cmd.Args)-1], " ")
+			return api.AWSSignInStarted{}, badRequestf("AWS browser sign-in failed. Run aws %s %q in Terminal to see the AWS CLI error.", command, name)
+		}
 	case <-time.After(awsSignInWait):
 	}
 	return api.AWSSignInStarted{Started: true, Output: strings.TrimSpace(out.String())}, nil
@@ -248,7 +254,7 @@ func (s *Server) SetAWS(ctx context.Context, set api.AWSSettings) (api.Provider,
 	_, err := newAWS(set).Check(cctx)
 	cancel()
 	if err != nil {
-		return api.Provider{}, badRequest("the profile didn't work: " + err.Error())
+		return api.Provider{}, badRequestf("the profile didn't work: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(s.awsSettingsPath()), 0o700); err != nil {
 		return api.Provider{}, err

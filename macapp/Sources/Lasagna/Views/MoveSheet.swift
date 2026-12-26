@@ -90,6 +90,7 @@ struct MoveSheet: View {
     @State private var busy = false
     @State private var error: String?
     @State private var check: MoveCheck?
+    @State private var checkError: String?
     @State private var checking = false
 
     private var conflicts: [BranchConflict] { (check ?? preview)?.conflicts ?? [] }
@@ -98,20 +99,24 @@ struct MoveSheet: View {
 
     var body: some View {
         let w = store.work(workID)
+        let source = (w?.isRemote == true ? w?.node : nil) ?? "This Mac"
+        let ready = (check != nil || preview != nil) && !busy && !checking && (w.map(WorkMove.canMove) ?? false)
         VStack(alignment: .leading, spacing: 14) {
-            Text("Move this work to \(machine)?").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+            Text("Move this work to \(place)?").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
             Text(w?.summary ?? workID).font(.ui(size: 14)).foregroundStyle(Palette.text2).lineLimit(3)
             VStack(alignment: .leading, spacing: 8) {
-                step("arrow.up.circle", "Its branches are pushed from \(w?.node ?? "this Mac").")
+                step("arrow.up.circle", "Its branches are pushed from \(source).")
                 ForEach(w?.repos ?? [], id: \.name) { r in
                     HStack(spacing: 8) {
                         RepoBadge(name: r.name)
-                        Text(r.name).foregroundStyle(Palette.text)
-                        if let b = r.branch { Text(b).font(Theme.mono).foregroundStyle(Palette.muted).lineLimit(1) }
+                        Text(r.name).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle).help(r.name)
+                        if let b = r.branch {
+                            Text(b).font(Theme.mono).foregroundStyle(Palette.muted).lineLimit(1).truncationMode(.middle).help(b)
+                        }
                     }
                     .padding(.leading, 24)
                 }
-                step("desktopcomputer", "It's made again on \(machine) with the same summary, tickets, docs, pin and build box, on worktrees of those branches, and a fresh agent picks it up.")
+                step("desktopcomputer", "It's made again on \(place) with the same summary, tickets, docs, pin and build box, on worktrees of those branches, and a fresh agent picks it up.")
                 step("checkmark.circle", "This copy is completed. Its folder and worktrees stay where they are.")
             }
             .font(.ui(size: 13))
@@ -133,10 +138,16 @@ struct MoveSheet: View {
             if let error {
                 ErrorText(error)
             }
+            if let checkError {
+                ErrorText(checkError)
+                Button("Retry check") { Task { await runCheck() } }
+                    .buttonStyle(LasagnaButton())
+                    .disabled(busy || checking)
+            }
             HStack(spacing: 8) {
                 if busy || checking {
                     ProgressView().controlSize(.small)
-                    Text(busy ? "Moving…" : "Checking \(machine)…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                    Text(busy ? "Moving…" : "Checking \(place)…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }
@@ -144,15 +155,15 @@ struct MoveSheet: View {
                     .keyboardShortcut(.cancelAction)
                     .disabled(busy)
                 if conflicts.isEmpty {
-                    Button("Move to \(machine)") { move(replace: false) }
+                    Button("Move to \(place)") { move(replace: false) }
                         .buttonStyle(LasagnaButton(kind: .primary))
                         .keyboardShortcut(.defaultAction)
-                        .disabled(busy || checking || !(w.map(WorkMove.canMove) ?? false))
+                        .disabled(!ready)
                 } else {
                     Button(WorkMove.replaceTitle(conflicts, at: place)) { move(replace: true) }
                         .buttonStyle(LasagnaButton(kind: .primary))
                         .keyboardShortcut(.defaultAction)
-                        .disabled(busy || checking || blocked || !(w.map(WorkMove.canMove) ?? false))
+                        .disabled(!ready || blocked)
                 }
             }
         }
@@ -202,13 +213,15 @@ struct MoveSheet: View {
     }
 
     private func runCheck() async {
+        guard !checking else { return }
         checking = true
+        checkError = nil
         defer { checking = false }
         do {
             check = try await store.client.moveCheck(workID, to: machine)
         } catch {
-            // The move itself says what's wrong, if anything.
             check = nil
+            if !Task.isCancelled { checkError = "Couldn't check the destination. " + error.localizedDescription }
         }
     }
 

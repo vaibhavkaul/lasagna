@@ -2,6 +2,42 @@ import XCTest
 @testable import Lasagna
 
 final class MachinesTests: XCTestCase {
+    func testAWSBrowserSignInProfileKinds() throws {
+        let response = """
+        [{"name":"dev","kind":"login","region":"us-east-1","signed_in":false,"expires":100},
+         {"name":"team","kind":"sso","signed_in":false},
+         {"name":"ci","kind":"keys"}]
+        """
+        let profiles = try JSON.decoder.decode([AWSProfile].self, from: Data(response.utf8))
+        XCTAssertEqual(profiles.map(CloudMachineFormat.awsSignInCommand), [
+            "aws login --profile dev", "aws sso login --profile team", nil,
+        ])
+        XCTAssertEqual(CloudMachineFormat.awsLine(profiles[0]), "AWS login · us-east-1")
+        XCTAssertEqual(profiles.map(CloudMachineFormat.needsSignIn), [false, true, false])
+    }
+
+    func testAWSLoginWaitsForNewCachedCredentials() {
+        let previous = AWSProfile(name: "dev", kind: "login", signedIn: true, expires: 100)
+        var current = previous
+        XCTAssertFalse(current.confirmsSignIn(comparedTo: previous))
+        current.expires = 200
+        XCTAssertTrue(current.confirmsSignIn(comparedTo: previous))
+        current.signedIn = false
+        XCTAssertFalse(current.confirmsSignIn(comparedTo: previous))
+    }
+
+    func testAWSReauthenticationResponse() {
+        XCTAssertTrue(AWSSignInError.requiresSignIn(DaemonError.http(403, "AWS sign-in required")))
+        XCTAssertFalse(AWSSignInError.requiresSignIn(DaemonError.http(401, "Unauthorized")))
+        XCTAssertFalse(AWSSignInError.requiresSignIn(DaemonError.http(500, "AWS permission denied")))
+    }
+
+    func testAWSSizeAboveSliderRangeStillUsesMatchingInstanceType() {
+        XCTAssertEqual(AWSFormat.pick(vcpu: 30, memoryGib: 100)?.name, "m7i.8xlarge")
+        XCTAssertNil(AWSFormat.price(vcpu: 65, memoryGib: 256))
+        XCTAssertEqual(AWSFormat.instanceType(vcpu: 65, memoryGib: 256), "65 vCPU · 256 GiB")
+    }
+
     func testDecodeMachines() throws {
         let json = """
         [{"name":"laptop","version":"v0.3.0","this":true,"online":true,"stats":{"name":"laptop","os":"darwin/arm64",
@@ -18,6 +54,66 @@ final class MachinesTests: XCTestCase {
         XCTAssertEqual(m[0].stats?.roomReason, "memory 81% used")
         XCTAssertNil(m[1].stats)
         XCTAssertEqual(m[1].lastSeen, 1796000000)
+    }
+
+    func testRemoteMachineAgentDecoding() throws {
+        let response = """
+        {"provider":"ssh","id":"dev","name":"dev","stages":[],"connected":true,"transport_up":true,
+         "sleep_minutes":30,"can_sleep":false,"asleep":false,
+         "signin":{"github":{"state":"signed-in"},"claude":{"state":"signed-out"}}
+        }
+        """
+
+        let oldSetup = try JSON.decoder.decode(MachineSetup.self, from: Data(response.utf8))
+        XCTAssertEqual(oldSetup.selectedAgent, .claude)
+        XCTAssertEqual(oldSetup.signin.forAgent(oldSetup.selectedAgent).state, SignInState.signedOut)
+        XCTAssertFalse(oldSetup.signin.forAgent(.codex).isKnown)
+        XCTAssertFalse(oldSetup.signin.forAgent(.muse).isKnown)
+
+        let signIns = """
+        {"github":{"state":"signed-in"},"claude":{"state":""},
+         "codex":{"state":"waiting","code":"CODEX","url":"https://auth.openai.com/codex/device","via":"device"},
+         "muse":{"state":"signed-in","account":"sample","via":"device"}}
+        """
+        let decoded = try JSON.decoder.decode(MachineSignIns.self, from: Data(signIns.utf8))
+        var setup = oldSetup
+        setup.signin = decoded
+        setup.agent = ""
+        XCTAssertEqual(setup.selectedAgent, .claude)
+        setup.agent = "codex"
+        XCTAssertEqual(setup.selectedAgent, .codex)
+        XCTAssertTrue(setup.signin.forAgent(setup.selectedAgent).isWaiting)
+        XCTAssertEqual(setup.signin.forAgent(setup.selectedAgent).code, "CODEX")
+        setup.agent = "muse"
+        XCTAssertEqual(setup.selectedAgent, .muse)
+        XCTAssertTrue(setup.signin.forAgent(setup.selectedAgent).isSignedIn)
+    }
+
+    func testRemoteAgentCreationWithOlderDaemon() async {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [OlderMachineDaemon.self]
+        let client = DaemonClient(config: DaemonConfig(home: URL(fileURLWithPath: "/tmp"), addr: "127.0.0.1:9", token: "sample"),
+                                  session: URLSession(configuration: config))
+        for agent in [nil, "", "claude", "muse", "codex"] {
+            do {
+                _ = try await client.makeLasagnaMachine(MakeMachine(provider: "ssh", alias: "dev", agent: agent))
+                XCTFail("Expected the stub daemon to return an error")
+            } catch {
+                switch agent {
+                case "muse"?, "codex"?:
+                    XCTAssertTrue(error.localizedDescription.hasPrefix("Update the Lasagna daemon"))
+                default:
+                    XCTAssertEqual(error.localizedDescription, "Original endpoint reached")
+                }
+            }
+        }
+        do {
+            _ = try await client.makeLasagnaMachine(MakeMachine(provider: "ssh", alias: "dev", agent: "claude",
+                                                                 agents: ["claude", "codex"], developerTools: []))
+            XCTFail("Expected the stub daemon to reject the options route")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Update the Lasagna daemon on this Mac to choose agents and developer tools.")
+        }
     }
 
     /// What qol-2's daemon adds: a box's resize, a joined machine's
@@ -115,9 +211,8 @@ final class MachinesTests: XCTestCase {
 }
 
 final class NewMachineDraftTests: XCTestCase {
-    /// Each step needs its choice before it goes on; the scan's size is
-    /// taken in within the provider's limits; skipped needs stay out of
-    /// the request.
+    /// Each step needs its choice before it goes on. The scan suggests a
+    /// size, and skipped needs stay out of the request.
     func testWizard() {
         let p = SampleData.providersConnected[0]
         var d = NewMachineDraft()
@@ -133,18 +228,118 @@ final class NewMachineDraftTests: XCTestCase {
         var big = SampleData.scan
         big.vcpu = 64
         big.memoryGib = 512
-        d.apply(big, provider: p)
-        XCTAssertEqual(d.vcpu, 64, "no plan limit of Lasagna's own: the provider refuses what it won't make")
-        XCTAssertEqual(d.memoryGib, NewMachineDraft.maxMemory, "kept within the size menu")
+        d.apply(big)
+        XCTAssertEqual(d.vcpu, 64)
+        XCTAssertEqual(d.memoryGib, 512)
         XCTAssertEqual(d.name, "", "the daemon suggests a pasta name, not the repos")
 
         d.skipped = ["service/postgres"]
         let req = d.request()
+        XCTAssertEqual(req.vcpu, 64)
+        XCTAssertEqual(req.memoryGib, 512)
         XCTAssertEqual(req.repos, ["api", "web"])
         XCTAssertFalse(req.needs.contains { $0.name == "postgres" })
         XCTAssertEqual(req.needs.count, 4)
         XCTAssertEqual(CloudFormat.price(p, vcpu: 8, memoryGib: 16), 8 * 0.0504 + 16 * 0.0162, accuracy: 0.0001)
         XCTAssertEqual(CloudFormat.hourly(0.6624), "$0.66/h")
+    }
+
+    func testRemoteSoftwareSelectionAndDefault() throws {
+        XCTAssertEqual(RemoteMachineAgent.allCases, [.claude, .muse, .codex])
+        var draft = NewMachineDraft()
+        draft.role = MachineRole.machine
+        draft.provider = "daytona"
+        XCTAssertEqual(draft.machineRequest().agent, "claude")
+
+        let local = AgentList(defaultAgent: "muse", agents: [])
+        draft.useLocalAgentDefault(local)
+        XCTAssertEqual(draft.agents, [.muse])
+        draft.setAgent(.muse, selected: false)
+        XCTAssertEqual(draft.agents, [.muse])
+        draft.setDefaultAgent(.codex)
+        XCTAssertEqual(draft.agent, .muse)
+        draft.setAgent(.codex, selected: true)
+        draft.developerTools = [.mise]
+        let cloud = draft.machineRequest()
+        XCTAssertNotNil(cloud.new)
+        XCTAssertEqual(cloud.agent, "muse")
+        XCTAssertEqual(cloud.agents, ["muse", "codex"])
+        XCTAssertEqual(cloud.developerTools, ["mise"])
+        XCTAssertEqual(cloud.sleepMinutes, 60)
+        let requestJSON = try JSONSerialization.jsonObject(with: JSON.encoder.encode(cloud)) as? [String: Any]
+        XCTAssertEqual(requestJSON?["agent"] as? String, "muse")
+        XCTAssertEqual(requestJSON?["agents"] as? [String], ["muse", "codex"])
+        XCTAssertEqual(requestJSON?["developer_tools"] as? [String], ["mise"])
+
+        draft.provider = "ssh"
+        draft.sshHost = "dev"
+        draft.setAgent(.muse, selected: false)
+        draft.developerTools = []
+        let ssh = draft.machineRequest()
+        XCTAssertEqual(ssh.alias, "dev")
+        XCTAssertEqual(ssh.agent, "codex")
+        XCTAssertEqual(ssh.agents, ["codex"])
+        XCTAssertEqual(ssh.developerTools, [])
+
+        let adopted = MakeMachine(provider: "daytona", id: "sb-1", agent: "muse")
+        let object = try JSONSerialization.jsonObject(with: JSON.encoder.encode(adopted)) as? [String: Any]
+        XCTAssertEqual(object?["agent"] as? String, "muse")
+        XCTAssertEqual(object?["id"] as? String, "sb-1")
+
+        draft.provider = "daytona"
+        draft.role = MachineRole.build
+        let build = try JSONSerialization.jsonObject(with: JSON.encoder.encode(draft.request())) as? [String: Any]
+        XCTAssertNil(build?["agent"])
+        XCTAssertNil(build?["agents"])
+        XCTAssertNil(build?["developer_tools"])
+    }
+
+    func testAWSMachineSecurityUpdatesDefaultAndOptOut() throws {
+        var draft = NewMachineDraft()
+        draft.provider = "aws"
+        draft.role = MachineRole.machine
+        let enabled = try JSONSerialization.jsonObject(with: JSON.encoder.encode(draft.machineRequest())) as? [String: Any]
+        XCTAssertEqual(enabled?["apply_security_updates"] as? Bool, true)
+
+        draft.aws.ami = "custom"
+        XCTAssertNil(draft.machineRequest().applySecurityUpdates)
+        draft.aws.ami = nil
+        draft.aws.sshUser = "custom"
+        XCTAssertNil(draft.machineRequest().applySecurityUpdates)
+        draft.aws.sshUser = nil
+        draft.applySecurityUpdates = false
+        let disabled = try JSONSerialization.jsonObject(with: JSON.encoder.encode(draft.machineRequest())) as? [String: Any]
+        XCTAssertEqual(disabled?["apply_security_updates"] as? Bool, false)
+
+        draft.role = MachineRole.build
+        let build = try JSONSerialization.jsonObject(with: JSON.encoder.encode(draft.request())) as? [String: Any]
+        XCTAssertNil(build?["apply_security_updates"])
+
+        draft.role = MachineRole.machine
+        for provider in ["daytona", "ssh"] {
+            draft.provider = provider
+            let machine = try JSONSerialization.jsonObject(with: JSON.encoder.encode(draft.machineRequest())) as? [String: Any]
+            XCTAssertNil(machine?["apply_security_updates"])
+        }
+    }
+
+    func testUnsupportedLocalDefaultUsesAnInstalledSupportedAgent() {
+        var draft = NewMachineDraft()
+        let local = AgentList(defaultAgent: "agy", agents: [
+            AgentChoice(id: "agy", name: "Antigravity", installed: true, signIn: "signed_in", chat: false),
+            AgentChoice(id: "codex", name: "Codex", installed: true, signIn: "signed_in", chat: true),
+        ])
+        draft.useLocalAgentDefault(local)
+        XCTAssertEqual(draft.agent, .codex)
+        XCTAssertEqual(draft.agents, [.codex])
+    }
+
+    func testDeveloperToolDetectionUsesPathAndMacInstallLocations() {
+        let tools = NewMachineDraft.DeveloperTool.installedOnMac(path: "/example/bin:/usr/bin", home: "/Users/example") {
+            ["/example/bin/mise", "/opt/homebrew/bin/git-crypt"].contains($0)
+        }
+        XCTAssertEqual(tools, [.mise, .gitCrypt])
+        XCTAssertTrue(NewMachineDraft.DeveloperTool.installedOnMac(path: "", home: "/Users/example") { _ in false }.isEmpty)
     }
 
     /// An SSH host goes on only once its key is fetched and confirmed, and
@@ -170,4 +365,28 @@ final class NewMachineDraftTests: XCTestCase {
         XCTAssertEqual(destroyWorks(1), " 1 work builds here; it'll move back to this Mac.")
         XCTAssertEqual(destroyWorks(2), " 2 works build here; they'll move back to this Mac.")
     }
+}
+
+/// Emulate the original creation route and the default 404 for the new route.
+private final class OlderMachineDaemon: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let url = request.url!
+        let status: Int
+        let body: String
+        switch (request.httpMethod, url.path) {
+        case ("POST", "/machines/lasagna"): (status, body) = (400, "Original endpoint reached")
+        case ("POST", "/machines/lasagna/agent"), ("POST", "/machines/lasagna/options"):
+            (status, body) = (404, "404 page not found")
+        default: (status, body) = (500, "Unexpected request")
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

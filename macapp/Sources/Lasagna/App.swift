@@ -31,11 +31,6 @@ struct LasagnaApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 920, height: 780)
 
-        Settings {
-            SettingsView()
-                .environment(store)
-        }
-
         Window("Software Update", id: "update") {
             UpdateWindow()
                 .environment(store)
@@ -114,9 +109,17 @@ struct LasagnaCommands: Commands {
         run()
     }
 
+    private var searchTitle: String {
+        pane.isPopout || store.mainPage == .work ? "Search Works" : "Search \(store.mainPage.title)"
+    }
+
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
             AppMenuItems(store: store)
+        }
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") { store.openSettings() }
+                .keyboardShortcut(",")
         }
         CommandGroup(replacing: .newItem) {
             // Always in the main window, brought forward.
@@ -135,7 +138,7 @@ struct LasagnaCommands: Commands {
                 let terminal = pane.showsTerminal(for: work)
                 Button(terminal ? "Show Chat" : "Show Terminal") { pane.setTerminal(!terminal, for: work) }
                     .keyboardShortcut("t")
-                    .disabled(work.hasClaudeControls && !(store.use.show.terminal || terminal))
+                    .disabled(work.hasClaudeControls && !(store.use.show.terminal || pane.hasDisplayChoice(for: work)))
             } else if current == nil {
                 Button(pane.showTerminal ? "Show Chat" : "Show Terminal") {}
                     .keyboardShortcut("t")
@@ -172,13 +175,16 @@ struct LasagnaCommands: Commands {
             // has its own window brings that window forward.
             Button("Go to Work…") { inMain { store.showSwitcher = true } }
                 .keyboardShortcut("k")
-            Button("Search Works") { NotificationCenter.default.post(name: .focusSearch, object: nil) }
-                .keyboardShortcut("f")
-            Button("History") { store.sheet = .history }
-            Button("Workflows") { store.openWorkflows() }
+            Button(searchTitle) {
+                let page = store.mainPage != .work && !pane.isPopout
+                NotificationCenter.default.post(name: page ? .focusPageSearch : .focusSearch, object: nil)
+            }
+            .keyboardShortcut("f")
+            Button("Completed") { store.openCompleted() }
+            Button("Workflows") { inMain { store.openWorkflows() } }
             Button("Machines") { store.showMachines() }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
-            Button("Review Profiles") { store.openTeammates() }
+            Button("Review Profiles") { inMain { store.openTeammates() } }
         }
         CommandGroup(after: .help) {
             // For a bug report: the app's works next to the daemon's.
@@ -190,7 +196,7 @@ struct LasagnaCommands: Commands {
                 .disabled(pane.isPopout)
             Button(pane.showDetails ? "Hide Details" : "Show Details") { pane.showDetails.toggle() }
                 .keyboardShortcut("0", modifiers: [.command, .option])
-                .disabled(!store.use.show.results)
+                .disabled(!store.use.show.results || (!pane.isPopout && store.mainPage != .work))
             Divider()
             Button("Arrange Work Windows") { store.arrangeWorkWindows() }
                 .disabled(store.popouts.isEmpty)
@@ -202,6 +208,7 @@ struct LasagnaCommands: Commands {
 }
 
 extension Notification.Name {
+    static let focusPageSearch = Notification.Name("LasagnaFocusPageSearch")
     static let focusSearch = Notification.Name("LasagnaFocusSearch")
 }
 
@@ -226,12 +233,12 @@ struct RootView: View {
         }
         .background {
             // ⌘[ and ⌘], the older keys for the previous and next work.
-            Group {
+            if store.mainPage != .settings {
                 Button("") { store.selectNext(-1) }.keyboardShortcut("[")
+                    .opacity(0).accessibilityHidden(true)
                 Button("") { store.selectNext(1) }.keyboardShortcut("]")
+                    .opacity(0).accessibilityHidden(true)
             }
-            .opacity(0)
-            .accessibilityHidden(true)
         }
         .background(Palette.canvas)
         .ignoresSafeArea(.container, edges: .top)
@@ -254,66 +261,78 @@ struct RootView: View {
     }
 
     @ViewBuilder private var content: some View {
-        @Bindable var store = store
-        if store.daemonDown && store.mainPage != .machines {
+        if store.daemonDown && store.mainPage != .machines && store.mainPage != .settings {
             OfflineView()
         } else {
-            HStack(spacing: 0) {
-                Sidebar()
-                    .frame(width: store.sidebarWidth)
-                    .frame(width: store.sidebarCollapsed ? 0 : store.sidebarWidth, alignment: .trailing)
-                    .clipped()
-                    .allowsHitTesting(!store.sidebarCollapsed)
-                    .accessibilityHidden(store.sidebarCollapsed)
-                if !store.sidebarCollapsed {
-                    ResizeHandle(width: $store.sidebarWidth, pane: .sidebar, direction: 1)
-                }
-                if store.mainPage == .machines {
-                    MachinesPage()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if store.showTeammates {
-                    TeammatesPage()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .overlay(alignment: .topLeading) { ShowSidebarButton() }
-                } else if store.showWorkflows {
-                    WorkflowsPage()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .overlay(alignment: .topLeading) { ShowSidebarButton() }
-                } else if let w = store.selected {
-                    WorkView(work: w)
-                        .id(w.id)
-                    if store.showDetails && store.use.show.results {
-                        ResizeHandle(width: $store.detailsWidth, pane: .details, direction: -1)
-                        RightPanel(work: w)
-                            .equatable()
-                            .frame(width: store.detailsWidth)
-                    }
-                } else {
-                    EmptyNote(symbol: "square.stack.3d.up", title: "No work open",
-                              detail: "Pick one on the left, or start one with ⌘N.")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+            GeometryReader { geometry in
+                let showRight = store.showDetails && store.use.show.results && store.selected != nil && store.mainPage == .work
+                // Keep both navigation columns accessible without changing the saved sidebar width.
+                let sidebar = store.mainPage != .work ? min(store.sidebarWidth, max(PaneWidth.sidebar.min, geometry.size.width - 660)) : store.sidebarWidth
+                let sizes = PaneWidth.fitting(window: geometry.size.width,
+                                              left: store.sidebarCollapsed ? 0 : sidebar,
+                                              right: showRight ? store.detailsWidth : 0)
+                panels(left: sizes.left, right: sizes.right)
             }
-            .background(Palette.canvas)
-            .animation(.easeInOut(duration: 0.22), value: store.sidebarCollapsed)
-            .overlay(alignment: .top) {
-                VStack(spacing: 8) {
-                    if store.reconnecting {
-                        ConnectionBanner()
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                    // Over the work, clear of the sidebar.
-                    ApprovalBar()
-                        .padding(.leading, store.sidebarCollapsed ? 0 : store.sidebarWidth)
-                        .padding(.trailing, store.showDetails && store.use.show.results && store.selected != nil && store.mainPage == .work
-                                 ? store.detailsWidth : 0)
+        }
+    }
+
+    private func panels(left: Double, right: Double) -> some View {
+        @Bindable var store = store
+        return HStack(spacing: 0) {
+            Sidebar()
+                .frame(width: store.sidebarCollapsed ? store.sidebarWidth : left)
+                .frame(width: store.sidebarCollapsed ? 0 : left, alignment: .trailing)
+                .clipped()
+                .allowsHitTesting(!store.sidebarCollapsed)
+                .accessibilityHidden(store.sidebarCollapsed)
+            if !store.sidebarCollapsed {
+                ResizeHandle(width: $store.sidebarWidth, pane: .sidebar, direction: 1)
+            }
+            if store.mainPage == .completed {
+                HistoryView()
+            } else if store.mainPage == .settings {
+                SettingsView()
+            } else if store.mainPage == .machines {
+                MachinesSettings()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if store.showTeammates {
+                TeammatesPage()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if store.showWorkflows {
+                WorkflowsPage()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let w = store.selected {
+                WorkView(work: w)
+                    .id(w.id)
+                if store.showDetails && store.use.show.results {
+                    ResizeHandle(width: $store.detailsWidth, pane: .details, direction: -1)
+                    RightPanel(work: w)
+                        .equatable()
+                        .frame(width: right)
+                }
+            } else {
+                EmptyNote(symbol: "square.stack.3d.up", title: "No work open",
+                          detail: "Pick one on the left, or start one with ⌘N.")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(Palette.canvas)
+        .animation(.easeInOut(duration: 0.22), value: store.sidebarCollapsed)
+        .overlay(alignment: .top) {
+            VStack(spacing: 8) {
+                if store.reconnecting {
+                    ConnectionBanner()
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
-                .padding(.top, Theme.topBar + 6)
+                // Over the work, clear of the sidebar.
+                ApprovalBar()
+                    .padding(.leading, left)
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
-            .animation(.easeOut(duration: 0.2), value: store.reconnecting)
-            .animation(.easeOut(duration: 0.2), value: store.pendingApprovals.count)
+            .padding(.top, Theme.topBar + 6)
         }
+        .animation(.easeOut(duration: 0.2), value: store.reconnecting)
+        .animation(.easeOut(duration: 0.2), value: store.pendingApprovals.count)
     }
 }
 

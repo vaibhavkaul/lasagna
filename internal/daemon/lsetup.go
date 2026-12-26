@@ -50,7 +50,14 @@ func (s *Server) machineCheck(id string) error {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := s.boxSSH(ctx, p, id, cloud.LasagnaBin+" setup --checks-json --cloud", nil)
+	cmd := cloud.LasagnaBin + " setup --checks-json --cloud"
+	switch rec.Machine.agent() {
+	case "codex":
+		cmd += " --agent codex"
+	case "muse":
+		cmd += " --agent muse"
+	}
+	out, err := s.boxSSH(ctx, p, id, cmd, nil)
 	if err != nil {
 		if wasDone {
 			// Couldn't reach the box this time: the last result stands.
@@ -64,13 +71,9 @@ func (s *Server) machineCheck(id string) error {
 		return s.failStage(id, api.StageCheck, errors.New("the checks' answer wasn't JSON"), tail(out, 10))
 	}
 	s.updateMachine(id, func(m *machineRecord) { m.Checks = checks })
-	var failing, optional []string
+	var failing []string
 	for _, c := range checks {
-		switch {
-		case c.OK:
-		case c.Optional:
-			optional = append(optional, c.Name)
-		default:
+		if !c.OK && !c.Optional {
 			failing = append(failing, c.Name)
 		}
 	}
@@ -79,9 +82,6 @@ func (s *Server) machineCheck(id string) error {
 	}
 	s.setStage(id, api.StageCheck, func(st *api.MachineStage) {
 		st.State, st.Step, st.Detail = api.StageDone, "", "ready for work"
-		if len(optional) > 0 {
-			st.Detail += " (optional: " + strings.Join(optional, ", ") + ")"
-		}
 	})
 	return nil
 }

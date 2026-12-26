@@ -2,6 +2,9 @@ package daemon_test
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,4 +76,105 @@ func TestAWSProvider(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "providers", "aws.json")); !os.IsNotExist(err) {
 		t.Fatal("removing AWS left its settings")
 	}
+}
+
+func TestAWSBrowserSignIn(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config")
+	profiles := `[profile console]
+login_session = sample-login
+
+[profile work]
+sso_session = sample-sso
+
+[profile keys]
+aws_access_key_id = sample-key
+
+[profile outdated]
+login_session = sample-other
+`
+	if err := os.WriteFile(cfg, []byte(profiles), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cli := `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = outdated ]; then exit 2; fi
+done
+printf '%s\n' "$@"
+`
+	if err := os.WriteFile(filepath.Join(dir, "aws"), []byte(cli), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AWS_CONFIG_FILE", cfg)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
+	t.Setenv("AWS_LOGIN_CACHE_DIRECTORY", dir)
+	t.Setenv("HOME", dir)
+	t.Setenv("PATH", dir)
+	s := &daemon.Server{StateDir: t.TempDir()}
+
+	for name, command := range map[string]string{
+		"console": "login\n--profile\nconsole",
+		"work":    "sso\nlogin\n--profile\nwork",
+	} {
+		res, err := s.AWSSignIn(name)
+		if err != nil || !res.Started || res.Output != command {
+			t.Errorf("%s: %+v, %v", name, res, err)
+		}
+	}
+	if _, err := s.AWSSignIn("keys"); err == nil || !strings.Contains(err.Error(), "doesn't use browser sign-in") {
+		t.Errorf("keys: %v", err)
+	}
+	if _, err := s.AWSSignIn("outdated"); err == nil || !strings.Contains(err.Error(), `aws login --profile "outdated"`) {
+		t.Errorf("outdated CLI: %v", err)
+	}
+}
+
+func TestAWSLoginHealth(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config")
+	if err := os.WriteFile(cfg, []byte("[profile console]\nlogin_session = sample-login\nregion = us-east-1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AWS_CONFIG_FILE", cfg)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
+	t.Setenv("AWS_LOGIN_CACHE_DIRECTORY", dir)
+	t.Setenv("AWS_ENDPOINT_URL", "http://127.0.0.1:1")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	s := &daemon.Server{StateDir: t.TempDir()}
+	providersDir := filepath.Join(s.StateDir, "providers")
+	if err := os.MkdirAll(providersDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(providersDir, "aws.json"), []byte(`{"profile":"console"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := s.LocalHandler()
+	const action = `aws login --profile "console"`
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPost, "/providers/aws/check", `{"profile":"console"}`},
+		{http.MethodPost, "/providers/aws/perms", `{"profile":"console"}`},
+		{http.MethodGet, "/providers/aws/networks?profile=console", ""},
+		{http.MethodPut, "/providers/aws", `{"profile":"console"}`},
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), action) {
+			t.Errorf("%s %s: HTTP %d, %s", tc.method, tc.path, rec.Code, rec.Body)
+		}
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/providers", nil))
+	var providers []api.Provider
+	if err := json.NewDecoder(rec.Body).Decode(&providers); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range providers {
+		if p.Name == "aws" {
+			if !p.Configured || p.OK || !p.NeedsSignIn || p.Profile != "console" || !strings.Contains(p.Error, action) {
+				t.Errorf("AWS provider health: %+v", p)
+			}
+			return
+		}
+	}
+	t.Fatal("missing AWS provider")
 }

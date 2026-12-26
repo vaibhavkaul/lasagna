@@ -53,12 +53,12 @@ func TestMachineStagesResumeAfterTheDoneOnes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m := newMachineRecord("zesty-orzo", 30)
+	m := newMachineRecord("zesty-orzo", 30, "")
 	m.stage(api.StageInstall).State = api.StageDone
 	m.stage(api.StageConnect).State = api.StageFailed
 	s.saveBox("sb-1", boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: m})
 
-	s.runMachine("sb-1")
+	s.runMachine("sb-1", false)
 
 	if n := runs.Load(); n != 0 {
 		t.Fatalf("the install ran again (%d commands)", n)
@@ -98,7 +98,7 @@ func TestSaveBoxKeepsTheMachine(t *testing.T) {
 	s := &Server{StateDir: t.TempDir()}
 	stale := boxRecord{Provider: "daytona", Phase: api.PhaseCreating}
 	s.saveBox("sb-1", stale)
-	s.updateBox("sb-1", func(r *boxRecord) { r.Role, r.Machine = api.RoleMachine, newMachineRecord("zesty-orzo", 30) })
+	s.updateBox("sb-1", func(r *boxRecord) { r.Role, r.Machine = api.RoleMachine, newMachineRecord("zesty-orzo", 30, "") })
 	stale.Phase = api.PhaseReady
 	s.saveBox("sb-1", stale)
 	if r, _ := s.boxRecord("sb-1"); !r.isMachine() || r.Phase != api.PhaseReady {
@@ -145,7 +145,7 @@ func TestLifecycleLeavesBuildBoxesAlone(t *testing.T) {
 	if len(box.calls) != 0 {
 		t.Fatalf("build box: %v", box.calls)
 	}
-	m := newMachineRecord("zesty-orzo", 30)
+	m := newMachineRecord("zesty-orzo", 30, "")
 	m.LastBusy = long.Unix()
 	s.upsertBox("mach-1", func(r *boxRecord) { *r = boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: m} })
 	s.lifeTick("mach-1", time.Now())
@@ -170,7 +170,7 @@ func TestAsleepMachineWakesForAWorkflow(t *testing.T) {
 	nodeWorksMu.Unlock()
 	t.Cleanup(func() { nodeWorksMu.Lock(); delete(nodeWorksBy, s); nodeWorksMu.Unlock() })
 	s.upsertBox("mach-1", func(r *boxRecord) {
-		*r = boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: newMachineRecord("zesty-orzo", 30)}
+		*r = boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: newMachineRecord("zesty-orzo", 30, "")}
 	})
 	s.markAsleep("mach-1", "zesty-orzo")
 	rec, _ := s.boxRecord("mach-1")
@@ -213,7 +213,7 @@ func TestStartingWorksBlockedOnSignInDontKeepAMachineAwake(t *testing.T) {
 		sleeps bool
 	}{{api.SignInDone, false}, {api.SignInNone, true}, {api.SignInFailed, true}} {
 		box.calls = nil
-		m := newMachineRecord("zesty-orzo", 30)
+		m := newMachineRecord("zesty-orzo", 30, "")
 		m.LastBusy = time.Now().Add(-2 * time.Hour).Unix()
 		m.SignIn.Claude.State = c.claude
 		s.upsertBox("mach-1", func(r *boxRecord) { *r = boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: m} })
@@ -242,7 +242,7 @@ func TestUnreachableSignInProbeKeepsWhatWasKnown(t *testing.T) {
 	if err := s.keys().Save("daytona", "sample-key"); err != nil {
 		t.Fatal(err)
 	}
-	m := newMachineRecord("zesty-orzo", 30)
+	m := newMachineRecord("zesty-orzo", 30, "")
 	m.stage(api.StageSignIn).State = api.StageDone
 	m.SignIn.GitHub, m.SignIn.Claude = api.SignIn{State: api.SignInDone}, api.SignIn{State: api.SignInDone}
 	s.saveBox("sb-1", boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: m})
@@ -350,5 +350,55 @@ func TestTmuxEnvKeepsTheTokenOffTheCommandLine(t *testing.T) {
 	s, _ := os.ReadFile(sourced)
 	if strings.Contains(string(a), "made-up-token-123") || string(s) != "set-environment -g CLAUDE_CODE_OAUTH_TOKEN 'made-up-token-123'\n" {
 		t.Fatalf("tmux was run with %q and read %q", a, s)
+	}
+}
+
+func TestMachineAgentPersistedOnRetry(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "lasagna.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := &Server{Store: db, StateDir: dir}
+	for _, agent := range []string{"", "claude", "muse", "codex"} {
+		id := "machine-" + agent
+		want := agent
+		if want == "" {
+			want = "claude"
+		}
+		s.upsertBox(id, func(r *boxRecord) {
+			*r = boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: newMachineRecord(id, 30, agent)}
+		})
+		s.saveBox(id, boxRecord{Provider: "daytona", Phase: api.PhaseReady})
+		got := s.machineSetup("daytona", id)
+		if got.Agent != want || got.SignIn.Agent(want).State != api.SignInNone {
+			t.Fatalf("agent %q: %+v", agent, got)
+		}
+		if err := s.checkMachineAgent(id, ""); err != nil {
+			t.Errorf("retry with an old client: %v", err)
+		}
+		if err := s.checkMachineAgent(id, want); err != nil {
+			t.Errorf("retry %s: %v", want, err)
+		}
+		other := "muse"
+		if want == other {
+			other = "codex"
+		}
+		if err := s.checkMachineAgent(id, other); err == nil {
+			t.Errorf("silently switched from %s to %s", want, other)
+		}
+	}
+}
+
+func TestRejectUnsupportedMachineAgentBeforeProvisioning(t *testing.T) {
+	s := &Server{StateDir: t.TempDir()}
+	for _, agent := range []string{"agy", "unrecognized", "codex; echo bad"} {
+		for _, req := range []api.MakeMachine{{Provider: "ssh", Alias: "box"}, {Provider: "daytona", ID: "box"}, {Provider: "daytona", New: &api.NewMachine{}}} {
+			req.Agent = agent
+			if _, err := s.MakeMachine(context.Background(), req); err == nil || !strings.Contains(err.Error(), "claude, muse or codex") {
+				t.Fatalf("invalid selection %q: %v", agent, err)
+			}
+		}
 	}
 }

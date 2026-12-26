@@ -20,6 +20,9 @@ func TestNewer(t *testing.T) {
 		{"v0.2.0", "v0.10.0", false, true},
 		{"v1.0.0", "0.9.9", true, true},
 		{"v0.1.1", "dev", false, false},
+		{"v0.8.1", "v0.8.1-rc.1", true, true},
+		{"v0.8.0", "v0.8.1-rc.1", false, true},
+		{"v0.8.1-rc.10", "v0.8.1-rc.2", true, true},
 		{"3.4", "3.3", true, true},
 		{"0.17.9", "0.18", false, true},
 	} {

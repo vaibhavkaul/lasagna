@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -16,20 +17,22 @@ import (
 
 const machineUsage = `usage: lasagna machine <command>
 Cloud Lasagna machines: boxes at a provider, or hosts from ~/.ssh/config, that agents run on.
+For make, new and add-ssh, choose --agent claude|muse|codex. Without it,
+Lasagna asks in a terminal and defaults to Claude in scripts.
 
   ls                                   the cloud Lasagna machines and how far each got
   adoptable                            boxes in your providers' accounts that can become machines
   ssh-hosts                            hosts in ~/.ssh/config
-  make <provider> <id> [--sleep N]     make a build box (or adopt another box) a Lasagna machine
-  new <provider> [--name N] [--vcpu 2] [--memory 4] [--sleep N]
+  make <provider> <id> [--sleep N] [--agent A]     make a build box (or adopt another box) a Lasagna machine
+  new <provider> [--agent A] [--name N] [--vcpu 2] [--memory 4] [--sleep N]
                                        make a new box as a Lasagna machine
-  add-ssh <alias> [--fingerprint F]    a host from ~/.ssh/config as a Lasagna machine, once
+  add-ssh <alias> [--agent A] [--fingerprint F]    a host from ~/.ssh/config as a Lasagna machine, once
                                        you confirm its host key's fingerprint
   status <name> [--json] [--wait]      its stages, connection and sign-ins (--wait: until it
                                        needs you or fails)
   resume <name>                        run its stages again from the first that isn't done
-  signin <name> github|claude [--token-file F] [--api-key]
-                                       start a sign-in on it: prints GitHub's code or Claude's link
+  signin <name> github|claude|muse|codex [--token-file F] [--api-key]
+                                       start device sign-in or Claude's web flow (tokens for GitHub or Claude only)
   claude-code <name> <code>            the code Claude's sign-in page showed
   check <name>                         run the setup checks there
   fix <name> <check>                   run a failing check's fix there
@@ -38,6 +41,22 @@ Cloud Lasagna machines: boxes at a provider, or hosts from ~/.ssh/config, that a
   sleep-after <name> <minutes>         how long after its works go idle it sleeps
   destroy <name>                       sign it out, then delete it (an SSH host is only forgotten)
 `
+
+func machineAgent(value string) (string, error) {
+	if value == "" && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd())) {
+		fmt.Fprint(os.Stderr, "Which agent should Lasagna install? [claude] / muse / codex: ")
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil {
+			return "", err
+		}
+		value = line
+	}
+	value = strings.ToLower(strings.TrimSpace(value))
+	if api.MachineAgentName(value) == "" {
+		return "", errors.New("choose --agent claude, muse or codex")
+	}
+	return value, nil
+}
 
 func runMachine(args []string) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
@@ -84,38 +103,53 @@ func runMachine(args []string) error {
 		return nil
 	case "make":
 		fs := flag.NewFlagSet("make", flag.ContinueOnError)
+		agent := fs.String("agent", "", "install claude, muse or codex")
 		sleep := fs.Int("sleep", 0, "minutes after its works go idle before it sleeps")
 		pos, err := parseMixed(fs, rest)
 		if err != nil || len(pos) != 2 {
-			return errors.New("usage: lasagna machine make <provider> <id> [--sleep N]")
+			return errors.New("usage: lasagna machine make <provider> <id> [--sleep N] [--agent A]")
 		}
-		ms, err := c.MakeMachine(api.MakeMachine{Provider: pos[0], ID: pos[1], SleepMinutes: *sleep})
+		selected, err := machineAgent(*agent)
+		if err != nil {
+			return err
+		}
+		ms, err := c.MakeMachine(api.MakeMachine{Agent: selected, Provider: pos[0], ID: pos[1], SleepMinutes: *sleep})
 		return printSetup(ms, err)
 	case "new":
 		fs := flag.NewFlagSet("new", flag.ContinueOnError)
+		agent := fs.String("agent", "", "install claude, muse or codex")
 		name := fs.String("name", "", "its name")
 		vcpu := fs.Int("vcpu", 2, "vCPUs")
 		mem := fs.Int("memory", 4, "memory in GiB")
 		sleep := fs.Int("sleep", 0, "minutes after its works go idle before it sleeps")
 		pos, err := parseMixed(fs, rest)
 		if err != nil || len(pos) != 1 {
-			return errors.New("usage: lasagna machine new <provider> [--name N] [--vcpu 2] [--memory 4]")
+			return errors.New("usage: lasagna machine new <provider> [--agent A] [--name N] [--vcpu 2] [--memory 4]")
 		}
-		ms, err := c.MakeMachine(api.MakeMachine{Provider: pos[0], SleepMinutes: *sleep,
+		selected, err := machineAgent(*agent)
+		if err != nil {
+			return err
+		}
+		ms, err := c.MakeMachine(api.MakeMachine{Agent: selected, Provider: pos[0], SleepMinutes: *sleep,
 			New: &api.NewMachine{Name: *name, VCPU: *vcpu, MemoryGiB: *mem}})
 		return printSetup(ms, err)
 	case "add-ssh":
 		fs := flag.NewFlagSet("add-ssh", flag.ContinueOnError)
+		agent := fs.String("agent", "", "install claude, muse or codex")
 		fp := fs.String("fingerprint", "", "the host key's SHA256 fingerprint, checked beforehand (instead of asking)")
 		pos, err := parseMixed(fs, rest)
 		if err != nil || len(pos) != 1 {
-			return errors.New("usage: lasagna machine add-ssh <alias> [--fingerprint SHA256:...]")
+			return errors.New("usage: lasagna machine add-ssh <alias> [--agent A] [--fingerprint SHA256:...]")
+		}
+		selected, err := machineAgent(*agent)
+		if err != nil {
+			return err
 		}
 		key, err := confirmHostKey(c, pos[0], *fp)
 		if err != nil {
 			return err
 		}
-		ms, err := c.MakeMachine(api.MakeMachine{Provider: "ssh", Alias: pos[0], HostKey: key})
+		ms, err := c.MakeMachine(api.MakeMachine{Agent: selected, Provider: "ssh", Alias: pos[0], HostKey: key})
 		return printSetup(ms, err)
 	}
 	if len(rest) == 0 {
@@ -157,7 +191,13 @@ func runMachine(args []string) error {
 		apiKey := fs.Bool("api-key", false, "with --token-file for claude: it's an ANTHROPIC_API_KEY")
 		pos, err := parseMixed(fs, rest)
 		if err != nil || len(pos) != 1 {
-			return errors.New("usage: lasagna machine signin <name> github|claude [--token-file F] [--api-key]")
+			return errors.New("usage: lasagna machine signin <name> github|claude|muse|codex [--token-file F] [--api-key]")
+		}
+		if pos[0] != "github" && (pos[0] == "" || api.MachineAgentName(pos[0]) == "") {
+			return errors.New("sign in to github, claude, muse or codex")
+		}
+		if (*tokenFile != "" || *apiKey) && (pos[0] == "codex" || pos[0] == "muse") {
+			return errors.New("use device sign-in for " + pos[0])
 		}
 		req := api.StartSignIn{}
 		if *tokenFile != "" {
@@ -351,7 +391,8 @@ func printSetup(ms api.MachineSetup, err error) error {
 			}
 		}
 	}
-	fmt.Printf("  github: %s %s   claude: %s %s\n", ms.SignIn.GitHub.State, ms.SignIn.GitHub.Account, ms.SignIn.Claude.State, ms.SignIn.Claude.Account)
+	agent := ms.SignIn.Agent(ms.Agent)
+	fmt.Printf("  github: %s %s   %s: %s %s\n", ms.SignIn.GitHub.State, ms.SignIn.GitHub.Account, strings.ToLower(api.MachineAgentName(ms.Agent)), agent.State, agent.Account)
 	if ms.SignIn.GitHub.Code != "" {
 		fmt.Printf("  GitHub: enter %s at %s\n", ms.SignIn.GitHub.Code, ms.SignIn.GitHub.URL)
 	}

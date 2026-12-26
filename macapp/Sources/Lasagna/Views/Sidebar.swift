@@ -13,9 +13,10 @@ struct Sidebar: View {
         VStack(spacing: 0) {
             // The window's buttons sit at the top left; the name goes after them.
             HStack(spacing: 8) {
-                Spacer().frame(width: 72)
+                Spacer().frame(width: 65)
                 LasagnaMark()
                 Text("Lasagna")
+                    .lineLimit(1).minimumScaleFactor(0.8)
                     .font(.ui(size: 14, weight: .semibold))
                     .foregroundStyle(Palette.titleFG ?? Palette.text)
                 Spacer()
@@ -37,6 +38,7 @@ struct Sidebar: View {
                         .textFieldStyle(.plain)
                         .font(.ui(size: 13))
                         .focused($searching)
+                        .accessibilityLabel("Search works")
                 }
                 .padding(.horizontal, 9)
                 .frame(height: 30)
@@ -44,6 +46,7 @@ struct Sidebar: View {
                 IconButton(symbol: "rectangle.stack.badge.plus", help: "New area") { store.openAreaEditor() }
                     .accessibilityLabel("New area")
                 IconButton(symbol: "square.and.pencil", help: "New work (⌘N)") { store.sheet = .newWork }
+                    .accessibilityLabel("New work")
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 6)
@@ -96,9 +99,9 @@ struct Sidebar: View {
             Rectangle().fill(Palette.border).frame(height: 1)
             VStack(spacing: 1) {
                 UpdateFootRow()
-                FootRow(symbol: "checkmark.circle", title: "Completed", help: "Completed works") {
+                FootRow(symbol: "checkmark.circle", title: "Completed", help: "Completed works", active: store.mainPage == .completed) {
                     Text("\(store.completedCount)").foregroundStyle(Palette.faint)
-                } action: { store.sheet = .history }
+                } action: { store.openCompleted() }
                 FootRow(symbol: WorkflowSymbol.name, title: "Workflows",
                         help: "Workflows · \(store.workflowsOn) on", active: store.showWorkflows) {
                     Text(store.workflowsOn == 0 ? "" : "\(store.workflowsOn) on").foregroundStyle(Palette.faint)
@@ -108,13 +111,9 @@ struct Sidebar: View {
                         help: "Review profiles · simulations of how the people you work with review", active: store.showTeammates) {
                     Text(store.teammates.isEmpty ? "" : "\(store.teammates.count)").foregroundStyle(Palette.faint)
                 } action: { store.openTeammates() }
-                SettingsLink {
-                    FootLabel(symbol: "gearshape", title: "Settings", active: false) {
-                        Text("⌘,").foregroundStyle(Palette.faint)
-                    }
-                }
-                .buttonStyle(.plain)
-                .help("Settings (⌘,)")
+                FootRow(symbol: "gearshape", title: "Settings", help: "Settings (⌘,)", active: store.mainPage == .settings) {
+                    Text("⌘,").foregroundStyle(Palette.faint)
+                } action: { store.openSettings() }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 8)

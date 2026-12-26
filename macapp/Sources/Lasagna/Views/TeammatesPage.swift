@@ -80,63 +80,182 @@ struct BotBadge: View {
     }
 }
 
-/// The Review profiles page (Teammates in code): how the people the user works with review and write
-/// code, as cards; one opens as a profile.
+/// Review profiles and their creation form share the page's detail area.
 struct TeammatesPage: View {
     @Environment(AppStore.self) private var store
     @State private var adding = false
+    @State private var query = ""
+    @State private var action: ProfileAction?
+
+    private enum ProfileAction: Equatable {
+        case refresh(String), pickWork(String)
+
+        var login: String {
+            switch self {
+            case .refresh(let login), .pickWork(let login): login
+            }
+        }
+    }
 
     static let privacy = "Built only from what your GitHub login can already see, and kept on this Mac. Profiles describe how someone reviews and writes code; they don't rate anyone. What a profile says is simulated: it is never posted anywhere as the person."
 
-    var body: some View {
-        ScrollView {
-            Group {
-                if let login = store.openTeammate, let t = store.teammate(login) {
-                    TeammateProfile(teammate: t)
-                } else {
-                    list
-                }
-            }
-            .frame(maxWidth: 840, alignment: .leading)
-            .padding(.horizontal, 24)
-            .padding(.top, 20)
-            .padding(.bottom, 32)
-            .frame(maxWidth: .infinity, alignment: .center)
+    private var matches: [Teammate] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "@"))
+        guard !term.isEmpty else { return store.teammates }
+        return store.teammates.filter {
+            $0.display.localizedCaseInsensitiveContains(term) || $0.login.localizedCaseInsensitiveContains(term)
         }
-        .padding(.top, Theme.topBar - 20)
-        .background(Palette.canvas)
-        .sheet(isPresented: $adding) { AddTeammateSheet() }
     }
 
-    private var list: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .top, spacing: Theme.large) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Review profiles").font(.ui(size: 22, weight: .semibold)).foregroundStyle(Palette.text)
-                    Text("Simulations of how the people you work with review and write code, built from their GitHub history. Lasagna uses them when your agents plan, and for a take on your work based on how they usually review.")
-                        .font(.ui(size: 13)).foregroundStyle(Palette.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+    var body: some View {
+        PageNavigation(title: "Review profiles", prompt: "Search profiles", query: $query, back: { store.closePage() }) {
+            if let first = matches.first { select(first.login) }
+        } sidebar: {
+            sidebar
+        } detail: {
+            GeometryReader { proxy in
+                ScrollView {
+                    detail
+                        .frame(maxWidth: 820, alignment: .leading)
+                        .padding(.horizontal, proxy.size.width < 500 ? 20 : 34)
+                        .padding(.vertical, 25)
+                        .frame(maxWidth: .infinity)
                 }
-                Spacer()
-                Button { adding = true } label: { Label("Add review profile", systemImage: "plus") }
-                    .buttonStyle(LasagnaButton(kind: .primary))
-                    .help("Build a profile from someone's GitHub reviews and PRs")
             }
+        }
+        .onChange(of: store.openTeammate) { _, login in
+            if login != nil { adding = false }
+            if action?.login != login { action = nil }
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            PageNavigationRow(active: !adding && store.openTeammate == nil, action: { select(nil) }) {
+                Image(systemName: TeammateSymbol.name).frame(width: 20).accessibilityHidden(true)
+                Text("Overview")
+            }
+            ForEach(matches) { teammate in
+                let selected = store.openTeammate?.caseInsensitiveCompare(teammate.login) == .orderedSame
+                PageNavigationRow(active: !adding && selected, action: { select(teammate.login) }) {
+                    TeammateAvatar(login: teammate.login, name: teammate.name, has: teammate.hasAvatar,
+                                   size: 20, url: teammate.avatarUrl)
+                        .accessibilityHidden(true)
+                    Text(teammate.display).lineLimit(1).truncationMode(.middle)
+                }
+                .help("@\(teammate.login)")
+                .accessibilityLabel(Teammate.profile(teammate.display))
+            }
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && matches.isEmpty {
+                Text("No matching profiles")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+            }
+            PageNavigationRow(active: adding, action: addProfile) {
+                Image(systemName: "plus").frame(width: 20).accessibilityHidden(true)
+                Text("Add profile")
+            }
+        }
+    }
+
+    @ViewBuilder private var detail: some View {
+        if let login = store.openTeammate {
+            if let teammate = store.teammate(login) {
+                if action == .refresh(teammate.login) {
+                    RefreshTeammateSheet(teammate: teammate, onFinish: {
+                        if action == .refresh(teammate.login) { action = nil }
+                    })
+                        .id(teammate.login)
+                } else if action == .pickWork(teammate.login) {
+                    PickWorkSheet(teammate: teammate, onFinish: { action = nil })
+                        .id(teammate.login)
+                } else {
+                    TeammateProfile(teammate: teammate,
+                                    onRefresh: { action = .refresh(teammate.login) },
+                                    onPickWork: { action = .pickWork(teammate.login) })
+                        .id(teammate.login)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 18) {
+                    ProfilePageHeading(title: "Review profile", summary: "@\(login)")
+                    EmptyNote(symbol: TeammateSymbol.name, title: "Profile unavailable",
+                              detail: "Open Overview to see the profiles available on this Mac.")
+                        .frame(maxWidth: .infinity)
+                        .surface(Palette.card, radius: 12)
+                }
+            }
+        } else if adding {
+            AddTeammateSheet(onCancel: { select(nil) }, onBuilt: { login in
+                if adding {
+                    query = ""
+                    select(login)
+                }
+            })
+        } else {
+            overview
+        }
+    }
+
+    private var overview: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            ProfilePageHeading(title: "Review profiles",
+                               summary: "Simulate how the people you work with review and write code. Pair a Claude Code work with a profile for review notes, or ask a profile for a take on a work.")
+            Button(action: addProfile) { Label("Add profile", systemImage: "plus") }
+                .buttonStyle(LasagnaButton(kind: .primary))
+                .help("Build a profile from someone's GitHub reviews and pull requests")
             if store.teammates.isEmpty {
                 EmptyNote(symbol: TeammateSymbol.name, title: "No review profiles yet",
-                          detail: "Add the people who review your PRs. Lasagna reads how they review and write code and keeps it as a profile you can edit.")
+                          detail: "Add someone who reviews your pull requests to create a profile you can edit.")
                     .frame(maxWidth: .infinity)
                     .surface(Palette.card, radius: 12)
-            }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)],
-                      alignment: .leading, spacing: 12) {
-                ForEach(store.teammates) { t in
-                    TeammateCard(teammate: t)
+            } else if matches.isEmpty {
+                EmptyNote(symbol: "magnifyingglass", title: "No matching profiles",
+                          detail: "Search by name or GitHub username.")
+                    .frame(maxWidth: .infinity)
+                    .surface(Palette.card, radius: 12)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 290), spacing: 12, alignment: .top)],
+                          alignment: .leading, spacing: 12) {
+                    ForEach(matches) { teammate in
+                        TeammateCard(teammate: teammate, onRefresh: {
+                            select(teammate.login)
+                            action = .refresh(teammate.login)
+                        })
+                    }
                 }
             }
             Text(Self.privacy).font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func addProfile() {
+        store.openTeammate = nil
+        action = nil
+        adding = true
+    }
+
+    private func select(_ login: String?) {
+        adding = false
+        action = nil
+        store.openTeammate = login
+    }
+}
+
+private struct ProfilePageHeading: View {
+    let title: String
+    let summary: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.ui(size: 24, weight: .bold)).foregroundStyle(Palette.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text(summary).font(.ui(size: 13)).foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -145,8 +264,8 @@ struct TeammatesPage: View {
 struct TeammateCard: View {
     @Environment(AppStore.self) private var store
     let teammate: Teammate
+    let onRefresh: () -> Void
     @State private var hovering = false
-    @State private var refreshing = false
 
     var body: some View {
         let t = teammate
@@ -155,8 +274,9 @@ struct TeammateCard: View {
                 TeammateAvatar(login: t.login, name: t.name, has: t.hasAvatar, url: t.avatarUrl)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(Teammate.profile(t.display)).font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)
-                    Text("@\(t.login)" + (t.repoNames.isEmpty ? "" : " · " + t.repoNames))
-                        .font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1)
+                        .help(Teammate.profile(t.display))
+                    let scope = "@\(t.login)" + (t.repoNames.isEmpty ? "" : " · " + t.repoNames)
+                    Text(scope).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1).help(scope)
                 }
                 Spacer(minLength: 6)
                 if !t.isBuilding, let d = t.updatedDate {
@@ -203,16 +323,16 @@ struct TeammateCard: View {
         .onTapGesture { if !t.isBuilding { store.openTeammate = t.login } }
         .contextMenu {
             Button("Open Profile") { store.openTeammate = t.login }
-            Button("Refresh…") { refreshing = true }.disabled(t.isBuilding)
+            Button("Refresh…", action: onRefresh).disabled(t.isBuilding)
             Button("Refresh Now") { store.refreshTeammate(t.login) }.disabled(t.isBuilding)
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .sheet(isPresented: $refreshing) { RefreshTeammateSheet(teammate: t) }
+        .accessibilityAction { store.openTeammate = t.login }
     }
 
     private func refresh(_ t: Teammate) {
-        if NSEvent.modifierFlags.contains(.option) { store.refreshTeammate(t.login) } else { refreshing = true }
+        if NSEvent.modifierFlags.contains(.option) { store.refreshTeammate(t.login) } else { onRefresh() }
     }
 }
 
@@ -273,24 +393,23 @@ struct ChipFlow: Layout {
 struct TeammateProfile: View {
     @Environment(AppStore.self) private var store
     let teammate: Teammate
+    let onRefresh: () -> Void
+    let onPickWork: () -> Void
     @State private var confirmRemove = false
-    @State private var picking = false
-    @State private var refreshing = false
 
     var body: some View {
         let t = teammate
         VStack(alignment: .leading, spacing: 18) {
-            Button { store.openTeammate = nil } label: {
-                Label("Review profiles", systemImage: "chevron.left").font(.ui(size: 12, weight: .medium))
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(Palette.muted)
             header(t)
             if let b = t.build {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Building profile: " + b.message).font(.ui(size: 12)).foregroundStyle(Palette.warning)
                     ProgressBar(fraction: b.fraction)
+                    Button("Stop") { store.stopTeammate(t.login) }
+                        .buttonStyle(LasagnaButton())
                 }
+                .padding(14)
+                .surface(Palette.card, radius: 12)
             }
             if let e = t.error, !e.isEmpty, !t.isBuilding {
                 HStack(spacing: 10) {
@@ -299,10 +418,11 @@ struct TeammateProfile: View {
                     Button("Refresh…") { refresh(t) }
                         .buttonStyle(LasagnaButton(kind: .secondary))
                         .controlSize(.small)
+                        .fixedSize()
                 }
             }
             ProfileSectionView(teammate: t, section: ProfileSection.asks, title: "What \(t.firstName) asks for in reviews", ranked: true)
-            HStack(alignment: .top, spacing: 12) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 290), spacing: 12, alignment: .top)], spacing: 12) {
                 ProfileSectionView(teammate: t, section: ProfileSection.style, title: "How \(t.firstName) writes code", ranked: false)
                 ProfileSectionView(teammate: t, section: ProfileSection.blocks, title: "Has blocked a PR for", ranked: false)
             }
@@ -315,46 +435,48 @@ struct TeammateProfile: View {
         } message: {
             Text("Their profile and your edits to it are deleted from this Mac, and they come off every work's reviewers.")
         }
-        .sheet(isPresented: $picking) { PickWorkSheet(teammate: t) }
-        .sheet(isPresented: $refreshing) { RefreshTeammateSheet(teammate: t) }
     }
 
-    /// Opens the refresh sheet; option-click builds again as it is.
+    /// Option-click refreshes with the saved settings.
     private func refresh(_ t: Teammate) {
-        if NSEvent.modifierFlags.contains(.option) { store.refreshTeammate(t.login) } else { refreshing = true }
+        if NSEvent.modifierFlags.contains(.option) { store.refreshTeammate(t.login) } else { onRefresh() }
     }
 
     private func header(_ t: Teammate) -> some View {
-        HStack(alignment: .center, spacing: 14) {
-            TeammateAvatar(login: t.login, name: t.name, has: t.hasAvatar, size: 52, url: t.avatarUrl)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(Teammate.possessive(t.display) + " review profile").font(.ui(size: 22, weight: .semibold)).foregroundStyle(Palette.text)
-                Text(subtitle(t)).font(.ui(size: 12)).foregroundStyle(Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 14) {
+                TeammateAvatar(login: t.login, name: t.name, has: t.hasAvatar, size: 48, url: t.avatarUrl)
+                    .accessibilityHidden(true)
+                ProfilePageHeading(title: Teammate.possessive(t.display) + " review profile", summary: subtitle(t))
+            }
+            if !t.settings.isEmpty {
                 Text(t.settings).font(.ui(size: 12)).foregroundStyle(Palette.faint)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 12)
-            Button("Refresh…") { refresh(t) }
-                .buttonStyle(LasagnaButton(kind: .secondary))
-                .disabled(t.isBuilding)
-                .help("Change how far back and which repos, then read their reviews and PRs again (option-click: as it is; also every two weeks)")
-            Button("Get a take on a work…") { picking = true }
-                .buttonStyle(LasagnaButton(kind: .primary))
-                .disabled(!t.hasProfile)
-            Menu {
-                Button("Refresh now") { store.refreshTeammate(t.login) }.disabled(t.isBuilding)
-                Button("Open on GitHub") { store.open("https://github.com/" + t.login) }
-                Divider()
-                Button("Remove \(Teammate.profile(t.firstName))…", role: .destructive) { confirmRemove = true }
-            } label: {
-                Image(systemName: "ellipsis").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.muted)
-                    .frame(width: 28, height: 28)
+            FlowLayout(spacing: 8, lineSpacing: 8) {
+                Button("Refresh…") { refresh(t) }
+                    .buttonStyle(LasagnaButton(kind: .secondary))
+                    .disabled(t.isBuilding)
+                    .help("Change the time range and repos before refreshing. Option-click to refresh with the saved settings.")
+                    .fixedSize()
+                Button("Get a take on a work…", action: onPickWork)
+                    .buttonStyle(LasagnaButton(kind: .primary))
+                    .disabled(!t.hasProfile)
+                    .fixedSize()
+                Menu {
+                    Button("Refresh now") { store.refreshTeammate(t.login) }.disabled(t.isBuilding)
+                    Button("Open on GitHub") { store.open("https://github.com/" + t.login) }
+                    Divider()
+                    Button("Remove \(Teammate.profile(t.firstName))…", role: .destructive) { confirmRemove = true }
+                } label: {
+                    Image(systemName: "ellipsis").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.muted)
+                        .frame(width: 28, height: 28)
+                }
+                .modifier(ThemedMenuStyle())
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("More options for \(Teammate.profile(t.display))")
             }
-            .modifier(ThemedMenuStyle())
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel("More")
         }
     }
 
@@ -436,14 +558,13 @@ struct ProfileSectionView: View {
                 }
                 let ev = l.evidence ?? []
                 if !ev.isEmpty {
-                    HStack(spacing: 4) {
+                    FlowLayout(spacing: 5, lineSpacing: 4) {
                         Text("e.g.").foregroundStyle(Palette.faint)
-                        ForEach(Array(ev.enumerated()), id: \.offset) { n, u in
+                        ForEach(Array(ev.enumerated()), id: \.offset) { _, u in
                             Button(Self.label(u)) { store.open(u) }
                                 .buttonStyle(.plain)
                                 .foregroundStyle(Palette.primary)
                                 .help(u)
-                            if n < ev.count - 1 { Text(",").foregroundStyle(Palette.faint) }
                         }
                     }
                     .font(.ui(size: 12))
@@ -467,7 +588,7 @@ struct ProfileSectionView: View {
 
     private func editor(save: @escaping () -> Void) -> some View {
         HStack(spacing: 6) {
-            TextField("", text: $draft, prompt: Text("A short line, e.g. Log every new error path").foregroundStyle(Palette.faint))
+            TextField("Profile line", text: $draft, prompt: Text("A short line, e.g. Log every new error path").foregroundStyle(Palette.faint))
                 .textFieldStyle(.plain)
                 .font(.ui(size: 13))
                 .padding(.horizontal, 8)
@@ -501,46 +622,69 @@ struct PickWorkSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let teammate: Teammate
+    var onFinish: (() -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Get a take from \(Teammate.profile(teammate.firstName))").font(.ui(size: 16, weight: .semibold)).foregroundStyle(Palette.text)
-            Text("Lasagna reads the work's plan, changes or PR, whichever it's at, against \(Teammate.possessive(teammate.firstName)) review profile: what \(teammate.firstName) usually asks for, simulated.")
-                .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
-            ScrollView {
-                VStack(spacing: 2) {
-                    ForEach(store.works) { w in
-                        let why = store.takeBlocker(w, teammate)
-                        Button {
-                            store.take(w.id, StartPreReview(login: teammate.login))
-                            dismiss()
-                            store.select(w.id)
-                        } label: {
-                            HStack(spacing: 8) {
-                                if let r = w.repoNames.first { RepoBadge(name: r) }
-                                Text(w.summary).font(.ui(size: 13)).foregroundStyle(Palette.text).lineLimit(1)
-                                Spacer()
-                                if let why { Text(why).font(.ui(size: 11)).foregroundStyle(Palette.faint).lineLimit(1) }
-                                else if let n = w.node { Text(n).font(.ui(size: 11)).foregroundStyle(Palette.node) }
-                            }
-                            .padding(.horizontal, 10).frame(height: 30)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(why != nil)
-                        .help(why ?? "")
-                    }
-                }
+        VStack(alignment: .leading, spacing: 18) {
+            ProfilePageHeading(title: "Get a take from \(Teammate.profile(teammate.firstName))",
+                               summary: "Lasagna reviews the work's plan, changes, or pull request using this profile.")
+            if onFinish != nil {
+                works
+            } else {
+                ScrollView { works }.frame(maxHeight: 320)
             }
-            .frame(maxHeight: 320)
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.buttonStyle(LasagnaButton(kind: .secondary)).keyboardShortcut(.cancelAction)
+                if let onFinish {
+                    Button("Cancel", action: onFinish).buttonStyle(LasagnaButton())
+                } else {
+                    Button("Cancel") { dismiss() }
+                        .buttonStyle(LasagnaButton())
+                        .keyboardShortcut(.cancelAction)
+                }
             }
         }
-        .padding(22)
-        .frame(width: 480)
-        .background(Palette.card)
+        .padding(onFinish == nil ? 22 : 0)
+        .frame(width: onFinish == nil ? 480 : nil)
+        .background(onFinish == nil ? Palette.card : .clear)
+    }
+
+    private var works: some View {
+        LazyVStack(spacing: 0) {
+            if store.works.isEmpty {
+                EmptyNote(symbol: "doc.text", title: "No works yet", detail: "Start a work to get a take on its plan or changes.")
+            }
+            ForEach(store.works) { work in
+                let why = store.takeBlocker(work, teammate)
+                Button {
+                    store.take(work.id, StartPreReview(login: teammate.login))
+                    if let onFinish { onFinish() } else { dismiss() }
+                    store.select(work.id)
+                } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        if let repo = work.repoNames.first { RepoBadge(name: repo) }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(work.summary).font(.ui(size: 13)).foregroundStyle(Palette.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let why {
+                                Text(why).font(.ui(size: 11)).foregroundStyle(Palette.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } else if let node = work.node {
+                                Text(node).font(.ui(size: 11)).foregroundStyle(Palette.node)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(why != nil)
+                if work.id != store.works.last?.id { Palette.border.frame(height: 1) }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .surface(Palette.card, radius: 12)
     }
 }
 
@@ -564,24 +708,59 @@ struct AddTeammateSheet: View {
     @State private var saveError: String?
     @State private var lookTask: Task<Void, Never>?
     private let live: Bool
+    private let onCancel: (() -> Void)?
+    private let onBuilt: ((String) -> Void)?
 
-    init(preview: TeammateLookup? = nil, login: String = "") {
+    init(preview: TeammateLookup? = nil, login: String = "",
+         onCancel: (() -> Void)? = nil, onBuilt: ((String) -> Void)? = nil) {
         _login = State(initialValue: preview?.login ?? login)
         _lookup = State(initialValue: preview)
         _picked = State(initialValue: Self.preselect(preview?.repos ?? []))
         live = preview == nil
+        self.onCancel = onCancel
+        self.onBuilt = onBuilt
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Add a review profile").font(.ui(size: 18, weight: .semibold)).foregroundStyle(Palette.text)
-                Text("Lasagna reads how someone reviews and writes code on GitHub and sums it up as a review profile you can edit. What it says later is simulated, never them.")
-                    .font(.ui(size: 13)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+            ProfilePageHeading(title: "Add a review profile",
+                               summary: "Build an editable simulation from someone's GitHub reviews and pull requests.")
+            inputs
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .surface(Palette.card, radius: 12)
+                .disabled(saving)
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "lock").font(.ui(size: 12)).foregroundStyle(Palette.muted).accessibilityHidden(true)
+                Text("Claude Code builds the profile from reviews and pull requests your GitHub CLI login can access. The profile stays on this Mac.")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             }
+            if let error = saveError { ErrorText(error) }
+            HStack {
+                Spacer()
+                if let onCancel {
+                    Button("Cancel", action: onCancel).buttonStyle(LasagnaButton())
+                } else {
+                    Button("Cancel") { dismiss() }
+                        .buttonStyle(LasagnaButton())
+                        .keyboardShortcut(.cancelAction)
+                }
+                Button(saving ? "Starting…" : "Build profile", action: save)
+                    .buttonStyle(LasagnaButton(kind: .primary))
+                    .disabled(!canSave)
+            }
+        }
+        .padding(onCancel == nil ? 24 : 0)
+        .frame(width: onCancel == nil ? 560 : nil)
+        .background(onCancel == nil ? Palette.card : .clear)
+        .onDisappear { lookTask?.cancel() }
+    }
+
+    private var inputs: some View {
+        VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("GitHub username").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.text2)
-                TextField("", text: $login, prompt: Text("e.g. dortiz").foregroundStyle(Palette.faint))
+                TextField("GitHub username", text: $login, prompt: Text("e.g. dortiz").foregroundStyle(Palette.faint))
                     .textFieldStyle(.plain)
                     .font(.ui(size: 14))
                     .padding(.horizontal, 10)
@@ -597,7 +776,7 @@ struct AddTeammateSheet: View {
                         ForEach(l.repos.filter { !$0.repo.isEmpty }) { r in chip(r.name, on: picked.contains(r.name)) { toggle(r.name) } }
                         ForEach(others, id: \.self) { o in chip(o, on: picked.contains(o)) { toggle(o) } }
                         if addingOther {
-                            TextField("", text: $other, prompt: Text("owner/name").foregroundStyle(Palette.faint))
+                            TextField("Repository name", text: $other, prompt: Text("owner/name").foregroundStyle(Palette.faint))
                                 .textFieldStyle(.plain).font(.ui(size: 12))
                                 .padding(.horizontal, 8).frame(width: 150, height: 26)
                                 .surface(Palette.canvas, radius: 7, stroke: Palette.input)
@@ -612,7 +791,7 @@ struct AddTeammateSheet: View {
                         }
                     }
                 }
-                HStack(alignment: .top, spacing: 28) {
+                FlowLayout(spacing: 24, lineSpacing: 12) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Learn from").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.text2)
                         Toggle("Their review comments", isOn: $comments).toggleStyle(.checkbox)
@@ -630,31 +809,7 @@ struct AddTeammateSheet: View {
                     }
                 }
             }
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "lock").font(.ui(size: 12)).foregroundStyle(Palette.muted)
-                Text("Uses your **gh** login, so only what you can already see. The profile stays on this Mac. A few minutes and one Claude pass.")
-                    .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .surface(Palette.raised, radius: 8, stroke: .clear)
-            if let e = saveError {
-                ErrorText(e)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }
-                    .buttonStyle(LasagnaButton(kind: .secondary))
-                    .keyboardShortcut(.cancelAction)
-                Button(saving ? "Starting…" : "Build profile", action: save)
-                    .buttonStyle(LasagnaButton(kind: .primary))
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!canSave)
-            }
         }
-        .padding(24)
-        .frame(width: 560)
-        .background(Palette.card)
     }
 
     private var canSave: Bool { lookup != nil && !picked.isEmpty && (comments || prs) && !saving }
@@ -674,10 +829,11 @@ struct AddTeammateSheet: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(l.name.nonEmpty ?? l.login).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
                     Text("In \(shared) \(shared == 1 ? "repo" : "repos") you work in · reviewed \(l.reviewed) PRs, opened \(l.authored) in \(Self.range(l.since))")
-                        .font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
+                        .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                Label("Found", systemImage: "checkmark.circle.fill").font(.ui(size: 12, weight: .semibold)).foregroundStyle(Palette.success)
+                Label("Found", systemImage: "checkmark.circle.fill")
+                    .font(.ui(size: 12, weight: .semibold)).foregroundStyle(Palette.success).fixedSize()
             }
             .padding(10)
             .surface(Palette.raised, radius: 10, stroke: .clear)
@@ -727,11 +883,11 @@ struct AddTeammateSheet: View {
         lookup = nil
         lookError = nil
         guard !v.isEmpty else { looking = false; return }
+        looking = true
         lookTask = Task {
             if !now { try? await Task.sleep(for: .milliseconds(600)) }
             if Task.isCancelled { return }
-            looking = true
-            defer { looking = false }
+            defer { if !Task.isCancelled { looking = false } }
             do {
                 let l = try await store.client.lookUpTeammate(v, since: since)
                 if Task.isCancelled { return }
@@ -744,14 +900,15 @@ struct AddTeammateSheet: View {
     }
 
     private func save() {
-        guard let l = lookup else { return }
+        guard canSave, let l = lookup else { return }
+        let request = AddTeammate(login: l.login, repos: Array(picked).sorted(), since: since, comments: comments, prs: prs)
         saving = true
         saveError = nil
         Task {
             defer { saving = false }
             do {
-                try await store.addTeammate(AddTeammate(login: l.login, repos: Array(picked).sorted(), since: since, comments: comments, prs: prs))
-                dismiss()
+                try await store.addTeammate(request)
+                if let onBuilt { onBuilt(l.login) } else { dismiss() }
             } catch {
                 saveError = error.localizedDescription
             }
@@ -803,8 +960,9 @@ struct RefreshTeammateSheet: View {
     @State private var saving = false
     @State private var saveError: String?
     private let live: Bool
+    private let onFinish: (() -> Void)?
 
-    init(teammate: Teammate, preview: [TeammateRepoHit]? = nil) {
+    init(teammate: Teammate, preview: [TeammateRepoHit]? = nil, onFinish: (() -> Void)? = nil) {
         self.teammate = teammate
         _since = State(initialValue: teammate.since ?? "6m")
         _picked = State(initialValue: Set((teammate.repos ?? []).map { $0.lowercased() }))
@@ -812,6 +970,7 @@ struct RefreshTeammateSheet: View {
         _comments = State(initialValue: teammate.comments ?? true)
         _prs = State(initialValue: teammate.prs ?? true)
         live = preview == nil
+        self.onFinish = onFinish
     }
 
     /// The chips: the repos Lasagna knows, then saved ones it doesn't, then
@@ -831,11 +990,36 @@ struct RefreshTeammateSheet: View {
     var body: some View {
         let t = teammate
         VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Refresh \(Teammate.profile(t.firstName))").font(.ui(size: 18, weight: .semibold)).foregroundStyle(Palette.text)
-                Text("Lasagna reads their reviews and PRs again with these settings and keeps them for the next refresh. Your edits stay.")
-                    .font(.ui(size: 13)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+            ProfilePageHeading(title: "Refresh \(Teammate.profile(t.firstName))",
+                               summary: "Lasagna keeps these settings for the next refresh and preserves your edits.")
+            options
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .surface(Palette.card, radius: 12)
+                .disabled(saving)
+            if let error = saveError { ErrorText(error) }
+            HStack {
+                Spacer()
+                if let onFinish {
+                    Button("Cancel", action: onFinish).buttonStyle(LasagnaButton())
+                } else {
+                    Button("Cancel") { dismiss() }
+                        .buttonStyle(LasagnaButton())
+                        .keyboardShortcut(.cancelAction)
+                }
+                Button(saving ? "Starting…" : "Refresh profile", action: save)
+                    .buttonStyle(LasagnaButton(kind: .primary))
+                    .disabled(picked.isEmpty || !(comments || prs) || saving || t.isBuilding)
             }
+        }
+        .padding(onFinish == nil ? 24 : 0)
+        .frame(width: onFinish == nil ? 560 : nil)
+        .background(onFinish == nil ? Palette.card : .clear)
+        .task(id: since) { await look() }
+    }
+
+    private var options: some View {
+        VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Going back").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.text2)
                 Picker("Going back", selection: $since) {
@@ -843,12 +1027,12 @@ struct RefreshTeammateSheet: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 340)
+                .frame(maxWidth: 340)
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text("Learn from these repos").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.text2)
                 ChipFlow(spacing: 6) {
-                    ForEach(Self.chips(saved: t.repos ?? [], hits: hits ?? [], typed: others), id: \.repo) { c in
+                    ForEach(Self.chips(saved: teammate.repos ?? [], hits: hits ?? [], typed: others), id: \.repo) { c in
                         RepoChip(name: c.label, on: picked.contains(c.repo.lowercased())) { toggle(c.repo) }
                             .help(c.repo)
                     }
@@ -860,7 +1044,7 @@ struct RefreshTeammateSheet: View {
                         .frame(height: 26)
                     }
                     if addingOther {
-                        TextField("", text: $other, prompt: Text("owner/name").foregroundStyle(Palette.faint))
+                        TextField("Repository name", text: $other, prompt: Text("owner/name").foregroundStyle(Palette.faint))
                             .textFieldStyle(.plain).font(.ui(size: 12))
                             .padding(.horizontal, 8).frame(width: 150, height: 26)
                             .surface(Palette.canvas, radius: 7, stroke: Palette.input)
@@ -883,24 +1067,7 @@ struct RefreshTeammateSheet: View {
             .font(.ui(size: 13))
             Text("However far back it goes, it reads at most the 400 most recent review comments and 60 PRs.")
                 .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
-            if let e = saveError {
-                ErrorText(e)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }
-                    .buttonStyle(LasagnaButton(kind: .secondary))
-                    .keyboardShortcut(.cancelAction)
-                Button(saving ? "Starting…" : "Refresh profile", action: save)
-                    .buttonStyle(LasagnaButton(kind: .primary))
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(picked.isEmpty || !(comments || prs) || saving || t.isBuilding)
-            }
         }
-        .padding(24)
-        .frame(width: 560)
-        .background(Palette.card)
-        .task(id: since) { await look() }
     }
 
     private func toggle(_ repo: String) {
@@ -930,15 +1097,18 @@ struct RefreshTeammateSheet: View {
     }
 
     private func save() {
+        guard !saving, !teammate.isBuilding, comments || prs else { return }
         let chosen = Self.chips(saved: teammate.repos ?? [], hits: hits ?? [], typed: others)
             .map(\.repo).filter { picked.contains($0.lowercased()) }
+        guard !chosen.isEmpty else { return }
+        let request = RefreshTeammate(repos: chosen, since: since, comments: comments, prs: prs)
         saving = true
         saveError = nil
         Task {
             defer { saving = false }
             do {
-                try await store.refreshTeammate(teammate.login, RefreshTeammate(repos: chosen, since: since, comments: comments, prs: prs))
-                dismiss()
+                try await store.refreshTeammate(teammate.login, request)
+                if let onFinish { onFinish() } else { dismiss() }
             } catch {
                 saveError = error.localizedDescription
             }

@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"bufio"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,11 +20,9 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/cloud"
 )
 
-// Sign-ins made on a Lasagna machine, never copied from this Mac: GitHub's
-// device code (gh prints it, and the URL, even without a terminal) and
-// Claude's sign-in link, whose code the person pastes back and Lasagna
-// writes to the waiting process over ssh. A token can be given instead. No
-// secret is logged, kept on this Mac or sent back.
+// GitHub, Codex and Muse print a device code on the machine. Claude prints
+// a browser link and reads the code from the browser over SSH. GitHub and
+// Claude also accept tokens. Provider credentials are kept on the machine.
 
 // signInTimeout is how long a device-code or link sign-in may wait for
 // the person to finish it: GitHub's device codes last 15 minutes.
@@ -36,9 +33,6 @@ type signInFlow struct {
 	view  api.SignIn
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
-	// out is what the process printed so far, for finding the code and the
-	// URL (never logged: Claude's URL carries its sign-in state).
-	out strings.Builder
 }
 
 type signInFlows struct {
@@ -70,13 +64,20 @@ func (s *Server) setFlow(id, tool string, f *signInFlow) {
 	fs.by[id+"/"+tool] = f
 }
 
-// signInView is the stored sign-ins with any flow under way over them.
-func (s *Server) signInView(id string, stored api.MachineSignIns) api.MachineSignIns {
-	out := stored
-	for tool, dst := range map[string]*api.SignIn{"github": &out.GitHub, "claude": &out.Claude} {
+// signInView shows GitHub and installed agents, with their
+// pending flows overlaid on the stored sign-ins.
+func (s *Server) signInView(id, agent string, stored api.MachineSignIns, installed ...string) api.MachineSignIns {
+	out := api.MachineSignIns{GitHub: stored.GitHub, Claude: api.SignIn{State: api.SignInNone}}
+	visible := map[string]*api.SignIn{"github": &out.GitHub}
+	for _, tool := range append([]string{agent}, installed...) {
+		dst := agentSignIn(&out, tool)
+		*dst = stored.Agent(tool)
+		visible[tool] = dst
+	}
+	for tool, dst := range visible {
 		if f := s.flow(id, tool); f != nil {
 			f.mu.Lock()
-			if f.view.State == api.SignInStarted || f.view.State == api.SignInFailed {
+			if f.view.State == api.SignInStarted || (f.view.State == api.SignInFailed && dst.State != api.SignInDone) {
 				*dst = f.view
 			}
 			f.mu.Unlock()
@@ -88,42 +89,98 @@ func (s *Server) signInView(id string, stored api.MachineSignIns) api.MachineSig
 	return out
 }
 
+func agentSignIn(ins *api.MachineSignIns, agent string) *api.SignIn {
+	switch agent {
+	case "codex":
+		return &ins.Codex
+	case "muse":
+		return &ins.Muse
+	default:
+		return &ins.Claude
+	}
+}
+
 var (
 	ghCode     = regexp.MustCompile(`one-time code: ([A-Z0-9]{4}-[A-Z0-9]{4})`)
-	ghURL      = regexp.MustCompile(`https://github\.com/login/device\S*`)
+	codexCode  = regexp.MustCompile(`(?im)^\s*2\. enter this one-time code[^\r\n]*\r?\n[ \t]*([A-Z0-9]{4,8}-[A-Z0-9]{4,8})[ \t]*\r?\n`)
+	museCode   = regexp.MustCompile(`(?im)^\s*(?:confirm this code matches|enter this code):[ \t]*\r?\n[ \t]*([A-Z0-9]{4}-[A-Z0-9]{4})[ \t]*\r?\n`)
 	anyURL     = regexp.MustCompile(`https://[^\s"'<>\x1b]+`)
 	ansiEscape = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07`)
 	tokenChars = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{8,1000}$`)
 )
 
-// claudeSignInURL is the first link in Claude's sign-in output that goes
-// to Claude or Anthropic over https. The box writes that output, so a
-// link anywhere else is never shown as the place to sign in.
-func claudeSignInURL(text string) string {
-	for _, raw := range anyURL.FindAllString(text, -1) {
-		if signInHost(raw) {
-			return raw
+func readSignInPrompt(tool, output string) (code, link string) {
+	output = ansiEscape.ReplaceAllString(output, "")
+	var codeMatch []string
+	switch tool {
+	case "github":
+		if match := ghCode.FindStringSubmatch(output); match != nil {
+			return match[1], "https://github.com/login/device"
+		}
+	case "claude":
+		return "", claudeSignInURL(output)
+	case "codex":
+		codeMatch = codexCode.FindStringSubmatch(output)
+	case "muse":
+		codeMatch = museCode.FindStringSubmatch(output)
+	}
+	if codeMatch != nil {
+		for _, raw := range anyURL.FindAllString(output, -1) {
+			if deviceSignInURL(tool, raw, codeMatch[1]) {
+				return codeMatch[1], raw
+			}
+		}
+	}
+	return "", ""
+}
+
+// signInURL accepts HTTPS links without credentials or a port.
+func signInURL(raw string) *url.URL {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || !strings.EqualFold(u.Host, u.Hostname()) {
+		return nil
+	}
+	return u
+}
+
+// claudeSignInURL finds the first link to Claude or Anthropic.
+func claudeSignInURL(output string) string {
+	for _, raw := range anyURL.FindAllString(output, -1) {
+		u := signInURL(raw)
+		if u == nil {
+			continue
+		}
+		host := strings.ToLower(u.Host)
+		for _, domain := range []string{"claude.ai", "claude.com", "anthropic.com"} {
+			if host == domain || strings.HasSuffix(host, "."+domain) {
+				return raw
+			}
 		}
 	}
 	return ""
 }
 
-// signInHost reports whether raw is an https link to a sign-in page Lasagna
-// shows: GitHub's, or Claude's (claude.ai, claude.com, anthropic.com and
-// their subdomains, such as console.anthropic.com).
-func signInHost(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" {
+// deviceSignInURL validates the exact verification endpoints. Muse can put
+// the displayed device code in its link so the person only has to confirm it.
+func deviceSignInURL(tool, raw, code string) bool {
+	u := signInURL(raw)
+	if u == nil || strings.Contains(raw, "#") {
 		return false
 	}
-	h := strings.ToLower(u.Hostname())
-	if h == "github.com" {
-		return true
-	}
-	for _, d := range []string{"claude.ai", "claude.com", "anthropic.com"} {
-		if h == d || strings.HasSuffix(h, "."+d) {
+	path := strings.TrimSuffix(u.EscapedPath(), "/")
+	switch tool {
+	case "codex":
+		return strings.EqualFold(u.Host, "auth.openai.com") && path == "/codex/device" && u.RawQuery == ""
+	case "muse":
+		if !strings.EqualFold(u.Host, "auth.meta.com") || path != "/oauth/device" {
+			return false
+		}
+		if u.RawQuery == "" {
 			return true
 		}
+		query, err := url.ParseQuery(u.RawQuery)
+		codes := query["code"]
+		return err == nil && len(query) == 1 && len(codes) == 1 && codes[0] == code
 	}
 	return false
 }
@@ -134,7 +191,9 @@ const (
 	ghToken  = `gh auth login --with-token -h github.com --git-protocol https && gh auth setup-git -h github.com`
 	// claudeWeb is claude's sign-in: without a terminal it prints its link
 	// and reads the code from stdin ("Paste code here if prompted >").
-	claudeWeb = `BROWSER=true claude auth login`
+	claudeWeb   = `BROWSER=true claude auth login`
+	codexDevice = `NO_COLOR=1 BROWSER=true codex login --device-auth`
+	museDevice  = `NO_COLOR=1 BROWSER=true MUSE_NO_AUTO_UPDATE=1 muse login`
 	// claudeEnv writes the token line from stdin into the daemon's
 	// environment file, replacing any earlier one.
 	claudeEnv = `umask 077 && f="` + cloud.MachineEnvFile + `" && mkdir -p "$(dirname "$f")" && touch "$f" && ` +
@@ -148,25 +207,35 @@ const (
 	tmuxEnv = `umask 077; IFS= read -r line; f="$(mktemp)" || exit 0
 printf "set-environment -g %s '%s'\n" "${line%%=*}" "${line#*=}" > "$f"
 tmux -L lasagna list-sessions >/dev/null 2>&1 && tmux -L lasagna source-file "$f" 2>/dev/null; rm -f "$f"; true`
-	// signInProbe prints whether gh and claude are signed in, and as whom.
-	// claude auth status says signed in for any token in the environment,
-	// good or not, so a token is also tried on a call that needs it (the
-	// models list, which costs nothing): CLAUDE_CHECK is its HTTP status.
-	// The token goes to curl on stdin, never on a command line.
-	signInProbe = `if gh auth status -h github.com >/dev/null 2>&1; then echo "GH:yes:$(gh api user -q .login 2>/dev/null)"; else echo GH:no; fi
-( set -a; [ -f "` + cloud.MachineEnvFile + `" ] && . "` + cloud.MachineEnvFile + `"; set +a; printf 'CLAUDE:'; claude auth status --json 2>/dev/null | tr -d '\n'; echo
+	ghSignInProbe = `if gh auth status -h github.com >/dev/null 2>&1; then echo "GH:yes:$(gh api user -q .login 2>/dev/null)"; else echo GH:no; fi`
+	// Claude reports every token as signed in. Check it on the models
+	// endpoint, which makes no model call, passing the token over stdin.
+	claudeSignInProbe = `( set -a; [ -f "` + cloud.MachineEnvFile + `" ] && . "` + cloud.MachineEnvFile + `"; set +a; printf 'CLAUDE:'; claude auth status --json 2>/dev/null | tr -d '\n'; echo
 check() { printf 'CLAUDE_CHECK:'; curl -s -o /dev/null -w '%{http_code}' -m 20 -H @- -H 'anthropic-version: 2023-06-01' https://api.anthropic.com/v1/models 2>/dev/null; echo; }
 if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then printf 'Authorization: Bearer %s\nanthropic-beta: oauth-2025-04-20\n' "$CLAUDE_CODE_OAUTH_TOKEN" | check
 elif [ -n "$ANTHROPIC_API_KEY" ]; then printf 'x-api-key: %s\n' "$ANTHROPIC_API_KEY" | check; fi )`
+	codexSignInProbe = `if result=$(codex login status 2>&1); then echo CODEX:yes
+else
+	case "$result" in
+		*"Not logged in") echo CODEX:no ;;
+	esac
+fi`
+	// Muse's usage command checks account access without making a model
+	// call. Only its explicit sign-in error confirms a signed-out account.
+	museSignInProbe = `if result=$(MUSE_NO_AUTO_UPDATE=1 muse usage --json 2>&1); then echo MUSE:yes
+else
+	case "$result" in
+		*"not logged in: run "*"muse login"*"first"*) echo MUSE:no ;;
+	esac
+fi`
 )
 
 // tokenRefused is what a machine's Claude sign-in says when its token
 // was turned down.
 const tokenRefused = "Claude turned down the token: sign in again, or paste a new one"
 
-// readSignInProbe reads signInProbe's output: the GitHub and Claude
-// sign-ins as the box has them. A token Claude's API refuses (401) is
-// failed, not signed in.
+// readSignInProbe reads the GitHub and Claude sign-ins as the box has
+// them. A token Claude's API refuses (401) makes the sign-in fail.
 func readSignInProbe(out string) (gh, claude api.SignIn) {
 	var ghUser string
 	var cl struct {
@@ -199,35 +268,45 @@ func readSignInProbe(out string) (gh, claude api.SignIn) {
 	return gh, claude
 }
 
-// StartSignIn starts a sign-in on a machine: tool is "github" or
-// "claude". Without a token it starts the device-code or link flow and
-// returns once the code or link is there.
+// StartSignIn signs in to GitHub or to the selected agent on the machine.
 func (s *Server) StartSignIn(ctx context.Context, provider, id, tool string, req api.StartSignIn) (api.SignIn, error) {
-	p, _, err := s.findMachine(provider, id)
+	p, rec, err := s.findMachine(provider, id)
 	if err != nil {
 		return api.SignIn{}, err
+	}
+	agent := rec.Machine.agent()
+	if tool != "github" && !rec.Machine.hasAgent(tool) {
+		return api.SignIn{}, badRequest("sign in to GitHub or " + api.MachineAgentName(agent))
+	}
+	token := strings.TrimSpace(req.Token)
+	req.Token = ""
+	if (token != "" || req.TokenKind != "") && tool != "github" && tool != "claude" {
+		return api.SignIn{}, badRequest(api.MachineAgentName(tool) + " uses browser sign-in")
 	}
 	if err := s.needConnected(id); err != nil {
 		return api.SignIn{}, err
 	}
-	token := strings.TrimSpace(req.Token)
-	req.Token = ""
 	if token != "" {
 		return s.tokenSignIn(ctx, p, id, tool, token, req.TokenKind)
 	}
 	var command string
+	via, name := "device", api.MachineAgentName(tool)
 	switch tool {
 	case "github":
-		command = ghDevice
+		command, name = ghDevice, "GitHub"
 	case "claude":
-		command = claudeWeb
+		command, via = claudeWeb, "web"
+	case "codex":
+		command = codexDevice
+	case "muse":
+		command = museDevice
 	default:
-		return api.SignIn{}, errors.New("sign in to github or claude")
+		return api.SignIn{}, badRequest("unknown sign-in tool")
 	}
 	if err := s.refreshSSH(ctx, p, id); err != nil {
 		return api.SignIn{}, err
 	}
-	f := &signInFlow{view: api.SignIn{State: api.SignInStarted, Via: map[string]string{"github": "device", "claude": "web"}[tool]}}
+	f := &signInFlow{view: api.SignIn{State: api.SignInStarted, Via: via}}
 	// The flow outlives this request (the person finishes it in a
 	// browser), but not signInTimeout: one nobody finishes is stopped.
 	flowCtx, stop := context.WithTimeout(context.Background(), signInTimeout)
@@ -246,38 +325,44 @@ func (s *Server) StartSignIn(ctx context.Context, provider, id, tool string, req
 		return api.SignIn{}, err
 	}
 	s.setFlow(id, tool, f)
-	s.setStage(id, api.StageSignIn, func(st *api.MachineStage) {
-		st.State, st.Step = api.StageWaiting, "signing in to "+map[string]string{"github": "GitHub", "claude": "Claude"}[tool]
-	})
+	if tool == "github" || tool == agent {
+		s.setStage(id, api.StageSignIn, func(st *api.MachineStage) {
+			st.State, st.Step = api.StageWaiting, "signing in to "+name
+		})
+	}
 	found := make(chan struct{})
 	var once sync.Once
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		rd := bufio.NewReader(pr)
 		buf := make([]byte, 4096)
+		var output string
 		for {
 			n, err := rd.Read(buf)
 			if n > 0 {
 				f.mu.Lock()
-				f.out.Write(buf[:n])
-				text := ansiEscape.ReplaceAllString(f.out.String(), "")
-				ready := false
-				switch tool {
-				case "github":
-					if m := ghCode.FindStringSubmatch(text); m != nil && f.view.Code == "" {
-						f.view.Code = m[1]
-						f.view.URL = cmp.Or(ghURL.FindString(text), "https://github.com/login/device")
-						// gh waits for Enter before "opening" the browser.
-						_, _ = io.WriteString(f.stdin, "\n")
+				var ready bool
+				if f.view.URL == "" {
+					// Keep a bounded window of output to find the prompt.
+					output += string(buf[:n])
+					const promptWindow = 16 * 1024
+					if len(output) > promptWindow {
+						output = output[len(output)-promptWindow:]
 					}
-					ready = f.view.Code != ""
-				case "claude":
-					if u := claudeSignInURL(text); u != "" && f.view.URL == "" {
-						f.view.URL = u
+					code, link := readSignInPrompt(tool, output)
+					if link != "" {
+						f.view.Code, f.view.URL = code, link
+						output = ""
+						ready = true
 					}
-					ready = f.view.URL != ""
 				}
 				f.mu.Unlock()
 				if ready {
+					if tool == "github" {
+						// gh waits for Enter before opening the browser.
+						_, _ = io.WriteString(stdin, "\n")
+					}
 					once.Do(func() { close(found) })
 				}
 			}
@@ -290,6 +375,7 @@ func (s *Server) StartSignIn(ctx context.Context, provider, id, tool string, req
 		err := cmd.Wait()
 		stop()
 		_ = pw.Close()
+		<-drained
 		s.endSignIn(p, id, tool, f, err)
 		once.Do(func() { close(found) })
 	}()
@@ -301,7 +387,11 @@ func (s *Server) StartSignIn(ctx context.Context, provider, id, tool string, req
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.view.State == api.SignInStarted && f.view.Code == "" && f.view.URL == "" {
-		return f.view, errors.New("the sign-in didn't print a code or link in time; try again, or use a token")
+		msg := "the sign-in didn't print a code or link in time. Try again"
+		if tool == "github" || tool == "claude" {
+			msg += " or use a token"
+		}
+		return f.view, errors.New(msg)
 	}
 	return f.view, nil
 }
@@ -324,14 +414,20 @@ func (s *Server) endSignIn(p cloud.Provider, id, tool string, f *signInFlow, err
 		cancel()
 	}
 	s.probeSignIn(context.Background(), p, id)
-	s.kickMachine(id)
+	if rec, ok := s.boxRecord(id); ok && rec.isMachine() && (tool == "github" || tool == rec.Machine.agent()) {
+		s.kickMachine(id)
+	}
 }
 
 // SendClaudeCode writes the code Claude's sign-in page showed to the
 // waiting `claude auth login` on the box, and waits for it to finish.
 func (s *Server) SendClaudeCode(ctx context.Context, provider, id, code string) (api.SignIn, error) {
-	if _, _, err := s.findMachine(provider, id); err != nil {
+	_, rec, err := s.findMachine(provider, id)
+	if err != nil {
 		return api.SignIn{}, err
+	}
+	if !rec.Machine.hasAgent("claude") {
+		return api.SignIn{}, badRequest("this machine is set up for " + api.MachineAgentName(rec.Machine.agent()))
 	}
 	code = strings.TrimSpace(code)
 	if code == "" || strings.ContainsAny(code, "\n\r") {
@@ -399,7 +495,7 @@ func (s *Server) tokenSignIn(ctx context.Context, p cloud.Provider, id, tool, to
 		}
 		go s.restartIdleAgents(id)
 	default:
-		return api.SignIn{}, errors.New("sign in to github or claude")
+		return api.SignIn{}, badRequest("tokens are supported for GitHub and Claude")
 	}
 	s.setFlow(id, tool, nil)
 	s.probeSignIn(ctx, p, id)
@@ -416,47 +512,94 @@ func (s *Server) tokenSignIn(ctx context.Context, p cloud.Provider, id, tool, to
 	return v, nil
 }
 
-// probeSignIn asks the box what's signed in and keeps it. ok is false
-// when the box couldn't be asked: what was known stays.
-func (s *Server) probeSignIn(ctx context.Context, p cloud.Provider, id string) (gh, claude, ok bool) {
+// deviceSignInState returns an empty state when the CLI gave no definitive
+// answer, so transient errors do not erase the last observed sign-in.
+func deviceSignInState(out, tool string) string {
+	prefix := strings.ToUpper(tool) + ":"
+	for _, line := range strings.Split(out, "\n") {
+		switch strings.TrimSpace(line) {
+		case prefix + "yes":
+			return api.SignInDone
+		case prefix + "no":
+			return api.SignInNone
+		}
+	}
+	return ""
+}
+
+// probeSignIn asks the box about GitHub and its selected agent. A failed
+// SSH command or inconclusive agent status makes ok false.
+func (s *Server) probeSignIn(ctx context.Context, p cloud.Provider, id string) (gh, agentOK, ok bool) {
+	rec, ok := s.boxRecord(id)
+	if !ok || !rec.isMachine() {
+		return false, false, false
+	}
+	agent := rec.Machine.agent()
+	probes := []string{ghSignInProbe}
+	for _, a := range []string{"claude", "muse", "codex"} {
+		if rec.Machine.hasAgent(a) {
+			probes = append(probes, map[string]string{"claude": claudeSignInProbe, "muse": museSignInProbe, "codex": codexSignInProbe}[a])
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	out, err := s.boxSSH(ctx, p, id, signInProbe, nil)
+	out, err := s.boxSSH(ctx, p, id, strings.Join(probes, "\n"), nil)
 	if err != nil {
 		return false, false, false
 	}
-	ghIn, clIn := readSignInProbe(out)
+	ghIn, cl := readSignInProbe(out)
+	states := map[string]api.SignIn{
+		"claude": cl,
+		"codex":  {State: deviceSignInState(out, "codex")},
+		"muse":   {State: deviceSignInState(out, "muse")},
+	}
 	s.updateMachine(id, func(m *machineRecord) {
-		m.SignIn.GitHub, m.SignIn.Claude = ghIn, clIn
+		m.SignIn.GitHub = ghIn
+		for a, state := range states {
+			if rec.Machine.hasAgent(a) && m.hasAgent(a) && state.State != "" {
+				*agentSignIn(&m.SignIn, a) = state
+			}
+		}
 	})
-	return ghIn.State == api.SignInDone, clIn.State == api.SignInDone, true
+	return ghIn.State == api.SignInDone, states[agent].State == api.SignInDone, states[agent].State != ""
 }
 
 // machineSignedIn is the Sign in stage: done once the box is signed in to
-// both, else waiting on the person. A probe that couldn't reach the box
-// says nothing: a stage done before stays done, and one that wasn't shows
-// as still checking rather than signed out.
+// GitHub and its agent. An inconclusive probe preserves a completed stage.
+// During first setup, a failed Codex or Muse check exposes the Retry action.
 func (s *Server) machineSignedIn(id string) bool {
-	rec, _ := s.boxRecord(id)
+	rec, exists := s.boxRecord(id)
+	if !exists || !rec.isMachine() {
+		return false
+	}
 	p := s.machineProvider(rec.Provider)
 	if p == nil {
 		return false
 	}
-	gh, claude, ok := s.probeSignIn(context.Background(), p, id)
+	agent := rec.Machine.agent()
+	name := api.MachineAgentName(agent)
+	gh, agentOK, ok := s.probeSignIn(context.Background(), p, id)
 	if !ok {
 		if rec.Machine.stage(api.StageSignIn).State == api.StageDone {
 			return true
 		}
-		s.setStage(id, api.StageSignIn, func(st *api.MachineStage) {
-			st.State, st.Step = api.StageRunning, "checking the sign-ins"
-		})
+		if agent != "claude" {
+			_ = s.failStage(id, api.StageSignIn, errors.New("couldn't verify sign-in to GitHub and "+name), "")
+		} else {
+			s.setStage(id, api.StageSignIn, func(st *api.MachineStage) {
+				st.State, st.Step = api.StageRunning, "checking the sign-ins"
+			})
+		}
 		return false
 	}
-	if gh && claude {
+	if gh && agentOK {
 		s.setStage(id, api.StageSignIn, func(st *api.MachineStage) {
 			r, _ := s.boxRecord(id)
 			st.State, st.Step = api.StageDone, ""
-			st.Detail = strings.Trim("GitHub "+r.Machine.SignIn.GitHub.Account+", Claude "+r.Machine.SignIn.Claude.Account, " ,")
+			signIns := r.machine().SignIn
+			github := strings.TrimSpace("GitHub " + signIns.GitHub.Account)
+			signedInAgent := strings.TrimSpace(name + " " + signIns.Agent(agent).Account)
+			st.Detail = github + ", " + signedInAgent
 		})
 		return true
 	}
@@ -464,11 +607,11 @@ func (s *Server) machineSignedIn(id string) bool {
 	if !gh {
 		missing = append(missing, "GitHub")
 	}
-	if !claude {
-		missing = append(missing, "Claude")
+	if !agentOK {
+		missing = append(missing, name)
 	}
 	s.setStage(id, api.StageSignIn, func(st *api.MachineStage) {
-		st.State, st.Step = api.StageWaiting, "sign in to "+strings.Join(missing, " and ")
+		st.State, st.Step, st.Detail = api.StageWaiting, "sign in to "+strings.Join(missing, " and "), ""
 	})
 	return false
 }
@@ -486,7 +629,8 @@ func (s *Server) signInStatusHandler(w http.ResponseWriter, r *http.Request) {
 		s.probeSignIn(r.Context(), p, id)
 		rec, _ = s.boxRecord(id)
 	}
-	writeJSON(w, http.StatusOK, s.signInView(id, rec.machine().SignIn))
+	m := rec.machine()
+	writeJSON(w, http.StatusOK, s.signInView(id, m.agent(), m.SignIn, m.InstalledAgents...))
 }
 
 func (s *Server) signInHandler(tool string) http.HandlerFunc {

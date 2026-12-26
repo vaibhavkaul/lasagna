@@ -189,8 +189,8 @@ func (s *Server) RestoreMachines() {
 			if rec.Machine.SignIn.GitHub.State != api.SignInDone {
 				missing = append(missing, "GitHub")
 			}
-			if rec.Machine.SignIn.Claude.State != api.SignInDone {
-				missing = append(missing, "Claude")
+			if rec.Machine.SignIn.Agent(rec.Machine.agent()).State != api.SignInDone {
+				missing = append(missing, api.MachineAgentName(rec.Machine.agent()))
 			}
 			if len(missing) > 0 {
 				s.setStage(id, api.StageSignIn, func(st *api.MachineStage) { st.Step = "sign in to " + strings.Join(missing, " and ") })

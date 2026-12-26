@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 
@@ -16,7 +17,17 @@ func machinePath(provider, id string) string {
 // MakeMachine is POST /machines/lasagna: make a box a Lasagna machine.
 func (c *Client) MakeMachine(req api.MakeMachine) (api.MachineSetup, error) {
 	var out api.MachineSetup
-	return out, c.doLong(http.MethodPost, "/machines/lasagna", req, &out)
+	path := "/machines/lasagna"
+	if req.Agent != "" && req.Agent != "claude" {
+		// An older daemon would silently ignore the new JSON field.
+		path += "/agent"
+	}
+	err := c.doLong(http.MethodPost, path, req, &out)
+	var status *StatusError
+	if req.Agent != "" && req.Agent != "claude" && errors.As(err, &status) && status.Msg == "404 page not found" {
+		return out, errors.New("update the local Lasagna daemon to provision a machine with " + api.MachineAgentName(req.Agent))
+	}
+	return out, err
 }
 
 // AdoptableBoxes is GET /machines/adoptable.

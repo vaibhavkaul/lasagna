@@ -150,9 +150,7 @@ struct ProviderSetupPanel: View {
 
 // MARK: - New machine wizard
 
-/// A build box's size: the size shortcuts, CPU and memory sliders within
-/// the provider's limits, and what it costs, running and stopped. The New
-/// build box wizard and Resize use it.
+/// Size shortcuts, CPU and memory controls, and the estimated cost.
 struct BoxSizePicker: View {
     @Binding var vcpu: Int
     @Binding var memoryGib: Int
@@ -162,22 +160,23 @@ struct BoxSizePicker: View {
     /// price is that type's.
     var aws = false
 
-    // No limits of Lasagna's own: you pick, and if the provider refuses a
-    // size its error says why.
-    private var maxVCPU: Int { NewMachineDraft.maxVCPU }
-    private var maxMemory: Int { NewMachineDraft.maxMemory }
-
-    private func price(vcpu: Int, memoryGib: Int) -> Double {
+    private func price(vcpu: Int, memoryGib: Int) -> Double? {
         aws ? AWSFormat.price(vcpu: vcpu, memoryGib: memoryGib) : CloudFormat.price(provider, vcpu: vcpu, memoryGib: memoryGib)
     }
 
     private func label(_ s: SizePreset) -> String {
         let base = "\(s.vcpu) vCPU · \(s.memoryGib) GiB"
-        let type = aws ? AWSFormat.pick(vcpu: s.vcpu, memoryGib: s.memoryGib).name + " · " : ""
-        return type + base + " · " + CloudFormat.hourly(price(vcpu: s.vcpu, memoryGib: s.memoryGib))
+        let type = aws ? AWSFormat.pick(vcpu: s.vcpu, memoryGib: s.memoryGib).map { $0.name + " · " } ?? "" : ""
+        return type + base + (price(vcpu: s.vcpu, memoryGib: s.memoryGib).map { " · " + CloudFormat.hourly($0) } ?? "")
     }
 
     private var current: SizePreset? { SizePreset.all.first { $0.vcpu == vcpu && $0.memoryGib == memoryGib } }
+
+    private var runningCost: String {
+        guard let price = price(vcpu: vcpu, memoryGib: memoryGib) else { return "No matching AWS instance type" }
+        let type = aws ? AWSFormat.instanceType(vcpu: vcpu, memoryGib: memoryGib) + " · about " : "About "
+        return type + "\(CloudFormat.hourly(price)) while it runs"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -201,15 +200,14 @@ struct BoxSizePicker: View {
                 Spacer()
             }
             VStack(spacing: 12) {
-                SizeStepper(label: "CPU", unit: "vCPU", value: $vcpu, range: 1...maxVCPU)
-                SizeStepper(label: "Memory", unit: "GiB", value: $memoryGib, range: 1...maxMemory)
+                SizeControl(label: "CPU", unit: "vCPU", value: $vcpu, sliderRange: 2...24)
+                SizeControl(label: "Memory", unit: "GiB", value: $memoryGib, sliderRange: 4...64)
             }
             .padding(14)
             .surface(Palette.canvas, radius: 12)
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text((aws ? AWSFormat.instanceType(vcpu: vcpu, memoryGib: memoryGib) + " · about " : "About ")
-                         + "\(CloudFormat.hourly(price(vcpu: vcpu, memoryGib: memoryGib))) while it runs")
+                    Text(runningCost)
                         .font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
                     if !aws {
                         Text("and " + CloudFormat.whileStopped(provider, diskGib: diskGib))
@@ -223,7 +221,7 @@ struct BoxSizePicker: View {
     }
 }
 
-/// The sizes the Size menu offers; the sliders pick anything in between.
+/// The sizes the Size menu offers.
 struct SizePreset: Hashable {
     let vcpu: Int
     let memoryGib: Int
@@ -296,21 +294,36 @@ struct ResizeBoxSheet: View {
     }
 }
 
-/// A labelled − value + stepper with a slider, for CPU or memory.
-struct SizeStepper: View {
+/// The slider covers common sizes, and the field accepts any positive integer.
+private struct SizeControl: View {
     let label: String
     let unit: String
     @Binding var value: Int
-    let range: ClosedRange<Int>
+    let sliderRange: ClosedRange<Int>
+    @State private var text: String?
+    @FocusState private var editing: Bool
 
     var body: some View {
         HStack(spacing: 12) {
             Text(label).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text).frame(width: 70, alignment: .leading)
-            Slider(value: Binding(get: { Double(value) }, set: { value = Int($0.rounded()) }),
-                   in: Double(range.lowerBound)...Double(max(range.upperBound, range.lowerBound + 1)))
-            Stepper("", value: $value, in: range).labelsHidden()
-            Text("\(value) \(unit)").font(.ui(size: 13, weight: .semibold).monospacedDigit())
-                .foregroundStyle(Palette.text).frame(width: 70, alignment: .trailing)
+            Slider(value: Binding(get: { Double(min(max(value, sliderRange.lowerBound), sliderRange.upperBound)) },
+                                  set: { value = Int($0) }),
+                   in: Double(sliderRange.lowerBound)...Double(sliderRange.upperBound), step: 1)
+                .accessibilityLabel(label)
+            TextField(label, text: Binding(get: { text ?? String(value) }, set: { input in
+                guard input.utf8.allSatisfy({ (48...57).contains($0) }) else { return }
+                text = input
+                if let number = Int(input), number > 0 { value = number }
+            }))
+            .labelsHidden()
+            .focused($editing)
+            .multilineTextAlignment(.trailing)
+            .monospacedDigit()
+            .lasagnaField()
+            .frame(width: 72)
+            .onChange(of: editing) { _, isEditing in if !isEditing { text = nil } }
+            .onChange(of: value) { _, number in if text.flatMap({ Int($0) }) != number { text = nil } }
+            Text(unit).font(.ui(size: 13)).foregroundStyle(Palette.muted).frame(width: 34, alignment: .leading)
         }
     }
 }
@@ -418,87 +431,69 @@ struct CloudMachineCard: View {
 
     var body: some View {
         let busy = BoxStatus.busy(box)
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "server.rack").font(.ui(size: 13)).foregroundStyle(Palette.primary)
-                Text(machine.name).font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
-                Text("Build box · " + CloudMachineFormat.provider(box.provider))
-                    .font(.ui(size: 11, weight: .medium)).foregroundStyle(Palette.muted)
-                    .padding(.horizontal, 7).frame(height: 18)
-                    .background(Palette.raised, in: Pill())
-                Spacer()
-                HStack(spacing: 6) {
-                    if busy != nil {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        StatusDot(color: BoxStatus.dot(box).color)
-                    }
-                    Text(BoxStatus.short(box)).lineLimit(1)
-                }
-                .font(.ui(size: 12)).foregroundStyle(Palette.text2)
-            }
-            if let repos = box.repos, !repos.isEmpty {
-                HStack(spacing: 6) {
-                    Text("For").foregroundStyle(Palette.muted)
-                    ForEach(repos, id: \.self) { r in
-                        HStack(spacing: 5) { RepoBadge(name: r); Text(r) }
-                    }
-                }
-                .font(.ui(size: 12)).foregroundStyle(Palette.text2)
-            }
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 20) {
+            header(busy: busy != nil)
+            section("Configuration") {
                 Label(CloudFormat.size(box), systemImage: "cpu")
-                Label(CloudFormat.both(box), systemImage: "dollarsign.circle")
-                HStack(spacing: 10) {
-                    if !CloudFormat.soFar(box.costSoFar).isEmpty { Text(CloudFormat.soFar(box.costSoFar)) }
-                    if let m = box.autoStopMinutes {
-                        Text("Stops itself after \(Formatting.minutes(m)) idle")
+                if let minutes = box.autoStopMinutes {
+                    Label("Stops after \(Formatting.minutes(minutes)) idle", systemImage: "clock")
+                }
+                if let repos = box.repos, !repos.isEmpty {
+                    ChipFlow(spacing: 8) {
+                        Text("Repositories").foregroundStyle(Palette.muted)
+                        ForEach(repos, id: \.self) { repo in
+                            HStack(spacing: 5) {
+                                RepoBadge(name: repo)
+                                Text(repo).lineLimit(1).truncationMode(.middle).help(repo)
+                            }
+                        }
                     }
                 }
-                .foregroundStyle(Palette.faint)
             }
-            .font(.ui(size: 12)).foregroundStyle(Palette.muted)
-            if let sync = box.sync {
-                BoxSyncSection(sync: sync)
+            if let sync = box.sync, [sync.works?.isEmpty, sync.health?.isEmpty, sync.ports?.isEmpty].contains(false) {
+                section("Activity") {
+                    BoxSyncSection(sync: sync)
+                }
             }
             if let busy {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(busy).font(.ui(size: 13)).foregroundStyle(Palette.text2)
-                    if BoxStatus.slow(box) {
-                        Text("still working…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                section("Progress") {
+                    HStack(alignment: .top, spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(busy).fixedSize(horizontal: false, vertical: true)
+                            if BoxStatus.slow(box) {
+                                Text("Still working…").foregroundStyle(Palette.muted)
+                            }
+                        }
                     }
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(8)))
             }
             if let r = box.resize {
-                HStack(spacing: 8) {
-                    if box.isResizing { ProgressView().controlSize(.small) }
-                    Text(r.label).font(.ui(size: 13))
-                        .foregroundStyle(box.isResizing ? Palette.text2 : Palette.danger)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                section("Resize") {
+                    HStack(alignment: .top, spacing: 8) {
+                        if box.isResizing { ProgressView().controlSize(.small) }
+                        Text(r.label)
+                            .foregroundStyle(box.isResizing ? Palette.text2 : Palette.danger)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(8)))
             }
             if box.phase == "setup not confirmed" && busy == nil {
-                Text("Lasagna can't confirm this box's tools were installed. Re-run setup to install and check them.")
-                    .font(.ui(size: 12)).foregroundStyle(Palette.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+                section("Setup") {
+                    Text("Lasagna can't confirm this box's tools were installed. Re-run setup to install and check them.")
+                        .foregroundStyle(Palette.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             if (box.phase == "failed" || box.state == "failed") && busy == nil {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(box.error ?? "It didn't come up.").font(.ui(size: 12)).foregroundStyle(Palette.danger)
+                section("Setup") {
+                    ErrorText(box.error ?? "It didn't come up.")
                     if let log = box.logTail, !log.isEmpty { logBox(log) }
                 }
             }
             if box.phase == "ready", let v = box.versions, !v.isEmpty, busy == nil {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Installed").font(Theme.sectionTitle).foregroundStyle(Palette.muted)
+                section("Installed") {
                     logBox(v)
                 }
             }
@@ -506,34 +501,35 @@ struct CloudMachineCard: View {
                 ErrorText(e)
             }
             if !box.isResizing {
-                HStack(spacing: 8) {
-                    if box.state == "stopped" {
-                        Button("Start") { act("start") }.buttonStyle(LasagnaButton())
-                    } else if box.state == "running" {
-                        Button("Stop") { act("stop") }.buttonStyle(LasagnaButton())
-                            .disabled((box.sync?.busy ?? 0) > 0)
-                            .help((box.sync?.busy ?? 0) > 0 ? "A command is running on it; stop it once that finishes" : "")
-                        if ["ready", "failed", "setup not confirmed"].contains(box.phase ?? "") {
-                            Button("Re-run setup") { act("setup") }.buttonStyle(LasagnaButton())
+                section("Actions") {
+                    ChipFlow(spacing: 8) {
+                        if box.state == "stopped" {
+                            Button("Start") { act("start") }.buttonStyle(LasagnaButton())
+                        } else if box.state == "running" {
+                            Button("Stop") { act("stop") }.buttonStyle(LasagnaButton())
+                                .disabled((box.sync?.busy ?? 0) > 0)
+                                .help((box.sync?.busy ?? 0) > 0 ? "A command is running on it; stop it once that finishes" : "")
+                            if ["ready", "failed", "setup not confirmed"].contains(box.phase ?? "") {
+                                Button("Re-run setup") { act("setup") }.buttonStyle(LasagnaButton())
+                            }
                         }
+                        if box.state == "running" || box.state == "stopped" {
+                            Button("Resize…") { resizing = true }.buttonStyle(LasagnaButton())
+                                .disabled((box.sync?.busy ?? 0) > 0)
+                                .help((box.sync?.busy ?? 0) > 0 ? "A command is running on it; resize it once that finishes" : "Replace it with a box of another size")
+                        }
+                        Button("Destroy…") { confirmDestroy = true }.buttonStyle(LasagnaButton(kind: .danger))
+                        if action.busy { ProgressView().controlSize(.small) }
                     }
+                    .disabled(action.busy || !BoxStatus.canAct(box))
                     if box.state == "running" || box.state == "stopped" {
-                        Button("Resize…") { resizing = true }.buttonStyle(LasagnaButton())
-                            .disabled((box.sync?.busy ?? 0) > 0)
-                            .help((box.sync?.busy ?? 0) > 0 ? "A command is running on it; resize it once that finishes" : "Replace it with a box of another size")
-                    }
-                    Button("Destroy…") { confirmDestroy = true }.buttonStyle(LasagnaButton(kind: .danger))
-                    if action.busy { ProgressView().controlSize(.small) }
-                    Spacer()
-                }
-                .disabled(action.busy || !BoxStatus.canAct(box))
-                if box.state == "running" || box.state == "stopped" {
-                    HStack(spacing: 10) {
-                        Button("Make it a Lasagna machine…") { making = true }.buttonStyle(LasagnaButton())
-                            .disabled(action.busy || !BoxStatus.canAct(box))
-                        Text(Self.makeNote(box.sync?.works?.count ?? 0))
-                            .font(.ui(size: 12)).foregroundStyle(Palette.faint)
-                            .fixedSize(horizontal: false, vertical: true)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button("Make it a Lasagna machine…") { making = true }.buttonStyle(LasagnaButton())
+                                .disabled(action.busy || !BoxStatus.canAct(box))
+                            Text(Self.makeNote(box.sync?.works?.count ?? 0))
+                                .font(.ui(size: 12)).foregroundStyle(Palette.faint)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
             }
@@ -541,9 +537,7 @@ struct CloudMachineCard: View {
                 ErrorText(error)
             }
         }
-        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .surface(Palette.canvas, radius: 12)
         .sheet(isPresented: $resizing) {
             ResizeBoxSheet(name: machine.name, box: box) { resizing = false }
                 .environment(store)
@@ -557,6 +551,45 @@ struct CloudMachineCard: View {
         } message: {
             Text("The box and everything on its disk are deleted at \(box.provider.capitalized). Your repos on this Mac aren't touched." + destroyWorks(box.sync?.works?.count ?? 0))
         }
+    }
+
+    private func header(busy: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(machine.name)
+                .font(.ui(size: 24, weight: .bold)).foregroundStyle(Palette.text)
+                .lineLimit(2).truncationMode(.middle).help(machine.name)
+                .accessibilityAddTraits(.isHeader)
+            ChipFlow(spacing: 8) {
+                Text("Build box")
+                ProviderChip(provider: box.provider)
+                HStack(spacing: 6) {
+                    if busy {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        StatusDot(color: BoxStatus.dot(box).color)
+                    }
+                    Text(BoxStatus.short(box))
+                }
+                .foregroundStyle(Palette.text2)
+                .fixedSize()
+                Text(CloudFormat.both(box))
+                let cost = CloudFormat.soFar(box.costSoFar)
+                if !cost.isEmpty { Text(cost) }
+            }
+            .font(.ui(size: 13)).foregroundStyle(Palette.muted)
+        }
+    }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
+                .accessibilityAddTraits(.isHeader)
+            content()
+                .font(.ui(size: 13)).foregroundStyle(Palette.text2)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surface()
     }
 
     /// Under Make it a Lasagna machine…: what happens to the works it

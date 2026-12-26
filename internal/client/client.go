@@ -628,7 +628,7 @@ func (c *Client) AWSProfiles() ([]api.AWSProfile, error) {
 	return out, err
 }
 
-// AWSSignIn is POST /providers/aws/signin: starts `aws sso login`.
+// AWSSignIn is POST /providers/aws/signin: opens AWS login or SSO for the profile.
 func (c *Client) AWSSignIn(profile string) (api.AWSSignInStarted, error) {
 	var out api.AWSSignInStarted
 	err := c.doLong(http.MethodPost, "/providers/aws/signin", api.AWSSignIn{Profile: profile}, &out)

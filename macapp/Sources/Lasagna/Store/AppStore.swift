@@ -353,7 +353,6 @@ struct FileChange: Hashable {
 enum SheetKind: Identifiable, Equatable {
     case newWork
     case complete(String)
-    case history
     case addLink(String)
     /// Renaming a work's doc, by its number.
     case renameLink(String, Int)
@@ -370,7 +369,6 @@ enum SheetKind: Identifiable, Equatable {
         switch self {
         case .newWork: return "new"
         case .complete(let id): return "complete-" + id
-        case .history: return "history"
         case .addLink(let id): return "link-" + id
         case .renameLink(let id, let n): return "rename-link-\(id)-\(n)"
         case .diff(let id): return "diff-" + id
@@ -501,7 +499,18 @@ final class WorkSlot {
 }
 
 enum MainPage: Equatable {
-    case work, workflows, teammates, machines
+    case work, workflows, teammates, machines, settings, completed
+
+    var title: String {
+        switch self {
+        case .work: "Work"
+        case .workflows: "Workflows"
+        case .teammates: "Review profiles"
+        case .machines: "Machines"
+        case .settings: "Settings"
+        case .completed: "Completed"
+        }
+    }
 }
 
 @Observable
@@ -629,17 +638,36 @@ final class AppStore {
     var workflows: [Workflow] = []
     var workflowsOn = 0
     var catalog = WorkflowCatalog.standard
-    private(set) var mainPage: MainPage = .work
+    // A page appears at most once. Reopening it unwinds the path so Back
+    // never cycles between two destinations. Selecting work clears the path.
+    private var pages: [MainPage] = []
+    var mainPage: MainPage { pages.last ?? .work }
+    var previousPage: MainPage { pages.dropLast().last ?? .work }
+
+    private func visit(_ page: MainPage) {
+        guard mainPage != page else { return }
+        if page == .work {
+            pages.removeAll()
+        } else if let index = pages.firstIndex(of: page) {
+            pages.removeSubrange((index + 1)...)
+        } else {
+            pages.append(page)
+        }
+    }
+
+    func closePage() {
+        _ = pages.popLast()
+    }
+
     var showWorkflows: Bool {
         get { mainPage == .workflows }
         set {
-            if newValue { mainPage = .workflows }
-            else if mainPage == .workflows { mainPage = .work }
+            if newValue { visit(.workflows) }
+            else if mainPage == .workflows { visit(.work) }
         }
     }
     /// The machine, build box, or provider requested by a direct link.
     var machineDestination: String?
-    @ObservationIgnored private var pageBeforeMachines: MainPage = .work
     /// A rule the Workflows page scrolls to and opens for editing.
     var revealRule: String?
     /// Ask-first firings being run or skipped now.
@@ -672,8 +700,8 @@ final class AppStore {
     var showTeammates: Bool {
         get { mainPage == .teammates }
         set {
-            if newValue { mainPage = .teammates }
-            else if mainPage == .teammates { mainPage = .work }
+            if newValue { visit(.teammates) }
+            else if mainPage == .teammates { visit(.work) }
         }
     }
     var openTeammate: String?
@@ -716,21 +744,29 @@ final class AppStore {
     @ObservationIgnored private var launched = false
     /// Opens the main window again after it was closed; set by the window.
     @ObservationIgnored var openMainWindow: (() -> Void)?
+    func openSettings() {
+        visit(.settings)
+        bringForward()
+    }
+
+    func closeSettings() {
+        if mainPage == .settings { closePage() }
+    }
+
+    func openCompleted() {
+        visit(.completed)
+        bringForward()
+    }
+
     /// Opens Machines in the main window, optionally at a specific row.
     func showMachines(selection: String? = nil) {
-        if mainPage != .machines {
-            pageBeforeMachines = mainPage
-            machineDestination = selection
-        } else if let selection {
-            machineDestination = selection
-        }
-        mainPage = .machines
+        if mainPage != .machines || selection != nil { machineDestination = selection }
+        visit(.machines)
         bringForward()
     }
 
     func closeMachines() {
-        guard mainPage == .machines else { return }
-        mainPage = pageBeforeMachines
+        if mainPage == .machines { closePage() }
     }
 
     /// Works waiting on the user, for the menu bar and the dock.
@@ -1091,6 +1127,9 @@ final class AppStore {
 
     func receive(_ ev: Event) {
         let before = core
+        if ev.type == .created, let w = ev.work, !before.works.contains(where: { $0.id == w.id }) {
+            WorkDisplayModes.shared.begin(w.id)
+        }
         let changed = core.apply(ev)
         if changed { sync(after: ev) }
         if ev.type == .nodes {
@@ -1131,7 +1170,10 @@ final class AppStore {
         if ev.type == .removed, ev.id == selectedID {
             selectedID = firstInMain
         }
-        if ev.type == .removed, let id = ev.id { drafts.clear(id) }
+        if ev.type == .removed, let id = ev.id {
+            drafts.clear(id)
+            WorkDisplayModes.shared.remove(id)
+        }
         if ev.type == .snapshot {
             let ids = Set(core.works.map(\.id))
             drafts.keep(only: ids)
@@ -1280,7 +1322,7 @@ final class AppStore {
             focusWorkWindow(id)
             return
         }
-        if id != nil { mainPage = .work }
+        if id != nil { visit(.work) }
         guard id != selectedID else { return }
         selectedID = id
         editingSummary = false
@@ -1417,7 +1459,7 @@ final class AppStore {
         guard !opens else {
             run {
                 try await self.client.sendText(id, text)
-                self.pane(for: id).showTerminal = true
+                if let work = self.work(id) { self.pane(for: id).setTerminal(true, for: work) }
             }
             return
         }
@@ -1566,12 +1608,10 @@ final class AppStore {
         }
     }
 
-    func loadDiff(_ id: String) async {
-        do {
-            diffs[id] = try await client.diff(id)
-        } catch {
-            self.error = error.localizedDescription
-        }
+    func loadDiff(_ id: String) async throws -> Diff {
+        let diff = try await client.diff(id)
+        diffs[id] = diff
+        return diff
     }
 
     /// Asks the daemon to commit, push and open a PR.
@@ -1666,6 +1706,7 @@ final class AppStore {
             for (name, data) in r.images { _ = try await client.attach(w.id, name: name, data: data) }
             w = try await client.start(w.id)
         }
+        WorkDisplayModes.shared.begin(w.id)
         mutate { $0.applyAnswer(w) }
         select(w.id)
         return w
@@ -1686,7 +1727,6 @@ final class AppStore {
     }
 
     func openWorkflows(rule: String? = nil) {
-        showTeammates = false
         showWorkflows = true
         revealRule = rule
         Task { await loadWorkflows() }

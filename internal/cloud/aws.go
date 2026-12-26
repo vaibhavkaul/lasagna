@@ -160,22 +160,24 @@ func (a *AWS) Price(vcpu, memoryGiB, diskGiB int) float64 {
 	return p + float64(diskGiB)*awsPerGiBDiskHour
 }
 
-// AWSSignInError is a profile whose SSO sign-in has run out: the app shows
-// Sign in, which runs `aws sso login`.
+// AWSSignInError says an AWS profile needs a browser sign-in.
 type AWSSignInError struct {
 	Profile string
+	Kind    string
 	Err     error
 }
 
 func (e *AWSSignInError) Error() string {
+	if e.Kind == AWSKindLogin {
+		return fmt.Sprintf("sign in to %s again in Lasagna, or run aws login --profile %q", e.Profile, e.Profile)
+	}
 	return "sign in to " + e.Profile + " (its AWS sign-in has expired)"
 }
 
 func (e *AWSSignInError) Unwrap() error { return e.Err }
 
-// awsErr turns an SDK error into Lasagna's: a missing instance is
-// ErrNotFound, an expired SSO sign-in AWSSignInError, any other refusal
-// AWS's own message.
+// awsErr turns a missing instance into ErrNotFound and an AWS browser
+// sign-in failure into AWSSignInError.
 func (a *AWS) awsErr(err error) error {
 	if err == nil {
 		return nil
@@ -185,6 +187,15 @@ func (a *AWS) awsErr(err error) error {
 		strings.Contains(msg, "InvalidGrant") || strings.Contains(msg, "refresh")) {
 		return &AWSSignInError{Profile: a.Profile, Err: err}
 	}
+	// The SDK's login provider uses internal error types for these cached
+	// token and refresh failures, so recognize its actionable messages.
+	if (strings.Contains(msg, "load login token: token file not found, please reauthenticate") ||
+		strings.Contains(msg, "load login token: cached login token is malformed, please reauthenticate") ||
+		strings.Contains(msg, "validate login token:") ||
+		strings.Contains(msg, "create oauth2 token: login session ") && strings.Contains(msg, ", please reauthenticate")) &&
+		a.profileKind() == AWSKindLogin {
+		return &AWSSignInError{Profile: a.Profile, Kind: AWSKindLogin, Err: err}
+	}
 	var ae smithy.APIError
 	if errors.As(err, &ae) {
 		code := ae.ErrorCode()
@@ -192,8 +203,9 @@ func (a *AWS) awsErr(err error) error {
 		case strings.HasSuffix(code, ".NotFound") && strings.Contains(code, "InstanceID"):
 			return fmt.Errorf("%w: AWS: %s", ErrNotFound, ae.ErrorMessage())
 		case code == "ExpiredToken" || code == "ExpiredTokenException":
-			if strings.Contains(msg, "SSO") || a.profileKind() == AWSKindSSO {
-				return &AWSSignInError{Profile: a.Profile, Err: err}
+			kind := a.profileKind()
+			if kind == AWSKindLogin || kind == AWSKindSSO || strings.Contains(msg, "SSO") {
+				return &AWSSignInError{Profile: a.Profile, Kind: kind, Err: err}
 			}
 		}
 		return &APIError{Status: 400, Message: fmt.Sprintf("AWS: %s [%s]", ae.ErrorMessage(), code)}
@@ -538,13 +550,71 @@ func (a *AWS) newKey(ctx context.Context, keyName string) ([]byte, error) {
 	return pub, os.Chmod(path, 0o600)
 }
 
+// Debian's sshd includes drop-ins before its packaged settings. Check the
+// proposed configuration and the installed drop-in before reloading sshd.
+const awsDebianDefaults = `(
+  set -eu
+  install -d -m 0755 /run/sshd /etc/ssh/sshd_config.d
+  ssh_dropin=/etc/ssh/sshd_config.d/00-lasagna.conf
+  tmp=$(mktemp -d /etc/ssh/sshd_config.d/.lasagna.XXXXXX)
+  trap 'rm -rf "$tmp"' EXIT
+  printf 'PermitRootLogin no\nX11Forwarding no\n' > "$tmp/defaults"
+  cat "$tmp/defaults" /etc/ssh/sshd_config > "$tmp/sshd_config"
+
+  ssh_defaults_ok() {
+    /usr/sbin/sshd -t "$@" &&
+      effective=$(/usr/sbin/sshd -T "$@") &&
+      printf '%s\n' "$effective" | grep -qx 'permitrootlogin no' &&
+      printf '%s\n' "$effective" | grep -qx 'x11forwarding no' &&
+      printf '%s\n' "$effective" | grep -Eqx 'allowtcpforwarding (yes|all)' &&
+      printf '%s\n' "$effective" | grep -qx 'disableforwarding no'
+  }
+  reload_ssh() {
+    if systemctl is-active --quiet ssh.service; then
+      systemctl reload ssh.service
+    fi
+  }
+
+  if ! ssh_defaults_ok -f "$tmp/sshd_config"; then
+    echo "Lasagna: proposed SSH defaults failed validation" >&2
+    exit 1
+  fi
+  if [ -e "$ssh_dropin" ]; then cp -p "$ssh_dropin" "$tmp/previous"; fi
+  chmod 0644 "$tmp/defaults"
+  mv "$tmp/defaults" "$ssh_dropin"
+  if ! ssh_defaults_ok || ! reload_ssh; then
+    if [ -f "$tmp/previous" ]; then
+      mv "$tmp/previous" "$ssh_dropin"
+    else
+      rm -f "$ssh_dropin"
+    fi
+    reload_ssh || true
+    echo "Lasagna: restored SSH configuration after validation or reload failed" >&2
+    exit 1
+  fi
+)
+ssh_result=$?
+
+(
+  set -eu
+  install -d -m 0755 /etc/systemd/resolved.conf.d
+  printf '[Resolve]\nLLMNR=no\n' > /etc/systemd/resolved.conf.d/90-lasagna.conf
+  if systemctl is-active --quiet systemd-resolved.service; then
+    systemctl restart systemd-resolved.service
+  fi
+)
+resolve_result=$?
+if [ "$ssh_result" -ne 0 ] || [ "$resolve_result" -ne 0 ]; then result=1; fi
+`
+
 // userData is the first-boot setup EC2 hands cloud-init, as cloud-config
 // (JSON, which YAML reads as it is). It carries the machine's host key,
 // which cloud-init writes before sshd first starts, in place of any key
 // the image would make, so the only key the box ever shows is the one
 // Lasagna pinned on this Mac. Then a script runs as root: the Session
 // Manager agent (Debian's image doesn't carry it) and Docker Engine, when
-// asked.
+// asked. The stock Debian image also gets Lasagna's SSH and resolver
+// defaults.
 //
 // User data isn't secret. Anyone in the account allowed
 // ec2:DescribeInstanceAttribute can read it, and so can anything on the
@@ -563,8 +633,20 @@ func (a *AWS) userData(region string, docker bool, hostPrivate, hostPublic strin
 fi
 `, region, region, arch)
 	}
+	stockDebian := a.AMI == "" && a.SSHUser == ""
+	if stockDebian {
+		b.WriteString("result=$?\n")
+		b.WriteString(awsDebianDefaults)
+	}
 	if docker {
-		fmt.Fprintf(&b, "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io && usermod -aG docker %s && systemctl enable --now docker\n", a.sshUser())
+		if stockDebian {
+			fmt.Fprintf(&b, "(apt-get update -qq --error-on=any -o Acquire::Retries=3 && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -qq docker.io && usermod -aG docker %s && systemctl enable --now docker) || result=1\n", a.sshUser())
+		} else {
+			fmt.Fprintf(&b, "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io && usermod -aG docker %s && systemctl enable --now docker\n", a.sshUser())
+		}
+	}
+	if stockDebian {
+		b.WriteString("exit \"$result\"\n")
 	}
 	cfg := map[string]any{
 		"ssh_deletekeys":  true,

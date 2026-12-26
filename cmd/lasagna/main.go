@@ -343,16 +343,20 @@ func runDefault() error { return openUI() }
 
 func runSetup(args []string) error {
 	fs := flag.NewFlagSet("setup", flag.ExitOnError)
+	agent := fs.String("agent", "", "agent for remote setup (claude, muse, codex)")
 	codeFolder := fs.String("code-folder", "", "save this as where your code lives (the apps ask otherwise)")
 	checksJSON := fs.Bool("checks-json", false, "only run the checks and print them as JSON (nothing is written)")
 	cloud := fs.Bool("cloud", false, "with --checks-json: this is a cloud Lasagna machine (Mutagen and Jira are optional)")
 	_ = fs.Parse(args)
+	if api.MachineAgentName(*agent) == "" {
+		return errors.New("choose claude, muse or codex for remote setup")
+	}
 	if *checksJSON {
-		return printChecks(*cloud)
+		return printChecks(*cloud, *agent)
 	}
 	tty := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 	_, err := setup.Run(setup.Options{
-		CodeFolder: *codeFolder, Home: config.Home(),
+		Agent: *agent, CodeFolder: *codeFolder, Home: config.Home(),
 		In: os.Stdin, Out: os.Stdout, Interactive: tty,
 	})
 	return err
@@ -360,9 +364,9 @@ func runSetup(args []string) error {
 
 // printChecks runs setup's checks headless, as a Lasagna machine's Check
 // stage does over ssh, and prints them as JSON.
-func printChecks(cloud bool) error {
+func printChecks(cloud bool, agent string) error {
 	cfg, _ := setup.Load(config.Home())
-	checks := setup.ChecksWith(setup.Exec, cfg.Repos, setup.CheckOptions{Cloud: cloud})
+	checks := setup.ChecksWith(setup.Exec, cfg.Repos, setup.CheckOptions{Cloud: cloud, Agent: agent})
 	out := make([]api.MachineCheck, 0, len(checks))
 	for _, c := range checks {
 		out = append(out, api.MachineCheck{Name: c.Name, OK: c.OK, Optional: c.Optional, Detail: c.Detail, Fix: c.Fix})

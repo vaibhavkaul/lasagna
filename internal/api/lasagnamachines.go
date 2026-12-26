@@ -59,6 +59,9 @@ const (
 // MachineSetup is a Lasagna machine's own state: GET
 // /machines/cloud/{provider}/{id}/machine.
 type MachineSetup struct {
+	InstalledAgents []string `json:"installed_agents"`
+	// Agent is the current default CLI. Older machines use Claude.
+	Agent    string         `json:"agent"`
 	Provider string         `json:"provider"`
 	ID       string         `json:"id"`
 	Name     string         `json:"name"`
@@ -96,23 +99,29 @@ type MachineSetup struct {
 // Lasagna build box, or another one, which is adopted), Alias (provider
 // "ssh": a host from ~/.ssh/config) or New (a new box) is set.
 type MakeMachine struct {
-	Provider string      `json:"provider"`
-	ID       string      `json:"id,omitempty"`
-	Alias    string      `json:"alias,omitempty"`
-	New      *NewMachine `json:"new,omitempty"`
+	// Defaults to true on new AWS Lasagna machines using stock Debian.
+	ApplySecurityUpdates *bool `json:"apply_security_updates,omitempty"`
+	// Agent is the default. Legacy clients install only that agent and both tools.
+	Agents         []string    `json:"agents,omitempty"`
+	DeveloperTools []string    `json:"developer_tools"`
+	Agent          string      `json:"agent,omitempty"`
+	Provider       string      `json:"provider"`
+	ID             string      `json:"id,omitempty"`
+	Alias          string      `json:"alias,omitempty"`
+	New            *NewMachine `json:"new,omitempty"`
 	// HostKey is the SSH host's public key ("type base64") the person
 	// confirmed from POST /machines/ssh-hosts/hostkey. Lasagna pins it and
 	// requires it on every connection. A host Lasagna already pins a key
 	// for may leave it empty to keep that key.
 	HostKey string `json:"host_key,omitempty"`
 	// SleepMinutes is how long after its last work goes idle it sleeps; 0
-	// is the default (30).
+	// is the default (60).
 	SleepMinutes int `json:"sleep_minutes,omitempty"`
 }
 
 // DefaultSleepMinutes is how long a machine stays up once its works are
 // idle, unless set.
-const DefaultSleepMinutes = 30
+const DefaultSleepMinutes = 60
 
 // AdoptableBox is GET /machines/adoptable: a box in a provider's account
 // that can become a Lasagna machine: a Lasagna build box, or a sandbox
@@ -179,9 +188,38 @@ const (
 type MachineSignIns struct {
 	GitHub SignIn `json:"github"`
 	Claude SignIn `json:"claude"`
+	Codex  SignIn `json:"codex,omitzero"`
+	Muse   SignIn `json:"muse,omitzero"`
 }
 
-// SignIn is one sign-in on a machine. While waiting, GitHub's has the
+// Agent returns the selected CLI's sign-in, including for legacy machines.
+func (s MachineSignIns) Agent(agent string) SignIn {
+	switch agent {
+	case "codex":
+		return s.Codex
+	case "muse":
+		return s.Muse
+	default:
+		return s.Claude
+	}
+}
+
+// MachineAgentName names only agents that remote setup can install.
+// Empty is the legacy Claude default. Unknown selections have no name.
+func MachineAgentName(agent string) string {
+	switch agent {
+	case "", "claude":
+		return "Claude"
+	case "codex":
+		return "Codex"
+	case "muse":
+		return "Muse"
+	default:
+		return ""
+	}
+}
+
+// SignIn is one sign-in on a machine. While waiting, GitHub, Codex and Muse have a
 // device Code to enter at URL; Claude's has the URL to open, and the code
 // it shows is sent back with POST .../signin/claude/code. Secrets are never
 // part of it.
@@ -196,7 +234,7 @@ type SignIn struct {
 	Error string `json:"error,omitempty"`
 }
 
-// StartSignIn is POST .../machine/signin/github and .../signin/claude.
+// StartSignIn is POST .../machine/signin/{tool}.
 // Empty starts the device-code or sign-in-link flow. Token signs in with a
 // token instead: a GitHub token (gh auth login --with-token), or for Claude
 // a CLAUDE_CODE_OAUTH_TOKEN, or an ANTHROPIC_API_KEY when TokenKind is

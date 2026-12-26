@@ -12,6 +12,19 @@ struct PaneWidth: Equatable {
     static let sidebar = PaneWidth(key: "sidebarWidth", standard: 300, min: 220, max: 440)
     static let details = PaneWidth(key: "detailsWidth", standard: 280, min: 220, max: 480)
 
+    /// Keep the user's preferred widths for larger windows. At the main
+    /// window minimum, leave room for the composer and both resize handles.
+    static func fitting(window: Double, left: Double, right: Double) -> (left: Double, right: Double) {
+        let available = Swift.max(0, window - 460)
+        let leftMin = Swift.min(left, sidebar.min)
+        let rightMin = Swift.min(right, details.min)
+        let extra = left + right - leftMin - rightMin
+        guard left + right > available, extra > 0 else { return (left, right) }
+        let fraction = Swift.max(0, available - leftMin - rightMin) / extra
+        return (leftMin + ((left - leftMin) * fraction).rounded(.down),
+                rightMin + ((right - rightMin) * fraction).rounded(.down))
+    }
+
     func clamp(_ w: Double) -> Double {
         guard w.isFinite else { return standard }
         return Swift.min(Swift.max(w, min), max)

@@ -3,6 +3,10 @@ package daemon_test
 import (
 	"context"
 	"testing"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/claudebin"
+	"github.com/vaibhavkaul/lasagna/internal/setup"
 )
 
 // This machine's stats are real readings, and its room is worked out.
@@ -32,4 +36,31 @@ func TestMachinesThroughANode(t *testing.T) {
 		l := main.Machines(context.Background())
 		return len(l) == 2 && !l[1].Online && l[1].Stats == nil && l[1].Version == "v1.0.0" && l[1].LastSeen > 0
 	})
+}
+
+func TestMachineClaudeDiagnostics(t *testing.T) {
+	defer claudebin.Set(claudebin.Path())
+	for _, tc := range []struct {
+		agent, path string
+		show        bool
+	}{
+		{"", "", true},
+		{"claude", "", true},
+		{"muse", "", false},
+		{"codex", "", false},
+		{"codex", "/path/to/claude", true},
+	} {
+		dir := t.TempDir()
+		if err := setup.Save(dir, setup.Config{Workdir: dir, DefaultAgent: tc.agent}); err != nil {
+			t.Fatal(err)
+		}
+		s := nodeDaemon(t, dir, "", nil)
+		s.ClaudeCheck = func() api.ClaudeInstall {
+			return api.ClaudeInstall{Path: tc.path, Issues: []api.ClaudeIssue{{Problem: "test issue"}}}
+		}
+		s.CheckClaude()
+		if got := s.Machine().Claude; (got != nil) != tc.show {
+			t.Errorf("default %q, Claude path %q: diagnostics = %+v, want visible %v", tc.agent, tc.path, got, tc.show)
+		}
+	}
 }

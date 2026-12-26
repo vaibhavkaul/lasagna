@@ -95,6 +95,7 @@ struct QuickSwitcher: View {
                         .font(.ui(size: 15))
                         .foregroundStyle(Palette.text)
                         .focused($focused)
+                        .accessibilityLabel("Find a work")
                         .onSubmit { open(found, at) }
                         .onKeyPress(.downArrow) {
                             if !found.isEmpty { index = (at + 1) % found.count }
@@ -138,9 +139,10 @@ struct QuickSwitcher: View {
                     }
                 }
             }
-            .frame(width: 580)
+            .frame(maxWidth: 580)
             .surface(Palette.card, radius: 14)
             .shadow(color: .black.opacity(0.3), radius: 24, y: 8)
+            .padding(.horizontal, 20)
             .padding(.top, 84)
         }
         .onAppear { focused = true }
@@ -150,7 +152,6 @@ struct QuickSwitcher: View {
         guard i < found.count else { return }
         store.showSwitcher = false
         // A work in its own window has that window brought forward.
-        if !store.isPoppedOut(found[i].id) { store.showTerminal = false }
         store.select(found[i].id)
     }
 }
@@ -251,6 +252,7 @@ struct CodeBlockView: View {
             }
         }
         .onHover { hovering = $0 }
+        .accessibilityAction(named: Text("Copy code")) { Pasteboard.copy(configuration.content) }
         .markdownMargin(top: 0, bottom: 12)
     }
 }

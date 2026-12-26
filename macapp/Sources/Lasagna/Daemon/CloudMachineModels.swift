@@ -11,6 +11,15 @@ enum MachineRole {
     static let machine = "machine"
 }
 
+/// Agents that remote Lasagna machines can install during setup.
+enum RemoteMachineAgent: String, CaseIterable, Identifiable {
+    case claude, muse, codex
+
+    var id: String { rawValue }
+    var name: String { AgentChoice.name(for: rawValue) }
+    var signInName: String { AgentChoice.shortName(for: rawValue) }
+}
+
 enum StageName {
     static let install = "install"
     static let connect = "connect"
@@ -63,6 +72,10 @@ struct MachineSetup: Codable, Hashable {
     var lastBusy: Int64?
     var signin: MachineSignIns
     var checks: [MachineCheck]?
+    var agent: String?
+    var installedAgents: [String]?
+
+    var selectedAgent: RemoteMachineAgent { agent.flatMap(RemoteMachineAgent.init(rawValue:)) ?? .claude }
 
     func stage(_ name: String) -> MachineStage? { stages.first { $0.name == name } }
 
@@ -76,6 +89,16 @@ struct MachineSetup: Codable, Hashable {
 struct MachineSignIns: Codable, Hashable {
     var github: SignIn
     var claude: SignIn
+    var muse: SignIn?
+    var codex: SignIn?
+
+    func forAgent(_ agent: RemoteMachineAgent) -> SignIn {
+        switch agent {
+        case .claude: claude
+        case .muse: muse ?? SignIn(state: "")
+        case .codex: codex ?? SignIn(state: "")
+        }
+    }
 }
 
 /// Sign-in states.
@@ -86,9 +109,9 @@ enum SignInState {
     static let failed = "failed"
 }
 
-/// One sign-in on a machine. While waiting, GitHub's has the device code to
-/// enter at url; Claude's has the url to open, and the code its page shows
-/// goes back with sendClaudeCode.
+/// One sign-in on a machine. A device sign-in has the code to enter at its
+/// URL. Claude's has the URL to open, and the code its page shows goes back
+/// with sendClaudeCode.
 struct SignIn: Codable, Hashable {
     var state: String
     var code: String?
@@ -127,6 +150,10 @@ struct MakeMachine: Codable, Hashable {
     /// An SSH host's key, as the person confirmed it: Lasagna pins it and
     /// requires it on every connection.
     var hostKey: String?
+    var agent: String?
+    var agents: [String]?
+    var developerTools: [String]?
+    var applySecurityUpdates: Bool?
 }
 
 /// GET /machines/adoptable: a box in a provider's account that can become a
@@ -183,18 +210,25 @@ struct StartSignIn: Codable, Hashable {
 /// GET /providers/aws/profiles: one profile from ~/.aws.
 struct AWSProfile: Codable, Hashable, Identifiable {
     var name: String
-    /// "sso", "keys", "role", "process" or "unknown".
+    /// "login", "sso", "keys", "role", "process" or "unknown".
     var kind: String
     var region: String?
     var ssoSession: String?
     var ssoRole: String?
     var signedIn: Bool?
-    /// Until when an SSO sign-in is good (Unix seconds).
+    /// When the cached sign-in expires (Unix seconds).
     var expires: Int64?
     var roleName: String?
     var through: String?
 
     var id: String { name }
+
+    func confirmsSignIn(comparedTo previous: AWSProfile?) -> Bool {
+        guard signedIn == true else { return false }
+        // A rejected AWS login token can still be unexpired in the local cache.
+        if kind == "login", let oldExpiry = previous?.expires, expires == oldExpiry { return false }
+        return true
+    }
 }
 
 /// Where AWS machines go: PUT /providers/aws, and the body of the check
@@ -282,6 +316,19 @@ struct AWSSignInStarted: Codable, Hashable {
     var output: String?
 }
 
+enum AWSSignInError: LocalizedError {
+    case timedOut
+
+    var errorDescription: String? {
+        "AWS sign-in didn’t finish. Try again and complete the prompts in your browser."
+    }
+
+    /// The AWS check endpoints return 403 when the profile requires a new sign-in.
+    static func requiresSignIn(_ error: Error) -> Bool {
+        (error as? DaemonError)?.status == 403
+    }
+}
+
 // MARK: - Client
 
 extension DaemonClient {
@@ -289,7 +336,31 @@ extension DaemonClient {
         "/machines/cloud/" + Self.escape(provider) + "/" + Self.escape(id) + "/machine"
     }
 
-    func makeLasagnaMachine(_ req: MakeMachine) async throws -> MachineSetup { try await call("POST", "/machines/lasagna", req) }
+    func makeLasagnaMachine(_ req: MakeMachine) async throws -> MachineSetup {
+        if req.agents != nil || req.developerTools != nil || req.applySecurityUpdates != nil {
+            do {
+                return try await call("POST", "/machines/lasagna/options", req)
+            } catch DaemonError.http(404, "404 page not found") {
+                throw DaemonError.http(404, "Update the Lasagna daemon on this Mac to choose agents and developer tools.")
+            }
+        }
+        // Older daemons ignore an agent field on the original route and install Claude.
+        guard let agent = req.agent, !agent.isEmpty, agent != RemoteMachineAgent.claude.rawValue else {
+            return try await call("POST", "/machines/lasagna", req)
+        }
+        do {
+            return try await call("POST", "/machines/lasagna/agent", req)
+        } catch DaemonError.http(404, "404 page not found") {
+            throw DaemonError.http(404, "Update the Lasagna daemon on this Mac to set up a remote machine with \(AgentChoice.name(for: agent)).")
+        }
+    }
+    func machineAgent(provider: String, id: String, agent: String, action: String) async throws -> MachineSetup {
+        var req = request("POST", machinePath(provider, id) + "/agents",
+                          body: try JSON.encoder.encode(["agent": agent, "action": action]))
+        req.timeoutInterval = 300
+        return try JSON.decoder.decode(MachineSetup.self, from: try await send(req))
+    }
+
     func adoptableBoxes() async throws -> [AdoptableBox] { (try await get("/machines/adoptable") as [AdoptableBox]?) ?? [] }
     func sshHosts() async throws -> [SSHHostOption] { (try await get("/machines/ssh-hosts") as [SSHHostOption]?) ?? [] }
     func sshHostKey(_ alias: String) async throws -> SSHHostKey {
@@ -315,8 +386,8 @@ extension DaemonClient {
     func machineSignIns(_ provider: String, _ id: String, probe: Bool = false) async throws -> MachineSignIns {
         try await get(machinePath(provider, id) + "/signin", query: probe ? [URLQueryItem(name: "probe", value: "1")] : [])
     }
-    /// Starts GitHub's or Claude's sign-in on the box; with a token, signs
-    /// in with it. The token goes to the box only.
+    /// Starts a sign-in on the box. GitHub and Claude can also sign in
+    /// with a token sent to that box.
     func startSignIn(_ provider: String, _ id: String, tool: String, _ req: StartSignIn = StartSignIn()) async throws -> SignIn {
         var r = request("POST", machinePath(provider, id) + "/signin/" + tool, body: try JSON.encoder.encode(req))
         r.timeoutInterval = 120
@@ -340,14 +411,16 @@ extension DaemonClient {
     /// every 3 s, handing each list over, until the profile is signed in or
     /// 3 minutes pass. Cancelling the task stops it.
     func awsSignIn(profile: String, onProfiles: @MainActor ([AWSProfile]) -> Void) async throws {
+        let previousProfile = try await awsProfiles().first { $0.name == profile }
         _ = try await awsSignIn(profile: profile)
         for _ in 0..<60 {
             try await Task.sleep(for: .seconds(3))
             if let p = try? await awsProfiles() {
                 await onProfiles(p)
-                if p.first(where: { $0.name == profile })?.signedIn == true { return }
+                if p.first(where: { $0.name == profile })?.confirmsSignIn(comparedTo: previousProfile) == true { return }
             }
         }
+        throw AWSSignInError.timedOut
     }
     func awsSetupSSO(_ req: AWSSSOSetup) async throws -> AWSProfile { try await call("POST", "/providers/aws/sso", req) }
     func awsPasteKeys(_ req: AWSKeys) async throws -> AWSProfile { try await call("POST", "/providers/aws/keys", req) }
@@ -371,6 +444,7 @@ extension DaemonClient {
 extension CloudBox {
     /// A Lasagna machine (agents run there), not only a build box.
     var isLasagnaMachine: Bool { role == MachineRole.machine }
+    var selectedAgent: RemoteMachineAgent { machine?.selectedAgent ?? .claude }
     var isAsleep: Bool { asleep ?? machine?.asleep ?? false }
     /// Destroy was pressed and the daemon is signing it out and deleting
     /// it; it stays so until the box is gone, whichever page is open.
@@ -395,11 +469,11 @@ enum CloudMachineFormat {
     /// How long a machine at a provider takes to wake.
     static func wakeTime(_ provider: String) -> String { provider == "aws" ? "about a minute" : "about 30s" }
 
-    static func stageTitle(_ name: String) -> String {
+    static func stageTitle(_ name: String, agent: RemoteMachineAgent) -> String {
         switch name {
-        case StageName.install: return "Install Lasagna, tmux, git, gh and Claude Code"
+        case StageName.install: return "Install Lasagna, tmux, git, gh and \(agent.name)"
         case StageName.connect: return "Connect back to this Mac"
-        case StageName.signIn: return "Sign in to GitHub and Claude"
+        case StageName.signIn: return "Sign in to GitHub and \(agent.signInName)"
         case StageName.check: return "Check it like lasagna setup would"
         default: return name.capitalized
         }
@@ -448,9 +522,10 @@ enum CloudMachineFormat {
         return "The code expires in \(m) minute\(m == 1 ? "" : "s")."
     }
 
-    /// "SSO", "keys", "role", "process".
+    /// "AWS login", "SSO", "keys", "role", "process".
     static func awsKind(_ k: String) -> String {
         switch k {
+        case "login": return "AWS login"
         case "sso": return "SSO"
         case "keys": return "keys"
         case "role": return "role"
@@ -463,6 +538,7 @@ enum CloudMachineFormat {
     static func awsLine(_ p: AWSProfile, now: Date = Date()) -> String {
         var parts: [String] = []
         switch p.kind {
+        case "login": parts.append("AWS login")
         case "sso":
             parts.append("SSO")
             if let r = p.ssoRole { parts.append(r) }
@@ -483,8 +559,17 @@ enum CloudMachineFormat {
         return parts.joined(separator: " · ")
     }
 
-    /// An SSO profile whose sign-in ran out or never happened.
+    /// An SSO profile whose sign-in ran out or never happened. AWS login can
+    /// refresh cached credentials, so its cache expiry alone is inconclusive.
     static func needsSignIn(_ p: AWSProfile) -> Bool { p.kind == "sso" && p.signedIn != true }
+
+    static func awsSignInCommand(_ p: AWSProfile) -> String? {
+        switch p.kind {
+        case "login": return "aws login --profile \(p.name)"
+        case "sso": return "aws sso login --profile \(p.name)"
+        default: return nil
+        }
+    }
 
     /// "dev-42.internal, through a proxy · admin" for an SSH host.
     static func sshLine(_ h: SSHHostOption) -> String {

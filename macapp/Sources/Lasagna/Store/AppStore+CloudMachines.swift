@@ -1,6 +1,17 @@
 import Foundation
 
 extension AppStore {
+    /// The CLI can write credentials just before the daemon refreshes the saved provider check.
+    func refreshProviderAfterAWSSignIn(_ profile: String) async {
+        for attempt in 0..<5 {
+            if attempt > 0 {
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            }
+            await refreshProviders()
+            guard providers.contains(where: { $0.name == "aws" && $0.profile == profile && $0.needsSignIn == true }) else { return }
+        }
+    }
+
     /// The cloud Lasagna machine a joined machine is, by name.
     func cloudMachine(named name: String?) -> CloudBox? {
         guard let name, !name.isEmpty else { return nil }

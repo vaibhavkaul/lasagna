@@ -117,6 +117,8 @@ type Server struct {
 	kickInit sync.Once
 	// changing serializes changes to works, so two add-repos can't race.
 	changing sync.Mutex
+	// resumeMu keeps the watcher from reaping a session while Resume opens it.
+	resumeMu sync.Mutex
 	// held is the agent command of each work made with Hold and not started
 	// yet.
 	held map[string]string
@@ -725,6 +727,8 @@ func (s *Server) Resume(id string) (api.Work, error) {
 func (s *Server) resume(id string, fresh bool) (api.Work, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
+	s.resumeMu.Lock()
+	defer s.resumeMu.Unlock()
 	w, err := s.Store.Get(id)
 	if err != nil {
 		return w, err
@@ -732,43 +736,45 @@ func (s *Server) resume(id string, fresh bool) (api.Work, error) {
 	if w.Status != api.StatusEnded {
 		return w, badRequestf("work %s is %s, not ended", id, w.Status)
 	}
-	previous := w.AgentSessionID
-	if terminalAgent(w.Agent) {
-		if !fresh && previous == "" {
+	native := terminalAgent(w.Agent)
+	if native {
+		if !fresh && w.AgentSessionID == "" {
 			return w, conflict("No conversation ID was reported. Start a new conversation in this work to continue.")
 		}
 		if _, err := agentPath(w.Agent); err != nil {
 			return w, err
 		}
-		if fresh {
-			if err := s.Store.SetAgentSessionID(w.ID, ""); err != nil {
-				return w, err
-			}
-			w.AgentSessionID = ""
-		}
 	}
 	// An ended agent's session is normally gone; make sure.
 	_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
 	command, prompt := w.Agent, s.firstPrompt(w)
-	if w.AgentSessionID != "" || terminalAgent(w.Agent) {
+	if w.AgentSessionID != "" || native {
 		// No automatic replay when trust was declined or the first turn never started.
 		prompt = ""
 	} else if HasConversation(w.Folder) {
 		command, prompt = "claude --continue", ""
 	}
-	status := api.StatusRunning
-	if !terminalAgent(w.Agent) && s.HookSocket != "" {
-		status = api.StatusStarting
-	}
-	if err := s.setStatus(id, status, ""); err != nil {
-		return w, err
+	if native && fresh {
+		if err := s.Store.StartFreshAgent(id); err != nil {
+			return w, err
+		}
+		w.AgentSessionID = ""
+		s.statusChanged(id, api.StatusRunning, "")
+	} else {
+		status := api.StatusRunning
+		if !native && s.HookSocket != "" {
+			status = api.StatusStarting
+		}
+		if err := s.setStatus(id, status, ""); err != nil {
+			return w, err
+		}
 	}
 	if err := s.start(w, command, prompt); err != nil {
-		_ = s.setStatus(id, api.StatusEnded, "")
-		if fresh && previous != "" {
-			_ = s.Store.SetAgentSessionID(id, previous)
+		if native && fresh {
+			// Setting up the pane may have failed after tmux opened it.
+			_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
 		}
-		return api.Work{}, err
+		return api.Work{}, errors.Join(err, s.endAgent(w))
 	}
 	w, err = s.Store.Get(id)
 	if err == nil {
@@ -1367,9 +1373,26 @@ func (s *Server) setStatus(id, status, detail string) error {
 	if err != nil || !changed {
 		return err
 	}
+	s.statusChanged(id, status, detail)
+	return nil
+}
+
+func (s *Server) statusChanged(id, status, detail string) {
 	s.emit(api.Event{Type: "status", ID: id, Status: status, Detail: detail})
 	s.promptStatus(id, status, detail)
 	s.followChat(id, status)
+}
+
+func (s *Server) endAgent(w api.Work) error {
+	if err := s.setStatus(w.ID, api.StatusEnded, ""); err != nil {
+		return err
+	}
+	if terminalAgent(w.Agent) && w.AgentSessionID == "" {
+		// An ended fresh launch can make the previous conversation available again.
+		if ended, err := s.Store.Get(w.ID); err == nil && ended.AgentSessionID != "" {
+			s.publish("updated", ended)
+		}
+	}
 	return nil
 }
 
@@ -1415,6 +1438,8 @@ func (s *Server) Delete(id string, remove bool) error {
 
 // reap marks works whose session is gone as ended.
 func (s *Server) reap() {
+	s.resumeMu.Lock()
+	defer s.resumeMu.Unlock()
 	works, err := s.Store.List()
 	if err != nil {
 		return
@@ -1453,7 +1478,7 @@ func (s *Server) reap() {
 		agent, known := agents[w.Session]
 		if !alive[w.Session] || (known && !panes[agent]) {
 			s.activity.Delete(w.ID)
-			_ = s.setStatus(w.ID, api.StatusEnded, "")
+			_ = s.endAgent(w)
 		} else if terminalAgent(w.Agent) && w.Status == api.StatusRunning && activity[agent] > 0 {
 			if hasNativeChat(w.Agent) {
 				s.nativeNews(w)
@@ -1730,9 +1755,12 @@ var errNoJira = badRequest("this machine can't reach Jira: connect the Atlassian
 // person can't fix by asking differently.
 func errStatus(err error) int {
 	var se *statusErr
+	var awsSignIn *cloud.AWSSignInError
 	var held *heldError
 	var bad *badAnswer
 	switch {
+	case errors.As(err, &awsSignIn):
+		return http.StatusForbidden
 	case errors.As(err, &se):
 		return se.code
 	case errors.As(err, &held):
