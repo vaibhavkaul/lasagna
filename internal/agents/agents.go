@@ -187,3 +187,9 @@ func (r *Registry) Get(id ID) (Driver, bool) {
 func (r *Registry) Drivers() []Driver {
 	return append([]Driver(nil), r.drivers...)
 }
+
+// ModelChoice is a model identified by the agent's local catalog.
+type ModelChoice struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}

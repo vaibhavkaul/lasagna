@@ -195,6 +195,9 @@ struct Composer: View {
                 if work.hasClaudeControls {
                     ModelChip(work: work, disabled: disabled)
                     ModeChip(work: work, disabled: disabled)
+                } else if let source = work.nativeChatSource {
+                    NativeModelChip(work: work, source: source, disabled: disabled)
+                        .id(source)
                 }
                 if store.voice?.isSetUp == true {
                     ComposerMic(capture: mic, work: work.id, disabled: disabled) { insertSpoken($0) }

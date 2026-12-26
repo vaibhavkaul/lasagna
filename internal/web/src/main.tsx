@@ -1286,11 +1286,71 @@ function ChipMenu({ label, title, disabled, open, onToggle, onClose, children }:
   );
 }
 
+type NativeModels = {
+  agent_session_id: string;
+  current?: string;
+  choices: { id: string; label: string }[];
+  terminal?: boolean;
+};
+
+// The composer is keyed by work and session. Invalidate outstanding reads
+// when switching models or leaving this conversation.
+function NativeModelMenu({ id, session, live, last, busy, run, onTerminal }: {
+  id: string; session: string; live: boolean; last?: string; busy: boolean;
+  run: (action: () => Promise<void>) => void; onTerminal: () => void;
+}) {
+  const [models, setModels] = useState<NativeModels | null>(null);
+  const [open, setOpen] = useState(false);
+  const version = useRef(0);
+  const path = wpath(id) + '/models';
+  const refresh = async () => {
+    const seq = ++version.current;
+    try {
+      const data = await api(path);
+      if (seq === version.current && data?.agent_session_id === session) {
+        // A temporary dialog can obscure the footer during a turn.
+        setModels(previous => data.current || !previous ? data : previous);
+      }
+    } catch { /* Older daemons still have Terminal. */ }
+  };
+  useEffect(() => {
+    if (!live || busy) return;
+    const timer = setTimeout(refresh, 250);
+    return () => clearTimeout(timer);
+  }, [live, last, busy]);
+  useEffect(() => () => { version.current++; }, []);
+  const current = models?.current;
+  const choices = models?.choices || [];
+  const label = choices.find(m => m.id === current)?.label || current || 'Model';
+  const choose = (model: string) => {
+    setOpen(false);
+    if (current === model) return;
+    run(async () => {
+      const seq = ++version.current;
+      const data: NativeModels = await api(path, { method: 'POST', body: { agent_session_id: session, model } });
+      if (seq !== version.current || data.agent_session_id !== session) return;
+      setModels(data);
+      if (data.terminal) onTerminal();
+    });
+  };
+  return (
+    <div class="native-model">
+      <ChipMenu label={<span class="model-label">{label}</span>} title={current ? 'Model: ' + current : 'Choose a model'}
+        disabled={!live || busy} open={open} onToggle={() => { if (!open) refresh(); setOpen(!open); }} onClose={() => setOpen(false)}>
+        {choices.map(m => <button key={m.id} role="menuitemradio" aria-checked={m.id === current} onClick={() => choose(m.id)}>
+          <span class="check">{m.id === current ? '✓' : ''}</span>{m.label}</button>)}
+        {choices.length > 0 && <hr />}
+        <button role="menuitem" onClick={onTerminal}>Choose in Terminal…</button>
+      </ChipMenu>
+    </div>
+  );
+}
+
 // Where the user writes to the agent. Enter sends (on a phone, the send
 // button does), Shift-Enter makes a new line. A pasted or dropped image is
 // uploaded to the work and its path put in the message. Esc interrupts the
 // agent, after asking the first time.
-function NativeComposer({ w, session, live, onTerminal }: { w: Work; session: string; live: boolean; onTerminal: () => void }) {
+function NativeComposer({ w, session, live, last, onTerminal }: { w: Work; session: string; live: boolean; last?: string; onTerminal: () => void }) {
   const draftKey = 'native-draft.' + JSON.stringify([w.id, session]);
   const [text, setText] = useState(() => ls.get(draftKey));
   const [error, setError] = useState('');
@@ -1327,6 +1387,7 @@ function NativeComposer({ w, session, live, onTerminal }: { w: Work; session: st
         }} />
       {error && <div class="small c-danger" role="alert">{error}</div>}
       <div class="bar">
+        <NativeModelMenu id={w.id} session={session} live={live} last={last} busy={busy} run={run} onTerminal={onTerminal} />
         {(!session || error) && <button class="btn quiet" onClick={onTerminal}>Open Terminal</button>}
         <span class="grow" />
         {busy && <span class="spin" role="status" aria-label="Sending" />}
@@ -2999,7 +3060,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
                   onDiff={() => setSheet({ kind: 'diff', w })} onTerminal={() => setTerm(true)} tms={tms}
                   onReply={(text: string) => window.dispatchEvent(new CustomEvent('lasagna:compose', { detail: { id: w.id, text } }))} />
                 <div class="foot">{nativeSession !== undefined ? (
-                  <NativeComposer key={JSON.stringify([w.id, nativeSession])} w={w} session={nativeSession} live={live} onTerminal={() => setTerm(true)} />
+                  <NativeComposer key={JSON.stringify([w.id, nativeSession])} w={w} session={nativeSession} live={live} last={thread?.items?.[thread.items.length - 1]?.id} onTerminal={() => setTerm(true)} />
                 ) : (
                   <Fragment>
                     {prompt && (prompt.kind === 'plan'

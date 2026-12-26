@@ -141,6 +141,18 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(s.chats[w.id]?.items.map(\.id), ["second:1"])
     }
 
+    func testNativeModelRefreshTracksOnlyNewRepliesFromCurrentSession() {
+        let source = Work.NativeChatSource(agent: "muse", node: nil, session: "current")
+        var thread = ChatThread(loaded: true, nativeSource: source)
+        thread.merge([ChatItem(id: "current:1:0", kind: ChatKind.user), ChatItem(id: "old:2:0", kind: ChatKind.assistant)])
+        XCTAssertNil(thread.latestNativeReplyID)
+        thread.merge([ChatItem(id: "current:3:0", kind: ChatKind.assistant)])
+        XCTAssertEqual(thread.latestNativeReplyID, "current:3:0")
+        XCTAssertFalse(thread.merge([ChatItem(id: "current:3:0", kind: ChatKind.assistant)]))
+        thread.merge([ChatItem(id: "current:4:0", kind: ChatKind.assistant)])
+        XCTAssertEqual(thread.latestNativeReplyID, "current:4:0")
+    }
+
     func testPrompts() {
         var s = StoreState()
         s.apply(Event(type: .snapshot, works: [work("a")]))

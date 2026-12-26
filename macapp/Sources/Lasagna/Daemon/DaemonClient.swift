@@ -293,6 +293,13 @@ final class DaemonClient: @unchecked Sendable {
     func prompt(_ id: String) async throws -> Prompt { try await get(work(id) + "/prompt") }
 
     func mode(_ id: String) async throws -> AgentState { try await get(work(id) + "/mode") }
+
+    func nativeModels(_ id: String) async throws -> NativeModels { try await get(work(id) + "/models") }
+
+    func setNativeModel(_ id: String, agentSessionId: String, model: String) async throws -> NativeModels {
+        try await call("POST", work(id) + "/models", NativeModels.Selection(agentSessionId: agentSessionId, model: model))
+    }
+
     func diff(_ id: String) async throws -> Diff { try await get(work(id) + "/diff") }
 
     // MARK: areas

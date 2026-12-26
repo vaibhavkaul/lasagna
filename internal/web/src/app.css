@@ -358,6 +358,10 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
 .composer textarea { border: 0; outline: none; background: transparent; resize: none; font-size: 14px; line-height: 1.5; min-height: 40px; max-height: 180px; color: var(--text); }
 .composer .bar { display: flex; align-items: center; gap: 8px; }
 .chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text2); font-size: 12px; font-weight: 500; cursor: pointer; }
+.native-model { min-width: 0; }
+.native-model .chip { max-width: 100%; }
+.model-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.native-model .pop { width: min(260px, 75vw); max-height: min(340px, 45vh); overflow-y: auto; overflow-wrap: anywhere; }
 .chip:hover { background: var(--hover); }
 .chip:disabled { opacity: .5; cursor: default; }
 .agent-st { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); white-space: nowrap; }

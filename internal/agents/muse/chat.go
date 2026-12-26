@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/chat"
 )
 
 var sessionID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
@@ -23,14 +24,11 @@ func TranscriptPath(home, id string) (string, error) {
 	}
 	root := os.Getenv("MUSE_SESSIONS_DIR")
 	if !filepath.IsAbs(root) || filepath.Base(root) != "sessions" {
-		data := os.Getenv("XDG_DATA_HOME")
-		if !filepath.IsAbs(data) {
-			if !filepath.IsAbs(home) {
-				return "", fmt.Errorf("Muse transcript requires an absolute home directory")
-			}
-			data = filepath.Join(home, ".local", "share")
+		data := museDataDirectory(home)
+		if data == "" {
+			return "", fmt.Errorf("Muse transcript requires an absolute home directory")
 		}
-		root = filepath.Join(data, "muse", "sessions")
+		root = filepath.Join(data, "sessions")
 	}
 
 	var matches []string
@@ -175,15 +173,10 @@ func ChatReady(screen string) bool {
 	}
 	bottom := len(lines) - 4
 	header, prompt, rule, footer := lines[bottom], lines[bottom+1], lines[bottom+2], lines[bottom+3]
-	if !composerHeader(strings.TrimSpace(header)) || strings.TrimSpace(prompt) != "❯" || !composerRule(strings.TrimSpace(rule)) {
+	if !composerHeader(strings.TrimSpace(header)) || !emptyComposer(strings.TrimSpace(prompt)) || !composerRule(strings.TrimSpace(rule)) {
 		return false
 	}
-	parts := strings.Split(strings.TrimSpace(footer), " · ")
-	if len(parts) < 3 || parts[0] == "" || parts[len(parts)-1] == "" {
-		return false
-	}
-	workspace := parts[len(parts)-2]
-	if !strings.HasPrefix(workspace, "/") && !strings.HasPrefix(workspace, "~/") && workspace != "~" {
+	if footerModel(footer) == "" {
 		return false
 	}
 	for _, line := range lines[max(0, bottom-12):bottom] {
@@ -199,6 +192,65 @@ func ChatReady(screen string) bool {
 		}
 	}
 	return true
+}
+
+var sgr = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+
+// ChatReadyANSI also verifies the text of a rotating composer hint is painted
+// in Muse's placeholder foreground. The daemon still checks cursor position.
+func ChatReadyANSI(screen string) bool {
+	if !ChatReady(chat.Strip(screen)) {
+		return false
+	}
+	lines := strings.Split(screen, "\n")
+	for len(lines) > 0 && strings.TrimSpace(chat.Strip(lines[len(lines)-1])) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) < 4 {
+		return false
+	}
+	prompt := lines[len(lines)-3]
+	if strings.TrimSpace(chat.Strip(prompt)) == "❯" {
+		return true
+	}
+	_, styled, _ := strings.Cut(prompt, "❯")
+	for _, loc := range sgr.FindAllStringIndex(styled, -1) {
+		if strings.TrimSpace(chat.Strip(styled[:loc[0]])) != "" {
+			return false
+		}
+		params := strings.TrimSuffix(styled[loc[0]+2:loc[1]], "m")
+		if params != "38;2;103;108;116" && !strings.HasSuffix(params, ";38;2;103;108;116") {
+			continue
+		}
+		text := styled[loc[1]:]
+		painted, _, _ := strings.Cut(text, "\x1b")
+		return builtInHint(strings.TrimSpace(painted)) && strings.TrimSpace(chat.Strip(text)) == strings.TrimSpace(painted)
+	}
+	return false
+}
+
+func emptyComposer(prompt string) bool {
+	if prompt == "❯" {
+		return true
+	}
+	hint, ok := strings.CutPrefix(prompt, "❯ ")
+	return ok && builtInHint(hint)
+}
+
+func builtInHint(text string) bool {
+	switch text {
+	case "/goal pins a session objective with a progress bar",
+		"/fork branches the conversation from the latest point",
+		"/side asks a quick question without touching this thread",
+		"/resume reopens a past session (--last for the latest)",
+		"Press ? on an empty composer to see keyboard shortcuts",
+		"Press Ctrl+O to expand collapsed tool output",
+		"Ask to 'use a workflow' to fan out parallel agents on big tasks",
+		"Say 'use a workflow' to fan out agents on big tasks":
+		return true
+	default:
+		return false
+	}
 }
 
 func composerHeader(line string) bool {

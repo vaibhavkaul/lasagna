@@ -108,6 +108,8 @@ For newer agents, Lasagna stores the native conversation ID when the CLI reports
 
 For Codex and Muse, Chat displays messages and formatted replies from the saved conversation. Press ⌘T to switch between Chat and the same terminal. Use Terminal to sign in, review hooks, approve commands or finish a draft already there. If the agent’s prompt is busy or unrecognized, Lasagna keeps the unsent draft for you to review. Every agent runs in tmux. The work list shows **Active** when terminal output changes, **Quiet** when the pane is open without recent output, and **Ended** when the pane exits. Quiet does not mean the work is finished.
 
+In Codex and Muse Chat, the model menu below the message box shows the model reported by the terminal. Pick a model from the CLI’s local catalog to switch in the same conversation. Codex uses the new model’s default reasoning effort. If a catalog is missing or a selection needs confirmation, use Terminal. Your draft stays in Chat.
+
 Press ⌘, for Settings. On Mac, the sections are **Workspace**, **Agents** (lead agent and Helper models), **General**, **Appearance**, **Voice**, and **Connections** (Web access and Jira). **Machines** is now a main-sidebar destination; ⇧⌘M opens it. The web UI and phone use the same organization where those settings are available; Mac-only **General** options do not appear on the web.
 
 With **Settings > Voice** set up on your Mac, hold the talk key or click the microphone in Chat. Review the transcription, edit it if needed, then press Return to send. Voice uses the same message box for Claude Code, Codex and Muse.

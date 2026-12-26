@@ -456,6 +456,28 @@ struct AgentState: Codable, Hashable {
     var mode: String?
 }
 
+struct NativeModels: Decodable, Equatable {
+    struct Choice: Decodable, Equatable, Identifiable {
+        var id: String
+        var label: String
+    }
+
+    struct Selection: Encodable {
+        var agentSessionId: String
+        var model: String
+    }
+
+    var agentSessionId: String
+    var current: String?
+    var choices: [Choice]
+    var terminal: Bool?
+
+    var currentLabel: String? {
+        guard let current = current.nonEmpty else { return nil }
+        return choices.first { $0.id == current }.map(\.label).nonEmpty ?? current
+    }
+}
+
 enum PermissionMode {
     static let normal = "default"
     static let acceptEdits = "accept-edits"

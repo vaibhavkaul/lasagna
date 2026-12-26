@@ -20,6 +20,16 @@ import (
 var sessionID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 var composerFooter = regexp.MustCompile(`^(← for agents · )?\? for shortcuts( {2,}⚠ [0-9]+ warnings? · f2 to view)?$`)
 
+func codexStateDir(home string) string {
+	if dir := os.Getenv("CODEX_HOME"); dir != "" {
+		return dir
+	}
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".codex")
+}
+
 // TranscriptPath finds the rollout for the given Codex thread. A thread that
 // has yet to write its first rollout returns an error matching fs.ErrNotExist.
 func TranscriptPath(home, id string) (string, error) {
@@ -27,12 +37,9 @@ func TranscriptPath(home, id string) (string, error) {
 		return "", errors.New("invalid Codex conversation ID")
 	}
 	id = strings.ToLower(id)
-	codexHome := os.Getenv("CODEX_HOME")
+	codexHome := codexStateDir(home)
 	if codexHome == "" {
-		if home == "" {
-			return "", errors.New("missing home directory for Codex transcripts")
-		}
-		codexHome = filepath.Join(home, ".codex")
+		return "", errors.New("missing home directory for Codex transcripts")
 	}
 	sessions := filepath.Join(codexHome, "sessions")
 

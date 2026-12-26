@@ -24,6 +24,7 @@ struct ChatThread: Equatable {
     var loading = false
     var error: String?
     private let nativeSource: Work.NativeChatSource?
+    private(set) var latestNativeReplyID: String?
 
     private var stored: [ChatItem] = []
     private var index: [String: Int]?
@@ -94,6 +95,7 @@ struct ChatThread: Equatable {
                 index?[item.id] = stored.count
                 first = min(first, stored.count)
                 stored.append(item)
+                if nativeSource != nil && item.kind == ChatKind.assistant { latestNativeReplyID = item.id }
             }
         }
         guard first != .max else { return false }
@@ -415,6 +417,7 @@ final class WorkSlot {
     var outbox: [OutgoingMessage] = []
     var nativeSend: NativeSendState?
     var nativeChatReady = false
+    var nativeReplyID: String?
     var prompt: Prompt?
     var box: BoxActivity?
     /// The work's pairing, once loaded or heard of; the right panel's tab
@@ -437,6 +440,11 @@ final class WorkSlot {
     private(set) var ageTick = 0
 
     init() {}
+
+    func setThread(_ chat: ChatThread) {
+        thread = chat
+        if let reply = chat.latestNativeReplyID, chat.loaded, nativeReplyID != reply { nativeReplyID = reply }
+    }
 
     /// lastActive, read without making the reader redraw when it changes:
     /// the sidebar row reads it along with ageTick.
@@ -748,7 +756,7 @@ final class AppStore {
         if let s = slots[id] { return s }
         let s = WorkSlot()
         s.work = core.works.first { $0.id == id }
-        s.thread = core.chats[id] ?? ChatThread()
+        s.setThread(core.chats[id] ?? ChatThread())
         s.nativeChatReady = s.work?.nativeChatSource != nil && s.thread.loaded
         s.prompt = core.prompts[id]
         s.box = core.boxes[id]
@@ -780,7 +788,7 @@ final class AppStore {
 
     private func syncThread(_ id: String, slot: WorkSlot) {
         if let t = core.chats[id] {
-            if !slot.thread.isSame(as: t) { slot.thread = t }
+            if !slot.thread.isSame(as: t) { slot.setThread(t) }
         } else if slot.thread.loaded || slot.thread.loading || !slot.thread.items.isEmpty || slot.thread.error != nil {
             slot.thread = ChatThread()
         }
@@ -837,7 +845,7 @@ final class AppStore {
             }
         case .chat:
             // apply said it changed: no need to compare the chats.
-            if let s = slots[id], let t = core.chats[id] { s.thread = t }
+            if let s = slots[id], let t = core.chats[id] { s.setThread(t) }
         case .box:
             if let s = slots[id], s.box != core.boxes[id] { s.box = core.boxes[id] }
         case .prompt:

@@ -438,6 +438,8 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("POST /approvals/{id}", s.decideHandler)
 	mux.HandleFunc("POST /works/{id}/send", s.sendHandler)
 	mux.HandleFunc("POST /works/{id}/keys", s.keysHandler)
+	mux.HandleFunc("GET /works/{id}/models", s.nativeModelsHandler)
+	mux.HandleFunc("POST /works/{id}/models", s.nativeModelsHandler)
 	mux.HandleFunc("GET /works/{id}/chat", s.chatHandler)
 	mux.HandleFunc("GET /works/{id}/prompt", s.promptHandler)
 	mux.HandleFunc("GET /works/{id}/mode", s.modeHandler)

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vaibhavkaul/lasagna/internal/agents"
 	"github.com/vaibhavkaul/lasagna/internal/agents/codex"
 	"github.com/vaibhavkaul/lasagna/internal/agents/muse"
 	"github.com/vaibhavkaul/lasagna/internal/api"
@@ -18,14 +19,23 @@ import (
 // Native chat follows the terminal's exact session. The terminal remains
 // the sole owner of the agent, including trust and permission dialogs.
 type nativeAdapter struct {
-	path  func(string, string) (string, error)
-	line  func([]byte) []api.ChatItem
-	ready func(string) bool
+	path    func(string, string) (string, error)
+	line    func([]byte) []api.ChatItem
+	ready   func(string) bool
+	models  func(string, string) (string, []agents.ModelChoice)
+	command func(string) string
 }
 
 var nativeAdapters = map[string]nativeAdapter{
-	"codex": {codex.TranscriptPath, codex.ChatLine, codex.ChatReady},
-	"muse":  {muse.TranscriptPath, muse.ChatLine, muse.ChatReady},
+	"codex": {
+		path: codex.TranscriptPath, line: codex.ChatLine,
+		ready:  func(raw string) bool { return codex.ChatReady(chat.Strip(raw)) },
+		models: codex.Models, command: codex.ModelCommand,
+	},
+	"muse": {
+		path: muse.TranscriptPath, line: muse.ChatLine, ready: muse.ChatReadyANSI,
+		models: muse.Models, command: muse.ModelCommand,
+	},
 }
 
 func hasNativeChat(agent string) bool {
@@ -177,10 +187,8 @@ func (s *Server) nativeSend(w api.Work, req Send) error {
 	if err != nil {
 		return err
 	}
-	capture, err := s.Tmux.Run("display-message", "-p", "-t", pane, "#{cursor_x} #{pane_in_mode}", ";", "capture-pane", "-p", "-t", pane)
-	cursor, screen, _ := strings.Cut(capture, "\n")
-	if err != nil || cursor != "2 0" || !a.ready(screen) {
-		return conflict("Open Terminal to finish setup, answer a prompt, or clear the input before sending.")
+	if _, err := s.nativePrompt(pane, a); err != nil {
+		return err
 	}
 	if err := s.paste(pane, req.Text, false); err != nil {
 		return err
@@ -190,4 +198,15 @@ func (s *Server) nativeSend(w api.Work, req Send) error {
 		return conflict("Could not confirm submission. Check Terminal before retrying.")
 	}
 	return nil
+}
+
+// nativePrompt is the common guard for chat messages and model switches.
+// Keep styling so the Muse adapter can distinguish hints from typed text.
+func (s *Server) nativePrompt(pane string, a nativeAdapter) (string, error) {
+	capture, err := s.Tmux.Run("display-message", "-p", "-t", pane, "#{cursor_x} #{pane_in_mode}", ";", "capture-pane", "-p", "-e", "-t", pane)
+	cursor, screen, _ := strings.Cut(capture, "\n")
+	if err != nil || cursor != "2 0" || !a.ready(screen) {
+		return "", conflict("Open Terminal to finish setup, answer a prompt, or clear the input before sending.")
+	}
+	return chat.Strip(screen), nil
 }
