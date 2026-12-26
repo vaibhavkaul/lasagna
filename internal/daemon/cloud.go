@@ -482,22 +482,49 @@ func (s *Server) newBox(ctx context.Context, req api.NewMachine, machine *machin
 		return s.cloudBox(p, m, req.Provider), nil
 	}
 	s.saveBox(m.ID, boxRecord{Provider: req.Provider, Phase: api.PhaseCreating, Needs: req.Needs})
-	go s.bringUp(p, m.ID, req.Needs)
+	go s.bringUp(p, m.ID, req.Needs, true)
 	return s.cloudBox(p, m, req.Provider), nil
 }
 
-// bringUp waits for a new machine to run, then installs what it needs.
-func (s *Server) bringUp(p cloud.Provider, id string, needs []api.Need) {
+const ec2VisibilityTimeout = time.Minute
+
+// bootLookup allows time for a newly created EC2 instance to become visible.
+// Once the instance is visible, a subsequent not-found means it is gone.
+func bootLookup(p cloud.Provider, id string, newlyCreated bool) func() (cloud.Machine, error) {
+	var visibleBy time.Time
+	if newlyCreated && p.Name() == "aws" {
+		visibleBy = time.Now().Add(ec2VisibilityTimeout)
+	}
+	return func() (cloud.Machine, error) {
+		delay := time.Second
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
+			m, err := p.Get(ctx, id)
+			cancel()
+			if err == nil {
+				visibleBy = time.Time{}
+			}
+			remaining := time.Until(visibleBy)
+			if !errors.Is(err, cloud.ErrNotFound) || remaining <= 0 {
+				return m, err
+			}
+			time.Sleep(min(delay, remaining))
+			delay = min(2*delay, 5*time.Second)
+		}
+	}
+}
+
+// bringUp waits for a box to run, then installs what it needs.
+func (s *Server) bringUp(p cloud.Provider, id string, needs []api.Need, newlyCreated bool) {
 	// Only the install's own fields change: a Stop or Destroy pressed
 	// meanwhile keeps its pending state, and a deleted box stays deleted.
 	fail := func(msg, tail string) {
 		s.updateBox(id, func(r *boxRecord) { r.Phase, r.Error, r.LogTail, r.Step = api.PhaseFailed, msg, tail, "" })
 	}
 	deadline := time.Now().Add(bootTimeout)
+	get := bootLookup(p, id, newlyCreated)
 	for {
-		ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
-		m, err := p.Get(ctx, id)
-		cancel()
+		m, err := get()
 		switch {
 		case err == nil && m.State == cloud.Running:
 		case err == nil && m.State == cloud.Failed:
@@ -614,7 +641,7 @@ func (s *Server) Rerun(ctx context.Context, provider, id string) error {
 	rec.Provider = provider
 	rec.Phase, rec.Error, rec.LogTail, rec.Step, rec.Verified = api.PhaseInstalling, "", "", "", false
 	s.saveBox(id, rec)
-	go s.bringUp(p, id, rec.Needs)
+	go s.bringUp(p, id, rec.Needs, false)
 	return nil
 }
 

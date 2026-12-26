@@ -259,7 +259,7 @@ func (s *Server) MakeMachine(ctx context.Context, req api.MakeMachine) (api.Mach
 		if err != nil {
 			return api.MachineSetup{}, err
 		}
-		s.markMachine(p, box.ID, "", sleep, req.Agent)
+		s.markMachine(p, box.ID, "", sleep, req.Agent, true)
 		return s.machineSetup(req.Provider, box.ID), nil
 	}
 	if req.ID == "" {
@@ -305,7 +305,7 @@ func (s *Server) MakeMachine(ctx context.Context, req api.MakeMachine) (api.Mach
 	if name == "" {
 		name = cloud.CleanName(req.ID)
 	}
-	s.markMachine(p, req.ID, name, sleep, req.Agent)
+	s.markMachine(p, req.ID, name, sleep, req.Agent, false)
 	return s.machineSetup(req.Provider, req.ID), nil
 }
 
@@ -318,7 +318,7 @@ func (s *Server) checkMachineAgent(id, agent string) error {
 }
 
 // markMachine gives a box the machine role (once) and starts its stages.
-func (s *Server) markMachine(p cloud.Provider, id, name string, sleep int, agent string) {
+func (s *Server) markMachine(p cloud.Provider, id, name string, sleep int, agent string, newlyCreated bool) {
 	s.upsertBox(id, func(r *boxRecord) {
 		r.Provider = p.Name()
 		r.Role = api.RoleMachine
@@ -334,7 +334,7 @@ func (s *Server) markMachine(p cloud.Provider, id, name string, sleep int, agent
 		_ = lc.SetLifecycle(ctx, id, machineBackstopMinutes, machineLifetime)
 		cancel()
 	}
-	s.kickMachine(id)
+	s.kickMachineForBoot(id, newlyCreated)
 }
 
 // sshConfigAlias checks alias is a host in ~/.ssh/config.
@@ -442,6 +442,10 @@ func (s *Server) machineRuns() *machineRuns {
 // kickMachine runs a machine's stages in the background, once at a time;
 // a kick while they run makes them run again after.
 func (s *Server) kickMachine(id string) {
+	s.kickMachineForBoot(id, false)
+}
+
+func (s *Server) kickMachineForBoot(id string, newlyCreated bool) {
 	mr := s.machineRuns()
 	mr.mu.Lock()
 	if mr.running[id] {
@@ -453,7 +457,8 @@ func (s *Server) kickMachine(id string) {
 	mr.mu.Unlock()
 	go func() {
 		for {
-			s.runMachine(id)
+			s.runMachine(id, newlyCreated)
+			newlyCreated = false
 			mr.mu.Lock()
 			if !mr.again[id] {
 				delete(mr.running, id)
@@ -475,7 +480,7 @@ func (s *Server) machineRunning(id string) bool {
 
 // runMachine goes through a machine's stages in order, running each that
 // isn't done, and stops at the first that fails or needs the person.
-func (s *Server) runMachine(id string) {
+func (s *Server) runMachine(id string, newlyCreated bool) {
 	rec, ok := s.boxRecord(id)
 	if !ok || !rec.isMachine() {
 		return
@@ -485,7 +490,7 @@ func (s *Server) runMachine(id string) {
 		// An asleep machine's stages run again once something wakes it.
 		return
 	}
-	if err := s.waitRunning(p, id); err != nil {
+	if err := s.waitRunning(p, id, newlyCreated); err != nil {
 		s.setStage(id, api.StageInstall, func(st *api.MachineStage) {
 			st.State, st.Error = api.StageFailed, err.Error()
 		})
@@ -522,12 +527,11 @@ func (s *Server) runMachine(id string) {
 
 // waitRunning waits for a box to run (a new one booting); a stopped one is
 // woken.
-func (s *Server) waitRunning(p cloud.Provider, id string) error {
+func (s *Server) waitRunning(p cloud.Provider, id string, newlyCreated bool) error {
 	deadline := time.Now().Add(bootTimeout)
+	get := bootLookup(p, id, newlyCreated)
 	for {
-		ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
-		m, err := p.Get(ctx, id)
-		cancel()
+		m, err := get()
 		switch {
 		case err == nil && m.State == cloud.Running:
 			return nil

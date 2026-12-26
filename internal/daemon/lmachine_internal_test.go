@@ -58,7 +58,7 @@ func TestMachineStagesResumeAfterTheDoneOnes(t *testing.T) {
 	m.stage(api.StageConnect).State = api.StageFailed
 	s.saveBox("sb-1", boxRecord{Provider: "daytona", Role: api.RoleMachine, Machine: m})
 
-	s.runMachine("sb-1")
+	s.runMachine("sb-1", false)
 
 	if n := runs.Load(); n != 0 {
 		t.Fatalf("the install ran again (%d commands)", n)
