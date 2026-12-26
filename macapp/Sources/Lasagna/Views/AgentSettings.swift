@@ -6,8 +6,6 @@ struct AgentSettings: View {
     @State private var error: String?
     @State private var busy = false
 
-    @State private var showModels = false
-
     var body: some View {
         SettingsForm(.agents) {
             Section {
@@ -49,30 +47,9 @@ struct AgentSettings: View {
                         .fixedSize()
                 }
             }
-            Section("Helpers") {
-                LabeledContent {
-                    Button("Helper Models…") { showModels = true }
-                } label: {
-                    Text("Claude Code")
-                    Text("Choose which models Claude can ask for help through Brigade.")
-                }
-            }
+            ModelsSettings()
         }
         .task { await refresh() }
-        .sheet(isPresented: $showModels) {
-            VStack(spacing: 0) {
-                HStack {
-                    Text("Helper Models").font(.headline)
-                    Spacer()
-                    Button("Done") { showModels = false }
-                        .keyboardShortcut(.defaultAction)
-                }
-                .padding()
-                Divider()
-                ModelsSettings()
-            }
-            .frame(width: 820, height: 540)
-        }
     }
 
     private func refresh() async {

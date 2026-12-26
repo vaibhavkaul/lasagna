@@ -47,7 +47,7 @@
 
 When Claude leads a work, with [brigade](https://github.com/sddamico/brigade) set up it can hand tasks to other models in their own CLIs: sol in Codex, neon in Antigravity and the rest of brigade's roster. Ask for a second opinion, a review or some research in parallel, and the reply comes back into the chat as its own card, with the model it ran on.
 
-- **Settings > Agents** shows the lead agent and **Helper models** (brigade, Codex CLI, Antigravity CLI), with the helper roster and which helpers works may use.
+- **Settings → Agents → Helper Models** shows Brigade setup and each provider’s models. The selection guides Claude through its work instructions. It does not enforce a permission boundary.
 - New work has a **Helpers** switch to turn them off for one work.
 - Lasagna gives Claude the brigade tools directly. You can leave your existing Claude plugins in place.
 
@@ -106,7 +106,7 @@ A *work* is one piece of work: a summary you can edit, a folder with one lead ag
 - **Screenshots.** Paste or drop one when starting a work. Claude can read it in chat. Other agents receive its path in their first prompt.
 - **Hand-offs.** Ask the agent to create a new work for a separate task. It can include a hand-off note and queue the work for later. A child work inherits its parent’s agent unless you pick another.
 - **Resume.** Closing the UI leaves the agent running. Lasagna reconnects to the live terminal when possible. If the process has exited, resume the saved conversation. With no saved ID, confirm **Start fresh** to keep the work’s files and tickets and start another conversation.
-- **Finish.** Save any output you want to keep and push your commits before choosing **Complete**. Completion stops the agent and cleans up the work’s temporary folder, worktrees and local branches. History retains its summary, tickets and links. Lasagna warns you about changes that exist only in the work.
+- **Finish.** Save any output you want to keep and push your commits before choosing **Complete**. Completion stops the agent and cleans up the work’s temporary folder, worktrees and local branches. Open **Completed** and select a card to see its details, links, and any saved local conversation. Return opens the first search result. Back takes you to the same search and filter. Terminal-only work has no saved Chat transcript, and viewing a completed work leaves remote machines asleep. Lasagna warns you about changes that exist only in the work.
 
 ### Messages to the agent
 
@@ -124,18 +124,20 @@ For Claude works, Lasagna sends messages of its own: a Before round's findings, 
 ## Web and phone
 
 <p align="center">
-  <img src="images/phone-sheet-dark.png" width="40%" alt="The Open on Phone sheet for a work: a QR code of the web UI's link on the VPN address 100.101.102.103, an Address picker, Copy link and Share">
+  <img src="images/phone-sheet-dark.png" width="40%" alt="Open on Phone for the billing release with a sample single-use login link and Wi-Fi selected">
 </p>
 
-Lasagna's web UI works on the machine itself, at `http://127.0.0.1:7433`, all the time. To open it from your phone or another device, turn on **Serve the web UI to other devices** in Settings > Connections > Web access, or run `lasagna web on` (`lasagna web off` turns it off again, and `lasagna web` prints the links).
+While Lasagna’s daemon is running, the local web UI is available at `http://127.0.0.1:7433` by default. To open it from your phone or another device, turn on **Allow access from other devices** in Settings → Connections, or run `lasagna web on` (`lasagna web off` turns it off again, and `lasagna web` prints the links).
 
 The web UI lets you start works, read chat, change models, open the terminal and review diffs. Claude works also have approval cards, plans and pairing. On a phone, select a work from the list to open it. The terminal adds keys such as Esc, Ctrl-C and the arrows. Dictation through Lasagna’s Voice feature is available in the Mac app.
 
-**Open on Phone.** View > Open on Phone…, the menu bar item or the phone button in a work's header shows the link as a QR code. Scan it and that work opens on your phone (from the menus with no work in front, Lasagna's works list). A VPN address comes first: one in the 100.64.0.0/10 range that overlay VPNs such as Tailscale hand out reaches this Mac from any network, where a Wi-Fi address works only on the same network. Pick another under **Address** and the sheet remembers it. **Copy link** and **Share…** are there too, and with web access off the sheet says so and offers **Turn on**.
+**Open on Phone.** View > Open on Phone…, the menu bar item or the phone button in a work's header shows the link as a QR code. Scan it and that work opens on your phone (from the menus with no work in front, Lasagna's works list). Lasagna lists addresses in the 100.64.0.0/10 range first. Choose an address your phone can reach over your VPN or local network. Pick another under **Address** and the sheet remembers it. **Copy link** and **Share…** are there too, and with web access off the sheet says so and offers **Turn on**.
 
 With it on, the daemon listens on every network interface of this machine, on the daemon's port (`web.port` in `~/.lasagna/config.yaml` picks another). The link it gives for other devices uses this machine's VPN address when it has one, otherwise its main IP address; set `web.host` to use a name or a different address instead. Lasagna only gives you the link: making sure your other devices can reach this machine is up to you. [Joined machines](machines.md) connect through the same address.
 
-The link carries your daemon's token, so opening it signs you in. Treat it like a key and keep it to your own devices.
+**Open on Phone** creates a single-use code that expires after 10 minutes. Reopen the sheet for another code. The expiry applies to the code itself. A signed-in browser can still access Lasagna, including other works, after those 10 minutes.
+
+Links printed by `lasagna web` or copied from Connections can include your daemon’s reusable token. Keep both kinds of links private. The links use HTTP, so use a trusted network or an encrypted VPN.
 
 ## Themes
 

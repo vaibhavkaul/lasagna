@@ -2,7 +2,7 @@
 // independent Machines view for joined machines and build boxes.
 import { h, Fragment } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
-import { ls, api, enc, fail, Badge, Sheet, Switch, Dot, DotKind, copyText, useNow, ago, safeHref, usePhone } from './common';
+import { ls, api, enc, fail, Badge, Sheet, WorkspacePage, Switch, Dot, DotKind, copyText, useNow, ago, safeHref, usePhone } from './common';
 import * as Look from './theme';
 import * as Use from './use';
 import { AgentSettings } from './agents';
@@ -116,6 +116,14 @@ const SECTIONS: [SettingsSection, string, string][] = [
   ['voice', 'Voice', '♩'], ['connections', 'Connections', '↔'],
 ];
 
+const SETTINGS_SUMMARIES: Record<SettingsSection, string> = {
+  workspace: 'Choose how you work, where new work is saved, and which features you see.',
+  agents: 'Choose the default agent and check which agents are available on this machine.',
+  appearance: 'Choose a theme and set when Lasagna uses light or dark mode.',
+  voice: 'Manage the Whisper speech recognition engine and models for Mac dictation.',
+  connections: 'Connect other devices to Lasagna and manage access from this browser.',
+};
+
 export function Settings({ section: asked, host, onLogout, onClose }: { section?: SettingsSection; host: string; onLogout: () => void; onClose: () => void }) {
   const [section, setSection] = useState<SettingsSection>(asked || settingsSection(ls.get('settingsTab')) || 'workspace');
   const [showMain, setShowMain] = useState(!!asked);
@@ -126,17 +134,17 @@ export function Settings({ section: asked, host, onLogout, onClose }: { section?
     if (phone && showMain) document.getElementById('settings-section-title')?.focus();
   }, [phone, showMain, section]);
   const choose = (id: SettingsSection) => { setSection(id); setShowMain(true); };
+  const [query, setQuery] = useState('');
+  const sections = SECTIONS.filter(([id, label]) => (label + ' ' + SETTINGS_SUMMARIES[id]).toLowerCase().includes(query.trim().toLowerCase()));
   const title = SECTIONS.find(([id]) => id === section)?.[1];
   return (
-    <Sheet title="Settings" onClose={onClose} wide cls="settings">
-      <div class="set-head">
-        <h2>Settings</h2>
-        <span class="grow" />
-        <button class="btn" onClick={onClose}>Done</button>
-      </div>
+    <WorkspacePage title="Settings" onClose={onClose} cls="wide settings"
+      search={phone && showMain ? undefined : { placeholder: 'Search settings', value: query, change: setQuery,
+        submit: () => { if (sections.length) choose(sections[0][0]); } }}>
       <div class={'set-body pref-body' + (showMain ? ' detail' : '')}>
         <nav class="set-side" aria-label="Settings sections">
-          {SECTIONS.map(([id, label, icon]) => <button key={id} class={'set-row' + (!phone && section === id ? ' on' : '')}
+          {!sections.length && <div class="empty">No matching settings</div>}
+          {sections.map(([id, label, icon]) => <button key={id} class={'set-row' + (!phone && section === id ? ' on' : '')}
             aria-current={!phone && section === id ? 'true' : undefined} onClick={() => choose(id)}>
             <span class="set-dot muted" aria-hidden="true">{icon}</span><span class="grow">{label}</span><span class="pref-chevron muted" aria-hidden="true">›</span>
           </button>)}
@@ -146,6 +154,7 @@ export function Settings({ section: asked, host, onLogout, onClose }: { section?
             <div class="pref-heading">
               {phone && <button class="btn quiet" onClick={() => setShowMain(false)}>‹ Settings</button>}
               <h3 id="settings-section-title" tabIndex={-1}>{title}</h3>
+              <p>{SETTINGS_SUMMARIES[section]}</p>
             </div>
             {section === 'workspace' && <WorkspaceSettings />}
             {section === 'agents' && <div class="set-pad set-stack"><AgentSettings host={host} /><HelperSettings /></div>}
@@ -155,7 +164,7 @@ export function Settings({ section: asked, host, onLogout, onClose }: { section?
           </Fragment>}
         </section>
       </div>
-    </Sheet>
+    </WorkspacePage>
   );
 }
 
@@ -441,13 +450,12 @@ function SideRow({ dot, busy, icon, title, hint, selected, onClick }: any) {
 // ---- Machines --------------------------------------------------------------
 
 export function Machines({ machines, nodes, works, host, onRefresh, onPick, onClose }: any) {
+  const [query, setQuery] = useState('');
   return (
-    <Sheet title="Machines" onClose={onClose} wide cls="settings">
-      <div class="set-head">
-        <h2>Machines</h2><span class="grow" /><button class="btn" onClick={onClose}>Done</button>
-      </div>
-      <MachinesSettings machines={machines} nodes={nodes} works={works} host={host} onRefresh={onRefresh} onPick={onPick} />
-    </Sheet>
+    <WorkspacePage title="Machines" onClose={onClose} cls="wide settings"
+      search={{ placeholder: 'Search machines', value: query, change: setQuery }}>
+      <MachinesSettings query={query} machines={machines} nodes={nodes} works={works} host={host} onRefresh={onRefresh} onPick={onPick} />
+    </WorkspacePage>
   );
 }
 
@@ -465,7 +473,7 @@ function machineHint(m: any, host: string) {
 }
 const providerDot = (p: any): DotKind => (p.configured ? (p.ok ? 'ok' : 'warn') : 'unknown');
 
-function MachinesSettings({ machines, nodes, works, host, onRefresh, onPick }: any) {
+function MachinesSettings({ query, machines, nodes, works, host, onRefresh, onPick }: any) {
   const [stored, setStored] = useState(ls.get('machinesSelection') || 'this');
   const [showMain, setShowMain] = useState(false);
   const [providers, setProviders] = useState<any[]>([]);
@@ -488,20 +496,26 @@ function MachinesSettings({ machines, nodes, works, host, onRefresh, onPick }: a
     <SideRow key={selID(m)} dot={machineDot(m)} busy={!!(m.cloud && BoxStatus.busy(m.cloud))} icon={isBuild(m) ? '▤' : m.this ? '▭' : '▣'}
       title={m.name} hint={machineHint(m, host)} selected={selID(m) === chosen} onClick={() => choose(selID(m))} />
   );
+  const matches = (text: string) => text.toLowerCase().includes(query.trim().toLowerCase());
+  const filtered = rows.filter((m: any) => matches(m.name + (m.this ? ' ' + host : '')));
+  const boxes = filtered.filter(isBuild);
+  const hosts = filtered.filter((m: any) => !isBuild(m));
+  const sources = providers.filter(p => matches(p.title + ' ' + p.name));
   const side = (
     <Fragment>
-      <SideHeading text="Lasagna machines" />
-      {rows.filter((m: any) => !isBuild(m)).map(row)}
+      {!filtered.length && !sources.length && query.trim() && <div class="empty">No matching machines or providers</div>}
+      {hosts.length > 0 && <SideHeading text="Lasagna machines" />}
+      {hosts.map(row)}
       {updatable(nodes).length > 0 && <button class="set-row add" onClick={updateAll}
         title="Run lasagna update on every joined machine that is behind">
         <span class="set-dot">↑</span><span class="grow">Update all ({updatable(nodes).length})</span></button>}
       <SideHeading text="Build boxes" />
-      {rows.filter(isBuild).map(row)}
+      {boxes.map(row)}
       <button class="set-row add" onClick={() => setWizard(true)} title="Make a build box at a cloud provider: compute for builds, no Claude on it">
         <span class="set-dot">+</span><span class="grow">New build box…</span></button>
       <SideRow dot="unknown" icon="⌘" title="Commands that run on the box" selected={chosen === 'commands'} onClick={() => choose('commands')} />
-      <SideHeading text="Providers" />
-      {providers.map((p) => <SideRow key={p.name} dot={providerDot(p)} title={p.title} hint={p.configured ? (p.ok ? 'set up' : 'key refused') : 'not set up'}
+      {sources.length > 0 && <SideHeading text="Providers" />}
+      {sources.map((p) => <SideRow key={p.name} dot={providerDot(p)} title={p.title} hint={p.configured ? (p.ok ? 'set up' : 'key refused') : 'not set up'}
         selected={chosen === 'provider:' + p.name} onClick={() => choose('provider:' + p.name)} />)}
     </Fragment>
   );

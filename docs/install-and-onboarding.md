@@ -49,13 +49,13 @@ With `acli`, the daemon creates tickets and refreshes their status. With the con
 
 The initial default is Claude Code. If you installed only Codex or Muse, set your default before you start or pick the agent in New Work. If an installed CLI is missing, check that the daemon can find an executable on its PATH. Shell aliases won’t work. On Mac, Lasagna also checks `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and mise shims.
 
-The New Work form discovers installed agents on the machine selected to run the work. Use **Settings > Agents** to set that machine's lead-agent default, or choose an agent for one work. Agents also contains Helper models. The CLI accepts the same per-work choice:
+The New Work form discovers installed agents on the machine selected to run the work. In **Settings → Agents**, check installed versions and sign-in status, choose the default for this Mac or configure Helper Models. A different selection in **New Work** applies to just that work. Existing conversations keep their agent. The CLI accepts the same per-work choice:
 
 ```sh
 lasagna work new "Fix invoice retries" --agent muse
 ```
 
-The IDs are `claude`, `codex`, `muse` and `agy` (Antigravity). Install Codex, Muse or Antigravity yourself on each machine where you need it. Lasagna does not manage those installations or accounts. To sign in, open the CLI in a terminal on its machine, complete its own sign-in, then refresh agent availability in Settings or New Work. An installed CLI is not proof that it is signed in; the status may be unknown.
+The IDs are `claude`, `codex`, `muse` and `agy` (Antigravity). For local work, install your chosen CLI on your Mac, sign in through Terminal and refresh agent availability in Settings or New Work. For a cloud machine, Lasagna supports [remote installation and sign-in](machines.md#remote-sign-in) for Claude Code, Codex and Muse. An installed CLI is not proof that it is signed in; the status may be unknown.
 
 Mac Settings are organized into **Workspace**, **Agents**, **General**, **Appearance**, **Voice**, and **Connections** (Web access and Jira). **Machines** is in the main sidebar, opened with ⇧⌘M. The web UI and phone use the same organization where those controls are available; Mac-only General options are not shown on the web.
 
