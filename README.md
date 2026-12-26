@@ -18,8 +18,6 @@ Ask Codex to trace a duplicate payment, Claude Code to fix the retry logic, and 
 
 <img src="docs/images/agents-dark.png" width="100%" alt="Lasagna for Mac with Claude Code, Codex and Muse in the sidebar, a Codex conversation in the center, and the work’s details on the right">
 
-Lasagna calls each task a **work**. It has its own folder and agent session. Close the window and the agent keeps running in tmux. You can check in from your phone, or give the next task a bigger machine without leaving the Mac app.
-
 ## Install
 
 You’ll need macOS 14 or later, Git, tmux 3.4 or later, and at least one supported agent CLI. Sign in to that CLI in Terminal.
@@ -32,16 +30,15 @@ The installer downloads the [latest release](https://github.com/vaibhavkaul/lasa
 
 > This README follows the current branch. [Build from source](#build-from-source) to try changes that haven’t shipped yet.
 
-## Your first work
+## ✨ What you can do with Lasagna
 
-1. In **Settings → Workspace**, choose **Developer** and point Lasagna at your repositories, or choose **Everyday work** for writing, research and planning without a repository.
-2. In **Settings → Agents**, choose the default agent for this Mac. Each machine has its own installed agents and sign-ins.
-3. Press **⌘N**, describe what you need, and pick a machine and agent. Try “Find where we retry payments and explain what happens if the first request times out.”
-4. Use **Terminal** for trust prompts and sign-in. Press **⌘T** to switch between Terminal and formatted **Chat** in the same session.
+Lasagna calls each task a **work**. It has its own folder, conversation and terminal. The agent keeps running in tmux even when you close the Mac app.
 
-## Choose an agent
+Suppose the duplicate payment only happens under heavy load. You can trace the bug on your Mac, run the tests on a larger machine, and review the fix from your phone. Here’s how those features fit together.
 
-Run several works in parallel and choose a different lead for each one. Changing the default leaves existing conversations with their original agent.
+### Choose an agent
+
+Run several works in parallel and choose a different lead for each one. Set a default in **Settings → Agents** or pick an agent for a single task in **New Work**. Existing conversations keep their original agent.
 
 | Agent | CLI ID | Views | Where to handle approvals |
 | --- | --- | --- | --- |
@@ -52,13 +49,15 @@ Run several works in parallel and choose a different lead for each one. Changing
 
 Use the model menu below the Chat composer to switch models. On Mac you can also [dictate a message locally](docs/user-guide.md#voice) and edit it before sending.
 
-## Run work on remote machines
+**⌨️ Mac shortcuts** · Press **⌘N** for a new work or **⌘T** to switch between Chat and Terminal in the same session.
+
+### Run work on remote machines
 
 When your Mac is full, press **⇧⌘M** and choose **New machine**. Connect another Mac or Linux host over SSH, or provision a machine with **AWS EC2** or **Daytona**. Choose the CPU, memory, agents and developer tools, then follow setup and sign-in from the Mac app.
 
 The **Machines** page shows available capacity. Pick a remote machine in **New Work** to run the whole agent there, or send just Claude’s builds and tests to a [build box](docs/machines.md#build-boxes). Cloud machines sleep after 60 idle minutes by default. Storage can still cost money while they sleep. [Configure a remote machine](docs/machines.md#cloud-machines)
 
-## Pair with a review profile
+### Pair with a review profile
 
 Build a **Review profile** from a teammate’s GitHub reviews and pull requests. Choose **Pair with** in a Claude Code work to get feedback while you code. For the payment fix, you might ask “Would Dana expect a test for a retry after a timeout?” Inspect the examples behind a suggestion, send it to Claude, or ignore it.
 
@@ -66,15 +65,17 @@ Build a **Review profile** from a teammate’s GitHub reviews and pull requests.
 
 The feedback is a simulation. Lasagna uses history your GitHub account can read, keeps the profile on your Mac and never posts as your teammate. [Build and use a review profile](docs/workflows-and-reviews.md#pair-with-a-review-profile)
 
-## Automate the follow-up
+### Automate the follow-up
 
 Open **Workflows** and describe a rule in plain language. For example, “When a PR opens in the payments repo, have Codex review it and notify me.” Check the trigger, scope and actions before saving. Enable **Ask me first** if you want to approve each run. The work’s conversation records what triggered the rule and what it did. [Workflow examples](docs/workflows-and-reviews.md#workflows)
 
-## Connect your phone
+### Connect your phone
 
-Turn on access from other devices in **Settings → Connections**. Choose **Open on Phone** and scan the QR code to open the same work in your phone’s browser. Read replies, answer prompts or review a diff while the agent keeps running on its machine. The link contains a sign-in token. Keep it private and use a trusted network or VPN. [Phone setup](docs/user-guide.md#web-and-phone)
+Turn on access from other devices in **Settings → Connections**. Choose **Open on Phone** and scan the QR code to open the same work in your phone’s browser. Read replies, answer prompts or review a diff while the agent keeps running on its machine.
 
-## Make the workspace yours
+🔒 **Keep the link private.** It contains a sign-in token. Use a trusted network or VPN. [Phone setup](docs/user-guide.md#web-and-phone)
+
+### Make the workspace yours
 
 - **Appearance** — Choose a [theme](docs/user-guide.md#themes) in **Settings → Appearance** and set light or dark mode.
 - **Work areas** — Group tasks by project, drag works between areas, and pin the ones you check most. Use **⌥⌘N** for [Quick New Work](docs/user-guide.md#quick-new-work) from another Mac app.
