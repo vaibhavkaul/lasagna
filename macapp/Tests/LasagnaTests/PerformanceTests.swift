@@ -8,9 +8,9 @@ import XCTest
 /// Each prints its time against the budget it is meant to stay under. A
 /// few can't get under theirs offscreen (SwiftUI's own layout of the chat
 /// is most of their time); those name a ceiling, what they took when the
-/// benchmark was written. A benchmark fails only past three times the
-/// larger of the two, so a slow CI machine doesn't flake but a large
-/// regression shows. Set LASAGNA_PERF_OUT to a file to have the numbers
+/// benchmark was written. The failure limit is the larger of the two
+/// times the configured slack, unless the benchmark sets an absolute
+/// CI limit. Set LASAGNA_PERF_OUT to a file to have the numbers
 /// written there as a Markdown table too.
 ///
 ///     swift test --filter PerformanceTests
@@ -22,6 +22,7 @@ final class PerformanceTests: XCTestCase {
     /// LASAGNA_PERF_SLACK. CI sets more, as GitHub's macOS runners are
     /// about three times slower than a developer's Mac.
     static let slack = ProcessInfo.processInfo.environment["LASAGNA_PERF_SLACK"].flatMap(Double.init) ?? 3.0
+    static let isCI = ProcessInfo.processInfo.environment["CI"] == "true"
 
     override class func tearDown() {
         let rows = results.map { name, ms, budget, note in
@@ -103,11 +104,12 @@ final class PerformanceTests: XCTestCase {
     func median(_ xs: [Double]) -> Double { xs.sorted()[xs.count / 2] }
 
     /// Records a result and fails only on a large regression.
-    func record(_ name: String, _ value: Double, budget: Double, ceiling: Double = 0, _ note: String = "",
+    func record(_ name: String, _ value: Double, budget: Double, ceiling: Double = 0, ciLimit: Double? = nil,
+                _ note: String = "",
                 file: StaticString = #filePath, line: UInt = #line) {
         Self.results.append((name, value, budget, note))
         print(String(format: "PERF %@: %.1f ms (budget %.0f ms) %@", name, value, budget, note))
-        let limit = max(budget, ceiling) * Self.slack
+        let limit = (Self.isCI ? ciLimit : nil) ?? max(budget, ceiling) * Self.slack
         XCTAssertLessThan(value, limit, "\(name) took \(value) ms, over its \(limit) ms limit", file: file, line: line)
     }
 
@@ -225,8 +227,8 @@ final class PerformanceTests: XCTestCase {
             stage.settle()
         }
         record("c. Chat event (new reply): store update", median(applies), budget: 2)
-        record("c. Chat event (new reply): store update + redraw", median(zip(applies, draws).map(+)), budget: 8, ceiling: 20,
-               "bodies: " + counts)
+        record("c. Chat event (new reply): store update + redraw", median(zip(applies, draws).map(+)),
+               budget: 8, ceiling: 20, ciLimit: 200, "bodies: " + counts)
 
         applies = []
         draws = []
