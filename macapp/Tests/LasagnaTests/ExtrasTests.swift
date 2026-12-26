@@ -108,6 +108,9 @@ final class NoteTests: XCTestCase {
 
 final class ExtrasTests: XCTestCase {
     func testVersions() {
+        XCTAssertTrue(UpdateCheck.newer("v0.8.1", than: "0.8.1-rc.1"))
+        XCTAssertFalse(UpdateCheck.newer("v0.8.0", than: "0.8.1-rc.1"))
+        XCTAssertTrue(UpdateCheck.newer("v0.8.1-rc.10", than: "0.8.1-rc.2"))
         XCTAssertTrue(UpdateCheck.newer("v0.2.0", than: "0.1.12"))
         XCTAssertTrue(UpdateCheck.newer("v1.0.0", than: "v0.9.9"))
         XCTAssertFalse(UpdateCheck.newer("v0.1.12", than: "0.1.12"))
