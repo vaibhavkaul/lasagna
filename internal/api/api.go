@@ -1566,7 +1566,7 @@ type Provider struct {
 	// KeyURL is where to get a key.
 	KeyURL string `json:"key_url,omitempty"`
 	// Profile and Region are an AWS provider's chosen profile (Source is
-	// "profile"); NeedsSignIn says its SSO sign-in has run out.
+	// "profile"); NeedsSignIn says the profile requires browser sign-in.
 	Profile     string `json:"profile,omitempty"`
 	Region      string `json:"region,omitempty"`
 	NeedsSignIn bool   `json:"needs_sign_in,omitempty"`
@@ -1599,6 +1599,7 @@ type AWSSettings struct {
 // AWS profile kinds.
 const (
 	AWSKindSSO     = "sso"
+	AWSKindLogin   = "login"
 	AWSKindKeys    = "keys"
 	AWSKindRole    = "role"
 	AWSKindProcess = "process"
@@ -1610,19 +1611,19 @@ type AWSProfile struct {
 	Name   string `json:"name"`
 	Kind   string `json:"kind"`
 	Region string `json:"region,omitempty"`
-	// SSO: the session, the role it signs in as, and whether a cached
-	// sign-in is good (until Expires, Unix seconds).
+	// SSO: the session and role.
 	SSOSession string `json:"sso_session,omitempty"`
 	SSORole    string `json:"sso_role,omitempty"`
-	SignedIn   bool   `json:"signed_in,omitempty"`
-	Expires    int64  `json:"expires,omitempty"`
+	// Browser sign-in cache status. Expires is in Unix seconds.
+	SignedIn bool  `json:"signed_in,omitempty"`
+	Expires  int64 `json:"expires,omitempty"`
 	// Role: its name and the profile it's assumed through.
 	RoleName string `json:"role_name,omitempty"`
 	Through  string `json:"through,omitempty"`
 }
 
-// AWSSignIn is POST /providers/aws/signin: run `aws sso login` for a
-// profile, which opens the browser.
+// AWSSignIn is POST /providers/aws/signin: run the AWS CLI's browser
+// sign-in command for a profile.
 type AWSSignIn struct {
 	Profile string `json:"profile"`
 }

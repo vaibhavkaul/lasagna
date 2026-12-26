@@ -4,14 +4,14 @@ Lasagna can make its cloud machines as EC2 instances in the person's own AWS acc
 
 ## How it signs in
 
-Lasagna signs in through a profile in `~/.aws/config` and `~/.aws/credentials` (or `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE`). The AWS SDK's own credential chain handles every kind: access keys, SSO, an assumed role, or a helper such as aws-vault or Granted (`credential_process`).
+Lasagna signs in through a profile in `~/.aws/config` and `~/.aws/credentials` (or `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE`). The AWS SDK's own credential chain handles every kind: access keys, AWS login, SSO, an assumed role, or a helper such as aws-vault or Granted (`credential_process`).
 
 - Only the SDK's config, credentials and STS packages are used. EC2, IAM and SSM calls go through a small client in `internal/cloud/awsapi.go` (Query API and SSM's JSON, signed with SigV4 from the loaded credentials), because the SDK's service clients would add over 20 MB to every download.
 - Lasagna saves only the profile's name, the region and where machines go, in `~/.lasagna/providers/aws.json`. It never stores an AWS secret.
 - "Paste access keys" writes a `lasagna` profile to `~/.aws/credentials`, where the CLI expects keys.
 - "Set up SSO" adds an `sso-session` block and a profile using it to `~/.aws/config`. It won't overwrite one that's there.
-- "Sign in" runs `aws sso login --profile <name>`, which opens the browser on the Mac.
-- When an SSO sign-in runs out, calls fail with "sign in to <profile>", and `GET /providers` sets `needs_sign_in` on AWS. The app shows Sign in.
+- **Sign in** opens the browser on this Mac. Profiles with `login_session` use `aws login --profile <name>`. SSO profiles use `aws sso login --profile <name>`.
+- When AWS can no longer refresh the session, `GET /providers` sets `needs_sign_in` and the Mac app offers **Sign in again**. The setup wizard also offers this action if the session expires during setup.
 
 ## What a machine is
 
@@ -37,8 +37,8 @@ All calls need the daemon's bearer token, as the rest of the API does.
 | Call | Body or query | Answer |
 | --- | --- | --- |
 | `GET /providers` | | AWS is listed with `source: "profile"`, `profile`, `region`, `account`, `needs_sign_in` |
-| `GET /providers/aws/profiles` | | `[]AWSProfile`: name, kind (`sso`, `keys`, `role`, `process`, `unknown`), region, SSO role and signed-in state with expiry, or a role's name and the profile it goes through |
-| `POST /providers/aws/signin` | `{profile}` | `{started, output}`: starts `aws sso login`; `output` is its first lines, with the URL and code to use if no browser opens |
+| `GET /providers/aws/profiles` | | `[]AWSProfile`: name, kind (`login`, `sso`, `keys`, `role`, `process`, `unknown`), region, SSO role and signed-in state with expiry, or a role's name and the profile it goes through |
+| `POST /providers/aws/signin` | `{profile}` | `{started, output}`: starts `aws login` or `aws sso login`; `output` is its first lines, with the URL and code to use if no browser opens |
 | `POST /providers/aws/sso` | `{profile, session?, start_url, sso_region, account_id, role_name, region?}` | the new `AWSProfile` |
 | `POST /providers/aws/keys` | `{access_key_id, secret_access_key, session_token?, region?}` | the `lasagna` `AWSProfile`; the keys are never sent back |
 | `POST /providers/aws/check` | `AWSSettings` | `{account, alias, principal, region}`; the account ID is shortened (`1234…7890`) |

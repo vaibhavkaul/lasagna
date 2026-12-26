@@ -206,18 +206,25 @@ struct StartSignIn: Codable, Hashable {
 /// GET /providers/aws/profiles: one profile from ~/.aws.
 struct AWSProfile: Codable, Hashable, Identifiable {
     var name: String
-    /// "sso", "keys", "role", "process" or "unknown".
+    /// "login", "sso", "keys", "role", "process" or "unknown".
     var kind: String
     var region: String?
     var ssoSession: String?
     var ssoRole: String?
     var signedIn: Bool?
-    /// Until when an SSO sign-in is good (Unix seconds).
+    /// When the cached sign-in expires (Unix seconds).
     var expires: Int64?
     var roleName: String?
     var through: String?
 
     var id: String { name }
+
+    func confirmsSignIn(comparedTo previous: AWSProfile?) -> Bool {
+        guard signedIn == true else { return false }
+        // A rejected AWS login token can still be unexpired in the local cache.
+        if kind == "login", let oldExpiry = previous?.expires, expires == oldExpiry { return false }
+        return true
+    }
 }
 
 /// Where AWS machines go: PUT /providers/aws, and the body of the check
@@ -305,6 +312,19 @@ struct AWSSignInStarted: Codable, Hashable {
     var output: String?
 }
 
+enum AWSSignInError: LocalizedError {
+    case timedOut
+
+    var errorDescription: String? {
+        "AWS sign-in didn’t finish. Try again and complete the prompts in your browser."
+    }
+
+    /// The AWS check endpoints return 403 when the profile requires a new sign-in.
+    static func requiresSignIn(_ error: Error) -> Bool {
+        (error as? DaemonError)?.status == 403
+    }
+}
+
 // MARK: - Client
 
 extension DaemonClient {
@@ -373,14 +393,16 @@ extension DaemonClient {
     /// every 3 s, handing each list over, until the profile is signed in or
     /// 3 minutes pass. Cancelling the task stops it.
     func awsSignIn(profile: String, onProfiles: @MainActor ([AWSProfile]) -> Void) async throws {
+        let previousProfile = try await awsProfiles().first { $0.name == profile }
         _ = try await awsSignIn(profile: profile)
         for _ in 0..<60 {
             try await Task.sleep(for: .seconds(3))
             if let p = try? await awsProfiles() {
                 await onProfiles(p)
-                if p.first(where: { $0.name == profile })?.signedIn == true { return }
+                if p.first(where: { $0.name == profile })?.confirmsSignIn(comparedTo: previousProfile) == true { return }
             }
         }
+        throw AWSSignInError.timedOut
     }
     func awsSetupSSO(_ req: AWSSSOSetup) async throws -> AWSProfile { try await call("POST", "/providers/aws/sso", req) }
     func awsPasteKeys(_ req: AWSKeys) async throws -> AWSProfile { try await call("POST", "/providers/aws/keys", req) }
@@ -482,9 +504,10 @@ enum CloudMachineFormat {
         return "The code expires in \(m) minute\(m == 1 ? "" : "s")."
     }
 
-    /// "SSO", "keys", "role", "process".
+    /// "AWS login", "SSO", "keys", "role", "process".
     static func awsKind(_ k: String) -> String {
         switch k {
+        case "login": return "AWS login"
         case "sso": return "SSO"
         case "keys": return "keys"
         case "role": return "role"
@@ -497,6 +520,7 @@ enum CloudMachineFormat {
     static func awsLine(_ p: AWSProfile, now: Date = Date()) -> String {
         var parts: [String] = []
         switch p.kind {
+        case "login": parts.append("AWS login")
         case "sso":
             parts.append("SSO")
             if let r = p.ssoRole { parts.append(r) }
@@ -517,8 +541,17 @@ enum CloudMachineFormat {
         return parts.joined(separator: " · ")
     }
 
-    /// An SSO profile whose sign-in ran out or never happened.
+    /// An SSO profile whose sign-in ran out or never happened. AWS login can
+    /// refresh cached credentials, so its cache expiry alone is inconclusive.
     static func needsSignIn(_ p: AWSProfile) -> Bool { p.kind == "sso" && p.signedIn != true }
+
+    static func awsSignInCommand(_ p: AWSProfile) -> String? {
+        switch p.kind {
+        case "login": return "aws login --profile \(p.name)"
+        case "sso": return "aws sso login --profile \(p.name)"
+        default: return nil
+        }
+    }
 
     /// "dev-42.internal, through a proxy · admin" for an SSH host.
     static func sshLine(_ h: SSHHostOption) -> String {

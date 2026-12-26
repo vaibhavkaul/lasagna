@@ -160,22 +160,24 @@ func (a *AWS) Price(vcpu, memoryGiB, diskGiB int) float64 {
 	return p + float64(diskGiB)*awsPerGiBDiskHour
 }
 
-// AWSSignInError is a profile whose SSO sign-in has run out: the app shows
-// Sign in, which runs `aws sso login`.
+// AWSSignInError says an AWS profile needs a browser sign-in.
 type AWSSignInError struct {
 	Profile string
+	Kind    string
 	Err     error
 }
 
 func (e *AWSSignInError) Error() string {
+	if e.Kind == AWSKindLogin {
+		return fmt.Sprintf("sign in to %s again in Lasagna, or run aws login --profile %q", e.Profile, e.Profile)
+	}
 	return "sign in to " + e.Profile + " (its AWS sign-in has expired)"
 }
 
 func (e *AWSSignInError) Unwrap() error { return e.Err }
 
-// awsErr turns an SDK error into Lasagna's: a missing instance is
-// ErrNotFound, an expired SSO sign-in AWSSignInError, any other refusal
-// AWS's own message.
+// awsErr turns a missing instance into ErrNotFound and an AWS browser
+// sign-in failure into AWSSignInError.
 func (a *AWS) awsErr(err error) error {
 	if err == nil {
 		return nil
@@ -185,6 +187,15 @@ func (a *AWS) awsErr(err error) error {
 		strings.Contains(msg, "InvalidGrant") || strings.Contains(msg, "refresh")) {
 		return &AWSSignInError{Profile: a.Profile, Err: err}
 	}
+	// The SDK's login provider uses internal error types for these cached
+	// token and refresh failures, so recognize its actionable messages.
+	if (strings.Contains(msg, "load login token: token file not found, please reauthenticate") ||
+		strings.Contains(msg, "load login token: cached login token is malformed, please reauthenticate") ||
+		strings.Contains(msg, "validate login token:") ||
+		strings.Contains(msg, "create oauth2 token: login session ") && strings.Contains(msg, ", please reauthenticate")) &&
+		a.profileKind() == AWSKindLogin {
+		return &AWSSignInError{Profile: a.Profile, Kind: AWSKindLogin, Err: err}
+	}
 	var ae smithy.APIError
 	if errors.As(err, &ae) {
 		code := ae.ErrorCode()
@@ -192,8 +203,9 @@ func (a *AWS) awsErr(err error) error {
 		case strings.HasSuffix(code, ".NotFound") && strings.Contains(code, "InstanceID"):
 			return fmt.Errorf("%w: AWS: %s", ErrNotFound, ae.ErrorMessage())
 		case code == "ExpiredToken" || code == "ExpiredTokenException":
-			if strings.Contains(msg, "SSO") || a.profileKind() == AWSKindSSO {
-				return &AWSSignInError{Profile: a.Profile, Err: err}
+			kind := a.profileKind()
+			if kind == AWSKindLogin || kind == AWSKindSSO || strings.Contains(msg, "SSO") {
+				return &AWSSignInError{Profile: a.Profile, Kind: kind, Err: err}
 			}
 		}
 		return &APIError{Status: 400, Message: fmt.Sprintf("AWS: %s [%s]", ae.ErrorMessage(), code)}

@@ -20,6 +20,9 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/credentials/logincreds"
+	"github.com/aws/aws-sdk-go-v2/service/signin"
+	"github.com/aws/aws-sdk-go-v2/service/signin/types"
 
 	"github.com/vaibhavkaul/lasagna/internal/hostkeys"
 )
@@ -27,7 +30,8 @@ import (
 // The profiles in a sample ~/.aws, with how each signs in.
 func TestAWSProfiles(t *testing.T) {
 	dir := t.TempDir()
-	f := AWSFiles{Config: filepath.Join(dir, "config"), Credentials: filepath.Join(dir, "credentials"), SSOCache: filepath.Join(dir, "cache")}
+	f := AWSFiles{Config: filepath.Join(dir, "config"), Credentials: filepath.Join(dir, "credentials"),
+		SSOCache: filepath.Join(dir, "cache"), LoginCache: dir}
 	os.WriteFile(f.Config, []byte(`[default]
 region = us-west-2
 
@@ -45,6 +49,10 @@ region = us-east-1
 sso_session = sample-co
 sso_role_name = ReadOnly
 
+[profile console]
+login_session = sample-login
+region = us-west-1
+
 [profile sandbox]
 role_arn = arn:aws:iam::123456789012:role/Sandbox
 source_profile = personal
@@ -57,6 +65,13 @@ credential_process = aws-vault export --format=json vault
 	sum := sha1.Sum([]byte("sample-co"))
 	os.MkdirAll(f.SSOCache, 0o700)
 	os.WriteFile(filepath.Join(f.SSOCache, hex.EncodeToString(sum[:])+".json"), []byte(`{"expiresAt":"2026-12-16T17:00:00Z"}`), 0o600)
+	loginPath, err := logincreds.StandardCachedTokenFilepath("sample-login", f.LoginCache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(loginPath, []byte(`{"accessToken":{"expiresAt":"2026-12-16T11:00:00Z"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	ps, err := f.Profiles(now)
 	if err != nil {
@@ -66,7 +81,7 @@ credential_process = aws-vault export --format=json vault
 	for _, p := range ps {
 		got[p.Name] = p
 	}
-	if len(ps) != 6 {
+	if len(ps) != 7 {
 		t.Fatalf("profiles: %+v", ps)
 	}
 	if p := got["experiments"]; p.Kind != AWSKindSSO || p.SSORole != "Admin" || !p.SignedIn || p.Expires.Sub(now) != 7*time.Hour || p.Region != "us-east-1" {
@@ -81,8 +96,17 @@ credential_process = aws-vault export --format=json vault
 	if got["personal"].Kind != AWSKindKeys || got["vault"].Kind != AWSKindProcess || got["default"].Kind != AWSKindUnknown {
 		t.Fatalf("kinds: %+v", got)
 	}
-	if exp := now.Add(8 * time.Hour); func() bool { ps, _ := f.Profiles(exp); return ps[1].SignedIn }() {
-		t.Fatal("an expired sign-in reads as signed in")
+	if p := got["console"]; p.Kind != AWSKindLogin || p.Region != "us-west-1" || !p.SignedIn || p.Expires.Sub(now) != time.Hour || p.SSOSession != "" {
+		t.Fatalf("console: %+v", p)
+	}
+	expired, err := f.Profiles(now.Add(8 * time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range expired {
+		if p.SignedIn {
+			t.Errorf("%s still reads as signed in", p.Name)
+		}
 	}
 
 	// Set up SSO adds a session and a profile; it won't overwrite one.
@@ -110,6 +134,69 @@ credential_process = aws-vault export --format=json vault
 	}
 	if got["team"].Kind != AWSKindSSO || got["team"].SSOSession != "team" || got["team"].SignedIn || got["lasagna"].Kind != AWSKindKeys || got["lasagna"].Region != "eu-west-1" {
 		t.Fatalf("after setup: %+v", got)
+	}
+}
+
+type expiredAWSLogin struct{ code types.OAuth2ErrorCode }
+
+func (e expiredAWSLogin) CreateOAuth2Token(context.Context, *signin.CreateOAuth2TokenInput, ...func(*signin.Options)) (*signin.CreateOAuth2TokenOutput, error) {
+	return nil, &types.AccessDeniedException{Error_: e.code, Message: aws.String("sample raw credentials error")}
+}
+
+func TestAWSLoginCredentialErrors(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config")
+	t.Setenv("AWS_CONFIG_FILE", cfgPath)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
+	t.Setenv("AWS_LOGIN_CACHE_DIRECTORY", dir)
+	if err := os.WriteFile(cfgPath, []byte(`[profile console]
+login_session = sample-login
+region = us-east-1
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	token := `{"accessToken":{"accessKeyId":"sample-access-key","secretAccessKey":"sample-secret-key",
+		"sessionToken":"sample-session-token","accountId":"123456789000","expiresAt":"2000-01-01T00:00:00Z"},
+		"clientId":"sample-client-id","refreshToken":"sample-refresh-token","dpopKey":"sample-dpop-key"}`
+	for _, tc := range []struct {
+		name   string
+		token  string
+		code   types.OAuth2ErrorCode
+		signIn bool
+	}{
+		{name: "missing cache", signIn: true},
+		{name: "malformed cache", token: "invalid JSON", signIn: true},
+		{name: "expired session", token: token, code: types.OAuth2ErrorCodeTokenExpired, signIn: true},
+		{name: "password changed", token: token, code: types.OAuth2ErrorCodeUserCredentialsChanged, signIn: true},
+		{name: "insufficient permissions", token: token, code: types.OAuth2ErrorCodeInsufficientPermissions},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "token.json")
+			if tc.token != "" {
+				if err := os.WriteFile(path, []byte(tc.token), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a := stubAWS(t, func(action string, _ url.Values) (int, string) {
+				t.Fatalf("unexpected AWS request: %s", action)
+				return 0, ""
+			})
+			a.Profile = "console"
+			a.Config.Credentials = aws.NewCredentialsCache(logincreds.New(expiredAWSLogin{code: tc.code}, path))
+
+			_, err := a.Check(context.Background())
+			var signIn *AWSSignInError
+			if errors.As(err, &signIn) != tc.signIn {
+				t.Fatalf("wrong sign-in state for error %v", err)
+			}
+			if tc.signIn && (signIn.Kind != AWSKindLogin || !strings.Contains(err.Error(), `aws login --profile "console"`) ||
+				strings.Contains(err.Error(), "cached credentials")) {
+				t.Fatalf("expected an actionable sign-in error: %v", err)
+			}
+			if !tc.signIn && (err == nil || !strings.Contains(err.Error(), "insufficient permissions")) {
+				t.Fatalf("expected a permission error: %v", err)
+			}
+		})
 	}
 }
 

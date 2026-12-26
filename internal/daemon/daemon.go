@@ -1755,9 +1755,12 @@ var errNoJira = badRequest("this machine can't reach Jira: connect the Atlassian
 // person can't fix by asking differently.
 func errStatus(err error) int {
 	var se *statusErr
+	var awsSignIn *cloud.AWSSignInError
 	var held *heldError
 	var bad *badAnswer
 	switch {
+	case errors.As(err, &awsSignIn):
+		return http.StatusForbidden
 	case errors.As(err, &se):
 		return se.code
 	case errors.As(err, &held):

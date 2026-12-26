@@ -3,15 +3,16 @@ import SwiftUI
 
 // Connecting AWS: Lasagna uses a profile from ~/.aws, so keys, SSO, roles
 // and credential helpers all work and no AWS secret is kept by Lasagna.
-// The screens: which profile (with Sign in for SSO), setting one up, what
+// The screens: which profile (with browser sign-in), setting one up, what
 // the account lets it do, and where its machines go.
 
-/// AWS › Which access?: the profiles in ~/.aws, how each signs in, and Sign
-/// in for an SSO one that's signed out.
+/// AWS › Which access?: the profiles in ~/.aws and their browser sign-in.
 struct AWSProfileList: View {
     let profiles: [AWSProfile]
     @Binding var chosen: String?
     var signingIn: String?
+    var signInRequired: Set<String> = []
+    var bannerProfile: String?
     let signIn: (String) -> Void
     let setUpSSO: () -> Void
     let pasteKeys: () -> Void
@@ -36,34 +37,47 @@ struct AWSProfileList: View {
                 Button("Set up SSO…", action: setUpSSO).buttonStyle(LasagnaButton())
                 Button("Paste access keys…", action: pasteKeys).buttonStyle(LasagnaButton())
             }
+            if let signingIn {
+                Text("Complete the AWS sign-in for \(signingIn) in your browser.")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
     private func row(_ p: AWSProfile) -> some View {
         let on = chosen == p.name
-        return Button { chosen = p.name } label: {
-            HStack(spacing: 10) {
-                Image(systemName: on ? "largecircle.fill.circle" : "circle")
-                    .foregroundStyle(on ? Palette.primary : Palette.muted)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(p.name).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
-                    Text(CloudMachineFormat.awsLine(p)).font(.ui(size: 12))
-                        .foregroundStyle(CloudMachineFormat.needsSignIn(p) ? Palette.warning : Palette.muted)
+        let required = signInRequired.contains(p.name)
+        let signedOut = CloudMachineFormat.needsSignIn(p)
+        let command = CloudMachineFormat.awsSignInCommand(p)
+        return HStack(spacing: 10) {
+            Button { chosen = p.name } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: on ? "largecircle.fill.circle" : "circle")
+                        .foregroundStyle(on ? Palette.primary : Palette.muted)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(p.name).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
+                        Text(CloudMachineFormat.awsLine(p)).font(.ui(size: 12))
+                            .foregroundStyle(required || signedOut ? Palette.warning : Palette.muted)
+                        if required && !signedOut && bannerProfile != p.name {
+                            Text("Sign-in required").font(.ui(size: 12)).foregroundStyle(Palette.warning)
+                        }
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer()
-                if CloudMachineFormat.needsSignIn(p) {
-                    Button(signingIn == p.name ? "Signing in…" : "Sign in") { signIn(p.name) }
-                        .buttonStyle(LasagnaButton())
-                        .disabled(signingIn != nil)
-                        .help("Runs aws sso login --profile \(p.name), which opens your browser")
-                }
-                TagChip(text: CloudMachineFormat.awsKind(p.kind), color: p.kind == "sso" ? Palette.primary : Palette.muted)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12).padding(.vertical, 9)
-            .background(on ? Palette.primary.opacity(0.07) : .clear)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            if bannerProfile != p.name && (required || signedOut || p.kind == "login") {
+                Button(signingIn == p.name ? "Signing in…" : required ? "Sign in again" : "Sign in") { signIn(p.name) }
+                    .buttonStyle(LasagnaButton())
+                    .disabled(signingIn != nil)
+                    .help(command.map { "Runs \($0), which opens your browser" } ?? "Opens AWS sign-in in your browser")
+            }
+            TagChip(text: CloudMachineFormat.awsKind(p.kind), color: command == nil ? Palette.muted : Palette.primary)
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(on ? Palette.primary.opacity(0.07) : .clear)
     }
 }
 
@@ -568,32 +582,44 @@ struct AWSProviderPanel: View {
     @State private var report: AWSPermReport?
     @State private var settings = AWSSettings(profile: "")
     @State private var signingIn: String?
+    @State private var failedSignInProfile: String?
     @State private var sheet: NewMachineWizard.AWSSheet?
     @State private var action = ActionState()
+
+    private var signInRequired: Set<String> {
+        Set([failedSignInProfile, provider.needsSignIn == true ? provider.profile : nil].compactMap { $0 })
+    }
+
+    private var bannerProfile: String? {
+        provider.profile.flatMap { signInRequired.contains($0) ? $0 : nil }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Lasagna makes AWS machines as EC2 instances in your own account, through a profile on this Mac. It never stores an AWS secret.")
                 .font(.ui(size: 13)).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            if provider.needsSignIn == true, let p = provider.profile {
+            if let p = bannerProfile {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Palette.warning)
                     Text("The sign-in for \(p) ran out. Sleeping machines can't wake until you sign in again.")
                         .font(.ui(size: 12)).foregroundStyle(Palette.text2)
                     Spacer()
-                    Button("Sign in") { signIn(p) }.buttonStyle(LasagnaButton(kind: .primary)).disabled(signingIn != nil)
+                    Button(signingIn == p ? "Signing in…" : "Sign in again") { signIn(p) }
+                        .buttonStyle(LasagnaButton(kind: .primary))
+                        .disabled(signingIn != nil)
                 }
                 .padding(10)
                 .surface(Palette.canvas, radius: 10)
             }
             SectionLabel(text: "Which access")
-            AWSProfileList(profiles: profiles, chosen: $chosen, signingIn: signingIn, signIn: signIn,
-                           setUpSSO: { sheet = .sso }, pasteKeys: { sheet = .keys })
+            AWSProfileList(profiles: profiles, chosen: $chosen, signingIn: signingIn,
+                           signInRequired: signInRequired, bannerProfile: bannerProfile,
+                           signIn: signIn, setUpSSO: { sheet = .sso }, pasteKeys: { sheet = .keys })
             HStack(spacing: 8) {
                 Button(provider.profile == chosen && provider.configured ? "Check again" : "Use \(chosen ?? "this profile")") { use() }
                     .buttonStyle(LasagnaButton(kind: .primary))
-                    .disabled(chosen == nil || action.busy)
+                    .disabled(chosen == nil || action.busy || (signingIn != nil && signingIn == chosen))
                 if action.busy { ProgressView().controlSize(.small) }
             }
             if identity != nil || report != nil {
@@ -645,7 +671,8 @@ struct AWSProviderPanel: View {
     }
 
     private func signIn(_ profile: String) {
-        guard live else { return }
+        guard live, signingIn == nil else { return }
+        action.error = nil
         signingIn = profile
     }
 
@@ -655,7 +682,8 @@ struct AWSProviderPanel: View {
         guard let profile = signingIn else { return }
         do {
             try await store.client.awsSignIn(profile: profile) { profiles = $0 }
-            await store.refreshProviders()
+            if failedSignInProfile == profile { failedSignInProfile = nil }
+            await store.refreshProviderAfterAWSSignIn(profile)
         } catch {
             if Task.isCancelled { return }
             action.error = error.localizedDescription
@@ -668,17 +696,31 @@ struct AWSProviderPanel: View {
         guard live, let chosen else { return }
         if settings.profile != chosen { settings = AWSSettings(profile: chosen) }
         action.run {
-            identity = try await store.client.awsCheck(settings)
-            report = try await store.client.awsPermissions(settings)
-            _ = try await store.client.setAWS(settings)
-            await store.refreshProviders()
+            do {
+                identity = try await store.client.awsCheck(settings)
+                report = try await store.client.awsPermissions(settings)
+                _ = try await store.client.setAWS(settings)
+                if failedSignInProfile == chosen { failedSignInProfile = nil }
+                await store.refreshProviders()
+            } catch where AWSSignInError.requiresSignIn(error) {
+                failedSignInProfile = chosen
+                identity = nil
+                report = nil
+            }
         }
     }
 
     private func save() {
         guard live else { return }
+        let submitted = settings
         Task {
-            do { _ = try await store.client.setAWS(settings) } catch { action.error = error.localizedDescription }
+            do {
+                _ = try await store.client.setAWS(submitted)
+            } catch where AWSSignInError.requiresSignIn(error) {
+                failedSignInProfile = submitted.profile
+            } catch {
+                action.error = error.localizedDescription
+            }
         }
     }
 }

@@ -153,6 +153,7 @@ struct NewMachineWizard: View {
     @State private var keyLoading = false
     @State private var keyError: String?
     @State private var signingIn: String?
+    @State private var failedSignInProfile: String?
     @State private var sheet: AWSSheet?
     @State private var scanning = false
     @State private var creating = false
@@ -179,6 +180,9 @@ struct NewMachineWizard: View {
     }
 
     private var provider: Provider? { store.providers.first { $0.name == draft.provider } }
+    private var awsSignInRequired: Set<String> {
+        Set([failedSignInProfile, provider?.needsSignIn == true ? provider?.profile : nil].compactMap { $0 })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -216,7 +220,8 @@ struct NewMachineWizard: View {
                 } else {
                     Button(scanning ? "Scanning…" : loading ? "Checking…" : "Continue") { next() }
                         .buttonStyle(LasagnaButton(kind: .primary))
-                        .disabled(scanning || loading || !draft.canContinue(store.providers))
+                        .disabled(scanning || loading || (draft.step == .access && signingIn == draft.aws.profile)
+                                  || !draft.canContinue(store.providers))
                         .keyboardShortcut(.defaultAction)
                 }
             }
@@ -298,7 +303,8 @@ struct NewMachineWizard: View {
         ScrollView {
             AWSProfileList(profiles: profiles, chosen: Binding(get: { draft.aws.profile.isEmpty ? nil : draft.aws.profile },
                                                               set: { draft.aws.profile = $0 ?? ""; draft.awsChecked = false; identity = nil; perms = nil }),
-                           signingIn: signingIn, signIn: awsSignIn, setUpSSO: { sheet = .sso }, pasteKeys: { sheet = .keys })
+                           signingIn: signingIn, signInRequired: awsSignInRequired,
+                           signIn: awsSignIn, setUpSSO: { sheet = .sso }, pasteKeys: { sheet = .keys })
         }
     }
 
@@ -543,7 +549,14 @@ struct NewMachineWizard: View {
             if let h = try? await store.client.sshHosts() { hosts = h }
             loading = false
         case .size where draft.isAWS && vpcs.isEmpty:
-            if let v = try? await store.client.awsNetworks(profile: draft.aws.profile, region: draft.aws.region) { vpcs = v }
+            let profile = draft.aws.profile
+            do {
+                vpcs = try await store.client.awsNetworks(profile: profile, region: draft.aws.region)
+            } catch where AWSSignInError.requiresSignIn(error) {
+                if draft.step == .size { requireAWSSignIn(profile) }
+            } catch {
+                // Keep the size step usable without a network list.
+            }
         default: break
         }
     }
@@ -583,6 +596,7 @@ struct NewMachineWizard: View {
             return
         }
         loading = true
+        let profile = draft.aws.profile
         identity = nil
         perms = nil
         draft.step = .account
@@ -595,6 +609,9 @@ struct NewMachineWizard: View {
                 perms = report
                 if report.useSsm == true { draft.aws.ssm = true }
                 draft.awsChecked = !report.perms.contains { $0.status == PermStatus.blocked }
+                if failedSignInProfile == profile { failedSignInProfile = nil }
+            } catch where AWSSignInError.requiresSignIn(error) {
+                if draft.step == .account { requireAWSSignIn(profile) }
             } catch {
                 self.error = error.localizedDescription
             }
@@ -621,8 +638,16 @@ struct NewMachineWizard: View {
     }
 
     private func awsSignIn(_ profile: String) {
-        guard live else { return }
+        guard live, signingIn == nil else { return }
+        error = nil
         signingIn = profile
+    }
+
+    private func requireAWSSignIn(_ profile: String) {
+        guard draft.aws.profile == profile else { return }
+        failedSignInProfile = profile
+        draft.awsChecked = false
+        draft.step = .access
     }
 
     /// Waits for the browser sign-in that awsSignIn started. It's the
@@ -631,6 +656,8 @@ struct NewMachineWizard: View {
         guard let profile = signingIn else { return }
         do {
             try await store.client.awsSignIn(profile: profile) { profiles = $0 }
+            if failedSignInProfile == profile { failedSignInProfile = nil }
+            await store.refreshProviderAfterAWSSignIn(profile)
         } catch {
             if Task.isCancelled { return }
             self.error = error.localizedDescription
@@ -651,6 +678,7 @@ struct NewMachineWizard: View {
     private func create() {
         guard live else { return }
         creating = true
+        let profile = draft.aws.profile
         error = nil
         Task {
             do {
@@ -664,6 +692,8 @@ struct NewMachineWizard: View {
                     await store.refreshMachines()
                     done(box)
                 }
+            } catch where draft.isAWS && AWSSignInError.requiresSignIn(error) {
+                requireAWSSignIn(profile)
             } catch {
                 // The provider's own answer, e.g. a size over the plan's limits.
                 self.error = error.localizedDescription

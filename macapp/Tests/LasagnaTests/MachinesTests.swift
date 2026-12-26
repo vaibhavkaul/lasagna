@@ -2,6 +2,36 @@ import XCTest
 @testable import Lasagna
 
 final class MachinesTests: XCTestCase {
+    func testAWSBrowserSignInProfileKinds() throws {
+        let response = """
+        [{"name":"dev","kind":"login","region":"us-east-1","signed_in":false,"expires":100},
+         {"name":"team","kind":"sso","signed_in":false},
+         {"name":"ci","kind":"keys"}]
+        """
+        let profiles = try JSON.decoder.decode([AWSProfile].self, from: Data(response.utf8))
+        XCTAssertEqual(profiles.map(CloudMachineFormat.awsSignInCommand), [
+            "aws login --profile dev", "aws sso login --profile team", nil,
+        ])
+        XCTAssertEqual(CloudMachineFormat.awsLine(profiles[0]), "AWS login · us-east-1")
+        XCTAssertEqual(profiles.map(CloudMachineFormat.needsSignIn), [false, true, false])
+    }
+
+    func testAWSLoginWaitsForNewCachedCredentials() {
+        let previous = AWSProfile(name: "dev", kind: "login", signedIn: true, expires: 100)
+        var current = previous
+        XCTAssertFalse(current.confirmsSignIn(comparedTo: previous))
+        current.expires = 200
+        XCTAssertTrue(current.confirmsSignIn(comparedTo: previous))
+        current.signedIn = false
+        XCTAssertFalse(current.confirmsSignIn(comparedTo: previous))
+    }
+
+    func testAWSReauthenticationResponse() {
+        XCTAssertTrue(AWSSignInError.requiresSignIn(DaemonError.http(403, "AWS sign-in required")))
+        XCTAssertFalse(AWSSignInError.requiresSignIn(DaemonError.http(401, "Unauthorized")))
+        XCTAssertFalse(AWSSignInError.requiresSignIn(DaemonError.http(500, "AWS permission denied")))
+    }
+
     func testDecodeMachines() throws {
         let json = """
         [{"name":"laptop","version":"v0.3.0","this":true,"online":true,"stats":{"name":"laptop","os":"darwin/arm64",

@@ -867,7 +867,7 @@ struct Provider: Codable, Hashable, Identifiable {
     var pricePerGibDisk: Double?
     var freeDiskGib: Int?
     var keyUrl: String?
-    /// AWS: the chosen profile and region, and whether its SSO sign-in ran
+    /// AWS: the chosen profile and region, and whether its sign-in ran
     /// out.
     var profile: String?
     var region: String?

@@ -444,7 +444,7 @@ enum MachinesSelection {
         return .ok
     }
 
-    /// "set up", "key refused", "sign in" (an AWS profile whose SSO ran
+    /// "set up", "key refused", "sign in" (an AWS profile whose sign-in ran
     /// out), "not set up".
     static func providerState(_ p: Provider) -> String {
         if p.needsSignIn == true { return "sign in" }
