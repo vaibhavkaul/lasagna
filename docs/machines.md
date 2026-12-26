@@ -43,8 +43,6 @@ The part after the dot pins the certificate authority on your main Mac: the new 
 
 ### Cloud machines
 
-The [remote sign-in walkthrough](../README.md#sign-in-to-github-and-your-remote-agent) shows the GitHub and Codex device prompts and how to start work on the new machine.
-
 <img src="images/remote-machines-dark.png" width="100%" alt="Connected AWS machine with signed-in GitHub, agent choices and a one-hour sleep setting">
 
 A Lasagna machine doesn't have to be a Mac. It can be a box at Daytona, an EC2 instance in your AWS account, or a Linux host in your `~/.ssh/config`, and this Mac sets it up for you.
@@ -53,9 +51,16 @@ In **Machines** (⇧⌘M), choose **New machine…** and select **A Lasagna mach
 
 On **Review**, select one or more of **Claude Code**, **Muse** and **Codex**. Choose the default for new work. Lasagna starts with this Mac's default when supported. Expand **Developer tools** to adjust the selection of mise and git-crypt, which starts with the tools detected on this Mac. Lasagna installs the selected software, tmux, git, gh and Lasagna, then connects back over SSH.
 
-Sign in to GitHub and the default agent on the machine's page. Under **Agents on this machine**, install additional agents, sign in, or choose **Make default** for future work. **Refresh** picks up manual installations. New sessions open in Terminal so you can answer trust prompts. Switch to rich-text Chat from the work header or press ⌘T where supported.
+#### Remote sign-in
 
-For Muse and Codex, use the device code and approve in your browser. For Codex, first enable device code login in ChatGPT under **Settings → Security** or ask your workspace admin to enable it. For Claude, open the link and paste back the code. GitHub and Claude can also use a token. Your agent's login stays on that machine. If a step fails, use **Retry** to continue.
+1. **GitHub** — On the machine’s page, choose **Get a code** under **Sign in to GitHub**. Lasagna runs `gh auth login` on the remote machine. Choose **Copy code and open github.com**, then paste the code and approve in your Mac’s browser.
+2. **Default agent** — For Codex, first enable [device code login](https://developers.openai.com/codex/auth/) in ChatGPT under **Settings → Security**. A managed workspace may need an administrator to enable it. Lasagna runs `codex login --device-auth` remotely. For Codex or Muse, choose **Get a code** and approve in your browser. For Claude Code, open the link and paste the returned code into Lasagna. GitHub and Claude Code also support tokens.
+3. **Other agents** — Once the machine shows **Ready**, use **Agents on this machine** to install another agent, sign in or change the default. **Refresh** detects manual installations. If setup fails, **Retry** resumes it.
+4. **New work** — Press **⌘N**, select the machine under **Run on**, choose the agent and press **Start**. New sessions open in Terminal for trust prompts. Press **⌘T** to switch to Chat where supported.
+
+[GitHub and Codex sign-in screenshots](../README.md#remote-sign-in)
+
+#### Terminal setup
 
 You can make the same choice in the terminal. These are three separate examples.
 
@@ -66,6 +71,8 @@ lasagna machine add-ssh devbox --agent codex
 ```
 
 Without `--agent`, Lasagna asks in an interactive terminal. Scripts default to Claude Code. Use `lasagna machine status <name> --wait` to follow setup. For example, for the SSH host above, run `lasagna machine signin devbox github`, approve the code, then run `lasagna machine signin devbox codex`. For Claude, use `lasagna machine signin <name> claude` followed by `lasagna machine claude-code <name> <code>`.
+
+#### Repositories and idle sleep
 
 When a work moves to a machine without one of its repos, or its agent asks for one with `repo_add`, the machine clones it from its origin into its code folder (`~/work` on a cloud machine) with its own GitHub sign-in, installs the tools the repo's mise config names, and the work carries on. If this Mac's copy has `.env` files or a git-crypt key, the work then asks you whether to copy them there; nothing goes until you say yes. A machine with no GitHub sign-in is fine until it needs a repo.
 
