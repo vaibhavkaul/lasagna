@@ -133,6 +133,10 @@ func Open(path string) (*Store, error) {
 var columns = []struct{ table, name, decl string }{
 	{"works", "status_detail", "TEXT NOT NULL DEFAULT ''"},
 	{"works", "completed_at", "INTEGER NOT NULL DEFAULT 0"},
+	{"works", "agent", "TEXT NOT NULL DEFAULT 'claude'"},
+	{"works", "agent_session_id", "TEXT"},
+	{"works", "agent_launch_id", "TEXT"},
+	{"works", "agent_previous_session_id", "TEXT"},
 	{"works", "parent_id", "TEXT NOT NULL DEFAULT ''"},
 	{"works", "handoff", "TEXT NOT NULL DEFAULT ''"},
 	{"works", "ticket_space", "TEXT NOT NULL DEFAULT ''"},
@@ -550,8 +554,14 @@ func (s *Store) Insert(w api.Work) (api.Work, error) {
 	if w.Status == "" {
 		w.Status = api.StatusStarting
 	}
-	_, err := s.db.Exec(`INSERT INTO works (id, summary, folder, session, status, created_at, parent_id, handoff, ticket_space, plain) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		w.ID, w.Summary, w.Folder, w.Session, w.Status, w.Created, w.ParentID, w.Handoff, w.TicketSpace, w.Plain)
+	if w.Agent == "" {
+		w.Agent = "claude"
+	}
+	_, err := s.db.Exec(`INSERT INTO works (id, summary, folder, session, status, created_at,
+		parent_id, handoff, ticket_space, plain, agent, agent_session_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''))`,
+		w.ID, w.Summary, w.Folder, w.Session, w.Status, w.Created,
+		w.ParentID, w.Handoff, w.TicketSpace, w.Plain, w.Agent, w.AgentSessionID)
 	if err != nil {
 		return api.Work{}, err
 	}
@@ -561,14 +571,19 @@ func (s *Store) Insert(w api.Work) (api.Work, error) {
 // Get returns one work with its tickets and repos.
 func (s *Store) Get(id string) (api.Work, error) {
 	var w api.Work
-	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, status_detail, error, created_at, completed_at, parent_id, handoff, ticket_space, pinned, plain, output FROM works WHERE id = ?`, id).
-		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.StatusDetail, &w.Error, &w.Created, &w.Completed, &w.ParentID, &w.Handoff, &w.TicketSpace, &w.Pinned, &w.Plain, &w.Output)
+	var sessionID sql.NullString
+	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, status_detail, error, created_at,
+		completed_at, parent_id, handoff, ticket_space, pinned, plain, output, agent, agent_session_id
+		FROM works WHERE id = ?`, id).
+		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.StatusDetail, &w.Error, &w.Created,
+			&w.Completed, &w.ParentID, &w.Handoff, &w.TicketSpace, &w.Pinned, &w.Plain, &w.Output, &w.Agent, &sessionID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.Work{}, ErrNotFound
 	}
 	if err != nil {
 		return api.Work{}, err
 	}
+	w.AgentSessionID = sessionID.String
 	return w, s.fill(&w)
 }
 
@@ -834,8 +849,13 @@ func (s *Store) exec(q string, args ...any) error {
 func (s *Store) SetStatus(id, status, detail string) (bool, error) {
 	// A completed work stays completed: an agent stopped by completing
 	// still sends a status or two on its way out.
-	res, err := s.db.Exec(`UPDATE works SET status = ?, status_detail = ? WHERE id = ? AND status != ? AND (status != ? OR status_detail != ?)`,
-		status, detail, id, api.StatusCompleted, status, detail)
+	// If a fresh agent ended before binding a conversation, restore the previous
+	// one and discard its launch token in the same update.
+	res, err := s.db.Exec(`UPDATE works SET status = ?1, status_detail = ?2,
+		agent_session_id = CASE WHEN ?1 = 'ended' THEN COALESCE(agent_session_id, agent_previous_session_id) ELSE agent_session_id END,
+		agent_launch_id = CASE WHEN ?1 = 'ended' AND agent_previous_session_id IS NOT NULL THEN NULL ELSE agent_launch_id END,
+		agent_previous_session_id = CASE WHEN ?1 = 'ended' THEN NULL ELSE agent_previous_session_id END
+		WHERE id = ?3 AND status != 'completed' AND (status != ?1 OR status_detail != ?2)`, status, detail, id)
 	if err != nil {
 		return false, err
 	}
@@ -853,6 +873,12 @@ func (s *Store) SetPinned(id string, pinned bool) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// SetAgentSessionID records the lead agent's native conversation ID. An empty
+// ID clears it.
+func (s *Store) SetAgentSessionID(id, sessionID string) error {
+	return s.exec(`UPDATE works SET agent_session_id = NULLIF(?, ''), agent_previous_session_id = NULL WHERE id = ?`, sessionID, id)
 }
 
 // SetTranscript records the path of a work's agent's transcript and reports
@@ -1114,4 +1140,30 @@ func (s *Store) DeleteNode(id string) error {
 		return ErrNoNode
 	}
 	return nil
+}
+
+// StartFreshAgent makes a native work ready to bind a fresh conversation.
+// Keep the previous ID across daemon restarts until the new agent binds one.
+func (s *Store) StartFreshAgent(id string) error {
+	return s.exec(`UPDATE works SET status = 'running', status_detail = '',
+		agent_previous_session_id = agent_session_id, agent_session_id = NULL, agent_launch_id = NULL
+		WHERE id = ? AND status = 'ended'`, id)
+}
+
+// BeginAgentLaunch keeps the correlation token across daemon restarts so a
+// late hook from an old pane cannot take over a work's conversation.
+func (s *Store) BeginAgentLaunch(id, launch string) error {
+	return s.exec("UPDATE works SET agent_launch_id=? WHERE id=?", launch, id)
+}
+
+// RecordLead binds the first matching ID atomically. A helper or stale launch
+// cannot overwrite a binding. Claude's /clear starts a new native session.
+func (s *Store) RecordLead(id, agent, launch, session string, clear bool) (bool, error) {
+	res, err := s.db.Exec(`UPDATE works SET agent_session_id=?, agent_previous_session_id=NULL WHERE id=? AND agent=? AND agent_launch_id=?
+ AND status NOT IN ('completed','ended','queued') AND (agent_session_id IS NULL OR ?)`, session, id, agent, launch, clear)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n != 0, err
 }

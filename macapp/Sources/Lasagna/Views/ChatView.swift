@@ -7,6 +7,7 @@ struct WorkView: View {
     @Environment(AppStore.self) private var store
     @Environment(WorkPane.self) private var injectedPane: WorkPane?
     let work: Work
+    @State private var freshWorkID: String?
 
     /// This window's pane: a pop-out's own, else the main window's.
     private var pane: WorkPane { injectedPane ?? store.main }
@@ -14,10 +15,11 @@ struct WorkView: View {
     var body: some View {
         let _ = RenderCount.hit("WorkView")
         VStack(spacing: 0) {
-            WorkHeader(work: work)
+            WorkHeader(work: work, recover: recover)
                 .equatable()
-            if pane.showTerminal {
-                TerminalPane(work: work)
+            if pane.showsTerminal(for: work) {
+                TerminalPane(work: work, recover: recover)
+                    .id(work.hasClaudeControls ? work.id : "\(work.id):\(work.status == Status.ended)")
                     .padding(.horizontal, 12)
                     .padding(.bottom, (work.approvals ?? []).isEmpty ? 12 : 8)
                 // Lasagna's own approvals (open a PR, create a ticket) aren't
@@ -39,17 +41,12 @@ struct WorkView: View {
                 }
             } else {
                 ChatView(work: work)
+                    .id(work.nativeChatSource)
                     .environment(\.buildBoxName, work.buildBox?.title)
                     .environment(\.boxActivity, work.buildBox == nil ? nil : store.box(work.id))
                 VStack(spacing: 10) {
-                    if let p = store.prompt(work.id) {
-                        if p.isPlan {
-                            PlanCard(work: work, prompt: p)
-                        } else {
-                            PromptCard(work: work, prompt: p)
-                        }
-                    } else if store.planCardRound(work.id) != nil {
-                        PlanCard(work: work, prompt: nil)
+                    if work.hasClaudeControls {
+                        ClaudePromptArea(work: work)
                     }
                     ForEach(work.approvals ?? []) { a in
                         ApprovalCard(approval: a)
@@ -60,11 +57,12 @@ struct WorkView: View {
                     if work.status == Status.queued {
                         QueuedCard(work: work)
                     }
-                    Composer(work: work, blocked: store.prompt(work.id) != nil)
+                    Composer(work: work, blocked: work.hasClaudeControls && store.prompt(work.id) != nil)
                 }
                 .frame(maxWidth: Theme.chatWidth)
                 .padding(.horizontal, 24)
                 .padding(.bottom, 18)
+                .onAppear { loadNativeChat() }
             }
             if let e = store.error {
                 ErrorBar(message: e) { store.error = nil }
@@ -75,6 +73,47 @@ struct WorkView: View {
         }
         .frame(maxWidth: .infinity)
         .background(Palette.canvas)
+        .onChange(of: work.nativeChatSource) { loadNativeChat() }
+        .alert("Start a fresh conversation?", isPresented: Binding(
+            get: { freshWorkID != nil }, set: { if !$0 { freshWorkID = nil } }
+        ), presenting: freshWorkID) { id in
+            Button("Start Fresh") { store.resume(id, fresh: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("The agent starts a new conversation in this work. Its files and tickets stay here.")
+        }
+    }
+
+    private func loadNativeChat() {
+        guard work.nativeChatSource != nil, !pane.showsTerminal(for: work) else { return }
+        Task { await store.loadChat(work.id) }
+    }
+
+    private func recover(fresh: Bool) {
+        if !work.hasClaudeControls && (fresh || !work.hasSavedConversation) {
+            freshWorkID = work.id
+        } else {
+            store.resume(work.id)
+        }
+    }
+}
+
+/// Observes the transcript for a pending plan without redrawing the work
+/// header and composer for each incoming chat item.
+private struct ClaudePromptArea: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+
+    var body: some View {
+        if let prompt = store.prompt(work.id) {
+            if prompt.isPlan {
+                PlanCard(work: work, prompt: prompt)
+            } else {
+                PromptCard(work: work, prompt: prompt)
+            }
+        } else if store.planCardRound(work.id) != nil {
+            PlanCard(work: work, prompt: nil)
+        }
     }
 }
 
@@ -84,6 +123,7 @@ struct WorkHeader: View, Equatable {
     @Environment(AppStore.self) private var store
     @Environment(WorkPane.self) private var injectedPane: WorkPane?
     let work: Work
+    let recover: (Bool) -> Void
     @State private var draft = ""
     @FocusState private var editing: Bool
 
@@ -97,14 +137,27 @@ struct WorkHeader: View, Equatable {
             w.statusDetail = nil
             return w
         }
-        return key(a.work) == key(b.work)
+        return a.work.supportsChat == b.work.supportsChat && key(a.work) == key(b.work)
     }
 
     private var pane: WorkPane { injectedPane ?? store.main }
 
     var body: some View {
         let _ = RenderCount.hit("WorkHeader")
-        HStack(spacing: 8) {
+        GeometryReader { geometry in
+            header(width: geometry.size.width)
+        }
+        .frame(height: Theme.topBar)
+    }
+
+    /// Keep the title, view switch and details reachable in narrow panes.
+    /// Secondary actions move into the work menu as space runs out.
+    private func header(width: CGFloat) -> some View {
+        let compact = width < 950
+        let narrow = width < 570
+        let builds = work.hasClaudeControls && !work.isRemote && (work.buildBox != nil || !store.buildBoxes.isEmpty)
+        let ship = store.use.showsShip(work) && (work.nativeChatSource == nil || ShipButton.canShip(work))
+        return HStack(spacing: narrow ? 4 : 8) {
             if pane.isPopout {
                 // The window's own buttons sit at the top left.
                 Spacer().frame(width: 60)
@@ -112,7 +165,7 @@ struct WorkHeader: View, Equatable {
                 Spacer().frame(width: 60)
                 IconButton(symbol: "sidebar.left", help: "Show Sidebar (⌃⌘S)") { store.toggleSidebar() }
             }
-            if let r = work.repoNames.first {
+            if width >= 1100, let r = work.repoNames.first {
                 RepoBadge(name: r)
                 // The repo line gives way to the summary first. In a
                 // monospaced theme the summary is wide enough to squeeze it
@@ -148,65 +201,102 @@ struct WorkHeader: View, Equatable {
                     .foregroundStyle(Palette.text)
                     .lineLimit(1)
                     .onTapGesture(count: 2) { if !work.isOffline { pane.editingSummary = true } }
-                    .help("Double-click or ⌘E to edit")
+                    .help(work.isOffline ? work.summary : work.summary + "\nDouble-click or press ⌘E to edit")
             }
-            if work.isRemote {
-                HStack(spacing: 4) {
-                    Image(systemName: "desktopcomputer").font(.ui(size: 10, weight: .medium))
-                    Text(work.node ?? "")
+            if !narrow {
+                if work.isRemote {
+                    HStack(spacing: 4) {
+                        Image(systemName: "desktopcomputer").font(.ui(size: 10, weight: .medium))
+                        Text(work.node ?? "").lineLimit(1).truncationMode(.middle)
+                    }
+                    .font(.ui(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.node)
+                    .padding(.horizontal, 7)
+                    .frame(height: 20)
+                    .help(work.node ?? "")
+                    .background(Palette.node.opacity(0.12), in: Pill())
                 }
-                .font(.ui(size: 12, weight: .medium))
-                .foregroundStyle(Palette.node)
-                .padding(.horizontal, 7)
-                .frame(height: 20)
-                .background(Palette.node.opacity(0.12), in: Pill())
+                Text(AgentChoice.name(for: work.agentID))
+                    .font(.ui(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+                    .fixedSize()
+                if let activity = work.activityLabel, !work.isOffline {
+                    Text(activity).font(Theme.meta).foregroundStyle(Palette.muted).lineLimit(1)
+                }
             }
             Spacer(minLength: 12)
-            PlanModePill(work: work)
-            if let n = work.workflows, n > 0 {
-                WorkflowsChip(count: n)
+            if !compact && work.hasClaudeControls {
+                PlanModePill(work: work)
+                if let n = work.workflows, n > 0 {
+                    WorkflowsChip(count: n)
+                }
+                if builds {
+                    BuildsChip(work: work)
+                }
+                if width >= 1150 && !store.teammates.isEmpty {
+                    TakeButton(work: work)
+                }
             }
-            if !work.isRemote && (work.buildBox != nil || !store.buildBoxes.isEmpty) {
-                BuildsChip(work: work)
-            }
-            if !store.teammates.isEmpty {
-                TakeButton(work: work)
-            }
-            if store.use.showsShip(work) {
+            if ship && !compact {
                 ShipButton(work: work)
             }
-            if store.use.show.terminal || pane.showTerminal {
-                HStack(spacing: 2) {
-                    IconButton(symbol: "bubble.left.and.text.bubble.right", help: "Chat", active: !pane.showTerminal) {
-                        pane.showTerminal = false
+            if work.nativeChatSource != nil || (work.hasClaudeControls && (store.use.show.terminal || pane.hasDisplayChoice(for: work))) {
+                let terminal = pane.showsTerminal(for: work)
+                if narrow {
+                    Button(terminal ? "Chat" : "Terminal") { pane.setTerminal(!terminal, for: work) }
+                        .buttonStyle(LasagnaButton(kind: .secondary))
+                        .help(terminal ? "Show rich-text Chat (⌘T)" : "Show Terminal (⌘T)")
+                        .fixedSize()
+                } else {
+                    HStack(spacing: 2) {
+                        modeButton("Chat", active: !terminal) { pane.setTerminal(false, for: work) }
+                        modeButton("Terminal", active: terminal) { pane.setTerminal(true, for: work) }
                     }
-                    IconButton(symbol: "terminal", help: "Terminal (⌘T)", active: pane.showTerminal) {
-                        pane.showTerminal = true
-                    }
+                    .padding(2)
+                    .surface(Palette.sidebar, radius: 9)
+                    .fixedSize()
                 }
-                .padding(2)
-                .surface(Palette.sidebar, radius: 9)
             }
-            IconButton(symbol: "iphone", help: "Open on Phone…") { store.sheet = .phone(work.id) }
+            if !narrow {
+                IconButton(symbol: "iphone", help: "Open on Phone…") { store.sheet = .phone(work.id) }
+            }
             if store.use.show.results {
                 IconButton(symbol: "sidebar.right", help: "Details (⌥⌘0)", active: pane.showDetails) {
                     pane.showDetails.toggle()
                 }
             }
-            if pane.isPopout {
+            if !narrow && pane.isPopout {
                 IconButton(symbol: "arrow.down.left.square", help: "Move Back to Main Window") { store.popIn(work.id) }
-            } else {
+            } else if !narrow {
                 IconButton(symbol: "arrow.up.right.square", help: "Open in New Window (or ⌘-click it in the sidebar)") {
                     store.popOut(work.id)
                 }
             }
             Menu {
+                if narrow {
+                    Text([AgentChoice.name(for: work.agentID), work.node, work.activityLabel].compactMap { $0 }.joined(separator: " · "))
+                    Button("Open on Phone…") { store.sheet = .phone(work.id) }
+                }
+                if compact {
+                    if builds { Menu("Builds") { BuildChoices(work: work) } }
+                    if (work.workflows ?? 0) > 0 { Button("Workflows…") { store.openWorkflows() } }
+                    if ship {
+                        Button("Commit & PR…") { store.sheet = .ship(work.id) }
+                            .disabled(store.shipping.contains(work.id) || !ShipButton.canShip(work))
+                    }
+                    Divider()
+                }
                 if work.status == Status.queued {
                     Button("Start") { store.start(work.id) }
                         .disabled(work.isOffline)
                 } else {
-                    Button("Resume") { store.resume(work.id) }
+                    Button(work.hasClaudeControls || work.hasSavedConversation ? "Resume" : "Start Fresh Conversation…") { recover(false) }
                         .disabled(work.status != Status.ended || work.isOffline)
+                    if !work.hasClaudeControls && work.status == Status.ended && work.hasSavedConversation {
+                        Button("Start Fresh Conversation…") { recover(true) }
+                            .disabled(work.isOffline)
+                    }
                 }
                 Button(work.isPinned ? "Unpin" : "Pin to Top") { store.pin(work.id, !work.isPinned) }
                     .disabled(work.isOffline)
@@ -214,9 +304,11 @@ struct WorkHeader: View, Equatable {
                     Button("Show Diff") { store.sheet = .diff(work.id) }
                         .disabled(work.isOffline)
                 }
-                Menu("Get a review profile's take") { TakeMenuItems(work: work) }
-                PairMenuItems(work: work)
-                ReviewMenuItems(work: work)
+                if work.hasClaudeControls {
+                    Menu("Get a review profile's take") { TakeMenuItems(work: work) }
+                    PairMenuItems(work: work)
+                    ReviewMenuItems(work: work)
+                }
                 Button("Open Folder in Finder") { store.openFolder(work) }
                     .disabled(work.isRemote || (work.folder ?? "").isEmpty)
                 Divider()
@@ -236,6 +328,8 @@ struct WorkHeader: View, Equatable {
                     .frame(width: 28, height: 28)
             }
             .modifier(ThemedMenuStyle())
+            .accessibilityLabel("Work actions")
+            .help("Work actions")
             .menuIndicator(.hidden)
             .fixedSize()
         }
@@ -244,6 +338,21 @@ struct WorkHeader: View, Equatable {
         .padding(.trailing, 12)
         .frame(height: Theme.topBar)
     }
+    private func modeButton(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.ui(size: 12, weight: .medium))
+                .foregroundStyle(active ? Palette.text : Palette.muted)
+                .padding(.horizontal, 9)
+                .frame(height: 26)
+                .background(active ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: Theme.r(7)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .help("Switch between rich-text Chat and Terminal (⌘T)")
+    }
+
 }
 
 struct ChatView: View {
@@ -261,6 +370,7 @@ struct ChatView: View {
     /// Rows shown at first, and added each time the top is reached: the
     /// daemon's page size.
     static let window = 200
+    private static let terminalHint = "Open Terminal for sign-in, workspace trust, or interactive prompts."
 
     var body: some View {
         let _ = RenderCount.hit("ChatView")
@@ -303,8 +413,10 @@ struct ChatView: View {
                                 .equatable()
                                 .id(item.id)
                         }
-                        PendingMessages(workID: work.id) {
-                            withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                        if work.hasClaudeControls {
+                            PendingMessages(workID: work.id) {
+                                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                            }
                         }
                         if loaded && work.isWorking && !work.isOffline {
                             WorkingFooter(workID: work.id, turnStart: turnStart)
@@ -314,9 +426,9 @@ struct ChatView: View {
                         }
                         if let e = error {
                             VStack(spacing: 12) {
-                                EmptyNote(symbol: "exclamationmark.bubble", title: "Can't read this chat", detail: e)
-                                Button("Show the terminal") { (injectedPane ?? store.main).showTerminal = true }
-                                    .buttonStyle(LasagnaButton())
+                                EmptyNote(symbol: "exclamationmark.bubble", title: "Can't read this chat",
+                                          detail: work.hasClaudeControls ? e : "\(e)\n\(Self.terminalHint)")
+                                terminalButton
                             }
                             .frame(maxWidth: .infinity)
                         } else if !loaded {
@@ -349,8 +461,12 @@ struct ChatView: View {
                 .defaultScrollAnchor(.bottom)
                 .overlay {
                     if loaded && error == nil && empty {
-                        EmptyNote(symbol: "bubble.left.and.bubble.right", title: "Nothing said yet",
-                                  detail: "The agent's conversation shows here as it goes.")
+                        VStack(spacing: 12) {
+                            EmptyNote(symbol: "bubble.left.and.bubble.right", title: "Nothing said yet",
+                                      detail: work.hasClaudeControls ? "The agent's conversation shows here as it goes."
+                                          : Self.terminalHint)
+                            if !work.hasClaudeControls { terminalButton }
+                        }
                     }
                 }
                 .onAppear {
@@ -385,6 +501,13 @@ struct ChatView: View {
                 }
             }
         }
+    }
+
+    private var terminalButton: some View {
+        Button(work.hasClaudeControls ? "Show the terminal" : "Open Terminal") {
+            (injectedPane ?? store.main).setTerminal(true, for: work)
+        }
+            .buttonStyle(LasagnaButton())
     }
 }
 

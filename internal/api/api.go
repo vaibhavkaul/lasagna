@@ -20,8 +20,7 @@ const (
 	// StatusCompleted is a finished work's record: its agent stopped, its
 	// worktrees and folder removed, its summary, tickets, PRs and docs kept.
 	StatusCompleted = "completed"
-	// StatusQueued is a work made but not started: no agent and no session
-	// yet. Starting it (Enter on its card) gives it both.
+	// StatusQueued is a work waiting to start its lead agent.
 	StatusQueued = "queued"
 )
 
@@ -31,8 +30,15 @@ type Work struct {
 	ID      string `json:"id"`
 	Summary string `json:"summary"`
 	Folder  string `json:"folder"`
-	Session string `json:"session"`
-	Status  string `json:"status"`
+	Session string `json:"session"` // tmux session name
+	// Agent is the resolved lead agent's ID.
+	Agent string `json:"agent"`
+	// AgentSessionID is the lead agent's native conversation ID, when known.
+	AgentSessionID string `json:"agent_session_id,omitempty"`
+	// NativeChat enables the rich composer for a terminal-led work on this daemon.
+	NativeChat bool   `json:"native_chat,omitempty"`
+	Activity   string `json:"activity,omitempty"` // active/quiet, independent of lifecycle
+	Status     string `json:"status"`
 	// StatusDetail says what a work needing input is waiting on ("asks
 	// permission: Bash", "has a question for you"). Empty otherwise.
 	StatusDetail string `json:"status_detail,omitempty"`
@@ -390,6 +396,8 @@ type AddLink struct {
 type CreateWork struct {
 	Summary   string `json:"summary"`
 	JiraSpace string `json:"jira_space,omitempty"`
+	// Agent selects the lead agent. Empty uses the machine's default.
+	Agent string `json:"agent,omitempty"`
 	// Command runs in the work's folder; empty means claude.
 	Command string `json:"command,omitempty"`
 	// Hold makes the work without starting its agent, so images can be
@@ -975,9 +983,10 @@ type Resize struct {
 
 // Hook is what `lasagna hook` posts for one Claude Code hook event.
 type Hook struct {
-	Work    string         `json:"work"`
-	Event   string         `json:"event"`
-	Payload map[string]any `json:"payload,omitempty"`
+	LaunchID string         `json:"launch_id,omitempty"`
+	Work     string         `json:"work"`
+	Event    string         `json:"event"`
+	Payload  map[string]any `json:"payload,omitempty"`
 }
 
 // Guard is what the PreToolUse guard hook asks the daemon about one tool
@@ -1200,6 +1209,7 @@ type MoveBundle struct {
 	ID        string     `json:"id"`
 	From      string     `json:"from"`
 	Summary   string     `json:"summary"`
+	Agent     string     `json:"agent,omitempty"`
 	Tickets   []Ticket   `json:"tickets,omitempty"`
 	Links     []Link     `json:"links,omitempty"`
 	LinkedPRs []PR       `json:"linked_prs,omitempty"`
@@ -1556,7 +1566,7 @@ type Provider struct {
 	// KeyURL is where to get a key.
 	KeyURL string `json:"key_url,omitempty"`
 	// Profile and Region are an AWS provider's chosen profile (Source is
-	// "profile"); NeedsSignIn says its SSO sign-in has run out.
+	// "profile"); NeedsSignIn says the profile requires browser sign-in.
 	Profile     string `json:"profile,omitempty"`
 	Region      string `json:"region,omitempty"`
 	NeedsSignIn bool   `json:"needs_sign_in,omitempty"`
@@ -1589,6 +1599,7 @@ type AWSSettings struct {
 // AWS profile kinds.
 const (
 	AWSKindSSO     = "sso"
+	AWSKindLogin   = "login"
 	AWSKindKeys    = "keys"
 	AWSKindRole    = "role"
 	AWSKindProcess = "process"
@@ -1600,19 +1611,19 @@ type AWSProfile struct {
 	Name   string `json:"name"`
 	Kind   string `json:"kind"`
 	Region string `json:"region,omitempty"`
-	// SSO: the session, the role it signs in as, and whether a cached
-	// sign-in is good (until Expires, Unix seconds).
+	// SSO: the session and role.
 	SSOSession string `json:"sso_session,omitempty"`
 	SSORole    string `json:"sso_role,omitempty"`
-	SignedIn   bool   `json:"signed_in,omitempty"`
-	Expires    int64  `json:"expires,omitempty"`
+	// Browser sign-in cache status. Expires is in Unix seconds.
+	SignedIn bool  `json:"signed_in,omitempty"`
+	Expires  int64 `json:"expires,omitempty"`
 	// Role: its name and the profile it's assumed through.
 	RoleName string `json:"role_name,omitempty"`
 	Through  string `json:"through,omitempty"`
 }
 
-// AWSSignIn is POST /providers/aws/signin: run `aws sso login` for a
-// profile, which opens the browser.
+// AWSSignIn is POST /providers/aws/signin: run the AWS CLI's browser
+// sign-in command for a profile.
 type AWSSignIn struct {
 	Profile string `json:"profile"`
 }

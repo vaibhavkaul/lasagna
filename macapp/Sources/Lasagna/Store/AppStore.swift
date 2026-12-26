@@ -21,7 +21,10 @@ struct ChatThread: Equatable {
     /// Pages further back start from here; nil when there is nothing older.
     var cursor: String?
     var loaded = false
+    var loading = false
     var error: String?
+    private let nativeSource: Work.NativeChatSource?
+    private(set) var latestNativeReplyID: String?
 
     private var stored: [ChatItem] = []
     private var index: [String: Int]?
@@ -34,15 +37,19 @@ struct ChatThread: Equatable {
     private var edits: [(revision: Int, from: Int)] = []
     private static let kept = 32
 
-    init(items: [ChatItem] = [], cursor: String? = nil, loaded: Bool = false, error: String? = nil) {
+    init(items: [ChatItem] = [], cursor: String? = nil, loaded: Bool = false, loading: Bool = false,
+         error: String? = nil, nativeSource: Work.NativeChatSource? = nil) {
         stored = items
         self.cursor = cursor
         self.loaded = loaded
+        self.loading = loading
         self.error = error
+        self.nativeSource = nativeSource
     }
 
     static func == (a: ChatThread, b: ChatThread) -> Bool {
-        a.stored == b.stored && a.cursor == b.cursor && a.loaded == b.loaded && a.error == b.error
+        a.stored == b.stored && a.cursor == b.cursor && a.loaded == b.loaded && a.loading == b.loading
+            && a.error == b.error && a.nativeSource == b.nativeSource
     }
 
     /// The first item changed since `revision` of this same chat (count
@@ -78,7 +85,7 @@ struct ChatThread: Equatable {
         guard !new.isEmpty else { return false }
         ensureIndex()
         var first = Int.max
-        for item in new {
+        for item in new where accepts(item.id) {
             if let i = index?[item.id] {
                 if stored[i] != item {
                     stored[i] = item
@@ -88,6 +95,7 @@ struct ChatThread: Equatable {
                 index?[item.id] = stored.count
                 first = min(first, stored.count)
                 stored.append(item)
+                if nativeSource != nil && item.kind == ChatKind.assistant { latestNativeReplyID = item.id }
             }
         }
         guard first != .max else { return false }
@@ -95,18 +103,25 @@ struct ChatThread: Equatable {
         return true
     }
 
+    func accepts(_ itemID: String) -> Bool {
+        guard let nativeSource else { return true }
+        guard let session = nativeSource.session else { return false }
+        // Work updates and chat updates can arrive in either order.
+        return itemID.hasPrefix(session + ":")
+    }
+
     /// The same chat at the same change, told apart without comparing
     /// items.
     func isSame(as other: ChatThread) -> Bool {
         token == other.token && revision == other.revision && cursor == other.cursor
-            && loaded == other.loaded && error == other.error
+            && loaded == other.loaded && loading == other.loading && error == other.error
     }
 
     /// Puts an older page in front.
     mutating func prepend(_ page: ChatPage) {
-        let known = Set(stored.map(\.id))
-        items = page.items.filter { !known.contains($0.id) } + stored
-        cursor = page.cursor.isEmpty ? nil : page.cursor
+        var known = Set(stored.map(\.id))
+        items = page.items.filter { accepts($0.id) && known.insert($0.id).inserted } + stored
+        cursor = !page.cursor.isEmpty && accepts(page.cursor) ? page.cursor : nil
     }
 }
 
@@ -168,6 +183,8 @@ struct StoreState: Equatable {
             let new = (ev.works ?? []).filter { $0.status != Status.completed }
             let ids = Set(new.map(\.id))
             let kept = prompts.filter { ids.contains($0.key) }
+            let sources = Dictionary(new.compactMap { w in w.nativeChatSource.map { (w.id, $0) } }, uniquingKeysWith: { a, _ in a })
+            for old in works where old.nativeChatSource != sources[old.id] { chats[old.id] = nil }
             book.seq += 1
             book.snapshot = book.seq
             book.gone = book.gone.union(works.map(\.id)).subtracting(ids)
@@ -188,6 +205,7 @@ struct StoreState: Equatable {
             book.gone.remove(w.id)
             if let i = works.firstIndex(where: { $0.id == w.id }) {
                 if works[i] == w { return false }
+                if works[i].nativeChatSource != w.nativeChatSource { chats[w.id] = nil }
                 works[i] = w
             } else {
                 works.append(w)
@@ -207,12 +225,14 @@ struct StoreState: Equatable {
             guard let id = ev.id, let i = works.firstIndex(where: { $0.id == id }) else { return false }
             let status = ev.status ?? works[i].status
             if works[i].status == status && works[i].statusDetail == ev.detail { return false }
+            let source = works[i].nativeChatSource
             works[i].status = status
             works[i].statusDetail = ev.detail
+            if source != works[i].nativeChatSource { chats[id] = nil }
             return true
         case .chat:
             // A chat not opened yet loads whole when it is.
-            guard let id = ev.id, var t = chats[id], t.loaded else { return false }
+            guard let id = ev.id, var t = chats[id], t.loaded || t.loading else { return false }
             let changed = t.merge(ev.items ?? [])
             if changed { chats[id] = t }
             return changed
@@ -333,7 +353,6 @@ struct FileChange: Hashable {
 enum SheetKind: Identifiable, Equatable {
     case newWork
     case complete(String)
-    case history
     case addLink(String)
     /// Renaming a work's doc, by its number.
     case renameLink(String, Int)
@@ -350,7 +369,6 @@ enum SheetKind: Identifiable, Equatable {
         switch self {
         case .newWork: return "new"
         case .complete(let id): return "complete-" + id
-        case .history: return "history"
         case .addLink(let id): return "link-" + id
         case .renameLink(let id, let n): return "rename-link-\(id)-\(n)"
         case .diff(let id): return "diff-" + id
@@ -379,6 +397,12 @@ struct OutgoingMessage: Identifiable, Equatable {
     }
 }
 
+enum NativeSendState: Equatable {
+    case sending
+    case sent(draft: String)
+    case failed(String)
+}
+
 /// One work's live pieces, observed on their own: a change to one work
 /// redraws only the views that show that work, not every view that reads
 /// the store. The store keeps them in step with its state.
@@ -389,6 +413,9 @@ final class WorkSlot {
     var thread = ChatThread()
     /// Messages sent from the composer that the chat doesn't show yet.
     var outbox: [OutgoingMessage] = []
+    var nativeSend: NativeSendState?
+    var nativeChatReady = false
+    var nativeReplyID: String?
     var prompt: Prompt?
     var box: BoxActivity?
     /// The work's pairing, once loaded or heard of; the right panel's tab
@@ -411,6 +438,11 @@ final class WorkSlot {
     private(set) var ageTick = 0
 
     init() {}
+
+    func setThread(_ chat: ChatThread) {
+        thread = chat
+        if let reply = chat.latestNativeReplyID, chat.loaded, nativeReplyID != reply { nativeReplyID = reply }
+    }
 
     /// lastActive, read without making the reader redraw when it changes:
     /// the sidebar row reads it along with ageTick.
@@ -463,6 +495,21 @@ final class WorkSlot {
             if let i = left.firstIndex(where: { OutgoingMessage.key($0.text) == key }) { left.remove(at: i) }
         }
         if left.count != outbox.count { outbox = left }
+    }
+}
+
+enum MainPage: Equatable {
+    case work, workflows, teammates, machines, settings, completed
+
+    var title: String {
+        switch self {
+        case .work: "Work"
+        case .workflows: "Workflows"
+        case .teammates: "Review profiles"
+        case .machines: "Machines"
+        case .settings: "Settings"
+        case .completed: "Completed"
+        }
     }
 }
 
@@ -530,7 +577,7 @@ final class AppStore {
     var wakingMachines: Set<String> = []
     var completedCount = 0
     var search = ""
-    /// Settings > Your Lasagna, as the daemon last said.
+    /// Settings > Workspace, as the daemon last said.
     var use = UseInfo.initial
     /// The machine's speech-to-text (Settings > Voice); nil until asked.
     var voice: VoiceInfo?
@@ -591,8 +638,36 @@ final class AppStore {
     var workflows: [Workflow] = []
     var workflowsOn = 0
     var catalog = WorkflowCatalog.standard
-    /// The Workflows page fills the main area instead of a work.
-    var showWorkflows = false
+    // A page appears at most once. Reopening it unwinds the path so Back
+    // never cycles between two destinations. Selecting work clears the path.
+    private var pages: [MainPage] = []
+    var mainPage: MainPage { pages.last ?? .work }
+    var previousPage: MainPage { pages.dropLast().last ?? .work }
+
+    private func visit(_ page: MainPage) {
+        guard mainPage != page else { return }
+        if page == .work {
+            pages.removeAll()
+        } else if let index = pages.firstIndex(of: page) {
+            pages.removeSubrange((index + 1)...)
+        } else {
+            pages.append(page)
+        }
+    }
+
+    func closePage() {
+        _ = pages.popLast()
+    }
+
+    var showWorkflows: Bool {
+        get { mainPage == .workflows }
+        set {
+            if newValue { visit(.workflows) }
+            else if mainPage == .workflows { visit(.work) }
+        }
+    }
+    /// The machine, build box, or provider requested by a direct link.
+    var machineDestination: String?
     /// A rule the Workflows page scrolls to and opens for editing.
     var revealRule: String?
     /// Ask-first firings being run or skipped now.
@@ -622,7 +697,13 @@ final class AppStore {
 
     /// Teammates, and the Teammates page (with a profile open, by login).
     var teammates: [Teammate] = []
-    var showTeammates = false
+    var showTeammates: Bool {
+        get { mainPage == .teammates }
+        set {
+            if newValue { visit(.teammates) }
+            else if mainPage == .teammates { visit(.work) }
+        }
+    }
     var openTeammate: String?
     /// Avatars as loaded, by login.
     var avatars: [String: NSImage] = [:]
@@ -663,20 +744,29 @@ final class AppStore {
     @ObservationIgnored private var launched = false
     /// Opens the main window again after it was closed; set by the window.
     @ObservationIgnored var openMainWindow: (() -> Void)?
-    /// Opens the Settings window; set by the main window.
-    @ObservationIgnored var openSettingsWindow: (() -> Void)?
+    func openSettings() {
+        visit(.settings)
+        bringForward()
+    }
 
-    /// Settings, on the Machines tab, with this Mac chosen (⇧⌘M, the
-    /// sidebar's machine count, the menu).
-    func showMachines() {
-        UserDefaults.standard.set(SettingsTab.machines, forKey: SettingsTab.key)
-        UserDefaults.standard.set(MachinesSelection.thisMac, forKey: MachinesSelection.key)
-        if let open = openSettingsWindow {
-            open()
-        } else {
-            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-        }
-        NSApp.activate(ignoringOtherApps: true)
+    func closeSettings() {
+        if mainPage == .settings { closePage() }
+    }
+
+    func openCompleted() {
+        visit(.completed)
+        bringForward()
+    }
+
+    /// Opens Machines in the main window, optionally at a specific row.
+    func showMachines(selection: String? = nil) {
+        if mainPage != .machines || selection != nil { machineDestination = selection }
+        visit(.machines)
+        bringForward()
+    }
+
+    func closeMachines() {
+        if mainPage == .machines { closePage() }
     }
 
     /// Works waiting on the user, for the menu bar and the dock.
@@ -702,7 +792,8 @@ final class AppStore {
         if let s = slots[id] { return s }
         let s = WorkSlot()
         s.work = core.works.first { $0.id == id }
-        s.thread = core.chats[id] ?? ChatThread()
+        s.setThread(core.chats[id] ?? ChatThread())
+        s.nativeChatReady = s.work?.nativeChatSource != nil && s.thread.loaded
         s.prompt = core.prompts[id]
         s.box = core.boxes[id]
         slots[id] = s
@@ -723,16 +814,22 @@ final class AppStore {
         for (id, s) in slots {
             let w = byID[id]
             if s.work != w { s.work = w }
-            if let t = core.chats[id] {
-                if !s.thread.isSame(as: t) { s.thread = t }
-            } else if s.thread.loaded || !s.thread.items.isEmpty || s.thread.error != nil {
-                s.thread = ChatThread()
-            }
+            syncThread(id, slot: s)
             let p = core.prompts[id]
             if s.prompt != p { s.prompt = p }
             let b = core.boxes[id]
             if s.box != b { s.box = b }
         }
+    }
+
+    private func syncThread(_ id: String, slot: WorkSlot) {
+        if let t = core.chats[id] {
+            if !slot.thread.isSame(as: t) { slot.setThread(t) }
+        } else if slot.thread.loaded || slot.thread.loading || !slot.thread.items.isEmpty || slot.thread.error != nil {
+            slot.thread = ChatThread()
+        }
+        let ready = slot.work?.nativeChatSource != nil && slot.thread.loaded
+        if slot.nativeChatReady != ready { slot.nativeChatReady = ready }
     }
 
     /// The sidebar's order and the waiting list, after works changed.
@@ -771,16 +868,20 @@ final class AppStore {
             if (w.waitsOnUser && !w.isOffline) != waitingIDs.contains(id) {
                 waitingIDs = ordered.filter { $0.waitsOnUser && !$0.isOffline }.map(\.id)
             }
-            if let s = slots[id], s.work != w { s.work = w }
+            if let s = slots[id], s.work != w {
+                s.work = w
+                syncThread(id, slot: s)
+            }
         case .created, .updated:
             syncOrder()
             if let s = slots[id] {
                 let w = core.works.first { $0.id == id }
                 if s.work != w { s.work = w }
+                syncThread(id, slot: s)
             }
         case .chat:
             // apply said it changed: no need to compare the chats.
-            if let s = slots[id], let t = core.chats[id] { s.thread = t }
+            if let s = slots[id], let t = core.chats[id] { s.setThread(t) }
         case .box:
             if let s = slots[id], s.box != core.boxes[id] { s.box = core.boxes[id] }
         case .prompt:
@@ -900,13 +1001,13 @@ final class AppStore {
         if let a = try? await client.appearance() { ThemeStore.shared.apply(a) }
     }
 
-    /// Reads Your Lasagna from the daemon. One from before the setting has
+    /// Reads Workspace settings from the daemon. One from before the setting has
     /// none, and the app stays as it was.
     func loadUse() async {
         if let u = try? await client.use() { use = u }
     }
 
-    /// Changes Your Lasagna; every UI on the machine follows.
+    /// Changes Workspace settings; every UI on the machine follows.
     func setUse(mode: String? = nil, show: UseShow? = nil, folder: String? = nil, codeFolder: String? = nil) async throws {
         use = try await client.setUse(mode: mode, show: show, folder: folder, codeFolder: codeFolder)
     }
@@ -926,7 +1027,13 @@ final class AppStore {
             Task { await refreshSide() }
             Task { await loadWorkflows() }
             // Chats missed events while away: each loads again when opened.
-            mutate { s in for id in s.chats.keys { s.chats[id]?.loaded = false } }
+            mutate { s in
+                let native = Set(s.works.filter { $0.nativeChatSource != nil }.map(\.id))
+                for id in Array(s.chats.keys) {
+                    if native.contains(id) { s.chats[id] = nil }
+                    else { s.chats[id]?.loaded = false }
+                }
+            }
             Task { await loadAppearance() }
             // For the composer's mic, which shows once voice is set up.
             Task { if let v = try? await client.voice() { voice = v } }
@@ -1020,6 +1127,9 @@ final class AppStore {
 
     func receive(_ ev: Event) {
         let before = core
+        if ev.type == .created, let w = ev.work, !before.works.contains(where: { $0.id == w.id }) {
+            WorkDisplayModes.shared.begin(w.id)
+        }
         let changed = core.apply(ev)
         if changed { sync(after: ev) }
         if ev.type == .nodes {
@@ -1060,7 +1170,10 @@ final class AppStore {
         if ev.type == .removed, ev.id == selectedID {
             selectedID = firstInMain
         }
-        if ev.type == .removed, let id = ev.id { drafts.clear(id) }
+        if ev.type == .removed, let id = ev.id {
+            drafts.clear(id)
+            WorkDisplayModes.shared.remove(id)
+        }
         if ev.type == .snapshot {
             let ids = Set(core.works.map(\.id))
             drafts.keep(only: ids)
@@ -1097,7 +1210,7 @@ final class AppStore {
         return Self.frontWork(active: app.isActive,
                               keyPopout: key.flatMap { k in popoutWindows.first(where: { $0.value.window === k })?.key },
                               keyIsMain: key?.identifier?.rawValue.hasPrefix("main") == true,
-                              mainShowsWork: !showWorkflows && !showTeammates, selected: selectedID)
+                              mainShowsWork: mainPage == .work, selected: selectedID)
     }
 
     /// The work Lasagna's frontmost window shows: a pop-out's, or the main
@@ -1209,10 +1322,7 @@ final class AppStore {
             focusWorkWindow(id)
             return
         }
-        if id != nil {
-            showWorkflows = false
-            showTeammates = false
-        }
+        if id != nil { visit(.work) }
         guard id != selectedID else { return }
         selectedID = id
         editingSummary = false
@@ -1235,13 +1345,19 @@ final class AppStore {
     }
 
     func opened(_ id: String) async {
+        guard let w = work(id), w.supportsChat else { return }
         await loadChat(id)
+        guard w.hasClaudeControls else { return }
         await loadPrompt(id)
         await loadAgentState(id)
     }
 
     func loadChat(_ id: String) async {
-        if core.chats[id]?.loaded == true { return }
+        if let source = work(id)?.nativeChatSource {
+            await loadNativeChat(id, source: source)
+            return
+        }
+        if work(id)?.hasClaudeControls == false || core.chats[id]?.loaded == true { return }
         do {
             let page = try await client.chat(id)
             var t = ChatThread()
@@ -1258,17 +1374,66 @@ final class AppStore {
         }
     }
 
+    private func loadNativeChat(_ id: String, source: Work.NativeChatSource) async {
+        guard core.chats[id]?.loaded != true, core.chats[id]?.loading != true else { return }
+        let request = ChatThread(loading: true, nativeSource: source)
+        updateThread(id, request)
+        do {
+            let page = try await client.chat(id)
+            guard let live = core.chats[id], live.token == request.token else { return }
+            var thread = ChatThread(loaded: true, nativeSource: source)
+            if !page.cursor.isEmpty && thread.accepts(page.cursor) { thread.cursor = page.cursor }
+            thread.merge(page.items)
+            thread.merge(live.items)
+            updateThread(id, thread)
+        } catch {
+            guard var thread = core.chats[id], thread.token == request.token else { return }
+            thread.loading = false
+            thread.error = error.localizedDescription
+            updateThread(id, thread)
+        }
+    }
+
+    private func updateThread(_ id: String, _ thread: ChatThread) {
+        core.chats[id] = thread
+        if let s = slots[id] { syncThread(id, slot: s) }
+    }
+
     func loadOlder(_ id: String) async {
         guard let t = state.chats[id], let cursor = t.cursor else { return }
         do {
             let page = try await client.chat(id, after: cursor)
+            guard let current = core.chats[id], current.token == t.token, current.cursor == cursor else { return }
             state.chats[id]?.prepend(page)
         } catch {
             self.error = error.localizedDescription
         }
     }
 
+    /// Keeps the draft until the guarded send is acknowledged. Terminal
+    /// prompts are handled in the terminal without resubmitting the draft.
+    func sendNative(_ draft: String, to work: Work) {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard work.nativeChatSource != nil, !text.isEmpty else { return }
+        let id = work.id
+        let s = slot(id)
+        guard s.nativeChatReady, s.nativeSend != .sending else { return }
+        s.nativeSend = .sending
+        drafts.set(id, draft)
+        noteWaking(for: id)
+        Task {
+            do {
+                try await client.sendText(id, text, agentSessionId: work.agentSessionId ?? "")
+                if drafts.text(id) == draft { drafts.clear(id) }
+                s.nativeSend = .sent(draft: draft)
+            } catch {
+                s.nativeSend = .failed(error.localizedDescription)
+            }
+        }
+    }
+
     func loadPrompt(_ id: String) async {
+        guard work(id)?.hasClaudeControls != false else { return }
         guard let p = try? await client.prompt(id) else { return }
         state.prompts[id] = p.isEmpty ? nil : p
     }
@@ -1294,7 +1459,7 @@ final class AppStore {
         guard !opens else {
             run {
                 try await self.client.sendText(id, text)
-                self.pane(for: id).showTerminal = true
+                if let work = self.work(id) { self.pane(for: id).setTerminal(true, for: work) }
             }
             return
         }
@@ -1352,7 +1517,7 @@ final class AppStore {
     /// Loads a work's slash commands for the "/" menu, once per work. A
     /// daemon or machine too old to list them gets Claude Code's own.
     func loadCommands(_ id: String) {
-        guard commands[id] == nil else { return }
+        guard work(id)?.hasClaudeControls != false, commands[id] == nil else { return }
         commands[id] = SlashMenu.builtins
         Task {
             if let list = try? await client.commands(id), !list.isEmpty {
@@ -1401,7 +1566,7 @@ final class AppStore {
     func agentState(_ id: String) -> AgentState? { agentStates[id] }
 
     func loadAgentState(_ id: String) async {
-        guard let w = work(id), !w.isOffline else { return }
+        guard let w = work(id), w.hasClaudeControls, !w.isOffline else { return }
         if let st = try? await client.mode(id) { agentStates[id] = st }
     }
 
@@ -1443,12 +1608,10 @@ final class AppStore {
         }
     }
 
-    func loadDiff(_ id: String) async {
-        do {
-            diffs[id] = try await client.diff(id)
-        } catch {
-            self.error = error.localizedDescription
-        }
+    func loadDiff(_ id: String) async throws -> Diff {
+        let diff = try await client.diff(id)
+        diffs[id] = diff
+        return diff
     }
 
     /// Asks the daemon to commit, push and open a PR.
@@ -1521,8 +1684,10 @@ final class AppStore {
         run { _ = try await self.client.deleteLink(id, n: link.n) }
     }
 
-    func resume(_ id: String) {
-        run { _ = try await self.client.resume(id) }
+    func resume(_ id: String, fresh: Bool = false) {
+        guard let w = work(id), w.status == Status.ended, !w.isOffline else { return }
+        guard w.hasClaudeControls ? !fresh : (fresh || w.hasSavedConversation) else { return }
+        run { _ = try await self.client.resume(id, fresh: fresh) }
     }
 
     /// Starts a queued work's agent.
@@ -1541,6 +1706,7 @@ final class AppStore {
             for (name, data) in r.images { _ = try await client.attach(w.id, name: name, data: data) }
             w = try await client.start(w.id)
         }
+        WorkDisplayModes.shared.begin(w.id)
         mutate { $0.applyAnswer(w) }
         select(w.id)
         return w
@@ -1561,7 +1727,6 @@ final class AppStore {
     }
 
     func openWorkflows(rule: String? = nil) {
-        showTeammates = false
         showWorkflows = true
         revealRule = rule
         Task { await loadWorkflows() }

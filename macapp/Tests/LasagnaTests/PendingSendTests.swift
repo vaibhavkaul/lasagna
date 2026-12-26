@@ -6,10 +6,28 @@ import XCTest
 /// daemon.
 private final class StubDaemon: URLProtocol {
     nonisolated(unsafe) static var status = 204
+    nonisolated(unsafe) static var onSend: ((URLRequest) -> Void)?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    static func body(_ request: URLRequest) -> Data {
+        if let data = request.httpBody { return data }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 1024)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            guard count > 0 else { break }
+            data.append(contentsOf: buffer.prefix(count))
+        }
+        return data
+    }
+
     override func startLoading() {
+        if request.url?.path.hasSuffix("/send") == true { Self.onSend?(request) }
         let code = Self.status
         let resp = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
@@ -21,7 +39,7 @@ private final class StubDaemon: URLProtocol {
 
 @MainActor
 final class PendingSendTests: XCTestCase {
-    func store(status: Int) -> AppStore {
+    func store(status: Int, work: Work = Work(id: "a", summary: "Retry invoice exports", status: Status.idle)) -> AppStore {
         _ = NSApplication.shared
         StubDaemon.status = status
         let config = URLSessionConfiguration.ephemeral
@@ -30,8 +48,8 @@ final class PendingSendTests: XCTestCase {
             config: DaemonConfig(home: FileManager.default.temporaryDirectory.appendingPathComponent("lasagna-pending"),
                                  addr: "127.0.0.1:9", token: "sample"),
             session: URLSession(configuration: config)))
-        s.receive(Event(type: .snapshot, works: [Work(id: "a", summary: "Retry invoice exports", status: Status.idle)]))
-        s.mutate { $0.chats["a"] = ChatThread(loaded: true) }
+        s.receive(Event(type: .snapshot, works: [work]))
+        s.mutate { $0.chats[work.id] = ChatThread(loaded: true) }
         return s
     }
 
@@ -78,5 +96,38 @@ final class PendingSendTests: XCTestCase {
         wait("second failed") { s.slot("a").outbox.last?.error != nil }
         s.discardSend(s.slot("a").outbox[1].id, to: "a")
         XCTAssertEqual(s.slot("a").outbox.map(\.text), ["Run the billing tests"])
+    }
+
+    func testNativeSendPreservesFailedDraftUntilExplicitSuccessfulSend() throws {
+        let work = Work(id: "native", summary: "Native draft", status: Status.running, agent: "muse",
+                        agentSessionId: "session-1", nativeChat: true)
+        let s = store(status: 409, work: work)
+        let suite = "lasagna-native-send-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        s.drafts = Drafts(defaults: defaults)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            StubDaemon.onSend = nil
+        }
+        StubDaemon.onSend = { request in
+            let data = StubDaemon.body(request)
+            let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            XCTAssertEqual(body?["native_chat"] as? Bool, true)
+            XCTAssertEqual(body?["enter"] as? Bool, true)
+            XCTAssertEqual(body?["agent_session_id"] as? String, "session-1")
+            XCTAssertNil(body?["deliver"])
+            XCTAssertEqual(body?["text"] as? String, "Run the test")
+        }
+
+        let draft = " Run the test\n"
+        s.sendNative(draft, to: work)
+        wait("native draft send failed") { s.slot(work.id).nativeSend == .failed("this work has no running agent") }
+        XCTAssertEqual(s.drafts.text(work.id), draft)
+
+        StubDaemon.status = 204
+        s.sendNative(draft, to: work)
+        wait("native draft sent") { s.slot(work.id).nativeSend == .sent(draft: draft) }
+        XCTAssertEqual(s.drafts.text(work.id), "")
+        XCTAssertTrue(s.slot(work.id).outbox.isEmpty)
     }
 }

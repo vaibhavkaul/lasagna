@@ -48,7 +48,7 @@ func startServer(t *testing.T) (*client.Client, string, *daemon.Server) {
 		t.Fatal(err)
 	}
 	sock := filepath.Join(dir, "d.sock")
-	tm := tmux.Tmux{Socket: fmt.Sprintf("lasagna-test-%d-%s", os.Getpid(), t.Name()), Config: "/dev/null"}
+	tm := tmux.Tmux{Socket: fmt.Sprintf("lasagna-test-%d-%s", os.Getpid(), strings.ReplaceAll(t.Name(), "/", "-")), Config: "/dev/null"}
 	stubs(t, dir)
 	srv := &daemon.Server{Tmux: tm, Token: "test-token", Store: db, StateDir: dir, HookSocket: sock,
 		ClaudeConfig: filepath.Join(dir, "claude.json")}

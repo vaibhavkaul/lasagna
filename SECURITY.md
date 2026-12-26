@@ -23,7 +23,7 @@ Your main Mac runs the Lasagna daemon. Other machines (nodes) join it: other Mac
 
 ### Older nodes
 
-A node that joined before connections were encrypted keeps working over plain HTTP with its token alone. It's shown with a warning ("connects without encryption") in `lasagna node ls` and Settings > Machines, and its daemon logs one too. Join it again (`lasagna node invite --name <name>` on the main, then the command on the node) to move it to TLS. A node without the newer Lasagna can't join a newer main: it's told to update. Cloud machines are moved over on their next Connect, which runs by itself when the main's daemon starts.
+A node that joined before connections were encrypted keeps working over plain HTTP with its token alone. It's shown with a warning ("connects without encryption") in `lasagna node ls` and on the Machines page, and its daemon logs one too. Join it again (`lasagna node invite --name <name>` on the main, then the command on the node) to move it to TLS. A node without the newer Lasagna can't join a newer main: it's told to update. Cloud machines are moved over on their next Connect, which runs by itself when the main's daemon starts.
 
 ## Reporting a problem
 

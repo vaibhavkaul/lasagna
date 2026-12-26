@@ -54,11 +54,19 @@ type Step struct {
 // BootstrapWith is Bootstrap with extra steps run after the tools and
 // services, before the versions are read.
 func BootstrapWith(needs []api.Need, extra []Step) string {
+	return bootstrap(needs, extra, true)
+}
+
+func bootstrap(needs []api.Need, extra []Step, mise bool, first ...Step) string {
 	var tools, skipped []string
 	var pkgs, services []string
 	for _, n := range needs {
 		switch n.Kind {
 		case "tool":
+			if !mise {
+				skipped = append(skipped, n.Name)
+				continue
+			}
 			name, ok := miseTools[n.Name]
 			version := n.Version
 			if version == "" {
@@ -82,7 +90,10 @@ func BootstrapWith(needs []api.Need, extra []Step) string {
 			// the versions check below reports it.
 		}
 	}
-	total := 3 + len(tools) + len(extra) // base packages, mise, each tool, extras, versions
+	total := 3 + len(tools) + len(first) + len(extra) // base packages, mise, each tool, extras, versions
+	if !mise {
+		total--
+	}
 	if len(pkgs) > 0 {
 		total++
 	}
@@ -97,18 +108,24 @@ func BootstrapWith(needs []api.Need, extra []Step) string {
 export DEBIAN_FRONTEND=noninteractive
 if [ "$(id -u)" = 0 ]; then SUDO=""; else SUDO="sudo -n"; fi
 mkdir -p ` + SetupDir + "\n" + aptWait)
+	for _, e := range first {
+		step(&b, e.What)
+		b.WriteString(strings.TrimRight(e.Script, "\n") + "\n")
+	}
 	step(&b, "installing base packages")
 	b.WriteString(`$SUDO apt-get update -qq
 $SUDO apt-get install -y -qq curl ca-certificates git build-essential unzip xz-utils >/dev/null
 `)
-	step(&b, "installing mise")
-	b.WriteString(`if ! command -v mise >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/mise" ]; then
+	if mise {
+		step(&b, "installing mise")
+		b.WriteString(`if ! command -v mise >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/mise" ]; then
   curl -fsSL https://mise.run | sh
 fi
 export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
 grep -q 'mise activate' "$HOME/.bashrc" 2>/dev/null || echo 'eval "$($HOME/.local/bin/mise activate bash)"' >> "$HOME/.bashrc"
 grep -q 'mise/shims' "$HOME/.profile" 2>/dev/null || echo 'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"' >> "$HOME/.profile"
 `)
+	}
 	for _, t := range tools {
 		step(&b, "installing "+strings.Replace(t, "@", " ", 1))
 		fmt.Fprintf(&b, "mise use -g --yes %s\n", t)
@@ -129,7 +146,7 @@ grep -q 'mise/shims' "$HOME/.profile" 2>/dev/null || echo 'export PATH="$HOME/.l
 		fmt.Fprintf(&b, "echo %s\n", shell.Quote("skipped (not installed automatically): "+strings.Join(skipped, " ")))
 	}
 	step(&b, "checking versions")
-	b.WriteString("{ mise ls 2>&1 || true\n" +
+	b.WriteString("{ command -v mise >/dev/null && mise ls 2>&1 || true\n" +
 		"  command -v java >/dev/null && java -version 2>&1 | head -1\n" +
 		"  command -v node >/dev/null && echo \"node $(node -v)\"\n" +
 		"  command -v psql >/dev/null && psql --version\n" +

@@ -43,6 +43,9 @@ func (s *Server) Commands(id string) ([]api.Command, error) {
 	}
 	commandsMu.Unlock()
 
+	if terminalAgent(w.Agent) {
+		return []api.Command{}, nil
+	}
 	home, _ := os.UserHomeDir()
 	var repos []string
 	for _, r := range w.Repos {

@@ -472,7 +472,7 @@ struct ActionValue: View {
             .padding(.vertical, 4)
             MenuHeading(text: "Helpers")
             if catalog.helpers.isEmpty {
-                Text("No helpers are set up. Settings › Models shows how.")
+                Text("No helpers are set up. Settings › Agents › Helper Models shows how.")
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                     .padding(.horizontal, 10).padding(.vertical, 4)
             }

@@ -388,16 +388,3 @@ struct MessageTakeButton: View {
         .fixedSize()
     }
 }
-
-/// Brings the folded sidebar back, at the top left of a page.
-struct ShowSidebarButton: View {
-    @Environment(AppStore.self) private var store
-
-    var body: some View {
-        if store.sidebarCollapsed {
-            IconButton(symbol: "sidebar.left", help: "Show Sidebar (⌃⌘S)") { store.toggleSidebar() }
-                .padding(.leading, 80)
-                .frame(height: Theme.topBar)
-        }
-    }
-}

@@ -28,6 +28,9 @@ struct NewMachineDraft: Equatable {
     /// A build box or a Lasagna machine. A box you can SSH to is always a
     /// machine.
     var role = MachineRole.build
+    private(set) var agent: RemoteMachineAgent = .claude
+    private(set) var agents: Set<RemoteMachineAgent> = [.claude]
+    var developerTools: Set<DeveloperTool> = []
     var repos: Set<String> = []
     var needs: [Need] = []
     var skipped: Set<String> = []
@@ -36,7 +39,8 @@ struct NewMachineDraft: Equatable {
     var memoryGib = 4
     var name = ""
     var autoStopMinutes = 60
-    var sleepMinutes = 30
+    var sleepMinutes = 60
+    var applySecurityUpdates = true
     /// AWS: the profile and where its machines go, and whether the account
     /// check found nothing blocking.
     var aws = AWSSettings(profile: "")
@@ -51,6 +55,9 @@ struct NewMachineDraft: Equatable {
 
     var isSSH: Bool { provider == "ssh" }
     var isAWS: Bool { provider == "aws" }
+    var supportsSecurityUpdates: Bool {
+        isAWS && isMachine && (aws.ami ?? "").isEmpty && (aws.sshUser ?? "").isEmpty
+    }
     var isMachine: Bool { isSSH || role == MachineRole.machine }
 
     /// The steps for these choices: AWS asks which access and checks the
@@ -69,10 +76,46 @@ struct NewMachineDraft: Equatable {
     var nextStep: Step? { steps.firstIndex(of: step).flatMap { $0 + 1 < steps.count ? steps[$0 + 1] : nil } }
     var previousStep: Step? { steps.firstIndex(of: step).flatMap { $0 > 0 ? steps[$0 - 1] : nil } }
 
-    /// How far the size controls go. Lasagna doesn't hold you to the
-    /// provider's plan limits: a size it refuses fails with its own error.
-    static let maxVCPU = 64
-    static let maxMemory = 256
+    enum DeveloperTool: String, CaseIterable, Identifiable {
+        case mise
+        case gitCrypt = "git-crypt"
+
+        var id: String { rawValue }
+
+        static func installedOnMac(path: String = ProcessInfo.processInfo.environment["PATH"] ?? "",
+                                   home: String = FileManager.default.homeDirectoryForCurrentUser.path,
+                                   isExecutable: (String) -> Bool = FileManager.default.isExecutableFile(atPath:)) -> Set<Self> {
+            let paths = path.split(separator: ":").map(String.init) + [
+                "\(home)/.local/bin", "\(home)/bin", "\(home)/.nix-profile/bin",
+                "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin",
+            ]
+            return Set(allCases.filter { tool in paths.contains { isExecutable("\($0)/\(tool.rawValue)") } })
+        }
+    }
+
+    mutating func useLocalAgentDefault(_ local: AgentList) {
+        let choice = RemoteMachineAgent(rawValue: local.defaultAgent)
+            ?? RemoteMachineAgent.allCases.first { local.choice($0.rawValue)?.installed == true }
+        if let choice {
+            agent = choice
+            agents = [choice]
+        }
+    }
+
+    mutating func setAgent(_ choice: RemoteMachineAgent, selected: Bool) {
+        if selected {
+            agents.insert(choice)
+        } else if agents.count > 1 {
+            agents.remove(choice)
+            if agent == choice, let next = RemoteMachineAgent.allCases.first(where: agents.contains) {
+                agent = next
+            }
+        }
+    }
+
+    mutating func setDefaultAgent(_ choice: RemoteMachineAgent) {
+        if agents.contains(choice) { agent = choice }
+    }
 
     func canContinue(_ providers: [Provider]) -> Bool {
         switch step {
@@ -93,19 +136,13 @@ struct NewMachineDraft: Equatable {
         }
     }
 
-    /// Takes in a scan: its needs, and its size suggestion, within the
-    /// provider's limits.
-    mutating func apply(_ scan: ScanResult, provider p: Provider?) {
+    /// Takes in the scan's needs and size suggestion.
+    mutating func apply(_ scan: ScanResult) {
         scanned = scan
         needs = scan.needs
         skipped = []
-        setSize(vcpu: scan.vcpu, memoryGib: scan.memoryGib, provider: p)
-    }
-
-    /// Sets the size, kept within what the controls offer.
-    mutating func setSize(vcpu: Int, memoryGib: Int, provider p: Provider?) {
-        self.vcpu = min(max(vcpu, 1), Self.maxVCPU)
-        self.memoryGib = min(max(memoryGib, 1), Self.maxMemory)
+        vcpu = max(scan.vcpu, 1)
+        memoryGib = max(scan.memoryGib, 1)
     }
 
     func request() -> NewMachineRequest {
@@ -116,8 +153,15 @@ struct NewMachineDraft: Equatable {
 
     /// POST /machines/lasagna for a new Lasagna machine.
     func machineRequest() -> MakeMachine {
-        if isSSH { return MakeMachine(provider: "ssh", alias: sshHost, hostKey: sshKeyConfirmed ? sshHostKey?.key : nil) }
-        return MakeMachine(provider: provider ?? "", new: request(), sleepMinutes: sleepMinutes)
+        let selected = RemoteMachineAgent.allCases.filter(agents.contains).map(\.rawValue)
+        let tools = DeveloperTool.allCases.filter(developerTools.contains).map(\.rawValue)
+        if isSSH {
+            return MakeMachine(provider: "ssh", alias: sshHost, hostKey: sshKeyConfirmed ? sshHostKey?.key : nil,
+                               agent: agent.rawValue, agents: selected, developerTools: tools)
+        }
+        return MakeMachine(provider: provider ?? "", new: request(), sleepMinutes: sleepMinutes,
+                           agent: agent.rawValue, agents: selected, developerTools: tools,
+                           applySecurityUpdates: supportsSecurityUpdates ? applySecurityUpdates : nil)
     }
 }
 
@@ -138,7 +182,8 @@ struct NewMachineWizard: View {
     @Environment(AppStore.self) private var store
     @State var draft: NewMachineDraft
     var live = true
-    let done: (CloudBox?) -> Void
+    let done: (MachinesSelection.Pending?) -> Void
+    private let useLocalSoftware: Bool
     @State private var repoList: [RepoName] = []
     @State private var profiles: [AWSProfile] = []
     @State private var identity: AWSIdentity?
@@ -149,9 +194,13 @@ struct NewMachineWizard: View {
     @State private var keyLoading = false
     @State private var keyError: String?
     @State private var signingIn: String?
+    @State private var failedSignInProfile: String?
     @State private var sheet: AWSSheet?
     @State private var scanning = false
     @State private var creating = false
+    @State private var loadingLocalAgent: Bool
+    @State private var editedAgents = false
+    @State private var developerToolsExpanded = false
     @State private var error: String?
 
     enum AWSSheet: String, Identifiable {
@@ -159,10 +208,11 @@ struct NewMachineWizard: View {
         var id: String { rawValue }
     }
 
-    init(draft: NewMachineDraft = NewMachineDraft(), repos: [RepoName] = [], live: Bool = true,
-         preview: NewMachinePreview? = nil, done: @escaping (CloudBox?) -> Void) {
-        _draft = State(initialValue: draft)
+    init(draft: NewMachineDraft? = nil, repos: [RepoName] = [], live: Bool = true,
+         preview: NewMachinePreview? = nil, done: @escaping (MachinesSelection.Pending?) -> Void) {
+        _draft = State(initialValue: draft ?? NewMachineDraft())
         _repoList = State(initialValue: repos)
+        _loadingLocalAgent = State(initialValue: live && draft == nil)
         if let p = preview {
             _profiles = State(initialValue: p.profiles)
             _identity = State(initialValue: p.identity)
@@ -172,9 +222,14 @@ struct NewMachineWizard: View {
         }
         self.live = live
         self.done = done
+        useLocalSoftware = draft == nil
     }
 
     private var provider: Provider? { store.providers.first { $0.name == draft.provider } }
+    private var awsSignInRequired: Set<String> {
+        Set([failedSignInProfile, provider?.needsSignIn == true ? provider?.profile : nil].compactMap { $0 })
+    }
+    private var waitingForLocalAgent: Bool { draft.isMachine && loadingLocalAgent && !editedAgents }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -192,7 +247,9 @@ struct NewMachineWizard: View {
                 case .repos: reposStep
                 case .needs: needsStep
                 case .size: sizeStep
-                case .review: reviewStep
+                case .review:
+                    ScrollView { reviewStep }
+                        .disabled(creating)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -200,25 +257,35 @@ struct NewMachineWizard: View {
                 ErrorText(error)
             }
             HStack(spacing: 8) {
-                Button("Cancel") { done(nil) }.buttonStyle(LasagnaButton(kind: .quiet))
+                Button("Cancel") { done(nil) }.buttonStyle(LasagnaButton(kind: .quiet)).disabled(creating)
                 Spacer()
                 if draft.previousStep != nil {
-                    Button("Back") { back() }.buttonStyle(LasagnaButton())
+                    Button("Back") { back() }.buttonStyle(LasagnaButton()).disabled(creating)
                 }
                 if draft.step == .review {
                     Button(creating ? "Creating…" : draft.isMachine ? "Create machine" : "Create build box") { create() }
                         .buttonStyle(LasagnaButton(kind: .primary))
-                        .disabled(creating || !draft.canContinue(store.providers))
+                        .disabled(creating || waitingForLocalAgent || !draft.canContinue(store.providers))
                 } else {
                     Button(scanning ? "Scanning…" : loading ? "Checking…" : "Continue") { next() }
                         .buttonStyle(LasagnaButton(kind: .primary))
-                        .disabled(scanning || loading || !draft.canContinue(store.providers))
+                        .disabled(scanning || loading || (draft.step == .access && signingIn == draft.aws.profile)
+                                  || !draft.canContinue(store.providers))
                         .keyboardShortcut(.defaultAction)
                 }
             }
         }
         .task(id: draft.step) { await enter(draft.step) }
         .task(id: signingIn) { await waitForSignIn() }
+        .task {
+            guard live, useLocalSoftware else { return }
+            defer { loadingLocalAgent = false }
+            draft.developerTools = NewMachineDraft.DeveloperTool.installedOnMac()
+            if let agents = try? await store.client.agents(), !editedAgents, !creating, !Task.isCancelled {
+                draft.useLocalAgentDefault(agents)
+            }
+        }
+        .interactiveDismissDisabled(creating)
         .task {
             guard live else { return }
             await store.refreshProviders()
@@ -276,10 +343,10 @@ struct NewMachineWizard: View {
     @ViewBuilder private var purposeStep: some View {
         Text("What is it for?").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
         VStack(spacing: 8) {
-            OptionCard(title: "A build box", detail: "Heavy commands run there. Claude stays on this Mac. No sign-ins on it.",
+            OptionCard(title: "A build box", detail: "Heavy commands run there while your agent stays on this Mac.",
                        on: draft.role == MachineRole.build) { draft.role = MachineRole.build }
             OptionCard(title: "A Lasagna machine",
-                       detail: "Agents run there, with its own Claude and GitHub sign-ins. You can send it work like any other machine.",
+                       detail: "Runs the agents you choose, with its own agent and GitHub sign-ins. You can send it work like any other machine.",
                        on: draft.role == MachineRole.machine) { draft.role = MachineRole.machine }
         }
         if draft.role == MachineRole.machine {
@@ -294,7 +361,8 @@ struct NewMachineWizard: View {
         ScrollView {
             AWSProfileList(profiles: profiles, chosen: Binding(get: { draft.aws.profile.isEmpty ? nil : draft.aws.profile },
                                                               set: { draft.aws.profile = $0 ?? ""; draft.awsChecked = false; identity = nil; perms = nil }),
-                           signingIn: signingIn, signIn: awsSignIn, setUpSSO: { sheet = .sso }, pasteKeys: { sheet = .keys })
+                           signingIn: signingIn, signInRequired: awsSignInRequired,
+                           signIn: awsSignIn, setUpSSO: { sheet = .sso }, pasteKeys: { sheet = .keys })
         }
     }
 
@@ -400,7 +468,7 @@ struct NewMachineWizard: View {
         }
     }
 
-    // Size: CPU and memory, within the provider's limits, with a price;
+    // Size: CPU and memory with a price;
     // AWS adds the network, image and tags.
     @ViewBuilder private var sizeStep: some View {
         if draft.isAWS {
@@ -443,7 +511,11 @@ struct NewMachineWizard: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 reviewRow("Where", whereText)
-                if !draft.isMachine {
+                if draft.isMachine {
+                    agentSelection
+                    developerToolSelection
+                    if draft.supportsSecurityUpdates { securityUpdatesSelection }
+                } else {
                     reviewRow("Installs", draft.request().needs.map { $0.name + ($0.version.map { " \($0)" } ?? "") }.joined(separator: ", "))
                 }
                 if !draft.isSSH {
@@ -454,7 +526,7 @@ struct NewMachineWizard: View {
                         HStack {
                             Text("Sleeps after").font(.ui(size: 13)).foregroundStyle(Palette.muted).frame(width: 110, alignment: .leading)
                             Picker("", selection: $draft.sleepMinutes) {
-                                ForEach(LasagnaMachineCard.sleepChoices(30), id: \.self) { m in
+                                ForEach(LasagnaMachineCard.sleepChoices(draft.sleepMinutes), id: \.self) { m in
                                     Text("\(Formatting.minutes(m)) idle").tag(m)
                                 }
                             }
@@ -487,6 +559,66 @@ struct NewMachineWizard: View {
         }
     }
 
+    private var securityUpdatesSelection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Apply security updates", isOn: $draft.applySecurityUpdates)
+                .toggleStyle(.checkbox)
+                .font(.ui(size: 13))
+            Text("Installs Debian security updates during first setup on the default AWS image. This can make setup take longer.")
+                .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 20)
+        }
+    }
+
+    private var agentSelection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Agents to install").font(.ui(size: 13)).foregroundStyle(Palette.muted).frame(width: 110, alignment: .leading)
+                HStack(spacing: 12) {
+                    ForEach(RemoteMachineAgent.allCases) { choice in
+                        Toggle(choice.name, isOn: Binding(get: { draft.agents.contains(choice) }, set: { selected in
+                            editedAgents = true
+                            draft.setAgent(choice, selected: selected)
+                        }))
+                        .toggleStyle(.checkbox)
+                        .disabled(draft.agents == [choice])
+                    }
+                }
+            }
+            HStack {
+                Text("Default agent").font(.ui(size: 13)).foregroundStyle(Palette.muted).frame(width: 110, alignment: .leading)
+                Picker("Default agent", selection: Binding(get: { draft.agent }, set: { choice in
+                    editedAgents = true
+                    draft.setDefaultAgent(choice)
+                })) {
+                    ForEach(RemoteMachineAgent.allCases.filter(draft.agents.contains)) { choice in
+                        Text(choice.name).tag(choice)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+                if waitingForLocalAgent { ProgressView().controlSize(.small) }
+            }
+        }
+    }
+
+    private var developerToolSelection: some View {
+        DisclosureGroup(isExpanded: $developerToolsExpanded) {
+            HStack(spacing: 12) {
+                ForEach(NewMachineDraft.DeveloperTool.allCases) { tool in
+                    Toggle(tool.rawValue, isOn: Binding(get: { draft.developerTools.contains(tool) }, set: { selected in
+                        if selected { draft.developerTools.insert(tool) } else { draft.developerTools.remove(tool) }
+                    }))
+                    .toggleStyle(.checkbox)
+                }
+            }
+            .padding(.top, 6)
+        } label: {
+            Text("Developer tools").font(.ui(size: 13)).foregroundStyle(Palette.muted)
+        }
+    }
+
     private var whereText: String {
         if draft.isSSH { return (draft.sshHost ?? "") + (hosts.first { $0.alias == draft.sshHost }.map { ", " + CloudMachineFormat.sshLine($0) } ?? "") }
         if draft.isAWS {
@@ -496,15 +628,17 @@ struct NewMachineWizard: View {
     }
 
     private var costText: String {
-        let p = draft.isAWS ? AWSFormat.price(vcpu: draft.vcpu, memoryGib: draft.memoryGib)
-            : CloudFormat.price(provider, vcpu: draft.vcpu, memoryGib: draft.memoryGib)
+        guard let p = draft.isAWS ? AWSFormat.price(vcpu: draft.vcpu, memoryGib: draft.memoryGib)
+            : CloudFormat.price(provider, vcpu: draft.vcpu, memoryGib: draft.memoryGib) else {
+            return "No matching AWS instance type"
+        }
         if draft.isMachine { return "about " + CloudMachineFormat.perHourAwake(p) + ", disk only while asleep" }
         return "about \(CloudFormat.hourly(p)) while it runs, " + CloudFormat.whileStopped(provider, diskGib: Self.diskGib)
     }
 
     private var footnote: String {
         if draft.isMachine {
-            return "Next it installs Lasagna and Claude Code, connects back to this Mac, then asks you to sign in to GitHub and Claude on it. Your Claude setup follows. Each repo is cloned there when a work first needs it."
+            return "The machine installs Lasagna and the selected software, then connects to this Mac. Sign in to GitHub and \(draft.agent.signInName) during setup."
         }
         return "No agent and no secrets go to the machine. Its tools install at first boot, which takes a few minutes."
     }
@@ -533,7 +667,14 @@ struct NewMachineWizard: View {
             if let h = try? await store.client.sshHosts() { hosts = h }
             loading = false
         case .size where draft.isAWS && vpcs.isEmpty:
-            if let v = try? await store.client.awsNetworks(profile: draft.aws.profile, region: draft.aws.region) { vpcs = v }
+            let profile = draft.aws.profile
+            do {
+                vpcs = try await store.client.awsNetworks(profile: profile, region: draft.aws.region)
+            } catch where AWSSignInError.requiresSignIn(error) {
+                if draft.step == .size { requireAWSSignIn(profile) }
+            } catch {
+                // Keep the size step usable without a network list.
+            }
         default: break
         }
     }
@@ -573,6 +714,7 @@ struct NewMachineWizard: View {
             return
         }
         loading = true
+        let profile = draft.aws.profile
         identity = nil
         perms = nil
         draft.step = .account
@@ -585,6 +727,9 @@ struct NewMachineWizard: View {
                 perms = report
                 if report.useSsm == true { draft.aws.ssm = true }
                 draft.awsChecked = !report.perms.contains { $0.status == PermStatus.blocked }
+                if failedSignInProfile == profile { failedSignInProfile = nil }
+            } catch where AWSSignInError.requiresSignIn(error) {
+                if draft.step == .account { requireAWSSignIn(profile) }
             } catch {
                 self.error = error.localizedDescription
             }
@@ -601,7 +746,7 @@ struct NewMachineWizard: View {
         Task {
             do {
                 let scan = try await store.client.scan(repos: draft.repos.sorted())
-                draft.apply(scan, provider: provider)
+                draft.apply(scan)
                 if let n = draft.nextStep { draft.step = n }
             } catch {
                 self.error = error.localizedDescription
@@ -611,8 +756,16 @@ struct NewMachineWizard: View {
     }
 
     private func awsSignIn(_ profile: String) {
-        guard live else { return }
+        guard live, signingIn == nil else { return }
+        error = nil
         signingIn = profile
+    }
+
+    private func requireAWSSignIn(_ profile: String) {
+        guard draft.aws.profile == profile else { return }
+        failedSignInProfile = profile
+        draft.awsChecked = false
+        draft.step = .access
     }
 
     /// Waits for the browser sign-in that awsSignIn started. It's the
@@ -621,6 +774,8 @@ struct NewMachineWizard: View {
         guard let profile = signingIn else { return }
         do {
             try await store.client.awsSignIn(profile: profile) { profiles = $0 }
+            if failedSignInProfile == profile { failedSignInProfile = nil }
+            await store.refreshProviderAfterAWSSignIn(profile)
         } catch {
             if Task.isCancelled { return }
             self.error = error.localizedDescription
@@ -639,21 +794,22 @@ struct NewMachineWizard: View {
     }
 
     private func create() {
-        guard live else { return }
+        guard live, !creating, !waitingForLocalAgent else { return }
         creating = true
+        let profile = draft.aws.profile
         error = nil
         Task {
             do {
                 if draft.isAWS { _ = try await store.client.setAWS(draft.aws) }
                 if draft.isMachine {
                     let setup = try await store.client.makeLasagnaMachine(draft.machineRequest())
-                    await store.refreshMachines()
-                    done(store.machines.first { $0.cloud?.id == setup.id }?.cloud)
+                    done(MachinesSelection.Pending(id: setup.id, name: setup.name, provider: setup.provider))
                 } else {
                     let box = try await store.client.newMachine(draft.request())
-                    await store.refreshMachines()
-                    done(box)
+                    done(MachinesSelection.Pending(id: box.id, name: draft.request().name, provider: box.provider, build: true))
                 }
+            } catch where draft.isAWS && AWSSignInError.requiresSignIn(error) {
+                requireAWSSignIn(profile)
             } catch {
                 // The provider's own answer, e.g. a size over the plan's limits.
                 self.error = error.localizedDescription

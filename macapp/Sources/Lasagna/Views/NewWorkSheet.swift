@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// ⌘N: a new work. One box says what's needed, or is left empty to just
 /// start; files go into the box and ticket keys in it are linked. Run on
-/// shows when another machine is there. Developer (Your Lasagna) adds Plan
+/// shows when another machine is there. Developer mode adds Plan
 /// mode, a pair and helpers, and under More options the build box and a
 /// Jira space for a new ticket. The Quick new work panel makes works
 /// through the same NewWorkDraft.
@@ -37,13 +37,15 @@ struct NewWorkSheet: View {
     var body: some View {
         @Bindable var draft = draft
         let developer = !store.use.isEveryday
+        let claudeOptions = developer && draft.hasClaudeControls
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
-                LasagnaMark()
+                LasagnaMark().accessibilityHidden(true)
                 Text("New work").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+                    .accessibilityAddTraits(.isHeader)
             }
-            TextField("", text: $draft.summary,
-                      prompt: Text("What do you need? Describe it, or leave it empty and just start.").foregroundStyle(Palette.faint),
+            TextField("Work description", text: $draft.summary,
+                      prompt: Text("Describe the work, or leave it blank.").foregroundStyle(Palette.faint),
                       axis: .vertical)
                 .lineLimit(5...10)
                 .lasagnaField()
@@ -69,7 +71,12 @@ struct NewWorkSheet: View {
                 }
             chips
             if Self.picksMachine(store) { runOn }
-            if developer {
+            WorkAgentPicker(draft: draft)
+            if store.cloudMachine(named: draft.node)?.isAsleep == true && draft.agentList == nil {
+                Text("This machine will use its default agent when it wakes.")
+                    .font(Theme.meta).foregroundStyle(Palette.muted)
+            }
+            if claudeOptions {
                 if let h = draft.helpers ?? previewHelpers, h.tool("brigade")?.installed == true {
                     HelpersToggle(helpers: h, on: $draft.useHelpers)
                 }
@@ -81,11 +88,12 @@ struct NewWorkSheet: View {
             DisclosureGroup("More options", isExpanded: $more) {
                 VStack(alignment: .leading, spacing: 12) {
                     saveIn
-                    if developer && draft.node.isEmpty && !store.buildBoxes.isEmpty {
+                    if claudeOptions && draft.node.isEmpty && !store.buildBoxes.isEmpty {
                         BuildsRunOnPicker(boxes: store.buildBoxes, chosen: $draft.buildBox)
                     }
-                    if developer && draft.keys.isEmpty {
-                        TextField("", text: $draft.space, prompt: Text("Jira space for a new ticket (optional)").foregroundStyle(Palette.faint))
+                    if claudeOptions && draft.keys.isEmpty {
+                        TextField("Jira space for a new ticket", text: $draft.space,
+                                  prompt: Text("Jira space for a new ticket (optional)").foregroundStyle(Palette.faint))
                             .lasagnaField()
                     }
                 }
@@ -109,6 +117,11 @@ struct NewWorkSheet: View {
         .frame(width: 520)
         .background(Palette.card)
         .task { await store.refreshMachines() }
+        .task(id: draft.node) {
+            if store.cloudMachine(named: draft.node)?.isAsleep != true {
+                await draft.loadAgents(store.client)
+            }
+        }
         .task(id: draft.node) { if developer { await loadHelpers() } }
         .onAppear {
             draft.everyday = !developer
@@ -168,16 +181,20 @@ struct NewWorkSheet: View {
                 ForEach(Array(draft.images.enumerated()), id: \.offset) { i, img in
                     HStack(spacing: 5) {
                         Image(systemName: "paperclip").font(.ui(size: 10))
-                        Text(img.name).lineLimit(1)
+                        Text(img.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 260)
                         Button { draft.images.remove(at: i) } label: {
                             Image(systemName: "xmark").font(.ui(size: 9, weight: .bold))
+                                .frame(width: 22, height: 22)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Remove \(img.name)")
                         .help("Remove \(img.name)")
                     }
                     .font(.ui(size: 12)).foregroundStyle(Palette.text2)
-                    .padding(.horizontal, 8).frame(height: 22)
+                    .padding(.leading, 8).padding(.trailing, 2).frame(height: 22)
                     .background(Palette.raised, in: Pill())
+                    .help(img.name)
                 }
                 ForEach(keys, id: \.self) { k in
                     Label(k, systemImage: "ticket")
@@ -199,17 +216,19 @@ struct NewWorkSheet: View {
         }
     }
 
-    /// Where works save: Your Lasagna's folder, set in Settings.
+    /// Where works save: the folder chosen in Workspace settings.
     @ViewBuilder private var saveIn: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("Save in").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
-            if draft.node.isEmpty {
+            if draft.node.isEmpty && !store.use.folder.isEmpty {
                 Text((store.use.folder as NSString).abbreviatingWithTildeInPath)
                     .font(Theme.mono).foregroundStyle(Palette.text2).lineLimit(1).truncationMode(.middle)
-                Text("Each work gets a folder here, named for it, the first time it saves something. Change it in Settings > Your Lasagna.")
+                Text("Each work gets a folder here, named for it, the first time it saves something. Change it in Settings > Workspace.")
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
-            } else {
+            } else if !draft.node.isEmpty {
                 Text("On \(draft.node), in its own Lasagna folder.").font(.ui(size: 12)).foregroundStyle(Palette.muted)
+            } else {
+                Text("In the Lasagna workspace on this Mac.").font(.ui(size: 12)).foregroundStyle(Palette.muted)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -255,7 +274,7 @@ struct CloudRunsOnLine: View {
 
     private var text: String {
         var parts: [String] = []
-        if asleep { parts.append("asleep · wakes in \(CloudMachineFormat.wakeTime(box.provider)) when you Create") }
+        if asleep { parts.append("Asleep · wakes in \(CloudMachineFormat.wakeTime(box.provider)) when you start the work") }
         if box.provider != "ssh" { parts.append(CloudMachineFormat.perHourAwake(box.pricePerHour)) }
         return parts.isEmpty ? name : parts.joined(separator: " · ")
     }
@@ -422,7 +441,7 @@ struct HelpersToggle: View {
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
             }
             Spacer()
-            Toggle("", isOn: $on).toggleStyle(.switch).labelsHidden().controlSize(.small)
+            Toggle("Helpers", isOn: $on).toggleStyle(.switch).labelsHidden().controlSize(.small)
         }
         .padding(10)
         .surface(Palette.canvas, radius: 10)

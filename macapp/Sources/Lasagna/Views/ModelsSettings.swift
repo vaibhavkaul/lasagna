@@ -69,7 +69,7 @@ enum HelperSetup {
     }
 }
 
-/// Settings > Models: the switch that lets Claude hand tasks to other
+/// Settings > Agents > Helper Models: the switch that lets Claude hand tasks to other
 /// models, then a sidebar of providers (Claude, Codex, Antigravity, and any
 /// other harness brigade offers) with the chosen one's setup and models,
 /// the way System Settings lists its panes.
@@ -289,7 +289,7 @@ enum HelperStatus {
     }
 }
 
-/// The providers of Settings > Models: brigade's roster grouped by the
+/// The providers of Settings > Agents > Helper Models: brigade's roster grouped by the
 /// harness each model runs in. Claude, Codex and Antigravity always show
 /// (a missing CLI's setup must be reachable); any other harness brigade
 /// offers groups under its own product name, so new accounts need no code.

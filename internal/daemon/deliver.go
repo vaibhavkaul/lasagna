@@ -123,6 +123,13 @@ func (s *Server) deliver(id, text, source string, refs ...string) (api.Delivery,
 	if strings.TrimSpace(text) == "" {
 		return api.Delivery{}, badRequest("there's nothing to send")
 	}
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return api.Delivery{}, err
+	}
+	if terminalAgent(w.Agent) {
+		return api.Delivery{}, badRequest("send messages directly in the native terminal")
+	}
 	now := time.Now().Unix()
 	d, err := s.Store.AddDelivery(api.Delivery{Work: id, Text: text, Source: source, Refs: refs,
 		State: api.DeliverySending, Created: now, Updated: now})

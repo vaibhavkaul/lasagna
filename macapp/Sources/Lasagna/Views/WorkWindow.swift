@@ -3,8 +3,8 @@ import SwiftUI
 
 /// A work in a window of its own: its header, chat and composer, with the
 /// details panel folded away until asked for. No sidebar. It shares the
-/// store, so it stays live with every other window; scrolling, the
-/// chat-or-terminal switch and the details panel are its own.
+/// store, so it stays live with every other window; scrolling and the details panel
+/// are its own. The Chat or Terminal choice follows the work.
 struct WorkWindowRoot: View {
     @Environment(AppStore.self) private var store
     let workID: String
@@ -33,13 +33,16 @@ struct WorkWindowContent: View {
             if store.daemonDown {
                 OfflineView()
             } else if let w = store.work(workID) {
-                HStack(spacing: 0) {
-                    WorkView(work: w)
-                    if pane.showDetails && store.use.show.results {
-                        ResizeHandle(width: $store.detailsWidth, pane: .details, direction: -1)
-                        RightPanel(work: w)
-                            .equatable()
-                            .frame(width: store.detailsWidth)
+                GeometryReader { geometry in
+                    HStack(spacing: 0) {
+                        WorkView(work: w)
+                        if pane.showDetails && store.use.show.results {
+                            let sizes = PaneWidth.fitting(window: geometry.size.width, left: 0, right: store.detailsWidth)
+                            ResizeHandle(width: $store.detailsWidth, pane: .details, direction: -1)
+                            RightPanel(work: w)
+                                .equatable()
+                                .frame(width: sizes.right)
+                        }
                     }
                 }
             } else {
@@ -82,7 +85,6 @@ struct SheetContent: View {
         switch kind {
         case .newWork: NewWorkSheet()
         case .complete(let id): CompleteSheet(workID: id)
-        case .history: HistoryView()
         case .addLink(let id): AddLinkSheet(workID: id)
         case .renameLink(let id, let n): RenameLinkSheet(workID: id, n: n)
         case .diff(let id): DiffSheet(workID: id)
@@ -98,7 +100,7 @@ extension SheetKind {
     /// The work the sheet is about, if any.
     var workID: String? {
         switch self {
-        case .newWork, .history: return nil
+        case .newWork: return nil
         case .complete(let id), .addLink(let id), .diff(let id), .plan(let id), .ship(let id): return id
         case .move(let id, _), .renameLink(let id, _): return id
         case .phone(let id): return id

@@ -13,6 +13,8 @@ import (
 
 // Options for one run of setup.
 type Options struct {
+	// Agent sets the initial default for a managed machine.
+	Agent string
 	// CodeFolder, when set, is saved as where your code lives (a machine
 	// set up without its apps, like a cloud machine, says it here).
 	CodeFolder string
@@ -58,7 +60,11 @@ func Run(o Options) (Config, error) {
 	}
 	fmt.Fprintf(o.Out, "Lasagna knows %d repos.\n", len(repos))
 
-	checks := Checks(o.Run, repos)
+	if o.Agent != "" {
+		cfg.DefaultAgent = o.Agent
+	}
+	opts := CheckOptions{Agent: o.Agent}
+	checks := ChecksWith(o.Run, repos, opts)
 	in := bufio.NewReader(o.In)
 	for i, c := range checks {
 		if c.OK || len(c.Run) == 0 || !o.Interactive {
@@ -73,17 +79,20 @@ func Run(o Options) (Config, error) {
 		cmd.Dir = c.Dir
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		_ = cmd.Run()
-		checks[i] = recheck(o.Run, repos, c)
+		checks[i] = recheck(o.Run, repos, c, opts)
 	}
 
 	var failing []Check
 	for _, c := range checks {
+		if c.Name == "lead agent" {
+			fmt.Fprintln(o.Out, c.Detail)
+		}
 		if !c.OK {
 			failing = append(failing, c)
 		}
 	}
 	if len(failing) == 0 {
-		fmt.Fprintln(o.Out, "\nReady: tmux, git, Claude and gh are set up for every repo.")
+		fmt.Fprintln(o.Out, "\nReady: the machine and repo checks passed.")
 	} else {
 		fmt.Fprintln(o.Out, "\nBefore you start:")
 		for _, c := range failing {
@@ -107,8 +116,8 @@ func Run(o Options) (Config, error) {
 }
 
 // recheck runs the checks again and returns the one named like c.
-func recheck(run Runner, repos []Repo, c Check) Check {
-	for _, n := range Checks(run, repos) {
+func recheck(run Runner, repos []Repo, c Check, opts CheckOptions) Check {
+	for _, n := range ChecksWith(run, repos, opts) {
 		if n.Name == c.Name {
 			return n
 		}

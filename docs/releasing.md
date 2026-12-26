@@ -10,6 +10,14 @@ scripts/release.sh v0.3.15 --dry-run          # builds and checks everything, pu
 
 The release notes are the GitHub release's body, which the Mac app's update window shows, so write them for users. Empty notes stop the run.
 
+## Local release candidates
+
+Give a candidate the version it targets and an increasing suffix, such as `v0.8.1-rc.1`. Use the same tag for the CLI, the Mac app and both Linux binaries. From the branch under test, run `scripts/release.sh v0.8.1-rc.1 --dry-run --notes notes.md` to build the files locally. The dry run leaves tags and GitHub releases untouched.
+
+For remote setup tests, put the matching `lasagna-linux-arm64` and `lasagna-linux-amd64` files in `~/.lasagna/machine-bin/`. The daemon uploads the matching architecture because the local candidate has no published assets.
+
+Leave updates on Stable. The updater skips older versions such as `v0.8.0` and offers `v0.8.1` as soon as it sees that release.
+
 ## What it does
 
 1. **Checks** that you're on `main` with a clean tree that matches `origin/main`, that the tag exists neither here nor on origin (nor as a release), that `gh` is signed in, that Go and Swift run, and that the version looks like `v1.2.3` or `v1.2.3-beta.1`.

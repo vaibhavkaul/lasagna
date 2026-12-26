@@ -10,10 +10,8 @@ struct VoiceSettings: View {
 
     var body: some View {
         let v = store.voice
-        Form {
+        SettingsForm(.voice) {
             Section {
-                Text("Talk instead of typing. Whisper runs on this Mac, so nothing you say leaves it.")
-                    .font(Theme.meta).foregroundStyle(.secondary)
                 if let v {
                     LabeledContent("Status", value: v.isSetUp ? "Ready" : "Not set up")
                     LabeledContent("Engine") {
@@ -43,7 +41,6 @@ struct VoiceSettings: View {
             }
             if let error { ErrorText(error) }
         }
-        .formStyle(.grouped)
         .task {
             do { store.voice = try await store.client.voice() } catch { self.error = error.localizedDescription }
         }

@@ -17,6 +17,8 @@ struct DetailsPanel: View, Equatable {
         y.status = ""
         x.statusDetail = nil
         y.statusDetail = nil
+        x.activity = nil
+        y.activity = nil
         return x == y
     }
 
@@ -61,7 +63,7 @@ struct DetailsPanel: View, Equatable {
                             if let b = r.branch, !b.isEmpty, store.use.show.branches {
                                 HStack(spacing: 5) {
                                     Image(systemName: "arrow.triangle.branch").font(.ui(size: 10))
-                                    Text(b).font(Theme.mono).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+                                    Text(b).font(Theme.mono).textSelection(.enabled).lineLimit(1).truncationMode(.middle).help(b)
                                 }
                                 .foregroundStyle(Palette.muted)
                                 .padding(.leading, 23)
@@ -81,7 +83,7 @@ struct DetailsPanel: View, Equatable {
                     }
                 }
                 }
-                if !work.isRemote, let list = store.reviewers[work.id]?.reviewers, !list.isEmpty {
+                if work.hasClaudeControls, !work.isRemote, let list = store.reviewers[work.id]?.reviewers, !list.isEmpty {
                     ReviewersSection(work: work, list: list)
                 }
                 RunningSection(work: work)
@@ -97,7 +99,7 @@ struct DetailsPanel: View, Equatable {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help(l.url)
+                        .help(l.title.nonEmpty.map { "\($0) · \(l.url)" } ?? l.url)
                         .contextMenu {
                             Button("Rename…") { store.sheet = .renameLink(work.id, l.n) }
                                 .disabled(work.isOffline)
@@ -109,12 +111,13 @@ struct DetailsPanel: View, Equatable {
                         Button { openAttachment(a) } label: {
                             HStack(spacing: 7) {
                                 Image(systemName: "photo").font(.ui(size: 11)).foregroundStyle(Palette.muted).frame(width: 12)
-                                Text(a.name).lineLimit(1)
+                                Text(a.name).lineLimit(1).truncationMode(.middle)
                                 Spacer(minLength: 0)
                             }
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .help(a.name)
                     }
                     Button { store.sheet = .addLink(work.id) } label: {
                         HStack(spacing: 7) {

@@ -18,6 +18,12 @@ enum Status {
 }
 
 struct Work: Codable, Identifiable, Hashable {
+    struct NativeChatSource: Hashable {
+        var agent: String
+        var node: String?
+        var session: String?
+    }
+
     var id: String
     var summary: String
     var folder: String?
@@ -53,9 +59,31 @@ struct Work: Codable, Identifiable, Hashable {
     /// The machine it moves to once its agent's turn ends: a move its
     /// agent asked for and the user approved.
     var movingTo: String?
+    var agent: String?
+    var agentSessionId: String?
+    var activity: String?
+    var nativeChat: Bool?
 
     var isPinned: Bool { pinned ?? false }
     var isRemote: Bool { node != nil && node != "" }
+    var agentID: String { agent.nonEmpty ?? "claude" }
+    var hasClaudeControls: Bool { agentID == "claude" }
+    var hasSavedConversation: Bool { agentSessionId.nonEmpty != nil }
+    var nativeChatSource: NativeChatSource? {
+        guard nativeChat == true, status == Status.running, ["codex", "muse"].contains(agentID) else { return nil }
+        return NativeChatSource(agent: agentID, node: node, session: agentSessionId.nonEmpty)
+    }
+    var supportsChat: Bool { hasClaudeControls || nativeChatSource != nil }
+    func showsTerminal(requested: Bool) -> Bool { !supportsChat || requested }
+    var activityLabel: String? {
+        guard !hasClaudeControls, status != Status.queued, status != Status.completed else { return nil }
+        if status == Status.ended { return "Ended" }
+        switch activity {
+        case "active": return "Active"
+        case "quiet": return "Quiet"
+        default: return nil
+        }
+    }
 
     /// The repos to name the work by: its own, or for a work that never
     /// edited code, the repos of its linked PRs (the PR's repo, else the
@@ -428,6 +456,28 @@ struct AgentState: Codable, Hashable {
     var mode: String?
 }
 
+struct NativeModels: Decodable, Equatable {
+    struct Choice: Decodable, Equatable, Identifiable {
+        var id: String
+        var label: String
+    }
+
+    struct Selection: Encodable {
+        var agentSessionId: String
+        var model: String
+    }
+
+    var agentSessionId: String
+    var current: String?
+    var choices: [Choice]
+    var terminal: Bool?
+
+    var currentLabel: String? {
+        guard let current = current.nonEmpty else { return nil }
+        return choices.first { $0.id == current }.map(\.label).nonEmpty ?? current
+    }
+}
+
 enum PermissionMode {
     static let normal = "default"
     static let acceptEdits = "accept-edits"
@@ -560,6 +610,8 @@ struct CreateWork: Codable, Equatable {
     var pair: String?
     /// The sidebar area it starts in, by id; nil is Unsorted.
     var area: String?
+    /// Nil takes the execution machine's selected default.
+    var agent: String?
 }
 
 /// Where a work's heavy commands run: a cloud machine at a provider. An
@@ -815,7 +867,7 @@ struct Provider: Codable, Hashable, Identifiable {
     var pricePerGibDisk: Double?
     var freeDiskGib: Int?
     var keyUrl: String?
-    /// AWS: the chosen profile and region, and whether its SSO sign-in ran
+    /// AWS: the chosen profile and region, and whether its sign-in ran
     /// out.
     var profile: String?
     var region: String?

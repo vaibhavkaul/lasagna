@@ -1,6 +1,6 @@
 // Package work holds the pieces of a piece of work that don't need the
 // daemon: reading ticket keys out of a summary, naming branches, writing the
-// work folder's CLAUDE.md, and pre-trusting the folder for Claude Code.
+// work folder's agent instructions, and pre-trusting the folder for Claude Code.
 package work
 
 import (
@@ -87,6 +87,7 @@ type RepoRef struct {
 // nothing here goes stale, and the code folder's own CLAUDE.md is loaded
 // directly through --add-dir.
 func ClaudeMD(w api.Work) string {
+	native := InstructionsFile(w) == "AGENTS.md"
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Lasagna work %s\n\n", w.ID)
 	b.WriteString("You are the lead agent for one piece of work in Lasagna. Its summary: " + w.Summary + "\n\n")
@@ -94,6 +95,10 @@ func ClaudeMD(w api.Work) string {
 		b.WriteString("- Call the lasagna `work_get` tool to see the work: its tickets, docs, and the screenshots attached to it.\n")
 	} else {
 		b.WriteString("- Call the lasagna `work_get` tool to see the work: its tickets, the repos it touches, their branches and worktrees, PRs, docs, and the screenshots attached to it.\n")
+	}
+	if native {
+		b.WriteString("- Read-only inspection of a repository's shared checkout is okay. Before editing a repository or running a command that writes to one, call the lasagna `repo_add` tool for that repository and use the returned worktree path for edits and Git writes. This applies even when you already know the repo path. If `repo_add` is unavailable or fails, pause repository edits and report the problem; do not edit the shared checkout. Ordinary folders that are not repositories can be used directly and do not need a worktree. Lasagna does not automatically guard this agent's writes or route its terminal commands to a build box.\n")
+	} else if !w.Plain {
 		b.WriteString("- You can read the user's code. Edits never go to a repo's main checkout: the first time you edit one, Lasagna makes this work's worktree of that repo in this folder, on the work's branch, and tells you the path to edit instead. Run git (commit, push) inside those worktrees too. `repo_add` gives you a worktree of a repo by name, cloning it first when this machine doesn't have it.\n")
 	}
 	switch {
@@ -113,7 +118,7 @@ func ClaudeMD(w api.Work) string {
 	b.WriteString("- " + LinkRule + "\n")
 	b.WriteString("- Whenever you start something that serves a web address (a dev server, an API, a local site), call the lasagna `server_add` tool with a short name and its URL, so the user sees it on the work; call `server_remove` when you stop it.\n")
 	b.WriteString("- Separate work: when the user asks to split off, queue or hand off something, call `work_create` with a clear summary and a self-contained handoff (what's known, files, links, open questions). It waits in their list of works; don't start it unless they ask.\n")
-	if w.BuildBox != nil {
+	if !native && w.BuildBox != nil {
 		name := w.BuildBox.Name
 		if name == "" {
 			name = w.BuildBox.ID
@@ -133,31 +138,44 @@ func ClaudeMD(w api.Work) string {
 	return b.String()
 }
 
+// InstructionsFile returns the work-folder instruction filename for its
+// selected agent. Empty and unknown values remain Claude for legacy works
+// and custom commands.
+func InstructionsFile(w api.Work) string {
+
+	switch w.Agent {
+	case "codex", "muse", "agy":
+		return "AGENTS.md"
+	default:
+		return "CLAUDE.md"
+	}
+}
+
 // BlankSummary is the summary of a work started with nothing written: its
 // agent is asked nothing until the user writes.
 const BlankSummary = "New work"
 
 // HelpersNote is the file in a work's folder that holds what its agent is
-// told about its helpers (other models through brigade); CLAUDE.md
-// carries it whenever it is written.
+// told about its helpers (other models through brigade); the instruction
+// file carries it whenever it is written.
 const HelpersNote = "helpers.md"
 
 // MovedNote is the file in a moved work's folder that tells its agent the
-// work came from another machine; CLAUDE.md carries it whenever it is
-// written.
+// work came from another machine; the instruction file carries it whenever
+// it is written.
 const MovedNote = "moved.md"
 
 // ReviewersNote is the file in a work's folder that holds "Who will review
-// this": its likely reviewers' habits, from their teammate profiles.
-// CLAUDE.md carries it whenever it is written.
+// this": its likely reviewers' habits, from their teammate profiles. The
+// instruction file carries it whenever it is written.
 const ReviewersNote = "reviewers.md"
 
 // PairNote is the file in a work's folder that tells its agent who pairs
 // on it, and how to ask them, while someone does.
 const PairNote = "pairing.md"
 
-// WriteClaudeMD writes CLAUDE.md into the work's folder, with the helpers
-// and reviewers notes when the work has them.
+// WriteClaudeMD writes the selected agent's instruction file into the work's
+// folder, with the helpers and reviewers notes when the work has them.
 func WriteClaudeMD(w api.Work) error {
 	md := ClaudeMD(w)
 	for _, f := range []string{MovedNote, HelpersNote, ReviewersNote, PairNote} {
@@ -165,7 +183,7 @@ func WriteClaudeMD(w api.Work) error {
 			md += "\n" + string(note)
 		}
 	}
-	return os.WriteFile(filepath.Join(w.Folder, "CLAUDE.md"), []byte(md), 0o644)
+	return os.WriteFile(filepath.Join(w.Folder, InstructionsFile(w)), []byte(md), 0o644)
 }
 
 // FirstPromptFrom is FirstPrompt for a work spun off from another, whose

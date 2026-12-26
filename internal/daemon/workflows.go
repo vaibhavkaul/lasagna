@@ -382,6 +382,9 @@ func (s *Server) evalWorkflows(works []api.Work) {
 
 // fireWorkflow records one firing and runs it, or holds it for the user.
 func (s *Server) fireWorkflow(r api.Workflow, ev workflows.Event, w api.Work) {
+	if terminalAgent(w.Agent) {
+		return
+	}
 	once := ""
 	if r.OncePerPR {
 		once = workflows.OnceKey(r, ev)

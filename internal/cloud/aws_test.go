@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -20,6 +21,9 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/credentials/logincreds"
+	"github.com/aws/aws-sdk-go-v2/service/signin"
+	"github.com/aws/aws-sdk-go-v2/service/signin/types"
 
 	"github.com/vaibhavkaul/lasagna/internal/hostkeys"
 )
@@ -27,7 +31,8 @@ import (
 // The profiles in a sample ~/.aws, with how each signs in.
 func TestAWSProfiles(t *testing.T) {
 	dir := t.TempDir()
-	f := AWSFiles{Config: filepath.Join(dir, "config"), Credentials: filepath.Join(dir, "credentials"), SSOCache: filepath.Join(dir, "cache")}
+	f := AWSFiles{Config: filepath.Join(dir, "config"), Credentials: filepath.Join(dir, "credentials"),
+		SSOCache: filepath.Join(dir, "cache"), LoginCache: dir}
 	os.WriteFile(f.Config, []byte(`[default]
 region = us-west-2
 
@@ -45,6 +50,10 @@ region = us-east-1
 sso_session = sample-co
 sso_role_name = ReadOnly
 
+[profile console]
+login_session = sample-login
+region = us-west-1
+
 [profile sandbox]
 role_arn = arn:aws:iam::123456789012:role/Sandbox
 source_profile = personal
@@ -57,6 +66,13 @@ credential_process = aws-vault export --format=json vault
 	sum := sha1.Sum([]byte("sample-co"))
 	os.MkdirAll(f.SSOCache, 0o700)
 	os.WriteFile(filepath.Join(f.SSOCache, hex.EncodeToString(sum[:])+".json"), []byte(`{"expiresAt":"2026-12-16T17:00:00Z"}`), 0o600)
+	loginPath, err := logincreds.StandardCachedTokenFilepath("sample-login", f.LoginCache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(loginPath, []byte(`{"accessToken":{"expiresAt":"2026-12-16T11:00:00Z"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	ps, err := f.Profiles(now)
 	if err != nil {
@@ -66,7 +82,7 @@ credential_process = aws-vault export --format=json vault
 	for _, p := range ps {
 		got[p.Name] = p
 	}
-	if len(ps) != 6 {
+	if len(ps) != 7 {
 		t.Fatalf("profiles: %+v", ps)
 	}
 	if p := got["experiments"]; p.Kind != AWSKindSSO || p.SSORole != "Admin" || !p.SignedIn || p.Expires.Sub(now) != 7*time.Hour || p.Region != "us-east-1" {
@@ -81,8 +97,17 @@ credential_process = aws-vault export --format=json vault
 	if got["personal"].Kind != AWSKindKeys || got["vault"].Kind != AWSKindProcess || got["default"].Kind != AWSKindUnknown {
 		t.Fatalf("kinds: %+v", got)
 	}
-	if exp := now.Add(8 * time.Hour); func() bool { ps, _ := f.Profiles(exp); return ps[1].SignedIn }() {
-		t.Fatal("an expired sign-in reads as signed in")
+	if p := got["console"]; p.Kind != AWSKindLogin || p.Region != "us-west-1" || !p.SignedIn || p.Expires.Sub(now) != time.Hour || p.SSOSession != "" {
+		t.Fatalf("console: %+v", p)
+	}
+	expired, err := f.Profiles(now.Add(8 * time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range expired {
+		if p.SignedIn {
+			t.Errorf("%s still reads as signed in", p.Name)
+		}
 	}
 
 	// Set up SSO adds a session and a profile; it won't overwrite one.
@@ -110,6 +135,69 @@ credential_process = aws-vault export --format=json vault
 	}
 	if got["team"].Kind != AWSKindSSO || got["team"].SSOSession != "team" || got["team"].SignedIn || got["lasagna"].Kind != AWSKindKeys || got["lasagna"].Region != "eu-west-1" {
 		t.Fatalf("after setup: %+v", got)
+	}
+}
+
+type expiredAWSLogin struct{ code types.OAuth2ErrorCode }
+
+func (e expiredAWSLogin) CreateOAuth2Token(context.Context, *signin.CreateOAuth2TokenInput, ...func(*signin.Options)) (*signin.CreateOAuth2TokenOutput, error) {
+	return nil, &types.AccessDeniedException{Error_: e.code, Message: aws.String("sample raw credentials error")}
+}
+
+func TestAWSLoginCredentialErrors(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config")
+	t.Setenv("AWS_CONFIG_FILE", cfgPath)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
+	t.Setenv("AWS_LOGIN_CACHE_DIRECTORY", dir)
+	if err := os.WriteFile(cfgPath, []byte(`[profile console]
+login_session = sample-login
+region = us-east-1
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	token := `{"accessToken":{"accessKeyId":"sample-access-key","secretAccessKey":"sample-secret-key",
+		"sessionToken":"sample-session-token","accountId":"123456789000","expiresAt":"2000-01-01T00:00:00Z"},
+		"clientId":"sample-client-id","refreshToken":"sample-refresh-token","dpopKey":"sample-dpop-key"}`
+	for _, tc := range []struct {
+		name   string
+		token  string
+		code   types.OAuth2ErrorCode
+		signIn bool
+	}{
+		{name: "missing cache", signIn: true},
+		{name: "malformed cache", token: "invalid JSON", signIn: true},
+		{name: "expired session", token: token, code: types.OAuth2ErrorCodeTokenExpired, signIn: true},
+		{name: "password changed", token: token, code: types.OAuth2ErrorCodeUserCredentialsChanged, signIn: true},
+		{name: "insufficient permissions", token: token, code: types.OAuth2ErrorCodeInsufficientPermissions},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "token.json")
+			if tc.token != "" {
+				if err := os.WriteFile(path, []byte(tc.token), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a := stubAWS(t, func(action string, _ url.Values) (int, string) {
+				t.Fatalf("unexpected AWS request: %s", action)
+				return 0, ""
+			})
+			a.Profile = "console"
+			a.Config.Credentials = aws.NewCredentialsCache(logincreds.New(expiredAWSLogin{code: tc.code}, path))
+
+			_, err := a.Check(context.Background())
+			var signIn *AWSSignInError
+			if errors.As(err, &signIn) != tc.signIn {
+				t.Fatalf("wrong sign-in state for error %v", err)
+			}
+			if tc.signIn && (signIn.Kind != AWSKindLogin || !strings.Contains(err.Error(), `aws login --profile "console"`) ||
+				strings.Contains(err.Error(), "cached credentials")) {
+				t.Fatalf("expected an actionable sign-in error: %v", err)
+			}
+			if !tc.signIn && (err == nil || !strings.Contains(err.Error(), "insufficient permissions")) {
+				t.Fatalf("expected a permission error: %v", err)
+			}
+		})
 	}
 }
 
@@ -309,6 +397,109 @@ func TestAWSCreate(t *testing.T) {
 	args := strings.Join(a.SSHArgs("i-0new", SSHLogin{Port: 22, KnownHostsFile: filepath.Join(a.KeyDir, "known_hosts"), HostKeyAlias: "i-0new"}), " ")
 	if !strings.Contains(args, "StrictHostKeyChecking=yes") {
 		t.Fatalf("ssh args: %s", args)
+	}
+}
+
+func awsFirstBootScript(t *testing.T, a *AWS, docker bool) string {
+	t.Helper()
+	data, err := base64.StdEncoding.DecodeString(a.userData("us-east-1", docker, "private", "public"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Run [][]string `json:"runcmd"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(string(data), "#cloud-config\n")), &config); err != nil {
+		t.Fatal(err)
+	}
+	if len(config.Run) == 0 {
+		return ""
+	}
+	if len(config.Run) != 1 || len(config.Run[0]) != 3 || config.Run[0][0] != "sh" || config.Run[0][1] != "-c" {
+		t.Fatalf("unexpected first-boot command: %v", config.Run)
+	}
+	return config.Run[0][2]
+}
+
+func TestAWSDefaultDebianUserDataScope(t *testing.T) {
+	script := awsFirstBootScript(t, &AWS{SSM: true, Arch: "arm64"}, true)
+	for _, want := range []string{
+		"latest/debian_arm64/amazon-ssm-agent.deb",
+		"apt-get -o DPkg::Lock::Timeout=600 install -y -qq docker.io",
+		"usermod -aG docker admin",
+		"systemctl enable --now docker",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("default Debian with SSM and Docker lacks %q", want)
+		}
+	}
+	if strings.Count(script, "apt-get update") != 1 || strings.Contains(script, "sudo") {
+		t.Fatal("only the requested Docker packages belong in the first-boot apt path")
+	}
+	for _, a := range []*AWS{{AMI: "ami-custom"}, {SSHUser: "custom-admin"}} {
+		if got := awsFirstBootScript(t, a, false); got != "" {
+			t.Fatalf("custom machine has unexpected first-boot changes: %s", got)
+		}
+		got := awsFirstBootScript(t, a, true)
+		if want := "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io && usermod -aG docker " + a.sshUser() + " && systemctl enable --now docker\n"; got != want {
+			t.Fatalf("custom machine Docker setup: %s", got)
+		}
+	}
+}
+
+func TestAWSDefaultDebianFirstBoot(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		failReload bool
+	}{{"success", false}, {"failed SSH reload", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write := func(path, content string, mode os.FileMode) {
+				t.Helper()
+				full := filepath.Join(dir, path)
+				if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(full, []byte(content), mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("ssh/sshd_config", "X11Forwarding yes\n", 0o644)
+			write("bin/sshd", "#!/bin/sh\nif [ \"$1\" = -T ]; then printf 'permitrootlogin no\nx11forwarding no\nallowtcpforwarding yes\ndisableforwarding no\n'; fi\n", 0o755)
+			write("bin/apt-get", "#!/bin/sh\nprintf '%s\n' \"$*\" >> \"$APT_LOG\"\n", 0o755)
+			write("bin/systemctl", "#!/bin/sh\nif [ \"$1\" = reload ] && [ \"$FAIL_RELOAD\" = true ]; then exit 1; fi\n", 0o755)
+
+			script := awsFirstBootScript(t, &AWS{}, false)
+			// Only sandbox paths and stubbed service/package commands are used.
+			script = strings.NewReplacer(
+				"/usr/sbin/sshd", filepath.Join(dir, "bin", "sshd"),
+				"/etc/ssh", filepath.Join(dir, "ssh"),
+				"/etc/systemd", filepath.Join(dir, "systemd"),
+				"/run/sshd", filepath.Join(dir, "run", "sshd"),
+			).Replace(script)
+			cmd := exec.Command("/bin/sh", "-c", script)
+			aptLog := filepath.Join(dir, "apt.log")
+			cmd.Env = append(cmd.Environ(), "PATH="+filepath.Join(dir, "bin")+":"+os.Getenv("PATH"),
+				"FAIL_RELOAD="+fmt.Sprint(tc.failReload), "APT_LOG="+aptLog)
+			out, err := cmd.CombinedOutput()
+			if (err != nil) != tc.failReload {
+				t.Fatalf("first boot: %v\n%s", err, out)
+			}
+			ssh, err := os.ReadFile(filepath.Join(dir, "ssh", "sshd_config.d", "00-lasagna.conf"))
+			if tc.failReload {
+				if !os.IsNotExist(err) || !strings.Contains(string(out), "restored SSH configuration") {
+					t.Fatalf("expected SSH rollback: %s %v\n%s", ssh, err, out)
+				}
+			} else if err != nil || string(ssh) != "PermitRootLogin no\nX11Forwarding no\n" {
+				t.Fatalf("SSH defaults: %s %v", ssh, err)
+			}
+			if resolver, err := os.ReadFile(filepath.Join(dir, "systemd", "resolved.conf.d", "90-lasagna.conf")); err != nil || string(resolver) != "[Resolve]\nLLMNR=no\n" {
+				t.Fatalf("resolver defaults: %s %v", resolver, err)
+			}
+			if log, err := os.ReadFile(aptLog); !os.IsNotExist(err) {
+				t.Fatalf("unexpected first-boot apt invocation: %s %v", log, err)
+			}
+		})
 	}
 }
 

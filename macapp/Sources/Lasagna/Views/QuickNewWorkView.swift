@@ -23,10 +23,11 @@ struct QuickNewWorkView: View {
                 .frame(height: editorHeight)
                 .overlay(alignment: .topLeading) {
                     if draft.summary.isEmpty {
-                        Text("What do you need? Or press Return to just start.")
+                        Text("Describe the work, or leave it blank.")
                             .font(.system(size: QuickMetrics.fontSize))
                             .foregroundStyle(Palette.faint)
                             .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
                 }
                 .padding(.horizontal, 20)
@@ -44,11 +45,14 @@ struct QuickNewWorkView: View {
             QuickPills(model: model)
                 .padding(.horizontal, 16)
                 .padding(.top, 14)
+            WorkAgentPicker(draft: draft)
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
             Rectangle().fill(QuickGlass.hairline).frame(height: 1)
                 .padding(.top, 14)
             footer
                 .padding(.horizontal, 20)
-                .frame(height: 34)
+                .frame(height: 40)
         }
         .frame(width: QuickMetrics.width, alignment: .leading)
         .background(QuickGlass.Chrome(radius: QuickMetrics.radius))
@@ -58,20 +62,25 @@ struct QuickNewWorkView: View {
                 .onAppear { onHeight(g.size.height) }
                 .onChange(of: g.size.height) { onHeight(g.size.height) }
         })
+        .task(id: [draft.node, String(model.focusToken)]) { await draft.loadAgents(store.client) }
     }
 
     private var header: some View {
         HStack(spacing: 8) {
-            LasagnaMark()
+            LasagnaMark().accessibilityHidden(true)
             Text("New work").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text2)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             Text(store.settings.newWorkHotKey.display).font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.faint)
+            IconButton(symbol: "xmark", help: "Close (Esc)") { model.perform(.close) }
+                .accessibilityLabel("Close Quick New Work")
         }
     }
 
     private var footer: some View {
         HStack(spacing: 14) {
-            ForEach(QuickKey.hints(everyday: model.draft.everyday), id: \.key) { h in
+            let hints = QuickKey.hints(everyday: model.draft.everyday || !model.draft.hasClaudeControls)
+            ForEach(hints.filter { $0.key != "↩" }, id: \.key) { h in
                 HStack(spacing: 5) {
                     Text(h.key).font(.ui(size: 11, weight: .semibold)).foregroundStyle(Palette.muted)
                     Text(h.label).font(.ui(size: 11)).foregroundStyle(Palette.faint)
@@ -82,6 +91,17 @@ struct QuickNewWorkView: View {
                 ProgressView().controlSize(.mini)
                 Text("Starting…").font(.ui(size: 11)).foregroundStyle(Palette.muted)
             }
+            Button {
+                model.perform(.start(plan: false, open: false))
+            } label: {
+                HStack(spacing: 6) {
+                    Text("Start")
+                    Text("↩").accessibilityHidden(true)
+                }
+            }
+            .buttonStyle(LasagnaButton(kind: .primary))
+            .disabled(!model.draft.canCreate)
+            .help("Start (Return)")
         }
     }
 }
@@ -163,38 +183,42 @@ struct QuickPills: View {
     var body: some View {
         @Bindable var draft = model.draft
         FlowLayout(spacing: 8, lineSpacing: 8) {
-            let everyday = draft.everyday
+            let everyday = draft.everyday || !draft.hasClaudeControls
             if NewWorkSheet.picksMachine(store) {
-            Menu {
-                Button { draft.node = "" } label: { check(draft.node.isEmpty, machineLine("This Mac", node: "")) }
-                ForEach(store.nodes) { n in
-                    Button { draft.node = n.name } label: {
-                        check(draft.node == n.name, n.connected ? machineLine(n.name, node: n.name) : "\(n.name) (offline)")
+                Menu {
+                    Button { draft.node = "" } label: { check(draft.node.isEmpty, machineLine("This Mac", node: "")) }
+                    ForEach(store.nodes) { n in
+                        Button { draft.node = n.name } label: {
+                            check(draft.node == n.name, n.connected ? machineLine(n.name, node: n.name) : "\(n.name) (offline)")
+                        }
+                        .disabled(!n.connected)
                     }
-                    .disabled(!n.connected)
-                }
-            } label: {
-                let hint = store.roomHint(node: draft.node)
-                HStack(spacing: 6) {
-                    Image(systemName: draft.node.isEmpty ? "laptopcomputer" : "desktopcomputer").font(.ui(size: 11))
-                    Text(draft.node.isEmpty ? "This Mac" : draft.node)
-                    if !hint.text.isEmpty {
-                        StatusDot(color: hint.color, size: 5)
-                        Text(hint.text).foregroundStyle(Palette.muted)
+                } label: {
+                    let hint = store.roomHint(node: draft.node)
+                    HStack(spacing: 6) {
+                        Image(systemName: draft.node.isEmpty ? "laptopcomputer" : "desktopcomputer").font(.ui(size: 11))
+                        Text(draft.node.isEmpty ? "This Mac" : draft.node)
+                            .truncationMode(.middle).frame(maxWidth: 220)
+                        if !hint.text.isEmpty {
+                            StatusDot(color: hint.color, size: 5)
+                            Text(hint.text).foregroundStyle(Palette.muted)
+                        }
+                        Image(systemName: "chevron.down").font(.ui(size: 8, weight: .bold)).foregroundStyle(Palette.muted)
                     }
-                    Image(systemName: "chevron.down").font(.ui(size: 8, weight: .bold)).foregroundStyle(Palette.muted)
+                    .quickPill()
                 }
-                .quickPill()
-            }
-            .quickMenu()
+                .quickMenu()
+                .accessibilityLabel("Run on \(draft.node.isEmpty ? "This Mac" : draft.node)")
+                .help(draft.node.isEmpty ? "This Mac" : draft.node)
             }
 
             if !everyday {
-            Button { draft.planMode.toggle() } label: {
-                label("list.bullet.clipboard", "Plan mode").quickPill(on: draft.planMode)
-            }
-            .buttonStyle(.plain)
-            .help("The agent shows you a plan before writing any code")
+                Button { draft.planMode.toggle() } label: {
+                    label("list.bullet.clipboard", "Plan mode").quickPill(on: draft.planMode)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(draft.planMode ? .isSelected : [])
+                .help("The agent shows you a plan before writing any code")
             }
 
             if !everyday && draft.node.isEmpty && store.hasTakePeople {
@@ -217,7 +241,8 @@ struct QuickPills: View {
                     label("sparkles", "Helpers").quickPill(on: draft.useHelpers)
                 }
                 .buttonStyle(.plain)
-                .help("Claude can hand tasks to other models")
+                .accessibilityAddTraits(draft.useHelpers ? .isSelected : [])
+                .help("Claude Code can hand tasks to other models")
             }
 
             if !draft.images.isEmpty {
@@ -226,8 +251,11 @@ struct QuickPills: View {
                     Text(draft.images.count == 1 ? "1 screenshot" : "\(draft.images.count) screenshots")
                     Button { draft.images = [] } label: {
                         Image(systemName: "xmark").font(.ui(size: 9, weight: .bold))
+                            .frame(width: 20, height: 28)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Remove the screenshots")
                     .help("Remove the screenshots")
                 }
                 .quickPill(on: true)
@@ -239,7 +267,7 @@ struct QuickPills: View {
     private func label(_ symbol: String, _ text: String, chevron: Bool = false) -> some View {
         HStack(spacing: 6) {
             Image(systemName: symbol).font(.ui(size: 11))
-            Text(text).lineLimit(1)
+            Text(text).lineLimit(1).frame(maxWidth: 280)
             if chevron {
                 Image(systemName: "chevron.down").font(.ui(size: 8, weight: .bold)).foregroundStyle(Palette.muted)
             }
@@ -318,6 +346,8 @@ struct QuickTextEditor: NSViewRepresentable {
         tv.allowsUndo = true
         tv.drawsBackground = false
         tv.font = .systemFont(ofSize: QuickMetrics.fontSize)
+        tv.setAccessibilityLabel("Work description")
+        tv.setAccessibilityHelp("Leave blank to start a work without a description.")
         tv.textColor = NSColor(Palette.text)
         tv.insertionPointColor = NSColor(Palette.primary)
         tv.textContainerInset = .zero

@@ -39,6 +39,7 @@ struct ScreenFrame: Codable, Equatable {
 struct TerminalPane: View {
     @Environment(AppStore.self) private var store
     let work: Work
+    let recover: (Bool) -> Void
     @State private var ended: String?
     @State private var scrolledBack = false
     @Environment(\.colorScheme) private var scheme
@@ -55,6 +56,19 @@ struct TerminalPane: View {
                               detail: "There's no agent yet, so no terminal. It starts when you press Start.")
                     Button("Start") { store.start(work.id) }
                         .buttonStyle(LasagnaButton(kind: .primary))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if !work.hasClaudeControls && work.status == Status.ended {
+                VStack(spacing: 12) {
+                    EmptyNote(symbol: "terminal", title: "The agent has ended",
+                              detail: work.hasSavedConversation ? "Resume the saved conversation or start fresh in this work." : "This work has no saved conversation ID. You can start a new conversation here.")
+                    Button(work.hasSavedConversation ? "Resume" : "Start Fresh…") { recover(false) }
+                        .buttonStyle(LasagnaButton(kind: .primary))
+                    if work.hasSavedConversation {
+                        Button("Start Fresh…") { recover(true) }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Palette.muted)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {

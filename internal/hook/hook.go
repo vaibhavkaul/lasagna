@@ -26,7 +26,7 @@ func Send(ctx context.Context, socket, workID, event string, stdin io.Reader) er
 		b, _ := io.ReadAll(io.LimitReader(stdin, 1<<20))
 		_ = json.Unmarshal(b, &payload)
 	}
-	return client.Socket(socket).WithContext(ctx).Hook(api.Hook{Work: workID, Event: event, Payload: payload})
+	return client.Socket(socket).WithContext(ctx).Hook(api.Hook{Work: workID, LaunchID: os.Getenv("LASAGNA_LAUNCH_ID"), Event: event, Payload: payload})
 }
 
 // Run is the command. It always exits 0.

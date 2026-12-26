@@ -41,6 +41,61 @@ func runChecks(t *testing.T, name, checks string) {
 	}
 }
 
+func TestAgentSelection(t *testing.T) {
+	runChecks(t, "agent_selection_check.ts", `
+import { activityLabel, agentName, agentReady, agentStatus, belongsToNativeChat, compactAgentName, isClaude, selectedAgent, showTerminal, type Agent } from './agent-selection';
+const eq = (got: unknown, want: unknown) => {
+  if (got !== want) throw new Error(String(got) + ' != ' + String(want));
+};
+const claude: Agent = { id: 'claude', name: 'Claude Code', installed: false, sign_in: 'unknown', chat: true };
+const codex: Agent = { id: 'codex', name: 'Codex', installed: true, sign_in: 'unknown', chat: false };
+const muse: Agent = { id: 'muse', name: 'Muse', installed: true, sign_in: 'signed_out', chat: false };
+const agy: Agent = { id: 'agy', name: 'Antigravity', installed: true, sign_in: 'signed_in', chat: false };
+const local = { default: 'codex', agents: [claude, codex, muse] };
+const remote = { default: 'agy', agents: [agy] };
+eq(selectedAgent(local, ''), codex);
+eq(selectedAgent(local, 'muse'), muse);
+eq(selectedAgent(remote, ''), agy);
+eq(selectedAgent(remote, 'codex'), undefined);
+eq(selectedAgent(null, 'codex'), undefined);
+eq(agentReady(claude), false);
+eq(agentReady(codex), true);
+eq(agentReady(muse), false);
+eq(agentReady(agy), true);
+eq(agentStatus(claude), 'Unavailable');
+eq(agentStatus(codex), 'Sign-in unknown');
+eq(agentStatus(muse), 'Signed out');
+eq(agentStatus(agy), 'Signed in');
+eq(agentName(), 'Claude Code');
+eq(agentName('agy'), 'Antigravity');
+eq(compactAgentName(), 'Claude');
+eq(compactAgentName(''), 'Claude');
+eq(compactAgentName('claude'), 'Claude');
+eq(compactAgentName('codex'), 'Codex');
+eq(compactAgentName('muse'), 'Muse');
+eq(compactAgentName('agy'), 'AGY');
+eq(compactAgentName('custom', 'Custom agent'), 'Custom agent');
+eq(isClaude({}), true);
+eq(showTerminal({}, false), false);
+eq(showTerminal({ agent: 'claude' }, true), true);
+eq(showTerminal({ agent: 'codex' }, false), true);
+eq(showTerminal({ agent: 'codex', status: 'running', native_chat: true }, false), false);
+eq(showTerminal({ agent: 'muse', status: 'running', native_chat: true }, true), true);
+eq(showTerminal({ agent: 'muse', status: 'ended', native_chat: true }, false), true);
+eq(showTerminal({ agent: 'agy', status: 'running', native_chat: true }, false), true);
+eq(belongsToNativeChat('thread-1:12:0', 'thread-1'), true);
+eq(belongsToNativeChat('thread-12:12:0', 'thread-1'), false);
+eq(belongsToNativeChat('thread-1:12:0', 'thread-2'), false);
+eq(belongsToNativeChat(':12:0', ''), false);
+eq(activityLabel({ agent: 'muse', status: 'running', activity: 'active' }), 'Active');
+eq(activityLabel({ agent: 'codex', status: 'running', activity: 'quiet' }), 'Quiet');
+eq(activityLabel({ agent: 'codex', status: 'ended', activity: 'quiet' }), '');
+eq(activityLabel({ agent: 'agy', status: 'queued', activity: 'active' }), '');
+eq(activityLabel({ status: 'working', activity: 'active' }), '');
+console.log('ok');
+`)
+}
+
 // TestWebLogic runs the web UI's page-free rules in node: the app's height
 // while a phone's keyboard is up, where an @mention goes, how approvals and
 // deliveries read, which pair items Send all takes, and the address kept
@@ -49,7 +104,7 @@ func TestWebLogic(t *testing.T) {
 	runChecks(t, "logic_check.ts", `
 import { viewportFrame, mentionQuery, mentionCandidates, mentionRoute, approvalVerb, approvalPlace, approvalTitle, pendingApprovals,
   deliveryLine, pairSendable, pairLabel, pairPlace, pairUnread, mergePairItem, shortLink, markdown, prStacks } from './logic';
-import { keepWork } from './route';
+import { keepDestination } from './route';
 const eq = (got: any, want: any, what: string) => {
   const g = JSON.stringify(got), w = JSON.stringify(want);
   if (g !== w) throw new Error(what + ': ' + g + ' != ' + w);
@@ -124,8 +179,8 @@ eq(markdown('See [a_b_c](https://x.dev/a**b**c) and *\x60x*y\x60*'),
 eq(markdown('**[_why_](https://x.dev)** <b>'), '<p><strong><a href="https://x.dev" target="_blank" rel="noopener"><em>why</em></a></strong> &lt;b&gt;</p>', 'markdown link text');
 eq(markdown('a \u00007\u0000 b'), '<p>a 7 b</p>', 'markdown NUL');
 
-eq(keepWork('?work=mini%3Aw-92fa&login=bad', ''), '/?work=mini%3Aw-92fa', 'keeps the work');
-eq(keepWork('?login=bad', ''), '/', 'nothing to keep');
+eq(keepDestination('?work=mini%3Aw-92fa&login=bad', ''), '/?work=mini%3Aw-92fa', 'keeps the work');
+eq(keepDestination('?login=bad', ''), '/', 'nothing to keep');
 console.log('ok');
 `)
 }

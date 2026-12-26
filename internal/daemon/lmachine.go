@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -31,14 +32,19 @@ import (
 // Cloud Lasagna machines: a box at a provider, or any host in
 // ~/.ssh/config, that agents run on. Its record (<home>/boxes/<id>.json)
 // gets the role "machine" and the stages that bring it up: Install (the
-// build box bootstrap plus tmux, gh, Claude Code and Lasagna), Connect (its
+// build box bootstrap plus tmux, gh, the chosen agent and Lasagna), Connect (its
 // daemon, a tunnel or relay back to this one, and a join), Sign in and
 // Check. Each stage is safe to run again; the runner goes
 // through them in order and stops at the first that needs the person.
 
 // machineRecord is a Lasagna machine's part of its box record.
 type machineRecord struct {
-	Name string `json:"name"`
+	ApplySecurityUpdates bool     `json:"apply_security_updates,omitempty"`
+	Agents               []string `json:"agents,omitempty"`
+	DeveloperTools       []string `json:"developer_tools"`
+	InstalledAgents      []string `json:"installed_agents"`
+	Agent                string   `json:"agent,omitempty"`
+	Name                 string   `json:"name"`
 	// Alias is an SSH host's alias in ~/.ssh/config.
 	Alias string `json:"alias,omitempty"`
 	// Home is the box user's home folder, where its end of the tunnel is.
@@ -141,8 +147,15 @@ func (m *machineRecord) stage(name string) *api.MachineStage {
 	return &m.Stages[len(m.Stages)-1]
 }
 
-func newMachineRecord(name string, sleep int) *machineRecord {
-	m := &machineRecord{Name: name, SleepMinutes: sleep}
+func (m machineRecord) agent() string {
+	if m.Agent == "" {
+		return "claude"
+	}
+	return m.Agent
+}
+
+func newMachineRecord(name string, sleep int, agent string) *machineRecord {
+	m := &machineRecord{Name: name, SleepMinutes: sleep, Agent: agent}
 	for _, st := range api.MachineStages {
 		m.stage(st)
 	}
@@ -223,18 +236,31 @@ func (s *Server) machineProvider(name string) cloud.Provider {
 
 // ---- making a machine ----
 
+// Resolve this once at creation so retries retain the original image policy.
+func securityUpdatesForNewMachine(p cloud.Provider, enabled *bool) bool {
+	a, ok := p.(*cloud.AWS)
+	return ok && a.AMI == "" && a.SSHUser == "" && (enabled == nil || *enabled)
+}
+
 // MakeMachine makes a box a Lasagna machine: one of Lasagna's build boxes
 // (it keeps building for its works), another box in the provider's account
 // (adopted: Lasagna's labels are added), a new box, or a host from
 // ~/.ssh/config. The stages run in the background; GET .../machine follows
 // them.
 func (s *Server) MakeMachine(ctx context.Context, req api.MakeMachine) (api.MachineSetup, error) {
+	// Reject unsupported selections before allocating a box or pinning a key.
+	if api.MachineAgentName(req.Agent) == "" {
+		return api.MachineSetup{}, badRequest("choose claude, muse or codex for remote setup")
+	}
+	if err := validateMachineOptions(req); err != nil {
+		return api.MachineSetup{}, err
+	}
 	sleep := req.SleepMinutes
 	if sleep <= 0 {
 		sleep = api.DefaultSleepMinutes
 	}
 	if req.Provider == cloud.SSHProviderName {
-		return s.addSSHMachine(ctx, req.Alias, req.HostKey)
+		return s.addSSHMachine(ctx, req)
 	}
 	p := s.provider(req.Provider)
 	if p == nil {
@@ -243,15 +269,20 @@ func (s *Server) MakeMachine(ctx context.Context, req api.MakeMachine) (api.Mach
 	if req.New != nil {
 		n := *req.New
 		n.Provider = req.Provider
-		box, err := s.newBox(ctx, n, newMachineRecord("", sleep))
+		machine := configuredMachine("", sleep, req)
+		machine.ApplySecurityUpdates = securityUpdatesForNewMachine(p, req.ApplySecurityUpdates)
+		box, err := s.newBox(ctx, n, machine)
 		if err != nil {
 			return api.MachineSetup{}, err
 		}
-		s.markMachine(p, box.ID, "", sleep)
+		s.markMachine(p, box.ID, "", sleep, req.Agent, true)
 		return s.machineSetup(req.Provider, box.ID), nil
 	}
 	if req.ID == "" {
 		return api.MachineSetup{}, badRequest("which box? give its id, an SSH host alias, or a new box")
+	}
+	if err := s.checkMachineAgent(req.ID, req.Agent); err != nil {
+		return api.MachineSetup{}, err
 	}
 	m, err := p.Get(ctx, req.ID)
 	if err != nil {
@@ -290,17 +321,25 @@ func (s *Server) MakeMachine(ctx context.Context, req api.MakeMachine) (api.Mach
 	if name == "" {
 		name = cloud.CleanName(req.ID)
 	}
-	s.markMachine(p, req.ID, name, sleep)
+	s.markMachine(p, req.ID, name, sleep, req.Agent, false)
 	return s.machineSetup(req.Provider, req.ID), nil
 }
 
+// Retrying setup must not change the installer or sign-in on an existing machine.
+func (s *Server) checkMachineAgent(id, agent string) error {
+	if rec, ok := s.boxRecord(id); ok && rec.Machine != nil && agent != "" && rec.Machine.agent() != agent {
+		return badRequestf("this machine is already set up for %s", api.MachineAgentName(rec.Machine.agent()))
+	}
+	return nil
+}
+
 // markMachine gives a box the machine role (once) and starts its stages.
-func (s *Server) markMachine(p cloud.Provider, id, name string, sleep int) {
+func (s *Server) markMachine(p cloud.Provider, id, name string, sleep int, agent string, newlyCreated bool) {
 	s.upsertBox(id, func(r *boxRecord) {
 		r.Provider = p.Name()
 		r.Role = api.RoleMachine
 		if r.Machine == nil {
-			r.Machine = newMachineRecord(name, sleep)
+			r.Machine = newMachineRecord(name, sleep, agent)
 		}
 		r.Machine.LastBusy = time.Now().Unix()
 	})
@@ -311,7 +350,7 @@ func (s *Server) markMachine(p cloud.Provider, id, name string, sleep int) {
 		_ = lc.SetLifecycle(ctx, id, machineBackstopMinutes, machineLifetime)
 		cancel()
 	}
-	s.kickMachine(id)
+	s.kickMachineForBoot(id, newlyCreated)
 }
 
 // sshConfigAlias checks alias is a host in ~/.ssh/config.
@@ -359,12 +398,16 @@ func (s *Server) SSHHostKey(ctx context.Context, alias string) (api.SSHHostKey, 
 // host key is the one the person confirmed (hostKey), pinned in Lasagna's
 // known_hosts before anything connects; a host whose key Lasagna already
 // pins may leave hostKey empty to keep it.
-func (s *Server) addSSHMachine(ctx context.Context, alias, hostKey string) (api.MachineSetup, error) {
+func (s *Server) addSSHMachine(ctx context.Context, req api.MakeMachine) (api.MachineSetup, error) {
+	alias, hostKey, agent := req.Alias, req.HostKey, req.Agent
 	alias, err := s.sshConfigAlias(alias)
 	if err != nil {
 		return api.MachineSetup{}, err
 	}
 	id := cloud.SSHHostID(alias)
+	if err := s.checkMachineAgent(id, agent); err != nil {
+		return api.MachineSetup{}, err
+	}
 	name := cloud.CleanName(alias)
 	if rec, ok := s.boxRecord(id); !ok || rec.Machine == nil {
 		if s.takenNames(ctx)[name] {
@@ -390,7 +433,7 @@ func (s *Server) addSSHMachine(ctx context.Context, alias, hostKey string) (api.
 	s.upsertBox(id, func(r *boxRecord) {
 		r.Provider, r.Role = cloud.SSHProviderName, api.RoleMachine
 		if r.Machine == nil {
-			r.Machine = newMachineRecord(name, 0)
+			r.Machine = configuredMachine(name, 0, req)
 		}
 		r.Machine.Alias = alias
 	})
@@ -416,6 +459,10 @@ func (s *Server) machineRuns() *machineRuns {
 // kickMachine runs a machine's stages in the background, once at a time;
 // a kick while they run makes them run again after.
 func (s *Server) kickMachine(id string) {
+	s.kickMachineForBoot(id, false)
+}
+
+func (s *Server) kickMachineForBoot(id string, newlyCreated bool) {
 	mr := s.machineRuns()
 	mr.mu.Lock()
 	if mr.running[id] {
@@ -427,7 +474,8 @@ func (s *Server) kickMachine(id string) {
 	mr.mu.Unlock()
 	go func() {
 		for {
-			s.runMachine(id)
+			s.runMachine(id, newlyCreated)
+			newlyCreated = false
 			mr.mu.Lock()
 			if !mr.again[id] {
 				delete(mr.running, id)
@@ -449,7 +497,7 @@ func (s *Server) machineRunning(id string) bool {
 
 // runMachine goes through a machine's stages in order, running each that
 // isn't done, and stops at the first that fails or needs the person.
-func (s *Server) runMachine(id string) {
+func (s *Server) runMachine(id string, newlyCreated bool) {
 	rec, ok := s.boxRecord(id)
 	if !ok || !rec.isMachine() {
 		return
@@ -459,7 +507,7 @@ func (s *Server) runMachine(id string) {
 		// An asleep machine's stages run again once something wakes it.
 		return
 	}
-	if err := s.waitRunning(p, id); err != nil {
+	if err := s.waitRunning(p, id, newlyCreated); err != nil {
 		s.setStage(id, api.StageInstall, func(st *api.MachineStage) {
 			st.State, st.Error = api.StageFailed, err.Error()
 		})
@@ -496,12 +544,11 @@ func (s *Server) runMachine(id string) {
 
 // waitRunning waits for a box to run (a new one booting); a stopped one is
 // woken.
-func (s *Server) waitRunning(p cloud.Provider, id string) error {
+func (s *Server) waitRunning(p cloud.Provider, id string, newlyCreated bool) error {
 	deadline := time.Now().Add(bootTimeout)
+	get := bootLookup(p, id, newlyCreated)
 	for {
-		ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
-		m, err := p.Get(ctx, id)
-		cancel()
+		m, err := get()
 		switch {
 		case err == nil && m.State == cloud.Running:
 			return nil
@@ -544,10 +591,17 @@ func (s *Server) machineInstall(p cloud.Provider, id string) error {
 		st.State, st.Step, st.Error, st.LogTail = api.StageRunning, "starting", "", ""
 	})
 	claudeV := ""
-	if ci := s.claudeInstall(); ci != nil {
-		claudeV = strings.Fields(ci.Version + " ")[0]
+	selected := rec.machine().selectedAgents()
+	if slices.Contains(selected, "claude") {
+		if ci := s.claudeInstall(); ci != nil {
+			claudeV, _, _ = strings.Cut(strings.TrimSpace(ci.Version), " ")
+		}
 	}
-	script := cloud.BootstrapWith(rec.Needs, cloud.MachineSteps(s.Version, claudeV))
+	bootstrap := cloud.MachineBootstrap
+	if rec.Machine.ApplySecurityUpdates {
+		bootstrap = cloud.MachineBootstrapWithSecurity
+	}
+	script := bootstrap(rec.Needs, s.Version, claudeV, selected, rec.Machine.DeveloperTools)
 	run := func(cmd string, t time.Duration) (cloud.Result, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), t+30*time.Second)
 		defer cancel()
@@ -601,6 +655,9 @@ func (s *Server) machineInstall(p cloud.Provider, id string) error {
 		}
 		versions := strings.TrimSpace(chk.Output)
 		s.updateBox(id, func(r *boxRecord) {
+			if r.Machine != nil {
+				r.Machine.InstalledAgents = selected
+			}
 			// It's a build box's install too.
 			r.Phase, r.Verified, r.Versions, r.Error, r.LogTail = api.PhaseReady, true, versions, "", ""
 		})
@@ -683,13 +740,15 @@ func (s *Server) machineConnect(p cloud.Provider, id string) error {
 	if err := s.ensureBinary(ctx, p, id); err != nil {
 		return s.failStage(id, api.StageConnect, err, "")
 	}
-	if _, err := s.boxSSH(ctx, p, id, cloud.MachineSetup, nil); err != nil {
+	if _, err := s.boxSSH(ctx, p, id, cloud.MachineSetupScript(rec.Machine.agent()), nil); err != nil {
 		return s.failStage(id, api.StageConnect, fmt.Errorf("setting up Lasagna on it: %w", err), "")
 	}
 	// Claude Code's first-run questions (theme, trust) would stop every
 	// agent's pane until someone answered them in a terminal.
-	if err := s.skipClaudeOnboarding(ctx, p, id); err != nil {
-		return s.failStage(id, api.StageConnect, fmt.Errorf("setting up Claude Code on it: %w", err), "")
+	if rec.Machine.hasAgent("claude") {
+		if err := s.skipClaudeOnboarding(ctx, p, id); err != nil {
+			return s.failStage(id, api.StageConnect, fmt.Errorf("setting up Claude Code on it: %w", err), "")
+		}
 	}
 	step("starting its daemon")
 	out, err := s.boxSSH(ctx, p, id, cloud.DaemonScript(legacy), nil)
@@ -811,7 +870,7 @@ func (s *Server) machineSetup(provider, id string) api.MachineSetup {
 		return out
 	}
 	m := *rec.Machine
-	out.Name, out.Node = m.Name, m.Name
+	out.Agent, out.Name, out.Node = m.agent(), m.Name, m.Name
 	for _, name := range api.MachineStages {
 		st := *m.stage(name)
 		if st.State == api.StageRunning && !s.machineRunning(id) && name != api.StageSignIn {
@@ -825,7 +884,8 @@ func (s *Server) machineSetup(provider, id string) api.MachineSetup {
 	out.TransportUp, out.TransportError = s.transportUp(id), s.transportError(id)
 	out.SleepMinutes, out.Asleep, out.LastBusy = m.SleepMinutes, m.Asleep, m.LastBusy
 	out.CanSleep = provider != cloud.SSHProviderName
-	out.SignIn = s.signInView(id, m.SignIn)
+	out.InstalledAgents = m.InstalledAgents
+	out.SignIn = s.signInView(id, m.agent(), m.SignIn, m.InstalledAgents...)
 	out.Checks = m.Checks
 	return out
 }
@@ -904,10 +964,15 @@ func mergeMachines(list []api.Machine) []api.Machine {
 
 func (s *Server) machineRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("POST /machines/lasagna", guard(s.makeMachineHandler))
+	// Older daemons ignore new JSON fields. An explicit agent must never
+	// accidentally provision a Claude machine on one of those daemons.
+	mux.HandleFunc("POST /machines/lasagna/agent", guard(s.makeMachineHandler))
+	mux.HandleFunc("POST /machines/lasagna/options", guard(s.makeMachineHandler))
 	mux.HandleFunc("GET /machines/adoptable", guard(s.adoptableHandler))
 	mux.HandleFunc("GET /machines/ssh-hosts", guard(s.sshHostsHandler))
 	mux.HandleFunc("POST /machines/ssh-hosts/hostkey", guard(s.sshHostKeyHandler))
 	base := "/machines/cloud/{provider}/{id}/machine"
+	mux.HandleFunc("POST "+base+"/agents", guard(s.machineAgentHandler))
 	mux.HandleFunc("GET "+base, guard(s.machineSetupHandler))
 	mux.HandleFunc("POST "+base+"/resume", guard(s.machineResumeHandler))
 	mux.HandleFunc("POST "+base+"/wake", guard(s.machineWakeHandler))
@@ -916,6 +981,8 @@ func (s *Server) machineRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) 
 	mux.HandleFunc("GET "+base+"/signin", guard(s.signInStatusHandler))
 	mux.HandleFunc("POST "+base+"/signin/github", guard(s.signInHandler("github")))
 	mux.HandleFunc("POST "+base+"/signin/claude", guard(s.signInHandler("claude")))
+	mux.HandleFunc("POST "+base+"/signin/codex", guard(s.signInHandler("codex")))
+	mux.HandleFunc("POST "+base+"/signin/muse", guard(s.signInHandler("muse")))
 	mux.HandleFunc("POST "+base+"/signin/claude/code", guard(s.claudeCodeHandler))
 	mux.HandleFunc("POST "+base+"/check", guard(s.machineCheckHandler))
 	mux.HandleFunc("POST "+base+"/check/fix", guard(s.machineFixHandler))

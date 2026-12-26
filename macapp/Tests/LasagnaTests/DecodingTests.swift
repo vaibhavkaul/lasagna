@@ -119,6 +119,27 @@ final class DecodingTests: XCTestCase {
         XCTAssertNil(obj["hold"])
     }
 
+    func testNativeModelCurrentLabelAndTerminalFallback() throws {
+        let known = #"{"agent_session_id":"conversation","current":"gpt-5.4","choices":[{"id":"gpt-5.4","label":"GPT-5.4"}]}"#
+        let models = try JSON.decoder.decode(NativeModels.self, from: Data(known.utf8))
+        XCTAssertEqual(models.agentSessionId, "conversation")
+        XCTAssertEqual(models.current, "gpt-5.4")
+        XCTAssertEqual(models.currentLabel, "GPT-5.4")
+        XCTAssertNil(models.terminal)
+
+        let fallback = #"{"agent_session_id":"","current":"custom-model","choices":[],"terminal":true}"#
+        let unsupported = try JSON.decoder.decode(NativeModels.self, from: Data(fallback.utf8))
+        XCTAssertEqual(unsupported.agentSessionId, "")
+        XCTAssertEqual(unsupported.currentLabel, "custom-model")
+        XCTAssertEqual(unsupported.terminal, true)
+    }
+
+    func testNativeModelSelectionIncludesBlankSession() throws {
+        let selection = NativeModels.Selection(agentSessionId: "", model: "gpt-5.4")
+        let wire = try XCTUnwrap(JSONSerialization.jsonObject(with: JSON.encoder.encode(selection)) as? [String: String])
+        XCTAssertEqual(wire, ["agent_session_id": "", "model": "gpt-5.4"])
+    }
+
     func testConfig() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

@@ -27,7 +27,6 @@ extension AppStore {
     }
 
     func openTeammates(login: String? = nil) {
-        showWorkflows = false
         showTeammates = true
         openTeammate = login
         Task { await loadTeammates() }

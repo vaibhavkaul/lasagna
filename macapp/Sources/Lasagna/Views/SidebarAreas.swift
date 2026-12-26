@@ -335,7 +335,7 @@ struct AreaEditor: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text("Name").font(.ui(size: 11)).foregroundStyle(Palette.muted)
-                TextField("", text: $name, prompt: Text("Billing release, Infra, Personal...").foregroundStyle(Palette.faint))
+                TextField("Name", text: $name, prompt: Text("Billing release, Infra, Personal...").foregroundStyle(Palette.faint))
                     .textFieldStyle(.plain)
                     .font(.ui(size: 14))
                     .focused($focused)
@@ -349,11 +349,11 @@ struct AreaEditor: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Colour").font(.ui(size: 11)).foregroundStyle(Palette.muted)
-                // Spread across the editor's width, however narrow the
-                // sidebar is.
-                HStack(spacing: 0) {
-                    ForEach(Array(AreaColor.all.enumerated()), id: \.element.hex) { i, c in
-                        if i > 0 { Spacer(minLength: 2) }
+                // Wrap the colours when the sidebar is narrow.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 28, maximum: 34), spacing: 2, alignment: .leading)],
+                          alignment: .leading, spacing: 4) {
+                    ForEach(Array(AreaColor.all.enumerated()), id: \.element.hex) { entry in
+                        let c = entry.element
                         Button { color = c.hex } label: {
                             Circle()
                                 .fill(AreaColor.color(c.hex))

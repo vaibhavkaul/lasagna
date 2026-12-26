@@ -16,12 +16,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/credentials/logincreds"
+
 	"github.com/vaibhavkaul/lasagna/internal/fsutil"
 )
 
 // AWS profile kinds: how a profile signs in.
 const (
 	AWSKindSSO     = "sso"
+	AWSKindLogin   = "login"
 	AWSKindKeys    = "keys"
 	AWSKindRole    = "role"
 	AWSKindProcess = "process"
@@ -34,6 +37,7 @@ type AWSFiles struct {
 	Config      string // ~/.aws/config, or AWS_CONFIG_FILE
 	Credentials string // ~/.aws/credentials, or AWS_SHARED_CREDENTIALS_FILE
 	SSOCache    string // ~/.aws/sso/cache
+	LoginCache  string // AWS_LOGIN_CACHE_DIRECTORY; empty uses the SDK default
 }
 
 // DefaultAWSFiles are the files the AWS CLI and SDK use, with the same
@@ -44,6 +48,7 @@ func DefaultAWSFiles() AWSFiles {
 		Config:      filepath.Join(home, ".aws", "config"),
 		Credentials: filepath.Join(home, ".aws", "credentials"),
 		SSOCache:    filepath.Join(home, ".aws", "sso", "cache"),
+		LoginCache:  os.Getenv("AWS_LOGIN_CACHE_DIRECTORY"),
 	}
 	if v := os.Getenv("AWS_CONFIG_FILE"); v != "" {
 		f.Config = v
@@ -60,11 +65,12 @@ type AWSProfile struct {
 	Kind   string
 	Region string
 	// SSO: the session (or the legacy start URL) and the role it signs in
-	// as; SignedIn says a cached sign-in is good until Expires.
+	// as.
 	SSOSession string
 	SSORole    string
-	SignedIn   bool
-	Expires    time.Time
+	// SignedIn and Expires describe the cached token for browser profiles.
+	SignedIn bool
+	Expires  time.Time
 	// Role: the role's name and the profile (or credential source) it's
 	// assumed through.
 	RoleName string
@@ -109,7 +115,7 @@ func readINI(path string) (iniFile, error) {
 }
 
 // Profiles lists every profile in the config and credentials files, with
-// how it signs in, its region and, for SSO, whether it's signed in now.
+// its sign-in method, region and any current browser sign-in cache.
 func (f AWSFiles) Profiles(now time.Time) ([]AWSProfile, error) {
 	cfg, err := readINI(f.Config)
 	if err != nil {
@@ -166,6 +172,10 @@ func (f AWSFiles) Profiles(now time.Time) ([]AWSProfile, error) {
 				p.Expires = exp
 				p.SignedIn = exp.After(now)
 			}
+		case kv["login_session"] != "" && (kv["aws_access_key_id"] == "" || kv["aws_secret_access_key"] == ""):
+			p.Kind = AWSKindLogin
+			p.Expires = f.loginExpiry(kv["login_session"])
+			p.SignedIn = p.Expires.After(now)
 		case kv["credential_process"] != "":
 			p.Kind = AWSKindProcess
 		case kv["aws_access_key_id"] != "":
@@ -199,6 +209,29 @@ func (f AWSFiles) ssoExpiry(key string) (time.Time, bool) {
 		}
 	}
 	return time.Time{}, false
+}
+
+// loginExpiry reports the expiry of the cached access token. The SDK may be
+// able to refresh that token, so the profile's health check decides whether
+// a browser sign-in is required.
+func (f AWSFiles) loginExpiry(session string) time.Time {
+	path, err := logincreds.StandardCachedTokenFilepath(session, f.LoginCache)
+	if err != nil {
+		return time.Time{}
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return time.Time{}
+	}
+	var tok struct {
+		AccessToken struct {
+			ExpiresAt time.Time `json:"expiresAt"`
+		} `json:"accessToken"`
+	}
+	if json.Unmarshal(b, &tok) != nil {
+		return time.Time{}
+	}
+	return tok.AccessToken.ExpiresAt
 }
 
 // AWSSSOSetup is what "Set up SSO" asks for: the company's start URL and
@@ -362,12 +395,19 @@ func writeKeep(path, content string) error {
 	return fsutil.WriteFile(path, []byte(content), mode)
 }
 
-// AWSSignInCommand is `aws sso login --profile <profile>`, which opens the
-// browser on this Mac. The caller starts it and reads its output, which
-// carries the URL and code to use if no browser opens.
-func AWSSignInCommand(ctx context.Context, profile string) (*exec.Cmd, error) {
+// AWSSignInCommand opens the AWS sign-in page in the browser on this Mac.
+func AWSSignInCommand(ctx context.Context, profile, kind string) (*exec.Cmd, error) {
 	if !awsNameRe.MatchString(profile) {
 		return nil, errors.New("no such profile")
+	}
+	var args []string
+	switch kind {
+	case AWSKindLogin:
+		args = []string{"login"}
+	case AWSKindSSO:
+		args = []string{"sso", "login"}
+	default:
+		return nil, errors.New("this AWS profile doesn't use browser sign-in")
 	}
 	bin, err := exec.LookPath("aws")
 	if err != nil {
@@ -382,5 +422,5 @@ func AWSSignInCommand(ctx context.Context, profile string) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, errors.New("the AWS CLI isn't installed; get it at https://aws.amazon.com/cli/")
 	}
-	return exec.CommandContext(ctx, bin, "sso", "login", "--profile", profile), nil
+	return exec.CommandContext(ctx, bin, append(args, "--profile", profile)...), nil
 }

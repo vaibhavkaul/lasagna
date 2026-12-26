@@ -425,7 +425,7 @@ func TestBootstrapQuotesSkippedNames(t *testing.T) {
 func TestMachineStepsPinInstallScript(t *testing.T) {
 	all := func(v string) string {
 		var b strings.Builder
-		for _, s := range MachineSteps(v, "") {
+		for _, s := range MachineSteps(v, "", "") {
 			b.WriteString(s.Script)
 		}
 		return b.String()
@@ -435,5 +435,192 @@ func TestMachineStepsPinInstallScript(t *testing.T) {
 	}
 	if got := all("v1.2.3-dev.4"); strings.Contains(got, "install.sh | LASAGNA_VERSION") {
 		t.Fatalf("test build steps install a release:\n%s", got)
+	}
+}
+
+func TestMachineAgentInstall(t *testing.T) {
+	for _, tc := range []struct {
+		agent, cli, url, claudeVersion, verifyInstaller string
+	}{
+		{"", "claude", "https://claude.ai/install.sh", "2.1.89", `test "$*" = 2.1.89`},
+		{"claude", "claude", "https://claude.ai/install.sh", "$(exit 91)", `test "$#" -eq 0`},
+		{"muse", "muse", "https://dev.meta.ai/install.sh", "2.1.89", `test "$#" -eq 0
+test "$MUSE_LOGIN" = 0
+test "$MUSE_INSTALL_DIR" = "$HOME/.local/bin"`},
+		{"codex", "codex", "https://chatgpt.com/codex/install.sh", "2.1.89", `test "$#" -eq 0
+test "$CODEX_NON_INTERACTIVE" = 1
+test "$CODEX_INSTALL_DIR" = "$HOME/.local/bin"`},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			home := t.TempDir()
+			bin := filepath.Join(home, "bin")
+			if err := os.Mkdir(bin, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeScript := func(path, body string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte("#!/bin/sh\nset -eu\n"+body+"\n"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeScript(filepath.Join(bin, tc.cli), "exit 1")
+			writeScript(filepath.Join(bin, "curl"), `
+test "$6" = "$WANT_URL"
+echo "$5" >> "$HOME/downloads"
+cp "$HOME/installer" "$5"
+test "${DOWNLOAD_FAIL:-0}" = 0
+`)
+			installer := filepath.Join(home, "installer")
+			writeScript(installer, tc.verifyInstaller+`
+mkdir -p "$HOME/.local/bin"
+cat > "$HOME/.local/bin/$AGENT" <<'CLI'
+#!/bin/sh
+test "$1" = --version || exit 1
+printf '%s 1.2.3\n' "$AGENT"
+CLI
+chmod +x "$HOME/.local/bin/$AGENT"
+`)
+			steps := MachineSteps("dev", tc.claudeVersion, tc.agent)
+			script := steps[len(steps)-1].Script
+			run := func(env ...string) (string, error) {
+				cmd := exec.Command("sh", "-eu", "-c", script)
+				cmd.Env = append([]string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin", "AGENT=" + tc.cli, "WANT_URL=" + tc.url}, env...)
+				out, err := cmd.CombinedOutput()
+				return strings.TrimSpace(string(out)), err
+			}
+			if out, err := run("DOWNLOAD_FAIL=1"); err == nil || !strings.Contains(out, "Could not download the agent installer") {
+				t.Fatalf("failed download: %q, %v", out, err)
+			}
+			if _, err := os.Stat(filepath.Join(home, ".local", "bin", tc.cli)); !os.IsNotExist(err) {
+				t.Fatalf("executed the installer after a failed download: %v", err)
+			}
+			for range 2 {
+				if out, err := run(); err != nil || out != tc.cli+" 1.2.3" {
+					t.Fatalf("installed version: %q, %v", out, err)
+				}
+			}
+			downloads, err := os.ReadFile(filepath.Join(home, "downloads"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			paths := strings.Fields(string(downloads))
+			if len(paths) != 2 {
+				t.Fatalf("expected one failed download and one successful download, got %d", len(paths))
+			}
+			for _, path := range paths {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("installer file left at %q: %v", path, err)
+				}
+			}
+		})
+	}
+	for _, agent := range []string{"agy", "$(exit 0)"} {
+		steps := MachineSteps("dev", "", agent)
+		cmd := exec.Command("sh", "-eu", "-c", steps[len(steps)-1].Script)
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "A remote machine requires") {
+			t.Fatalf("unsupported agent %q: %q, %v", agent, out, err)
+		}
+	}
+}
+
+func TestMachineSignOut(t *testing.T) {
+	for _, tc := range []struct {
+		agent, logout string
+	}{
+		{"", "claude auth logout"},
+		{"claude", "claude auth logout"},
+		{"muse", "muse logout"},
+		{"codex", "codex logout"},
+		{"agy", ""},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			home := t.TempDir()
+			for _, dir := range []string{".local/bin", ".lasagna", ".claude"} {
+				if err := os.MkdirAll(filepath.Join(home, dir), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, cli := range []string{"gh", "claude", "muse", "codex", "agy"} {
+				script := "#!/bin/sh\nprintf '%s %s\\n' '" + cli + "' \"$*\" >> \"$HOME/calls\"\nexit 1\n"
+				if err := os.WriteFile(filepath.Join(home, ".local", "bin", cli), []byte(script), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			creds := []string{".lasagna/env", ".lasagna/node.pem", ".claude/.credentials.json"}
+			for _, file := range creds {
+				if err := os.WriteFile(filepath.Join(home, file), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.Command("sh", "-eu", "-c", MachineSignOutScript(tc.agent))
+			cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+			if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "signed out" {
+				t.Fatalf("sign out: %q, %v", out, err)
+			}
+			calls, err := os.ReadFile(filepath.Join(home, "calls"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "gh auth logout -h github.com"
+			if tc.logout != "" {
+				want += "\n" + tc.logout
+			}
+			if got := strings.TrimSpace(string(calls)); got != want {
+				t.Errorf("logout commands: %q, want %q", got, want)
+			}
+			for _, file := range creds {
+				_, err := os.Stat(filepath.Join(home, file))
+				if file == ".claude/.credentials.json" && tc.logout != "claude auth logout" {
+					if err != nil {
+						t.Errorf("preserving %s: %v", file, err)
+					}
+				} else if !os.IsNotExist(err) {
+					t.Errorf("removing %s: %v", file, err)
+				}
+			}
+		})
+	}
+}
+
+func TestMachineSetupUsesSelectedAgentForNewConfig(t *testing.T) {
+	for _, tc := range []struct{ agent, flag string }{
+		{"", ""}, {"claude", ""}, {"muse", " --agent muse"}, {"codex", " --agent codex"},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			home := filepath.Join(t.TempDir(), "remote user")
+			bin := filepath.Join(home, ".local", "bin")
+			if err := os.MkdirAll(bin, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			script := `#!/bin/sh
+set -eu
+case "$1" in
+  setup)
+    printf '%s\n' "$*" >> "$HOME/setup-calls"
+    mkdir -p "$HOME/.lasagna"
+    touch "$HOME/.lasagna/config.yaml"
+    ;;
+  version) echo "lasagna 1.2.3" ;;
+  *) exit 1 ;;
+esac
+`
+			if err := os.WriteFile(filepath.Join(bin, "lasagna"), []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				cmd := exec.Command("sh", "-eu", "-c", MachineSetupScript(tc.agent))
+				cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+				if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "lasagna 1.2.3" {
+					t.Fatalf("machine setup: %q, %v", out, err)
+				}
+			}
+			calls, err := os.ReadFile(filepath.Join(home, "setup-calls"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := strings.TrimSpace(string(calls)), "setup --code-folder "+filepath.Join(home, MachineWorkdir)+tc.flag; got != want {
+				t.Errorf("setup calls: %q, want %q", got, want)
+			}
+		})
 	}
 }

@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// A cloud Lasagna machine's page in Settings > Machines: what it is, the
+// A cloud Lasagna machine's page on the Machines page: what it is, the
 // stages that bring it up (with the sign-in cards when they wait on the
 // person), sleeping and waking, and Destroy.
 
@@ -78,7 +78,7 @@ struct MachineStageList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(stages) { st in
-                StageRow(stage: st, transport: setup.transport, now: st.id == setup.current?.id)
+                StageRow(stage: st, agent: setup.selectedAgent, transport: setup.transport, now: st.id == setup.current?.id)
             }
         }
     }
@@ -91,6 +91,7 @@ struct MachineStageList: View {
 
 struct StageRow: View {
     let stage: MachineStage
+    let agent: RemoteMachineAgent
     var transport: String?
     var now = false
 
@@ -98,7 +99,7 @@ struct StageRow: View {
         HStack(alignment: .top, spacing: 10) {
             icon.frame(width: 18, height: 18).padding(.top, 1)
             VStack(alignment: .leading, spacing: 2) {
-                Text(CloudMachineFormat.stageTitle(stage.name))
+                Text(CloudMachineFormat.stageTitle(stage.name, agent: agent))
                     .font(.ui(size: 13, weight: now ? .semibold : .regular))
                     .foregroundStyle(stage.state == StageState.pending ? Palette.muted : Palette.text)
                 Text(line)
@@ -150,7 +151,7 @@ struct StageRow: View {
 
 // MARK: - The machine page
 
-/// A cloud Lasagna machine in Settings > Machines.
+/// A cloud Lasagna machine on the Machines page.
 struct LasagnaMachineCard: View {
     @Environment(AppStore.self) private var store
     let machine: Machine
@@ -165,7 +166,7 @@ struct LasagnaMachineCard: View {
     private var waking: Bool { store.wakingMachines.contains(machine.name) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 20) {
             header
             if box.isDestroying {
                 destroying
@@ -176,26 +177,37 @@ struct LasagnaMachineCard: View {
                             .font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
                         MachineStageList(setup: setup)
                     }
-                    .padding(12)
-                    .surface(Palette.canvas, radius: 12)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .surface()
                 }
                 if let failed = setup.failed { failure(failed) }
-                if needsSignIn(setup) {
-                    MachineSignInSection(name: machine.name, box: box, signIns: setup.signin,
+                if setup.ready {
+                    readyFacts(setup)
+                    if canManageAgents(setup), setup.signin.github.isKnown, !setup.signin.github.isSignedIn {
+                        MachineSignInSection(name: machine.name, box: box, scope: .github, signIns: setup.signin,
+                                             expired: setup.signin.github.state == SignInState.signedOut, live: live)
+                    }
+                    MachineAgentsSection(name: machine.name, box: box, setup: setup, connected: canManageAgents(setup), live: live)
+                } else if needsSignIn(setup) {
+                    MachineSignInSection(name: machine.name, box: box, scope: .setup(setup.selectedAgent), signIns: setup.signin,
                                          expired: setup.stage(StageName.signIn)?.state == StageState.done, live: live)
                 }
                 checks(setup)
-                if setup.ready { readyFacts(setup) }
                 sleepSection(setup)
             }
-            actions
-            if let error = action.error ?? box.actionError, !error.isEmpty {
-                ErrorText(error)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Actions").font(.ui(size: 14, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                actions
+                if let error = action.error ?? box.actionError, !error.isEmpty {
+                    ErrorText(error)
+                }
             }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .surface()
         }
-        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .surface(Palette.canvas, radius: 12)
         .confirmationDialog(isSSH ? "Forget \(machine.name)?" : "Destroy \(machine.name)?", isPresented: $confirmDestroy) {
             Button(isSSH ? "Sign out and forget" : "Sign out and destroy", role: .destructive) { act { try await store.client.cloudMachine(box, "delete") } }
         } message: {
@@ -210,7 +222,7 @@ struct LasagnaMachineCard: View {
 
     /// What Destroy says: it signs the box out first.
     static func destroyMessage(box: CloudBox, works: Int) -> String {
-        let signOut = "Lasagna signs it out of GitHub and Claude first."
+        let signOut = "Lasagna signs it out of GitHub and its configured agents first."
         let worksLine = works == 0 ? "" : works == 1 ? " Its 1 work leaves this Mac's list." : " Its \(works) works leave this Mac's list."
         if box.provider == "ssh" {
             return signOut + " Then it forgets the host; the server itself isn't touched." + worksLine
@@ -221,35 +233,39 @@ struct LasagnaMachineCard: View {
     private var worksHere: Int { store.state.works.filter { $0.node == machine.name }.count }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Image(systemName: "cloud").font(.ui(size: 13)).foregroundStyle(Palette.node)
-                Text(machine.name).font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(machine.name)
+                .font(.ui(size: 24, weight: .bold)).foregroundStyle(Palette.text)
+                .lineLimit(2).truncationMode(.middle).help(machine.name)
+                .accessibilityAddTraits(.isHeader)
+            ChipFlow(spacing: 8) {
+                Text("Lasagna machine")
                 ProviderChip(provider: box.provider)
-                Text("Lasagna machine").font(.ui(size: 11, weight: .medium)).foregroundStyle(Palette.muted)
-                    .padding(.horizontal, 7).frame(height: 18).background(Palette.raised, in: Pill())
-                Spacer()
                 HStack(spacing: 6) {
-                    if waking || box.isDestroying || (setup.map { $0.current?.state == StageState.running } ?? false) {
+                    if waking || box.isDestroying || setup?.current?.state == StageState.running {
                         ProgressView().controlSize(.mini)
                     } else {
                         StatusDot(color: CloudMachineFormat.dot(box).color)
                     }
-                    Text(CloudMachineFormat.status(box, waking: waking)).lineLimit(1)
+                    Text(CloudMachineFormat.status(box, waking: waking))
                 }
-                .font(.ui(size: 12)).foregroundStyle(Palette.text2)
-            }
-            HStack(spacing: 14) {
+                .foregroundStyle(Palette.text2)
+                .fixedSize()
                 if !isSSH {
-                    Label("\(box.vcpu) vCPU · \(box.memoryGib) GiB · \(box.diskGib) GiB disk", systemImage: "cpu")
-                    Label(CloudMachineFormat.perHourAwake(box.pricePerHour), systemImage: "dollarsign.circle")
-                    if !CloudFormat.soFar(box.costSoFar).isEmpty { Text(CloudFormat.soFar(box.costSoFar)).foregroundStyle(Palette.faint) }
-                } else {
-                    Label("A host from ~/.ssh/config", systemImage: "terminal")
+                    Text(CloudMachineFormat.perHourAwake(box.pricePerHour))
+                    let cost = CloudFormat.soFar(box.costSoFar)
+                    if !cost.isEmpty { Text(cost) }
                 }
             }
-            .font(.ui(size: 12)).foregroundStyle(Palette.muted)
-            if let sync = box.sync, let works = sync.works, !works.isEmpty {
+            .font(.ui(size: 13)).foregroundStyle(Palette.muted)
+            if isSSH {
+                Label("Host from ~/.ssh/config", systemImage: "terminal")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+            } else {
+                Label(CloudFormat.size(box), systemImage: "cpu")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+            }
+            if let works = box.sync?.works, !works.isEmpty {
                 Text("It keeps building for \(works.count == 1 ? "its work" : "its \(works.count) works"), and agents run on it too.")
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted)
             }
@@ -264,20 +280,20 @@ struct LasagnaMachineCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Destroying \(machine.name)")
                     .font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
-                Text("Signing it out of GitHub and Claude, then deleting the box at \(CloudMachineFormat.provider(box.provider)). This carries on if you leave this page; the machine disappears from the list when it's gone.")
+                Text("Signing it out of GitHub and its configured agents, then deleting the box at \(CloudMachineFormat.provider(box.provider)). This carries on if you leave this page; the machine disappears from the list when it's gone.")
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(12)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .surface(Palette.dangerSurface.opacity(0.5), radius: 10)
+        .surface(Palette.card, stroke: Palette.danger.opacity(0.3))
     }
 
     /// The first stage that failed: why, the end of its output, and Retry.
     private func failure(_ st: MachineStage) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("\(CloudMachineFormat.stageTitle(st.name)) failed", systemImage: "exclamationmark.triangle.fill")
+            Label("\(CloudMachineFormat.stageTitle(st.name, agent: box.selectedAgent)) failed", systemImage: "exclamationmark.triangle.fill")
                 .font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.danger)
             if let e = st.error, !e.isEmpty {
                 Text(e).font(.ui(size: 12)).foregroundStyle(Palette.text2).textSelection(.enabled)
@@ -299,9 +315,9 @@ struct LasagnaMachineCard: View {
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted)
             }
         }
-        .padding(12)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .surface(Palette.dangerSurface.opacity(0.5), radius: 10)
+        .surface(Palette.card, stroke: Palette.danger.opacity(0.3))
     }
 
     /// The sign-in cards show while the stage waits, and again whenever a
@@ -311,20 +327,25 @@ struct LasagnaMachineCard: View {
         guard let st = s.stage(StageName.signIn) else { return false }
         if st.state == StageState.waiting { return true }
         let out = { (i: SignIn) in i.isKnown && !i.isSignedIn }
-        return st.state == StageState.done && s.connected && (out(s.signin.github) || out(s.signin.claude))
+        return st.state == StageState.done && s.connected && (out(s.signin.github) || out(s.signin.forAgent(s.selectedAgent)))
+    }
+
+    private func canManageAgents(_ setup: MachineSetup) -> Bool {
+        setup.connected && !setup.asleep && !box.isAsleep
     }
 
     @ViewBuilder private func checks(_ s: MachineSetup) -> some View {
-        let failing = (s.checks ?? []).filter { !$0.ok }
+        let failing = (s.checks ?? []).filter { !$0.ok && $0.optional != true }
         if !failing.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Setup checks").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("Setup checks").font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
+                    .accessibilityAddTraits(.isHeader)
                 ForEach(failing) { c in
                     HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: c.optional == true ? "minus.circle" : "exclamationmark.circle.fill")
-                            .foregroundStyle(c.optional == true ? Palette.faint : Palette.warning)
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .foregroundStyle(Palette.warning)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(c.name + (c.optional == true ? " (optional)" : "")).font(.ui(size: 13)).foregroundStyle(Palette.text)
+                            Text(c.name).font(.ui(size: 13)).foregroundStyle(Palette.text)
                             if let d = c.detail { Text(d).font(.ui(size: 12)).foregroundStyle(Palette.muted) }
                         }
                         Spacer()
@@ -336,39 +357,50 @@ struct LasagnaMachineCard: View {
                     }
                 }
             }
-            .padding(12)
-            .surface(Palette.canvas, radius: 10)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .surface()
         }
     }
 
-    /// A machine that's up: how it reaches this Mac, who it's signed in
-    /// as, what's on it.
+    /// How the machine reaches this Mac and which GitHub account it uses.
     private func readyFacts(_ s: MachineSetup) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Connection").font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
+                .accessibilityAddTraits(.isHeader)
             fact("Reaches this Mac", s.transport == "relay" ? "Through a relay over the provider's SSH link"
                  : "Through an ssh tunnel this Mac opens" + (s.transportUp || box.isAsleep ? "" : " (down: \(s.transportError ?? "reconnecting"))"))
-            fact("Signed in", "GitHub " + Self.signedIn(s.signin.github) + " · Claude " + Self.signedIn(s.signin.claude))
+            fact("GitHub", Self.signedIn(s.signin.github))
         }
         .font(.ui(size: 12))
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surface()
     }
 
-    /// Who a sign-in is, or yes, no, or checking… before the box was asked.
-    static func signedIn(_ i: SignIn) -> String {
-        guard i.isKnown else { return "checking…" }
-        return i.account ?? (i.isSignedIn ? "yes" : "no")
+    private static func signedIn(_ signIn: SignIn) -> String {
+        switch signIn.state {
+        case SignInState.signedIn: signIn.account.map { "Signed in as \($0)" } ?? "Signed in"
+        case SignInState.signedOut: "Signed out"
+        case SignInState.waiting: "Sign-in in progress"
+        case SignInState.failed: "Sign-in failed"
+        default: "Status unknown"
+        }
     }
 
     private func fact(_ k: String, _ v: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(k).foregroundStyle(Palette.muted).frame(width: 120, alignment: .leading)
             Text(v).foregroundStyle(Palette.text2).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
     }
 
     @ViewBuilder private func sleepSection(_ s: MachineSetup) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Sleep").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+            Text("Sleep").font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
+                .accessibilityAddTraits(.isHeader)
             if s.canSleep && !isSSH {
                 HStack(spacing: 8) {
                     Text("Sleeps").font(.ui(size: 13)).foregroundStyle(Palette.text2)
@@ -391,9 +423,9 @@ struct LasagnaMachineCard: View {
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted)
             }
         }
-        .padding(12)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .surface(Palette.canvas, radius: 10)
+        .surface()
     }
 
     /// The sleep-after choices, with the machine's own if it's another.
@@ -415,7 +447,7 @@ struct LasagnaMachineCard: View {
             }
             Button(isSSH ? "Forget…" : "Destroy…") { confirmDestroy = true }
                 .buttonStyle(LasagnaButton(kind: .danger))
-                .help(isSSH ? "Signs it out of GitHub and Claude, then forgets the host" : "Signs it out of GitHub and Claude, then deletes the box")
+                .help("Signs it out of GitHub and its configured agents, then " + (isSSH ? "forgets the host" : "deletes the box"))
             if action.busy { ProgressView().controlSize(.small) }
             Spacer()
         }
@@ -459,17 +491,20 @@ struct MakeMachineSheet: View {
     var live = true
     let done: (Bool) -> Void
     @State private var sleepMinutes = 30
+    @State private var agent: RemoteMachineAgent = .claude
     @State private var action = ActionState()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(adopting ? "Add \(name) as a Lasagna machine" : "Make \(name) a Lasagna machine")
                 .font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
-            Text("Agents will run there, with its own GitHub and Claude sign-ins. You can send it work like any other machine.")
+            Text("You can send this machine work once it has signed in to GitHub and \(agent.signInName).")
                 .font(.ui(size: 13)).foregroundStyle(Palette.text2)
                 .fixedSize(horizontal: false, vertical: true)
+            RemoteMachineAgentPicker(agent: $agent)
+                .disabled(action.busy)
             VStack(alignment: .leading, spacing: 6) {
-                bullet("Lasagna installs itself, tmux, gh and Claude Code there, at this Mac's versions.")
+                bullet("Lasagna installs itself, tmux, git, gh and \(agent.name) there.")
                 bullet("It connects back to this Mac through the SSH link Lasagna already uses. Nothing is opened to the internet.")
                 bullet("You approve two sign-ins in this Mac's browser. Repos are cloned there when a work needs them.")
                 if works > 0 {
@@ -515,14 +550,14 @@ struct MakeMachineSheet: View {
     private func make() {
         guard live else { return }
         action.run {
-            _ = try await store.client.makeLasagnaMachine(MakeMachine(provider: provider, id: id, sleepMinutes: sleepMinutes))
+            _ = try await store.client.makeLasagnaMachine(MakeMachine(provider: provider, id: id, sleepMinutes: sleepMinutes, agent: agent.rawValue))
             await store.refreshMachines()
             done(true)
         }
     }
 }
 
-/// "Add a sandbox you made": the boxes in each provider's account that
+/// "Add existing sandbox": the boxes in each provider's account that
 /// Lasagna didn't make, to adopt as Lasagna machines.
 struct AdoptSandboxSheet: View {
     @Environment(AppStore.self) private var store
@@ -536,7 +571,7 @@ struct AdoptSandboxSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Add a sandbox you made").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+            Text("Add existing sandbox").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
             Text("Sandboxes in your accounts that Lasagna didn't make. Lasagna installs itself on the one you pick and walks you through the rest.")
                 .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)

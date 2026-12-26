@@ -10,7 +10,7 @@ struct RightPanel: View, Equatable {
     static func == (a: RightPanel, b: RightPanel) -> Bool { DetailsPanel(work: a.work) == DetailsPanel(work: b.work) }
 
     var body: some View {
-        if let pair = work.pair, !work.isRemote {
+        if work.hasClaudeControls, let pair = work.pair, !work.isRemote {
             let tab = PairPanel.shown(store.slot(work.id).rightTab, pair: pair)
             VStack(spacing: 0) {
                 PairTabBar(work: work, pair: pair, tab: tab)
@@ -416,10 +416,11 @@ struct SendToAgent: View {
         if item.isSent {
             DeliveryLine(delivery: item.delivery, ref: item.id, work: work)
         } else if item.queued == true {
-            Label("Queued for the agent's next prompt", systemImage: "clock")
+            Label("Queued", systemImage: "clock")
                 .font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
-                .lineLimit(1).fixedSize()
-                .help("Auto-send is on: this goes with the others as one checklist once the agent is at its prompt")
+                .fixedSize()
+                .accessibilityLabel("Queued for the agent's next prompt")
+                .help("Auto-send sends queued notes together when the agent is ready")
         } else {
             Button("Send to agent") { store.pairItem(item, "send") }
                 .buttonStyle(LasagnaButton(kind: .primary))
@@ -747,7 +748,7 @@ struct PairPicker: View {
             .modifier(ThemedMenuStyle())
             .menuIndicator(.hidden)
             .fixedSize()
-            .accessibilityLabel(picked.map { "Pair with \(Teammate.profileLabel($0.display))" } ?? "Pair with no one")
+            .accessibilityLabel(picked.map { "Pair with \(Teammate.profileLabel($0.display))" } ?? "Choose a review profile")
             if let t = picked {
                 Text("\(Teammate.possessive(t.firstName)) review profile watches the work as it goes and notes what \(t.firstName) usually raises: on the plan, as code lands, before commits and PRs. You and the agent can ask it anything. Simulated from \(Teammate.possessive(t.firstName)) GitHub reviews; nothing is posted anywhere as them.")
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted)

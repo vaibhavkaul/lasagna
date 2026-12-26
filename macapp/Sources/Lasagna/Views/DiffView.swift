@@ -9,6 +9,7 @@ struct DiffSheet: View {
     let workID: String
     @State private var selected: String?
     @State private var loading = false
+    @State private var loadError: String?
 
     /// A file's key in the list: its repo and path.
     static func key(_ repo: RepoDiff, _ file: FileDiff) -> String { repo.repo + "\u{0}" + file.path }
@@ -24,8 +25,9 @@ struct DiffSheet: View {
                     LineCounts(added: d.repos.reduce(0) { $0 + $1.added }, removed: d.repos.reduce(0) { $0 + $1.removed })
                 }
                 Spacer()
-                if loading { ProgressView().controlSize(.small) }
-                IconButton(symbol: "arrow.clockwise", help: "Reload") { reload() }
+                if loading && diff != nil { ProgressView().controlSize(.small) }
+                IconButton(symbol: "arrow.clockwise", help: "Reload diff") { Task { await reload() } }
+                    .disabled(loading)
                 Button("Done") { dismiss() }
                     .buttonStyle(LasagnaButton(kind: .secondary))
                     .keyboardShortcut(.cancelAction)
@@ -34,6 +36,16 @@ struct DiffSheet: View {
             .padding(.horizontal, 16)
             .frame(height: 52)
             Rectangle().fill(Palette.border).frame(height: 1)
+            if let loadError {
+                HStack {
+                    ErrorText(loadError)
+                    Spacer()
+                    Button("Retry") { Task { await reload() } }
+                        .buttonStyle(LasagnaButton())
+                }
+                .padding(16)
+                .frame(maxHeight: diff == nil ? .infinity : nil)
+            }
             if let d = diff {
                 if d.repos.isEmpty || d.repos.allSatisfy({ $0.files.isEmpty && $0.error == nil }) {
                     EmptyNote(symbol: "checkmark.seal", title: "No changes",
@@ -48,7 +60,7 @@ struct DiffSheet: View {
                         fileView(d)
                     }
                 }
-            } else {
+            } else if loadError == nil {
                 VStack(spacing: 10) {
                     ProgressView().controlSize(.small)
                     Text("Reading the diff…").font(Theme.meta).foregroundStyle(Palette.muted)
@@ -58,19 +70,26 @@ struct DiffSheet: View {
         }
         .frame(minWidth: 960, idealWidth: 1100, minHeight: 620, idealHeight: 760)
         .background(Palette.canvas)
-        .onAppear { reload() }
+        .task { await reload() }
     }
 
-    private func reload() {
+    private func reload() async {
+        guard !loading else { return }
         loading = true
-        Task {
-            await store.loadDiff(workID)
-            loading = false
+        loadError = nil
+        defer { loading = false }
+        do {
+            selected = current(try await store.loadDiff(workID))
+        } catch {
+            if !Task.isCancelled {
+                loadError = "Couldn't load changes. " + error.localizedDescription
+            }
         }
     }
 
     private func fileList(_ d: Diff) -> some View {
-        ScrollView {
+        let currentFile = current(d)
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
                 ForEach(d.repos) { r in
                     VStack(alignment: .leading, spacing: 3) {
@@ -107,6 +126,8 @@ struct DiffSheet: View {
                                     Text((f.path as NSString).lastPathComponent)
                                         .font(.ui(size: 12, weight: .medium))
                                         .foregroundStyle(Palette.text2)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
                                     let dir = (f.path as NSString).deletingLastPathComponent
                                     if !dir.isEmpty {
                                         Text(dir).font(.ui(size: 11)).foregroundStyle(Palette.faint)
@@ -118,11 +139,13 @@ struct DiffSheet: View {
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
-                            .background(current(d) == key ? Palette.selected : .clear,
+                            .background(currentFile == key ? Palette.selected : .clear,
                                         in: RoundedRectangle(cornerRadius: Theme.r(7), style: .continuous))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .help(f.path)
+                        .accessibilityAddTraits(currentFile == key ? .isSelected : [])
                     }
                     if r.truncated == true {
                         Text("Some files or lines were left out: the repo has more than fits here.")
@@ -161,7 +184,9 @@ struct DiffSheet: View {
 
     /// The chosen file, or the first one.
     private func current(_ d: Diff) -> String? {
-        if let s = selected { return s }
+        if let s = selected, d.repos.contains(where: { r in r.files.contains { Self.key(r, $0) == s } }) {
+            return s
+        }
         for r in d.repos { if let f = r.files.first { return Self.key(r, f) } }
         return nil
     }

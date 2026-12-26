@@ -118,6 +118,41 @@ final class StoreTests: XCTestCase {
         XCTAssertNil(s.chats["a"])
     }
 
+    func testNativeSessionChangeClearsHistoryAndAcceptsNewEvents() {
+        var s = StoreState()
+        var w = Work(id: "a", summary: "Native session", status: Status.running, agent: "codex", nativeChat: true)
+        s.apply(Event(type: .snapshot, works: [w]))
+        s.chats[w.id] = ChatThread(loaded: true)
+        w.agentSessionId = "first"
+        s.apply(Event(type: .updated, work: w))
+        XCTAssertNil(s.chats[w.id], "The blank session's chat is fetched again when its ID arrives")
+
+        s.chats[w.id] = ChatThread(loading: true, nativeSource: w.nativeChatSource)
+        s.apply(Event(type: .chat, id: w.id, items: [item("first:1"), item("first:1"), item("second:1")]))
+        XCTAssertEqual(s.chats[w.id]?.items.map(\.id), ["first:1"])
+
+        s.apply(Event(type: .snapshot, works: [w]))
+        XCTAssertEqual(s.chats[w.id]?.items.map(\.id), ["first:1"])
+        w.agentSessionId = "second"
+        s.apply(Event(type: .snapshot, works: [w]))
+        XCTAssertNil(s.chats[w.id], "A new native session has its own transcript and cursor")
+        s.chats[w.id] = ChatThread(loaded: true, nativeSource: w.nativeChatSource)
+        s.apply(Event(type: .chat, id: w.id, items: [item("first:2"), item("second:1")]))
+        XCTAssertEqual(s.chats[w.id]?.items.map(\.id), ["second:1"])
+    }
+
+    func testNativeModelRefreshTracksOnlyNewRepliesFromCurrentSession() {
+        let source = Work.NativeChatSource(agent: "muse", node: nil, session: "current")
+        var thread = ChatThread(loaded: true, nativeSource: source)
+        thread.merge([ChatItem(id: "current:1:0", kind: ChatKind.user), ChatItem(id: "old:2:0", kind: ChatKind.assistant)])
+        XCTAssertNil(thread.latestNativeReplyID)
+        thread.merge([ChatItem(id: "current:3:0", kind: ChatKind.assistant)])
+        XCTAssertEqual(thread.latestNativeReplyID, "current:3:0")
+        XCTAssertFalse(thread.merge([ChatItem(id: "current:3:0", kind: ChatKind.assistant)]))
+        thread.merge([ChatItem(id: "current:4:0", kind: ChatKind.assistant)])
+        XCTAssertEqual(thread.latestNativeReplyID, "current:4:0")
+    }
+
     func testPrompts() {
         var s = StoreState()
         s.apply(Event(type: .snapshot, works: [work("a")]))
@@ -189,6 +224,15 @@ final class ViewHelperTests: XCTestCase {
         var remote = w
         remote.node = "mini"
         XCTAssertEqual(WorkRow.secondLine(remote), "on mini")
+    }
+
+    func testSidebarAgentLabel() {
+        var work = Work(id: "a", summary: "", status: Status.running)
+        XCTAssertEqual(AgentChoice.shortName(for: work.agentID), "Claude")
+        for (id, label) in [("", "Claude"), ("claude", "Claude"), ("codex", "Codex"), ("muse", "Muse"), ("agy", "AGY")] {
+            work.agent = id
+            XCTAssertEqual(AgentChoice.shortName(for: work.agentID), label)
+        }
     }
 
     func testStatusPill() {

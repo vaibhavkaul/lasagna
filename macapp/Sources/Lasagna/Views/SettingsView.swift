@@ -1,40 +1,159 @@
 import AppKit
 import SwiftUI
 
-/// ⌘,: the app's settings, and the daemon's web UI, machines and Jira.
-struct SettingsView: View {
-    @AppStorage(SettingsTab.key) private var tab = SettingsTab.yourLasagna
+enum SettingsPane: String, CaseIterable, Identifiable {
+    case workspace, agents, general, appearance, voice, connections
 
-    var body: some View {
-        TabView(selection: $tab) {
-            YourLasagnaSettings().tabItem { Label("Your Lasagna", systemImage: "square.stack.3d.up") }.tag(SettingsTab.yourLasagna)
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsTab.general)
-            AppearanceSettings().tabItem { Label("Appearance", systemImage: "paintpalette") }.tag(SettingsTab.appearance)
-            WebSettings().tabItem { Label("Web", systemImage: "globe") }.tag(SettingsTab.web)
-            MachinesSettings().tabItem { Label("Machines", systemImage: "desktopcomputer") }.tag(SettingsTab.machines)
-            ModelsSettings().tabItem { Label("Models", systemImage: "cpu") }.tag(SettingsTab.models)
-            VoiceSettings().tabItem { Label("Voice", systemImage: "mic") }.tag(SettingsTab.voice)
-            JiraSettings().tabItem { Label("Jira", systemImage: "ticket") }.tag(SettingsTab.jira)
+    var id: Self { self }
+    var title: String { rawValue.capitalized }
+
+    /// Keep the last destination across the move from toolbar tabs to a sidebar.
+    init(saved: String) {
+        switch saved {
+        case "models": self = .agents
+        case "web", "jira": self = .connections
+        default: self = Self(rawValue: saved) ?? .workspace
         }
-        .frame(width: 820, height: 600)
-        .onAppear {
-            // Approvals was a tab before.
-            if tab == "approvals" { tab = SettingsTab.yourLasagna }
+    }
+
+    var symbol: String {
+        switch self {
+        case .workspace: return "folder.fill"
+        case .agents: return "terminal.fill"
+        case .general: return "gearshape.fill"
+        case .appearance: return "paintpalette.fill"
+        case .voice: return "waveform"
+        case .connections: return "network"
+        }
+    }
+
+    static func matching(_ query: String) -> [Self] {
+        func words(_ text: String) -> [Substring] {
+            text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                .split { !$0.isLetter && !$0.isNumber }
+        }
+
+        let terms = words(query)
+        return allCases.filter { pane in
+            let keywords = words(pane.title + " " + pane.keywords)
+            return terms.allSatisfy { term in keywords.contains { $0.hasPrefix(term) } }
+        }
+    }
+
+    private var keywords: String {
+        switch self {
+        case .workspace:
+            "workspace mode everyday developer new work code folder save suggestions repositories worktree branches terminal pull requests results sources"
+        case .agents:
+            "default agent availability install sign in login Claude Code Muse Codex Antigravity helper models Brigade"
+        case .general:
+            "startup launch login items daemon reopen work windows keyboard shortcuts hotkeys notifications alerts software updates"
+        case .appearance:
+            "theme color light dark system swatch"
+        case .voice:
+            "microphone dictation whisper voice model hold to talk transcription"
+        case .connections:
+            "web phone mobile browser other devices link network Jira Atlassian"
         }
     }
 }
 
-/// The Settings tabs, remembered so ⇧⌘M can open Machines.
-enum SettingsTab {
-    static let key = "settingsTab"
-    static let yourLasagna = "yourLasagna"
-    static let general = "general"
-    static let appearance = "appearance"
-    static let web = "web"
-    static let machines = "machines"
-    static let models = "models"
-    static let voice = "voice"
-    static let jira = "jira"
+struct SettingsPaneHistory {
+    private var back: [SettingsPane] = []
+    private var forward: [SettingsPane] = []
+
+    var canGoBack: Bool { !back.isEmpty }
+    var canGoForward: Bool { !forward.isEmpty }
+
+    mutating func visit(_ pane: SettingsPane, from current: SettingsPane) {
+        guard pane != current else { return }
+        back.append(current)
+        forward.removeAll()
+    }
+
+    mutating func goBack(from current: SettingsPane) -> SettingsPane? {
+        guard let pane = back.popLast() else { return nil }
+        forward.append(current)
+        return pane
+    }
+
+    mutating func goForward(from current: SettingsPane) -> SettingsPane? {
+        guard let pane = forward.popLast() else { return nil }
+        back.append(current)
+        return pane
+    }
+}
+
+struct SettingsView: View {
+    @AppStorage("settingsTab") private var saved = SettingsPane.workspace.rawValue
+    @State private var history = SettingsPaneHistory()
+    @State private var query = ""
+
+    @Environment(AppStore.self) private var store
+
+    private var pane: SettingsPane { SettingsPane(saved: saved) }
+
+    var body: some View {
+        PageNavigation(title: "Settings", prompt: "Search settings", query: $query, back: store.closeSettings) {
+            if let first = SettingsPane.matching(query).first { select(first) }
+        } sidebar: {
+            categories
+        } detail: {
+            detail
+        }
+        .background {
+            Group {
+                Button("Previous settings page") {
+                    if let previous = history.goBack(from: pane) { restore(previous) }
+                }
+                .keyboardShortcut("[")
+                .disabled(!history.canGoBack)
+                Button("Next settings page") {
+                    if let next = history.goForward(from: pane) { restore(next) }
+                }
+                .keyboardShortcut("]")
+                .disabled(!history.canGoForward)
+            }
+            .opacity(0)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private var categories: some View {
+        let matches = SettingsPane.matching(query)
+        return VStack(spacing: 4) {
+            ForEach(matches) { item in
+                PageNavigationRow(active: pane == item, action: { select(item) }) {
+                    Image(systemName: item.symbol).frame(width: 19)
+                    Text(item.title).lineLimit(1).minimumScaleFactor(0.85)
+                }
+            }
+            if matches.isEmpty {
+                Text("No matching settings").foregroundStyle(Palette.muted)
+            }
+        }
+    }
+
+    private func restore(_ destination: SettingsPane) {
+        query = ""
+        saved = destination.rawValue
+    }
+
+    private func select(_ destination: SettingsPane) {
+        history.visit(destination, from: pane)
+        restore(destination)
+    }
+
+    @ViewBuilder private var detail: some View {
+        switch pane {
+        case .workspace: YourLasagnaSettings()
+        case .agents: AgentSettings()
+        case .general: GeneralSettings()
+        case .appearance: AppearanceSettings()
+        case .voice: VoiceSettings()
+        case .connections: ConnectionsSettings()
+        }
+    }
 }
 
 struct GeneralSettings: View {
@@ -46,8 +165,8 @@ struct GeneralSettings: View {
 
     var body: some View {
         @Bindable var settings = store.settings
-        Form {
-            Section {
+        SettingsForm(.general) {
+            Section("Startup") {
                 Toggle("Open Lasagna at login", isOn: Binding(get: { loginItem }, set: { on in
                     do {
                         try LoginItem.set(on)
@@ -67,7 +186,7 @@ struct GeneralSettings: View {
                     Text("Works you opened in their own window come back where they were.")
                 }
             }
-            Section {
+            Section("Keyboard shortcuts") {
                 LabeledContent("Bring Lasagna forward") {
                     HotKeyRecorder(combo: $settings.hotKey)
                         .onChange(of: settings.hotKey) { hotKeyTaken = !store.registerHotKey() }
@@ -90,7 +209,6 @@ struct GeneralSettings: View {
             }
             UpdateSettingsSection()
         }
-        .formStyle(.grouped)
         .task { await store.updates.refresh() }
     }
 }
@@ -144,7 +262,7 @@ struct AppearanceSettings: View {
 
     var body: some View {
         let themes = ThemeStore.shared
-        Form {
+        SettingsForm(.appearance) {
             Section {
                 Picker("Appearance", selection: Binding(get: { themes.mode }, set: { set(mode: $0) })) {
                     ForEach(modes, id: \.0) { Text($0.1).tag($0.0) }
@@ -169,7 +287,6 @@ struct AppearanceSettings: View {
                 .font(Theme.meta).foregroundStyle(.secondary)
             if let error { ErrorText(error) }
         }
-        .formStyle(.grouped)
         .task { if preview == nil { await store.loadAppearance() } }
     }
 
@@ -226,40 +343,53 @@ struct ThemeSwatch: View {
     }
 }
 
-struct WebSettings: View {
+struct ConnectionsSettings: View {
     @Environment(AppStore.self) private var store
     @State private var web: WebStatus?
     @State private var error: String?
     @State private var busy = false
 
     var body: some View {
-        Form {
-            if let web {
-                Toggle("Serve the web UI to other devices", isOn: Binding(get: { web.enabled }, set: set))
-                    .disabled(busy)
-                LabeledContent("Link") {
-                    HStack {
-                        Text(web.url).font(Theme.mono).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                        Button("Copy") {
-                            Pasteboard.copy(web.url)
+        SettingsForm(.connections) {
+            Section {
+                if let web {
+                    Toggle("Allow access from other devices", isOn: Binding(get: { web.enabled }, set: set))
+                        .disabled(busy)
+                    if !web.url.isEmpty {
+                        LabeledContent("Web address") {
+                            Text(Self.address(web.url))
+                                .lineLimit(1).truncationMode(.middle)
+                                .foregroundStyle(.secondary)
+                            Button("Copy Link") { Pasteboard.copy(web.url) }
+                            Button("Open") { store.open(web.url) }
                         }
-                        Button("Open") { store.open(web.url) }
                     }
+                    if let e = web.error, !e.isEmpty { ErrorText(e) }
+                } else if error == nil {
+                    ProgressView().controlSize(.small)
                 }
-                if let u = web.urlNetwork, !u.isEmpty {
-                    Text("Open from your other devices: \(u). Make sure they can reach this machine.")
-                        .font(Theme.meta).foregroundStyle(.secondary).textSelection(.enabled)
+                if let error {
+                    ErrorText(error)
+                    Button("Retry") { Task { await load() } }
                 }
-                Text("The link holds the daemon's token: keep it to your own devices.")
-                    .font(Theme.meta).foregroundStyle(.secondary)
-                if let e = web.error, !e.isEmpty { ErrorText(e) }
-            } else if error == nil {
-                ProgressView()
+            } header: {
+                Text("Web and phone")
+            } footer: {
+                Text("Use Open on Phone to connect a device. The copied link includes a sign-in token. Keep it private.")
             }
-            if let error { ErrorText(error) }
+            JiraSettings()
         }
-        .formStyle(.grouped)
         .task { await load() }
+    }
+
+    /// Keep the bearer token out of the visible label and accessibility tree.
+    static func address(_ url: String) -> String {
+        guard var parts = URLComponents(string: url), parts.host != nil else { return "Lasagna" }
+        parts.query = nil
+        parts.fragment = nil
+        parts.user = nil
+        parts.password = nil
+        return parts.string ?? "Lasagna"
     }
 
     private func load() async {
@@ -267,12 +397,13 @@ struct WebSettings: View {
             web = try await store.client.web()
             error = nil
         } catch {
-            self.error = error.localizedDescription
+            if !Task.isCancelled { self.error = error.localizedDescription }
         }
     }
 
     private func set(_ on: Bool) {
         busy = true
+        error = nil
         Task {
             do { web = try await store.client.setWeb(on) } catch { self.error = error.localizedDescription }
             busy = false
@@ -280,19 +411,19 @@ struct WebSettings: View {
     }
 }
 
-struct JiraSettings: View {
+private struct JiraSettings: View {
     @Environment(AppStore.self) private var store
-    /// config.yaml's jira.via, read off the main thread on appear.
     @State private var via: String?
     @State private var loaded = false
 
     var body: some View {
-        Form {
-            LabeledContent("Jira through", value: loaded ? JiraConfig.describe(via) : "")
-            Text("`lasagna setup` finds this and keeps it in config.yaml. Run it again after connecting Claude's Atlassian connector or logging in to acli.")
-                .font(Theme.meta).foregroundStyle(.secondary)
+        Section {
+            LabeledContent("Ticket access", value: loaded ? JiraConfig.describe(via) : "Checking…")
+        } header: {
+            Text("Jira")
+        } footer: {
+            Text("Run **lasagna setup** in Terminal after connecting Claude’s Atlassian connector or signing in to acli.")
         }
-        .formStyle(.grouped)
         .task {
             let home = store.client.config.home
             via = await Task.detached { JiraConfig.via(home: home) }.value

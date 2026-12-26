@@ -76,7 +76,7 @@ struct PlanCard: View {
             Text(work.summary).font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)
             Spacer(minLength: 8)
             status
-            Button(prompt == nil ? "Terminal" : "Answer in terminal") { store.pane(for: work.id).showTerminal = true }
+            Button(prompt == nil ? "Terminal" : "Answer in terminal") { store.pane(for: work.id).setTerminal(true, for: work) }
                 .buttonStyle(.plain)
                 .font(.ui(size: 12))
                 .foregroundStyle(Palette.faint)

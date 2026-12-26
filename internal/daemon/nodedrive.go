@@ -230,6 +230,12 @@ func (s *Server) createRemote(w http.ResponseWriter, r *http.Request, req api.Cr
 		http.Error(w, req.Node+" is offline", http.StatusServiceUnavailable)
 		return
 	}
+	if req.Agent != "" && req.Agent != "claude" {
+		if err := s.checkNodeAgent(r.Context(), n, req.Agent); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 	req.Node = ""
 	if req.Plain == nil {
 		// The joined machine follows this one's Your Lasagna.
@@ -404,6 +410,7 @@ func (s *Server) remoteScreen(w http.ResponseWriter, r *http.Request) {
 // the web UI, hooks or the agents' own tools.
 func (s *Server) mainMux() *http.ServeMux {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /agents", s.localAgentsHandler)
 	mux.HandleFunc("POST /works", s.createForMain)
 	mux.HandleFunc("GET /works/{id}", s.getHandler)
 	mux.HandleFunc("GET /works/{id}/commands", s.commandsHandler)
@@ -431,6 +438,8 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("POST /approvals/{id}", s.decideHandler)
 	mux.HandleFunc("POST /works/{id}/send", s.sendHandler)
 	mux.HandleFunc("POST /works/{id}/keys", s.keysHandler)
+	mux.HandleFunc("GET /works/{id}/models", s.nativeModelsHandler)
+	mux.HandleFunc("POST /works/{id}/models", s.nativeModelsHandler)
 	mux.HandleFunc("GET /works/{id}/chat", s.chatHandler)
 	mux.HandleFunc("GET /works/{id}/prompt", s.promptHandler)
 	mux.HandleFunc("GET /works/{id}/mode", s.modeHandler)
@@ -442,8 +451,8 @@ func (s *Server) mainMux() *http.ServeMux {
 	return mux
 }
 
-// createForMain makes a work the main asked for. Its agent is always
-// Claude: the main can't choose what runs here.
+// createForMain makes a work the main asked for. It strips the command
+// override, but preserves an explicitly selected native agent.
 func (s *Server) createForMain(w http.ResponseWriter, r *http.Request) {
 	var req api.CreateWork
 	if !decode(w, r, &req) {

@@ -21,9 +21,11 @@ struct BoxCommandsPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Commands that run on the box").font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("Box commands")
+                    .font(.ui(size: 24, weight: .bold)).foregroundStyle(Palette.text)
+                    .accessibilityAddTraits(.isHeader)
                 Text("When a work builds on a box, these commands run there and everything else stays on this Mac. A line that also needs this Mac (git, gh, a file outside the work) stays here whole.")
-                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                    .font(.ui(size: 13)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let c = commands {
@@ -44,6 +46,7 @@ struct BoxCommandsPanel: View {
                 ErrorText(error)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .task {
             guard live else { return }
             do { commands = try await store.client.boxCommands() } catch { self.error = error.localizedDescription }
@@ -67,7 +70,8 @@ struct BoxCommandsPanel: View {
                 }
             }
             .padding(14)
-            .surface(Palette.canvas, radius: 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .surface(Palette.card, radius: 12)
         }
     }
 
@@ -98,7 +102,8 @@ struct BoxCommandsPanel: View {
                 }
             }
             .padding(14)
-            .surface(Palette.canvas, radius: 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .surface(Palette.card, radius: 12)
         }
     }
 
@@ -113,6 +118,9 @@ struct BoxCommandsPanel: View {
                 .font(.ui(size: 11)).foregroundStyle(Palette.faint)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surface(Palette.card, radius: 12)
     }
 
     /// "install, test, run…" or "every use".

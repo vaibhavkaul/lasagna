@@ -42,8 +42,8 @@ func TestAddSSHHostConfirmsItsKey(t *testing.T) {
 	if _, err := srv.MakeMachine(ctx, api.MakeMachine{Provider: "ssh", Alias: "devbox"}); err == nil || hostkeys.Has(known, "[devbox.example.internal]:2222") {
 		t.Fatalf("added without a confirmed key: %v", err)
 	}
-	if _, err := srv.MakeMachine(ctx, api.MakeMachine{Provider: "ssh", Alias: "devbox", HostKey: k.Key}); err != nil {
-		t.Fatal(err)
+	if ms, err := srv.MakeMachine(ctx, api.MakeMachine{Provider: "ssh", Alias: "devbox", HostKey: k.Key, Agent: "muse"}); err != nil || ms.Agent != "muse" {
+		t.Fatalf("SSH agent = %q, %v", ms.Agent, err)
 	}
 	if got := hostkeys.Keys(known, "[devbox.example.internal]:2222"); len(got) != 1 || got[0] != pub {
 		t.Fatalf("pinned %v", got)

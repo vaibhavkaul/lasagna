@@ -24,9 +24,10 @@ import (
 
 // chatLog is how far a work's transcript has been read.
 type chatLog struct {
-	mu   sync.Mutex
-	path string
-	off  int64
+	native *nativeLog
+	mu     sync.Mutex
+	path   string
+	off    int64
 	// rest is a line not yet ended when the file was last read.
 	rest []byte
 	p    *chat.Parser
@@ -276,6 +277,15 @@ func (s *Server) chatHandler(w http.ResponseWriter, r *http.Request) {
 	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 {
 		limit = min(n, 1000)
 	}
+	if hasNativeChat(wk.Agent) {
+		page, err := s.nativePage(wk, r.URL.Query().Get("after"), limit)
+		reply(w, http.StatusOK, page, err)
+		return
+	}
+	if terminalAgent(wk.Agent) {
+		http.Error(w, "use the native terminal", http.StatusConflict)
+		return
+	}
 	changed, all, fresh, err := s.readChat(wk)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -294,6 +304,10 @@ func (s *Server) modeHandler(w http.ResponseWriter, r *http.Request) {
 	wk, err := s.Store.Get(r.PathValue("id"))
 	if err != nil {
 		reply(w, 0, nil, err)
+		return
+	}
+	if terminalAgent(wk.Agent) {
+		http.Error(w, "use the native terminal", http.StatusConflict)
 		return
 	}
 	var st api.AgentState
@@ -315,6 +329,9 @@ func (s *Server) modeHandler(w http.ResponseWriter, r *http.Request) {
 
 // readPrompt reads the dialog a work's agent pane shows, or nil.
 func (s *Server) readPrompt(w api.Work) (*chat.Dialog, string, error) {
+	if terminalAgent(w.Agent) {
+		return nil, "", badRequest("use the native terminal")
+	}
 	pane, err := s.agentPane(w)
 	if err != nil {
 		return nil, "", err

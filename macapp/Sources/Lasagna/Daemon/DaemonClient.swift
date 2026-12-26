@@ -198,7 +198,12 @@ final class DaemonClient: @unchecked Sendable {
         return try JSON.decoder.decode(Work.self, from: try await send(r))
     }
     func start(_ id: String) async throws -> Work { try await call("POST", work(id) + "/start", [String: String]()) }
-    func resume(_ id: String) async throws -> Work { try await call("POST", work(id) + "/resume", [String: String]()) }
+    func resume(_ id: String, fresh: Bool) async throws -> Work {
+        let query = fresh ? [URLQueryItem(name: "fresh", value: "1")] : []
+        let body = try JSON.encoder.encode([String: String]())
+        let data = try await send(request("POST", work(id) + "/resume", query: query, body: body))
+        return try JSON.decoder.decode(Work.self, from: data)
+    }
     func setSummary(_ id: String, _ summary: String) async throws -> Work {
         try await call("PATCH", work(id), ["summary": summary])
     }
@@ -254,9 +259,15 @@ final class DaemonClient: @unchecked Sendable {
     /// Types text into the work's agent as one paste, then Enter. A work on
     /// a sleeping Lasagna machine wakes it first, and the message waits for
     /// its agent's prompt, so this may take a few minutes.
-    func sendText(_ id: String, _ text: String) async throws {
-        struct Send: Encodable { var text: String; var enter: Bool }
-        var req = request("POST", work(id) + "/send", body: try JSON.encoder.encode(Send(text: text, enter: true)))
+    func sendText(_ id: String, _ text: String, agentSessionId: String? = nil) async throws {
+        struct Send: Encodable {
+            var text: String
+            var enter: Bool
+            var nativeChat: Bool?
+            var agentSessionId: String?
+        }
+        let body = Send(text: text, enter: true, nativeChat: agentSessionId.map { _ in true }, agentSessionId: agentSessionId)
+        var req = request("POST", work(id) + "/send", body: try JSON.encoder.encode(body))
         req.timeoutInterval = 330
         _ = try await send(req)
     }
@@ -282,6 +293,13 @@ final class DaemonClient: @unchecked Sendable {
     func prompt(_ id: String) async throws -> Prompt { try await get(work(id) + "/prompt") }
 
     func mode(_ id: String) async throws -> AgentState { try await get(work(id) + "/mode") }
+
+    func nativeModels(_ id: String) async throws -> NativeModels { try await get(work(id) + "/models") }
+
+    func setNativeModel(_ id: String, agentSessionId: String, model: String) async throws -> NativeModels {
+        try await call("POST", work(id) + "/models", NativeModels.Selection(agentSessionId: agentSessionId, model: model))
+    }
+
     func diff(_ id: String) async throws -> Diff { try await get(work(id) + "/diff") }
 
     // MARK: areas
@@ -337,6 +355,13 @@ final class DaemonClient: @unchecked Sendable {
     }
 
     // MARK: settings
+
+    func agents(node: String? = nil) async throws -> AgentList {
+        try await get("/agents", query: node.map { [URLQueryItem(name: "node", value: $0)] } ?? [])
+    }
+    func setDefaultAgent(_ id: String) async throws -> AgentList {
+        try await call("PUT", "/agents", ["default": id])
+    }
 
     func web() async throws -> WebStatus { try await get("/web") }
     /// This machine's helpers, or with node a joined machine's.

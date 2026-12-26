@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -38,9 +39,10 @@ import (
 
 // Server is one node's daemon.
 type Server struct {
-	Tmux  tmux.Tmux
-	Token string
-	Store *store.Store
+	activity sync.Map // work ID -> display-only terminal activity
+	Tmux     tmux.Tmux
+	Token    string
+	Store    *store.Store
 	// StateDir holds the works, the config and the generated Claude settings.
 	StateDir string
 	// Exe is the lasagna binary Claude's hooks run (`<Exe> hook <event>`).
@@ -115,6 +117,8 @@ type Server struct {
 	kickInit sync.Once
 	// changing serializes changes to works, so two add-repos can't race.
 	changing sync.Mutex
+	// resumeMu keeps the watcher from reaping a session while Resume opens it.
+	resumeMu sync.Mutex
 	// held is the agent command of each work made with Hold and not started
 	// yet.
 	held map[string]string
@@ -196,6 +200,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	s.updateRoutes(mux, guard)
 	s.machineRoutes(mux, guard)
 	s.voiceRoutes(mux, guard)
+	mux.HandleFunc("GET /agents", guard(s.agentsHandler))
+	mux.HandleFunc("PUT /agents", guard(s.setAgentHandler))
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "socket": s.Tmux.Socket,
 			"version": s.Version, "latest_version": s.LatestVersion(),
@@ -220,6 +226,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /works/{id}/box/progress", guard(s.boxProgressHandler))
 	mux.HandleFunc("POST /works/{id}/box/look", guard(s.boxLookHandler))
 	mux.HandleFunc("GET /works/{id}/approvals", guard(s.remoteOr(answerApprovals, s.approvalsHandler)))
+	mux.HandleFunc("GET /works/{id}/models", guard(s.remoteOr(answerRaw, s.nativeModelsHandler)))
+	mux.HandleFunc("POST /works/{id}/models", guard(s.remoteOr(answerRaw, s.nativeModelsHandler)))
 	mux.HandleFunc("GET /works/{id}/chat", guard(s.remoteOr(answerChat, s.chatHandler)))
 	mux.HandleFunc("GET /works/{id}/prompt", guard(s.remoteOr(answerRaw, s.promptHandler)))
 	mux.HandleFunc("GET /works/{id}/mode", guard(s.remoteOr(answerRaw, s.modeHandler)))
@@ -388,6 +396,7 @@ func (s *Server) config() setup.Config {
 // are answered no, its pair's timers and its plan rounds stop) and the
 // clients drop it.
 func (s *Server) forgetWork(id string) {
+	s.activity.Delete(id)
 	s.dropApprovals(id)
 	s.forgetPair(id)
 	s.forgetPlans(id)
@@ -462,6 +471,10 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 			return api.Work{}, fmt.Errorf("parent work %s: %w", req.ParentID, err)
 		}
 	}
+	agentID, err := s.chooseAgent(req, cfg.DefaultAgent)
+	if err != nil {
+		return api.Work{}, err
+	}
 	var mate api.Teammate
 	if req.Pair != "" {
 		if cfg.Remote.Main != "" {
@@ -523,23 +536,35 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 		tickets = append(tickets, t)
 	}
 
-	id := work.NewID()
-	for {
-		if _, err := s.Store.Get(id); errors.Is(err, store.ErrNotFound) {
-			break
-		}
-		id = work.NewID()
-	}
-	// Every work runs here; its output folder is made the first time it
-	// saves something to keep (OutputFolder), a repo's worktree the first
-	// time it edits one.
-	folder := filepath.Join(s.StateDir, "work", id)
-	if err := os.MkdirAll(folder, 0o755); err != nil {
+	// Only a directory created by this daemon can be granted workspace
+	// trust. A deleted work may have left a folder with the same short ID.
+	root := filepath.Join(s.StateDir, "work")
+	if err := os.MkdirAll(root, 0700); err != nil {
 		return api.Work{}, err
 	}
+	if info, err := os.Lstat(root); err != nil || !info.IsDir() {
+		return api.Work{}, fmt.Errorf("expected a work directory at %s", root)
+	}
+	var id, folder string
+	for {
+		id = work.NewID()
+		if _, err := s.Store.Get(id); err == nil {
+			continue
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return api.Work{}, err
+		}
+		folder = filepath.Join(root, id)
+		if err := os.Mkdir(folder, 0700); errors.Is(err, os.ErrExist) {
+			continue
+		} else if err != nil {
+			return api.Work{}, err
+		}
+		break
+	}
+	// Output folders and repository worktrees are still created lazily.
 	command := req.Command
 	if command == "" {
-		command = "claude"
+		command = agentID
 	}
 	if req.PlanMode && isClaude(command) {
 		command += " " + planModeFlag
@@ -551,7 +576,7 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	if req.Queue {
 		status = api.StatusQueued
 	}
-	if _, err := s.Store.Insert(api.Work{ID: id, Summary: summary, Folder: folder, Session: id, Status: status,
+	if _, err := s.Store.Insert(api.Work{ID: id, Summary: summary, Folder: folder, Session: id, Agent: agentID, Status: status,
 		ParentID: req.ParentID, Handoff: strings.TrimSpace(req.Handoff), TicketSpace: ticketSpace, Plain: plain}); err != nil {
 		_ = s.removeFolder(api.Work{Folder: folder})
 		return api.Work{}, err
@@ -663,14 +688,13 @@ func (s *Server) Start(id string) (api.Work, error) {
 		return w, nil
 	}
 	if queued {
-		// A queued work waits through daemon restarts, so its agent is
-		// always Claude.
-		command = "claude"
+		// Queued works keep the originally selected agent across restarts.
+		command = w.Agent
 		if s.takePlanMode(id) {
 			command += " " + planModeFlag
 		}
 		status := api.StatusRunning
-		if s.HookSocket != "" {
+		if !terminalAgent(w.Agent) && s.HookSocket != "" {
 			status = api.StatusStarting
 		}
 		if err := s.setStatus(id, status, ""); err != nil {
@@ -697,8 +721,14 @@ func (s *Server) Start(id string) (api.Work, error) {
 // folder with the same settings. It carries on the last conversation there
 // when Claude kept one, and otherwise starts afresh with the first prompt.
 func (s *Server) Resume(id string) (api.Work, error) {
+	return s.resume(id, false)
+}
+
+func (s *Server) resume(id string, fresh bool) (api.Work, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
+	s.resumeMu.Lock()
+	defer s.resumeMu.Unlock()
 	w, err := s.Store.Get(id)
 	if err != nil {
 		return w, err
@@ -706,22 +736,45 @@ func (s *Server) Resume(id string) (api.Work, error) {
 	if w.Status != api.StatusEnded {
 		return w, badRequestf("work %s is %s, not ended", id, w.Status)
 	}
+	native := terminalAgent(w.Agent)
+	if native {
+		if !fresh && w.AgentSessionID == "" {
+			return w, conflict("No conversation ID was reported. Start a new conversation in this work to continue.")
+		}
+		if _, err := agentPath(w.Agent); err != nil {
+			return w, err
+		}
+	}
 	// An ended agent's session is normally gone; make sure.
 	_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
-	command, prompt := "claude", s.firstPrompt(w)
-	if HasConversation(w.Folder) {
+	command, prompt := w.Agent, s.firstPrompt(w)
+	if w.AgentSessionID != "" || native {
+		// No automatic replay when trust was declined or the first turn never started.
+		prompt = ""
+	} else if HasConversation(w.Folder) {
 		command, prompt = "claude --continue", ""
 	}
-	status := api.StatusRunning
-	if s.HookSocket != "" {
-		status = api.StatusStarting
-	}
-	if err := s.setStatus(id, status, ""); err != nil {
-		return w, err
+	if native && fresh {
+		if err := s.Store.StartFreshAgent(id); err != nil {
+			return w, err
+		}
+		w.AgentSessionID = ""
+		s.statusChanged(id, api.StatusRunning, "")
+	} else {
+		status := api.StatusRunning
+		if !native && s.HookSocket != "" {
+			status = api.StatusStarting
+		}
+		if err := s.setStatus(id, status, ""); err != nil {
+			return w, err
+		}
 	}
 	if err := s.start(w, command, prompt); err != nil {
-		_ = s.setStatus(id, api.StatusEnded, "")
-		return api.Work{}, err
+		if native && fresh {
+			// Setting up the pane may have failed after tmux opened it.
+			_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
+		}
+		return api.Work{}, errors.Join(err, s.endAgent(w))
 	}
 	w, err = s.Store.Get(id)
 	if err == nil {
@@ -879,49 +932,12 @@ func repoRefs(cfg setup.Config) []work.RepoRef {
 // start opens the work's tmux session with the lead agent, its only pane.
 // Claude is given prompt as its first message.
 func (s *Server) start(w api.Work, command, prompt string) error {
-	var env []string
-	if isClaude(command) && s.HookSocket != "" {
+	if !terminalAgent(w.Agent) && isClaude(command) && s.HookSocket != "" {
 		s.watchStart(w.ID, command, prompt)
 	}
-	if isClaude(command) {
-		workdir := s.config().Workdir
-		if w.Plain {
-			workdir = ""
-		}
-		flags, err := s.claudeFlags(w, workdir)
-		if err != nil {
-			return err
-		}
-		if flags != "" {
-			command += " " + flags
-		}
-		if workdir != "" {
-			// Load the work dir's own CLAUDE.md, which --add-dir alone skips.
-			env = append(env, "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1")
-		}
-		if strings.TrimSpace(prompt) != "" {
-			// A positional prompt starts the interactive session with it as
-			// the first message; the hooks still run. A leading space keeps
-			// a summary that starts with "-" from reading as a flag.
-			if strings.HasPrefix(prompt, "-") {
-				prompt = " " + prompt
-			}
-			command += " " + tmux.Quote(prompt)
-		}
-		path := s.ClaudeConfig
-		if path == "" {
-			path = work.ClaudeConfigPath()
-		}
-		if err := work.PreTrust(path, w.Folder); err != nil {
-			return fmt.Errorf("pre-trusting %s for Claude: %w", w.Folder, err)
-		}
-		// By its absolute path: whichever claude the tmux server's PATH
-		// finds first may be another, older or quarantined one.
-		command = claudeCommand(command)
-	}
-	env = append(env, "LASAGNA_WORK="+w.ID)
-	if s.HookSocket != "" {
-		env = append(env, "LASAGNA_HOOK_SOCKET="+s.HookSocket)
+	command, env, err := s.leadCommand(w, command, prompt)
+	if err != nil {
+		return err
 	}
 	env = append(env, s.PaneEnv...)
 	args := []string{"new-session", "-d", "-s", w.Session, "-c", w.Folder, "-x", "220", "-y", "60", "-P", "-F", "#{pane_id}"}
@@ -1003,6 +1019,17 @@ func (s *Server) AddRepo(id, name string) (api.Work, error) {
 	}
 	cfg := s.config()
 	ref, ok := cfg.Repo(name)
+	if !ok && terminalAgent(w.Agent) {
+		if !workdirRepoName(name) {
+			return api.Work{}, badRequestf("invalid repo name %q", name)
+		}
+		if !w.Plain {
+			ref, ok, err = s.learnWorkdirRepo(name)
+			if err != nil {
+				return api.Work{}, err
+			}
+		}
+	}
 	cloned := false
 	if !ok {
 		// On a joined machine, a repo the main has is cloned here.
@@ -1015,6 +1042,9 @@ func (s *Server) AddRepo(id, name string) (api.Work, error) {
 		}
 	}
 	if !ok {
+		if terminalAgent(w.Agent) {
+			return api.Work{}, badRequestf("Lasagna doesn't know a repo called %q. Call work_get to see the shared checkouts available to this work.", name)
+		}
 		var names []string
 		for _, r := range cfg.Repos {
 			names = append(names, r.Name)
@@ -1290,6 +1320,14 @@ func looksLikeList(p string) bool {
 
 // Hook applies one hook event.
 func (s *Server) Hook(h api.Hook) error {
+	if strings.HasPrefix(h.Event, "agent-") {
+		return s.recordLead(h, strings.TrimPrefix(h.Event, "agent-"))
+	}
+	if h.Event == "SessionStart" && h.LaunchID != "" {
+		if err := s.recordLead(h, "claude"); err != nil {
+			return err
+		}
+	}
 	// What waits to be sent goes in once this handler is done: Claude
 	// Code takes no input while its hook runs.
 	defer s.heardHook(h)
@@ -1335,9 +1373,26 @@ func (s *Server) setStatus(id, status, detail string) error {
 	if err != nil || !changed {
 		return err
 	}
+	s.statusChanged(id, status, detail)
+	return nil
+}
+
+func (s *Server) statusChanged(id, status, detail string) {
 	s.emit(api.Event{Type: "status", ID: id, Status: status, Detail: detail})
 	s.promptStatus(id, status, detail)
 	s.followChat(id, status)
+}
+
+func (s *Server) endAgent(w api.Work) error {
+	if err := s.setStatus(w.ID, api.StatusEnded, ""); err != nil {
+		return err
+	}
+	if terminalAgent(w.Agent) && w.AgentSessionID == "" {
+		// An ended fresh launch can make the previous conversation available again.
+		if ended, err := s.Store.Get(w.ID); err == nil && ended.AgentSessionID != "" {
+			s.publish("updated", ended)
+		}
+	}
 	return nil
 }
 
@@ -1383,6 +1438,8 @@ func (s *Server) Delete(id string, remove bool) error {
 
 // reap marks works whose session is gone as ended.
 func (s *Server) reap() {
+	s.resumeMu.Lock()
+	defer s.resumeMu.Unlock()
 	works, err := s.Store.List()
 	if err != nil {
 		return
@@ -1391,6 +1448,7 @@ func (s *Server) reap() {
 	if err != nil && !tmux.NoServer(err) {
 		return
 	}
+	activity := map[string]int64{}
 	alive := map[string]bool{}
 	for _, n := range strings.Split(out, "\n") {
 		alive[n] = true
@@ -1400,12 +1458,13 @@ func (s *Server) reap() {
 	// killed, is found by its pane.
 	panes := map[string]bool{}
 	agents := map[string]string{}
-	if out, err := s.Tmux.Run("list-panes", "-a", "-F", "#{session_name}\t#{pane_id}\t#{@lasagna_agent}"); err == nil {
+	if out, err := s.Tmux.Run("list-panes", "-a", "-F", "#{session_name}\t#{pane_id}\t#{@lasagna_agent}\t#{window_activity}"); err == nil {
 		for _, l := range strings.Split(out, "\n") {
 			f := strings.Split(l, "\t")
-			if len(f) != 3 {
+			if len(f) != 4 {
 				continue
 			}
+			activity[f[1]], _ = strconv.ParseInt(f[3], 10, 64)
 			panes[f[1]] = true
 			if f[2] != "" {
 				agents[f[0]] = f[2]
@@ -1418,7 +1477,19 @@ func (s *Server) reap() {
 		}
 		agent, known := agents[w.Session]
 		if !alive[w.Session] || (known && !panes[agent]) {
-			_ = s.setStatus(w.ID, api.StatusEnded, "")
+			s.activity.Delete(w.ID)
+			_ = s.endAgent(w)
+		} else if terminalAgent(w.Agent) && w.Status == api.StatusRunning && activity[agent] > 0 {
+			if hasNativeChat(w.Agent) {
+				s.nativeNews(w)
+			}
+			level := "quiet"
+			if time.Since(time.Unix(activity[agent], 0)) < 15*time.Second {
+				level = "active"
+			}
+			if prev, _ := s.activity.Swap(w.ID, level); prev != level {
+				s.publish("updated", w)
+			}
 		}
 	}
 }
@@ -1469,6 +1540,7 @@ func (s *Server) createHandler(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		s.placeNew(wk.ID, req.Area)
 	}
+	wk.NativeChat = hasNativeChat(wk.Agent)
 	reply(w, http.StatusCreated, wk, err)
 }
 
@@ -1533,12 +1605,14 @@ func (s *Server) linkTicketHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) resumeHandler(w http.ResponseWriter, r *http.Request) {
-	wk, err := s.Resume(r.PathValue("id"))
+	wk, err := s.resume(r.PathValue("id"), r.URL.Query().Get("fresh") == "1")
+	wk.NativeChat = hasNativeChat(wk.Agent)
 	reply(w, http.StatusOK, wk, err)
 }
 
 func (s *Server) startHandler(w http.ResponseWriter, r *http.Request) {
 	wk, err := s.Start(r.PathValue("id"))
+	wk.NativeChat = hasNativeChat(wk.Agent)
 	reply(w, http.StatusOK, wk, err)
 }
 
@@ -1681,9 +1755,12 @@ var errNoJira = badRequest("this machine can't reach Jira: connect the Atlassian
 // person can't fix by asking differently.
 func errStatus(err error) int {
 	var se *statusErr
+	var awsSignIn *cloud.AWSSignInError
 	var held *heldError
 	var bad *badAnswer
 	switch {
+	case errors.As(err, &awsSignIn):
+		return http.StatusForbidden
 	case errors.As(err, &se):
 		return se.code
 	case errors.As(err, &held):

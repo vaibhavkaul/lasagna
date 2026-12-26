@@ -27,6 +27,7 @@ type RepoBuildBox struct {
 
 // Config is the node's config file.
 type Config struct {
+	DefaultAgent string `yaml:"default_agent,omitempty"`
 	// Workdir is where your code lives (Your Lasagna): where Lasagna
 	// clones repos and works' agents can look. Empty until chosen.
 	Workdir string `yaml:"workdir"`

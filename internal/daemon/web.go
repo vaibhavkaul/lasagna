@@ -245,8 +245,12 @@ func (s *Server) agentPane(w api.Work) (string, error) {
 
 // Send is the body of POST /works/{id}/send.
 type Send struct {
-	Text  string `json:"text"`
-	Enter bool   `json:"enter"`
+	// The conversation the composer was showing. An empty ID represents
+	// a new work still waiting for its first native conversation.
+	AgentSessionID *string `json:"agent_session_id,omitempty"`
+	NativeChat     bool    `json:"native_chat,omitempty"`
+	Text           string  `json:"text"`
+	Enter          bool    `json:"enter"`
 	// Deliver sends it as a delivery instead of typing it in now: the main
 	// asks for it when the work's machine just woke, and its agent may not
 	// be at its prompt yet (still starting, or at Claude's login). The
@@ -266,6 +270,10 @@ func (s *Server) sendHandler(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
+	if req.NativeChat {
+		reply(w, http.StatusNoContent, nil, s.nativeSend(wk, req))
+		return
+	}
 	if req.Deliver && req.Enter && strings.TrimSpace(req.Text) != "" {
 		s.sendAsDelivery(w, wk.ID, req.Text)
 		return
@@ -279,7 +287,7 @@ func (s *Server) sendHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if req.Enter {
+	if req.Enter && !terminalAgent(wk.Agent) {
 		s.chatNewsSoon(wk.ID)
 	}
 	w.WriteHeader(http.StatusNoContent)

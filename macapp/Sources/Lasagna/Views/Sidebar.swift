@@ -13,9 +13,10 @@ struct Sidebar: View {
         VStack(spacing: 0) {
             // The window's buttons sit at the top left; the name goes after them.
             HStack(spacing: 8) {
-                Spacer().frame(width: 72)
+                Spacer().frame(width: 65)
                 LasagnaMark()
                 Text("Lasagna")
+                    .lineLimit(1).minimumScaleFactor(0.8)
                     .font(.ui(size: 14, weight: .semibold))
                     .foregroundStyle(Palette.titleFG ?? Palette.text)
                 Spacer()
@@ -37,6 +38,7 @@ struct Sidebar: View {
                         .textFieldStyle(.plain)
                         .font(.ui(size: 13))
                         .focused($searching)
+                        .accessibilityLabel("Search works")
                 }
                 .padding(.horizontal, 9)
                 .frame(height: 30)
@@ -44,6 +46,7 @@ struct Sidebar: View {
                 IconButton(symbol: "rectangle.stack.badge.plus", help: "New area") { store.openAreaEditor() }
                     .accessibilityLabel("New area")
                 IconButton(symbol: "square.and.pencil", help: "New work (⌘N)") { store.sheet = .newWork }
+                    .accessibilityLabel("New work")
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 6)
@@ -51,7 +54,7 @@ struct Sidebar: View {
             // The list reads only the works' ids: a status change redraws
             // that work's row alone.
             let ids = store.shownIDs
-            let pageOpen = store.showWorkflows || store.showTeammates
+            let pageOpen = store.mainPage != .work
             ScrollViewReader { proxy in
                 ScrollView {
                     if store.search.isEmpty {
@@ -96,25 +99,21 @@ struct Sidebar: View {
             Rectangle().fill(Palette.border).frame(height: 1)
             VStack(spacing: 1) {
                 UpdateFootRow()
-                FootRow(symbol: "checkmark.circle", title: "Completed", help: "Completed works") {
+                FootRow(symbol: "checkmark.circle", title: "Completed", help: "Completed works", active: store.mainPage == .completed) {
                     Text("\(store.completedCount)").foregroundStyle(Palette.faint)
-                } action: { store.sheet = .history }
+                } action: { store.openCompleted() }
                 FootRow(symbol: WorkflowSymbol.name, title: "Workflows",
                         help: "Workflows · \(store.workflowsOn) on", active: store.showWorkflows) {
                     Text(store.workflowsOn == 0 ? "" : "\(store.workflowsOn) on").foregroundStyle(Palette.faint)
                 } action: { store.openWorkflows() }
+                MachinesButton()
                 FootRow(symbol: TeammateSymbol.name, title: "Review profiles",
                         help: "Review profiles · simulations of how the people you work with review", active: store.showTeammates) {
                     Text(store.teammates.isEmpty ? "" : "\(store.teammates.count)").foregroundStyle(Palette.faint)
                 } action: { store.openTeammates() }
-                MachinesButton()
-                SettingsLink {
-                    FootLabel(symbol: "gearshape", title: "Settings", active: false) {
-                        Text("⌘,").foregroundStyle(Palette.faint)
-                    }
-                }
-                .buttonStyle(.plain)
-                .help("Settings (⌘,)")
+                FootRow(symbol: "gearshape", title: "Settings", help: "Settings (⌘,)", active: store.mainPage == .settings) {
+                    Text("⌘,").foregroundStyle(Palette.faint)
+                } action: { store.openSettings() }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 8)
@@ -188,7 +187,7 @@ struct WorkMenu: View {
         Button("Edit Summary") {
             store.reveal(work.id)
             let pane = store.pane(for: work.id)
-            pane.showTerminal = false
+            pane.setTerminal(false, for: work)
             pane.editingSummary = true
         }
         .disabled(work.isOffline)
@@ -197,16 +196,20 @@ struct WorkMenu: View {
             store.sheet = .addLink(work.id)
         }
         .disabled(work.isOffline)
-        Button("Show Terminal") {
-            store.reveal(work.id)
-            store.pane(for: work.id).showTerminal = true
+        if work.supportsChat {
+            Button("Show Terminal") {
+                store.reveal(work.id)
+                store.pane(for: work.id).setTerminal(true, for: work)
+            }
+            .disabled(work.isOffline)
         }
-        .disabled(work.isOffline)
         Button("Open Folder in Finder") { store.openFolder(work) }
             .disabled(work.isRemote || (work.folder ?? "").isEmpty)
-        Menu("Get a review profile's take") { TakeMenuItems(work: work) }
-        PairMenuItems(work: work)
-        ReviewMenuItems(work: work)
+        if work.hasClaudeControls {
+            Menu("Get a review profile's take") { TakeMenuItems(work: work) }
+            PairMenuItems(work: work)
+            ReviewMenuItems(work: work)
+        }
         Divider()
         AreaMenuItems(work: work)
         Divider()
@@ -251,7 +254,7 @@ struct EmptyNote: View {
 
 /// The machines at the sidebar's foot: how many, with a dot coloured by
 /// the one with the least room, amber when a machine's login ran out.
-/// Opens Settings > Machines.
+/// Opens the Machines page in the main window.
 struct MachinesButton: View {
     @Environment(AppStore.self) private var store
 
@@ -260,7 +263,7 @@ struct MachinesButton: View {
         let count = max(store.machines.count, store.nodes.count + 1)
         let lowest = store.machines.compactMap(\.stats).min { $0.room < $1.room }
         let warn = store.nodes.contains { $0.connected && !($0.logins ?? []).isEmpty }
-        FootRow(symbol: "desktopcomputer", title: "Machines", help: "", active: false) {
+        FootRow(symbol: "desktopcomputer", title: "Machines", help: "", active: store.mainPage == .machines) {
             HStack(spacing: 5) {
                 Circle()
                     .fill(warn ? Palette.warning : RoomHint(lowest).color)

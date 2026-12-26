@@ -44,7 +44,8 @@ func nodeDaemon(t *testing.T, dir, addr string, db *store.Store) *daemon.Server 
 		t.Fatal(err)
 	}
 	srv := &daemon.Server{Token: "test-token", Store: db, StateDir: dir, Version: "v1.0.0",
-		Addr: ln.Addr().String(), ReconnectMin: 20 * time.Millisecond, ReconnectMax: 100 * time.Millisecond,
+		ClaudeConfig: filepath.Join(dir, "claude.json"),
+		Addr:         ln.Addr().String(), ReconnectMin: 20 * time.Millisecond, ReconnectMax: 100 * time.Millisecond,
 		NetworkIP: func() (string, error) { return "", errors.New("no network address here") }, WebBind: "127.0.0.1",
 		// Never this machine's real Claude and gh: gh's check reads the
 		// keychain.
