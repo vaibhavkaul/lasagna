@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/vaibhavkaul/lasagna/internal/agents"
@@ -209,10 +210,29 @@ func (s *Server) leadCommand(w api.Work, legacy, prompt string) (string, []strin
 	for _, arg := range cmd.Args {
 		command += " " + shell.Quote(arg)
 	}
+	if w.Agent == string(agents.Muse) && runtime.GOOS == "darwin" {
+		command = museZshCommand(w.Folder, command)
+	}
 	if err := s.Store.BeginAgentLaunch(w.ID, l.LaunchID); err != nil {
 		return "", nil, err
 	}
 	return command, cmd.Env, nil
+}
+
+func museZshCommand(folder, command string) string {
+	zsh := os.Getenv("SHELL")
+	if zsh == "" {
+		zsh = "/bin/zsh"
+	}
+	if !filepath.IsAbs(zsh) || filepath.Base(zsh) != "zsh" {
+		return command
+	}
+	// A GUI-started tmux lacks the interactive shell's environment, which
+	// Muse may need to expand variables in its user MCP configuration.
+	// Run startup files from home, then enter the work without chpwd hooks.
+	return "cd && exec " + shell.QuoteIfNeeded(zsh) +
+		` -lic 'builtin cd -q -- "$1" && shift && exec -- "$@"' lasagna-muse ` +
+		shell.Quote(folder) + " " + command
 }
 
 // Each native CLI uses different field names. Never treat a nested agent's

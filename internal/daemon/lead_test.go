@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +44,9 @@ case "$1" in
 --version) echo "CLI 1.2"; exit 0 ;;
 login|auth) echo '{"loggedIn":true}';exit 0 ;;
 esac
+if [ -n "$LASAGNA_TEST_MUSE_ENV" ]; then
+    printf '%s\n' "$LASAGNA_TEST_MUSE_ENV" > "$LASAGNA_LAUNCH_ID.login-env"
+fi
 printf '%s\n' "$LASAGNA_LAUNCH_ID" "$LASAGNA_WORK" "$@" > "$LASAGNA_LAUNCH_ID.args"
 exec sleep 300
 `
@@ -72,6 +76,21 @@ func readLaunch(t *testing.T, w api.Work, last string) (string, string) {
 func TestLeadLifecycle(t *testing.T) {
 	for _, agent := range []string{"claude", "codex", "muse", "agy"} {
 		t.Run(agent, func(t *testing.T) {
+			museLogin := agent == "muse" && runtime.GOOS == "darwin"
+			if museLogin {
+				home := t.TempDir()
+				t.Setenv("HOME", home)
+				t.Setenv("ZDOTDIR", home)
+				t.Setenv("SHELL", "/bin/zsh")
+				t.Setenv("LASAGNA_TEST_MUSE_ENV", "")
+				rc := `[[ -o interactive && -o login && "$PWD" -ef "$HOME" ]] || return 1
+export LASAGNA_TEST_MUSE_ENV='from zshrc'
+cd /
+`
+				if err := os.WriteFile(filepath.Join(home, ".zshrc"), []byte(rc), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			c, _, s := startServer(t)
 			stubLeads(t, s.StateDir)
 			if err := setup.Save(s.StateDir, setup.Config{DefaultAgent: agent}); err != nil {
@@ -87,7 +106,17 @@ func TestLeadLifecycle(t *testing.T) {
 			if _, err = c.Start(w.ID); err != nil {
 				t.Fatal(err)
 			}
+			checkLoginEnv := func(launch string) {
+				t.Helper()
+				if museLogin {
+					raw, err := os.ReadFile(filepath.Join(w.Folder, launch+".login-env"))
+					if err != nil || string(raw) != "from zshrc\n" {
+						t.Fatalf("Muse shell environment %q: %v", raw, err)
+					}
+				}
+			}
 			launch, args := readLaunch(t, w, "")
+			checkLoginEnv(launch)
 			if !strings.Contains(args, w.Summary) {
 				t.Fatalf("missing prompt %s", args)
 			}
@@ -144,7 +173,8 @@ func TestLeadLifecycle(t *testing.T) {
 			if _, err = c.Resume(w.ID); err != nil {
 				t.Fatal(err)
 			}
-			_, args = readLaunch(t, w, launch)
+			resumed, args := readLaunch(t, w, launch)
+			checkLoginEnv(resumed)
 			if strings.Contains(args, w.Summary) || !strings.Contains(args, "native-123") {
 				t.Fatalf("resume %q", args)
 			}
