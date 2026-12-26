@@ -32,12 +32,9 @@ type mcpServer struct {
 	Env     map[string]string `json:"env"`
 }
 
-func (d Driver) executable(ctx context.Context, launch agents.LaunchContext) (string, error) {
+func executable(launch agents.LaunchContext) (string, error) {
 	if launch.Executable != "" {
 		return launch.Executable, nil
-	}
-	if path := d.Discover(ctx).Executable; path != "" {
-		return path, nil
 	}
 	path, err := exec.LookPath("muse")
 	if err != nil {
@@ -67,8 +64,8 @@ func mcpConfig(launch agents.LaunchContext) (string, error) {
 	return string(b), nil
 }
 
-func (d Driver) Launch(ctx context.Context, launch agents.LaunchContext) (agents.Command, error) {
-	path, err := d.executable(ctx, launch)
+func (Driver) Launch(_ context.Context, launch agents.LaunchContext) (agents.Command, error) {
+	path, err := executable(launch)
 	if err != nil {
 		return agents.Command{}, err
 	}
@@ -90,11 +87,11 @@ func (d Driver) Launch(ctx context.Context, launch agents.LaunchContext) (agents
 	return agents.Command{Executable: path, Args: args, Env: launch.Environment()}, nil
 }
 
-func (d Driver) Resume(ctx context.Context, launch agents.LaunchContext, conversationID string) (agents.Command, error) {
+func (Driver) Resume(_ context.Context, launch agents.LaunchContext, conversationID string) (agents.Command, error) {
 	if strings.TrimSpace(conversationID) == "" {
 		return agents.Command{}, agents.ErrConversationIDRequired
 	}
-	path, err := d.executable(ctx, launch)
+	path, err := executable(launch)
 	if err != nil {
 		return agents.Command{}, err
 	}
