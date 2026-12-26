@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -62,8 +63,10 @@ func (d claudeDriver) Launch(_ context.Context, l agents.LaunchContext) (agents.
 	if path == "" {
 		path = work.ClaudeConfigPath()
 	}
-	if err := work.PreTrust(path, w.Folder); err != nil {
-		return agents.Command{}, fmt.Errorf("pre-trusting %s for Claude: %w", w.Folder, err)
+	if l.TrustedFolder != "" {
+		if err := work.PreTrust(path, w.Folder); err != nil {
+			return agents.Command{}, fmt.Errorf("pre-trusting %s for Claude: %w", w.Folder, err)
+		}
 	}
 	return cmd, nil
 }
@@ -144,6 +147,29 @@ func (s *Server) chooseAgent(req api.CreateWork, def string) (string, error) {
 	return id, nil
 }
 
+// Only trust an exact work directory under this daemon's state. A legacy
+// output directory, a sibling, or a symlink replacing work/ or the work
+// itself must never turn a user-selected project into a trusted workspace.
+func (s *Server) trustedFolder(w api.Work) string {
+	if s.StateDir == "" || w.ID == "" || w.ID == "." || w.ID == ".." || filepath.Base(w.ID) != w.ID ||
+		w.Folder != filepath.Join(s.StateDir, "work", w.ID) || w.Folder == w.Output {
+		return ""
+	}
+	state, err := filepath.EvalSymlinks(s.StateDir)
+	if err != nil || !filepath.IsAbs(state) {
+		return ""
+	}
+	canonical := filepath.Join(state, "work", w.ID)
+	real, err := filepath.EvalSymlinks(w.Folder)
+	if err != nil || canonical != real {
+		return ""
+	}
+	if info, err := os.Stat(real); err != nil || !info.IsDir() {
+		return ""
+	}
+	return canonical
+}
+
 func (s *Server) leadCommand(w api.Work, legacy, prompt string) (string, []string, error) {
 	if !terminalAgent(w.Agent) && !isClaude(legacy) {
 		return legacy, []string{agents.WorkEnv + "=" + w.ID, agents.HookSocketEnv + "=" + s.HookSocket}, nil
@@ -156,7 +182,7 @@ func (s *Server) leadCommand(w api.Work, legacy, prompt string) (string, []strin
 	if exe == "" {
 		exe, _ = os.Executable()
 	}
-	l := agents.LaunchContext{WorkID: w.ID, Folder: w.Folder, Prompt: prompt, LasagnaExecutable: exe, HookSocket: s.HookSocket, LaunchID: rand.Text()}
+	l := agents.LaunchContext{TrustedFolder: s.trustedFolder(w), WorkID: w.ID, Folder: w.Folder, Prompt: prompt, LasagnaExecutable: exe, HookSocket: s.HookSocket, LaunchID: rand.Text()}
 	var cmd agents.Command
 	var err error
 	if terminalAgent(w.Agent) {
@@ -206,7 +232,13 @@ func (s *Server) recordLead(h api.Hook, agent string) error {
 	if value("agent_id") != "" || !nativeID.MatchString(id) {
 		return nil
 	}
-	return s.Store.RecordLead(h.Work, agent, h.LaunchID, id, agent == "claude" && value("source") == "clear")
+	changed, err := s.Store.RecordLead(h.Work, agent, h.LaunchID, id, agent == "claude" && value("source") == "clear")
+	if err == nil && changed && hasNativeChat(agent) {
+		if w, err := s.Store.Get(h.Work); err == nil {
+			s.publish("updated", w)
+		}
+	}
+	return err
 }
 
 var nativeID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)

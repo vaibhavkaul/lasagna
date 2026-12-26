@@ -454,6 +454,9 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
 .agent-picker-controls select { width: 100%; min-width: 0; }
 .agent-picker [role="status"]:empty { display: none; }
 .agent-pills { flex-wrap: wrap; }
+.agy-note { line-height: 1.55; }
+.experimental-label { display: inline-block; padding: 0 6px; border-radius: 6px; font-weight: 600;
+  background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--text); }
 
 /* ---- settings ---- */
 .sheet.settings { width: min(920px, 100%); }

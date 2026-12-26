@@ -1144,8 +1144,12 @@ func (s *Store) BeginAgentLaunch(id, launch string) error {
 
 // RecordLead binds the first matching ID atomically. A helper or stale launch
 // cannot overwrite a binding. Claude's /clear starts a new native session.
-func (s *Store) RecordLead(id, agent, launch, session string, clear bool) error {
-	_, err := s.db.Exec(`UPDATE works SET agent_session_id=? WHERE id=? AND agent=? AND agent_launch_id=?
+func (s *Store) RecordLead(id, agent, launch, session string, clear bool) (bool, error) {
+	res, err := s.db.Exec(`UPDATE works SET agent_session_id=? WHERE id=? AND agent=? AND agent_launch_id=?
  AND status NOT IN ('completed','ended','queued') AND (agent_session_id IS NULL OR ?)`, session, id, agent, launch, clear)
-	return err
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n != 0, err
 }

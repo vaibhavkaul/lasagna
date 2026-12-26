@@ -22,6 +22,17 @@ struct AgentChoice: Decodable, Equatable, Identifiable {
     var signIn: String
     var chat: Bool
 
+    var isExperimental: Bool { id == "agy" }
+
+    var settingsName: String {
+        guard isExperimental, name.lowercased().hasSuffix(" (experimental)") else { return name }
+        return String(name.dropLast(" (experimental)".count))
+    }
+
+    var pickerName: String {
+        isExperimental ? "\(settingsName) (experimental)" : settingsName
+    }
+
     var shortName: String {
         switch id {
         case "claude": return "Claude"

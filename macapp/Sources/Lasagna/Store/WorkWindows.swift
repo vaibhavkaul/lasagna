@@ -12,6 +12,7 @@ final class WorkPane {
     /// selected one.
     let popout: String?
     var showTerminal = false
+    private var nativeTerminals: Set<String> = []
     var editingSummary = false
     var showDetails: Bool
 
@@ -21,6 +22,16 @@ final class WorkPane {
     }
 
     var isPopout: Bool { popout != nil }
+
+    func showsTerminal(for work: Work) -> Bool {
+        work.showsTerminal(requested: work.hasClaudeControls ? showTerminal : nativeTerminals.contains(work.id))
+    }
+
+    func setTerminal(_ showing: Bool, for work: Work) {
+        if work.hasClaudeControls { showTerminal = showing }
+        else if showing { nativeTerminals.insert(work.id) }
+        else { nativeTerminals.remove(work.id) }
+    }
 }
 
 /// A pop-out as kept across restarts: its work, where its window was, and

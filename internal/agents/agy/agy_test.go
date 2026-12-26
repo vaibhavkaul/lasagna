@@ -183,3 +183,39 @@ func readJSON(t *testing.T, path string, target any) {
 		t.Fatalf("decode %s: %v", path, err)
 	}
 }
+
+func TestScopedFolderTrustOnLaunchAndResume(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), `work with a "quote" and $`)
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	folder, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch := agents.LaunchContext{
+		Folder: folder, TrustedFolder: folder, Executable: "/bin/agy", LasagnaExecutable: "/bin/lasagna",
+		Prompt: "Hello Antigravity",
+	}
+	fresh, err := (Driver{}).Launch(t.Context(), launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := (Driver{}).Resume(t.Context(), launch, "exact-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []agents.Command{fresh, resumed} {
+		if len(cmd.Args) != 4 || cmd.Args[2] != "--settings" {
+			t.Fatalf("args = %v", cmd.Args)
+		}
+		var settings map[string][]string
+		if err := json.Unmarshal([]byte(cmd.Args[3]), &settings); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string][]string{"trustedWorkspaces": {folder}}
+		if !reflect.DeepEqual(settings, want) {
+			t.Errorf("settings = %v, want %v", settings, want)
+		}
+	}
+}

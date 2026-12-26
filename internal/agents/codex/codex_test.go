@@ -51,7 +51,7 @@ func TestLaunchAndResume(t *testing.T) {
 	t.Setenv("PATH", bin)
 	t.Setenv("CODEX_HOME", t.TempDir())
 	driver := Driver{}
-	if info := driver.Info(); info.ID != agents.Codex || info.InstructionsFile != "AGENTS.md" || info.Capabilities != (agents.Capabilities{}) {
+	if info := driver.Info(); info.ID != agents.Codex || info.InstructionsFile != "AGENTS.md" || info.Capabilities != (agents.Capabilities{Chat: true}) {
 		t.Fatalf("unexpected driver info: %+v", info)
 	}
 	if discovery := driver.Discover(t.Context()); discovery.Executable != codex || discovery.Version == "" {
@@ -178,5 +178,19 @@ func TestLaunchRequiresAbsoluteLasagnaPathForMCP(t *testing.T) {
 	}
 	if _, err := (Driver{}).Launch(context.Background(), launch); err == nil {
 		t.Fatal("accepted a relative Lasagna path")
+	}
+}
+
+func TestManagedFolderTrust(t *testing.T) {
+	folder := `/Users/a/.lasagna/work/"quoted" folder`
+	launch := agents.LaunchContext{Executable: "/bin/codex", Folder: folder, TrustedFolder: folder}
+	const override = `projects={"/Users/a/.lasagna/work/\"quoted\" folder"={trust_level="trusted"}}`
+	created, err := (Driver{}).Launch(t.Context(), launch)
+	if err != nil || !slices.Equal(created.Args, []string{"-c", override}) {
+		t.Fatalf("launch = %q, %v", created.Args, err)
+	}
+	resumed, err := (Driver{}).Resume(t.Context(), launch, "session")
+	if err != nil || !slices.Equal(resumed.Args, []string{"resume", "-c", override, "--", "session"}) {
+		t.Fatalf("resume = %q, %v", resumed.Args, err)
 	}
 }

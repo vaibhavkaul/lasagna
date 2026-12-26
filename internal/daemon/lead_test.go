@@ -101,7 +101,11 @@ func TestLeadLifecycle(t *testing.T) {
 				if _, err = c.Create(api.CreateWork{Agent: agent, PlanMode: true}); err == nil {
 					t.Fatal("unsupported plan mode")
 				}
-				leadRequest(t, c, "GET", "/works/"+w.ID+"/chat", "", 409)
+				want := 200
+				if agent == "agy" {
+					want = 409
+				}
+				leadRequest(t, c, "GET", "/works/"+w.ID+"/chat", "", want)
 				s.Reap()
 				got, err := c.Get(w.ID)
 				if err != nil || got.Status != api.StatusRunning || got.Activity != "active" {

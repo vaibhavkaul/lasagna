@@ -23,7 +23,7 @@ import {
 } from './pairing';
 import { viewportFrame, mentionQuery, mentionRoute, mergePairItem, markdown, firstName, hasProfile, prStacks } from './logic';
 import { AgentPicker, useAgents } from './agents';
-import { activityLabel, agentName, agentReady, isClaude, selectedAgent, showTerminal } from './agent-selection';
+import { activityLabel, agentName, agentReady, belongsToNativeChat, hasNativeChat, isClaude, selectedAgent, showTerminal } from './agent-selection';
 
 type Work = any;
 type Item = any;
@@ -202,7 +202,7 @@ function Login({ onDone }: { onDone: () => void }) {
 
 // ---- live state ----------------------------------------------------------
 
-type Thread = { items: Item[]; cursor: string; loaded: boolean; error?: string };
+type Thread = { items: Item[]; cursor: string; loaded: boolean; error?: string; session?: string };
 
 // The works, each work's chat and dialog, kept live from /events?chat=1.
 function useLive(enabled: boolean) {
@@ -227,6 +227,7 @@ function useLive(enabled: boolean) {
   // back after that, so what was missed loads again.
   const [everLive, setEverLive] = useState(false);
   const [reconnects, setReconnects] = useState(0);
+  const chatGeneration = useRef(0);
   const retryNow = useRef<() => void>(() => {});
   useEffect(() => {
     if (!enabled) return;
@@ -239,6 +240,7 @@ function useLive(enabled: boolean) {
         if (opened) {
           // Chats and pairings missed events while away: each loads again
           // when opened.
+          chatGeneration.current++;
           setChats({});
           setPairs({});
           setReconnects((n) => n + 1);
@@ -258,6 +260,7 @@ function useLive(enabled: boolean) {
             if (!t) return c;
             const items = t.items.slice();
             for (const it of ev.items || []) {
+              if (t.session !== undefined && !belongsToNativeChat(it.id, t.session)) continue;
               const i = items.findIndex((x) => x.id === it.id);
               if (i >= 0) items[i] = it; else items.push(it);
             }
@@ -326,21 +329,44 @@ function useLive(enabled: boolean) {
     return () => { stop = true; clearTimeout(timer); ws?.close(); };
   }, [enabled]);
 
-  const loadChat = useCallback(async (id: string) => {
+  const loadChat = useCallback(async (id: string, session?: string) => {
+    const generation = chatGeneration.current;
+    if (session !== undefined) {
+      // Start collecting live items before requesting the initial page.
+      setChats((c) => ({ ...c, [id]: { items: [], cursor: '', loaded: !session, session } }));
+      if (!session) return;
+    }
     try {
       const page = await api(wpath(id) + '/chat?limit=200');
-      setChats((c) => ({ ...c, [id]: { items: page.items || [], cursor: page.cursor || '', loaded: true } }));
+      setChats((c) => {
+        if (chatGeneration.current !== generation || (session !== undefined && c[id]?.session !== session)) return c;
+        let items: Item[] = page.items || [];
+        let cursor = page.cursor || '';
+        if (session !== undefined) {
+          items = items.filter((it) => belongsToNativeChat(it.id, session));
+          const known = new Set(items.map((it) => it.id));
+          items = [...items, ...c[id].items.filter((it) => !known.has(it.id))];
+          if (!belongsToNativeChat(cursor, session)) cursor = '';
+        }
+        return { ...c, [id]: { items, cursor, loaded: true, session } };
+      });
     } catch (e: any) {
-      setChats((c) => ({ ...c, [id]: { items: [], cursor: '', loaded: true, error: e.message } }));
+      setChats((c) => {
+        if (chatGeneration.current !== generation || (session !== undefined && c[id]?.session !== session)) return c;
+        return { ...c, [id]: { items: [], cursor: '', loaded: true, error: e.message, session } };
+      });
     }
   }, []);
-  const loadOlder = useCallback(async (id: string, cursor: string) => {
+  const loadOlder = useCallback(async (id: string, cursor: string, session?: string) => {
+    const generation = chatGeneration.current;
     try {
       const page = await api(wpath(id) + '/chat?limit=200&after=' + enc(cursor));
       setChats((c) => {
-        const t = c[id]; if (!t) return c;
+        const t = c[id]; if (chatGeneration.current !== generation || !t || t.session !== session) return c;
         const known = new Set(t.items.map((x) => x.id));
-        return { ...c, [id]: { ...t, items: [...(page.items || []).filter((x: Item) => !known.has(x.id)), ...t.items], cursor: page.cursor || '' } };
+        const older = (page.items || []).filter((it: Item) => !known.has(it.id) && (session === undefined || belongsToNativeChat(it.id, session)));
+        const next = session === undefined || belongsToNativeChat(page.cursor, session) ? page.cursor || '' : '';
+        return { ...c, [id]: { ...t, items: [...older, ...t.items], cursor: next } };
       });
     } catch (e) { fail(e); }
   }, []);
@@ -806,7 +832,7 @@ function AssistantItem({ it, w, tms }: { it: Item; w?: Work; tms?: any[] | null 
   return (
     <div class="md-wrap">
       <div class="md" onClick={copyCode} dangerouslySetInnerHTML={{ __html: html }} />
-      {w && <MessageTake w={w} it={it} tms={tms || null} />}
+      {w && isClaude(w) && <MessageTake w={w} it={it} tms={tms || null} />}
     </div>
   );
 }
@@ -854,7 +880,7 @@ function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTer
   const box = useRef<HTMLDivElement>(null);
   const bottom = useRef(true);
   const [unseen, setUnseen] = useState(false);
-  const isWorking = working(w);
+  const isWorking = working(w) || (hasNativeChat(w) && w.activity === 'active');
   const runningCall = (thread?.items || []).some(ticking);
   const use = Use.useUse();
   const boxName = w.build_box ? boxTitle(w.build_box) : undefined;
@@ -1259,6 +1285,52 @@ function ChipMenu({ label, title, disabled, open, onToggle, onClose, children }:
 // button does), Shift-Enter makes a new line. A pasted or dropped image is
 // uploaded to the work and its path put in the message. Esc interrupts the
 // agent, after asking the first time.
+function NativeComposer({ w, session, live, onTerminal }: { w: Work; session: string; live: boolean; onTerminal: () => void }) {
+  const draftKey = 'native-draft.' + JSON.stringify([w.id, session]);
+  const [text, setText] = useState(() => ls.get(draftKey));
+  const [error, setError] = useState('');
+  const [busy, run] = useAction();
+  const ta = useRef<HTMLTextAreaElement>(null);
+  const tap = useMemo(() => tapFocus(() => ta.current), []);
+  const send = () => {
+    if (!live || !session || !text.trim()) return;
+    run(async () => {
+      setError('');
+      try {
+        await api(wpath(w.id) + '/send', { method: 'POST', body: { native_chat: true, agent_session_id: session, text, enter: true } });
+        if (ls.get(draftKey) === text) ls.del(draftKey);
+        setText((current) => current === text ? '' : current);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Could not send this message.');
+      }
+    });
+  };
+
+  return (
+    <div class="surface composer">
+      <label for="composer" class="sr">Message to {agentName(w.agent)}</label>
+      <textarea id="composer" ref={ta} rows={2} value={text} disabled={!session}
+        placeholder={session ? 'Message ' + agentName(w.agent) : 'Finish setup in Terminal'} enterkeyhint={isPhone() ? 'enter' : 'send'}
+        {...tap}
+        onInput={(e: any) => {
+          const value = e.currentTarget.value;
+          setText(value);
+          if (value) ls.set(draftKey, value); else ls.del(draftKey);
+        }}
+        onKeyDown={(e: any) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !isPhone() && !composing(e)) { e.preventDefault(); send(); }
+        }} />
+      {error && <div class="small c-danger" role="alert">{error}</div>}
+      <div class="bar">
+        {(!session || error) && <button class="btn quiet" onClick={onTerminal}>Open Terminal</button>}
+        <span class="grow" />
+        {busy && <span class="spin" role="status" aria-label="Sending" />}
+        <button class="send" onClick={send} disabled={!live || !session || busy || !text.trim()} aria-label="Send" title="Send">↑</button>
+      </div>
+    </div>
+  );
+}
+
 // What's typed and not sent is kept per work in localStorage, across
 // switching works and reloads; sending clears it. An attached image's path
 // is in the text, so it comes back too.
@@ -1787,7 +1859,7 @@ function Header({ w, machines, boxAct, host, shipping, term, setTerm, details, s
           {shipping ? <Fragment><span class="spin" /> <span class="ship-label">Waiting for OK</span></Fragment> : <Fragment>⇡ <span class="ship-label">Commit &amp; PR</span></Fragment>}
         </button>
       )}
-      {isClaude(w) && (use.show.terminal || term) && <span class="seg" role="group" aria-label="View">
+      {(hasNativeChat(w) || (isClaude(w) && (use.show.terminal || term))) && <span class="seg" role="group" aria-label="View">
         <button class={'icon' + (!term ? ' on' : '')} onClick={() => setTerm(false)} title="Chat" aria-pressed={!term}>◱</button>
         <button class={'icon' + (term ? ' on' : '')} onClick={() => setTerm(true)} title="Terminal" aria-pressed={term}>▣</button>
       </span>}
@@ -2714,6 +2786,8 @@ function Main({ onLogout }: { onLogout: () => void }) {
   useEffect(() => { if (!sel && works.length && !isPhone()) setSel(sidebarOrder(works)[0].id); }, [works.length]);
 
   const w = works.find((x) => x.id === sel) || null;
+  const nativeSession: string | undefined = w && hasNativeChat(w) ? w.agent_session_id || '' : undefined;
+  const thread = w && chats[w.id]?.session === nativeSession ? chats[w.id] : undefined;
   const waiting = works.filter((x) => waits(x) && !x.offline).length;
   useEffect(() => { document.title = waiting ? `(${waiting}) Lasagna` : 'Lasagna'; }, [waiting]);
   // What the daemon's own machine is called: the Mac app's "This Mac", or
@@ -2727,9 +2801,12 @@ function Main({ onLogout }: { onLogout: () => void }) {
   // load again (the other chats were dropped and load when opened).
   useEffect(() => {
     if (!w || w.offline || !isClaude(w)) return;
-    if (!chats[w.id]) loadChat(w.id);
+    if (!thread) loadChat(w.id);
     loadPrompt(w.id);
   }, [w?.id, w?.agent, w?.offline, reconnects]);
+  useEffect(() => {
+    if (w && live && !w.offline && !term && nativeSession !== undefined && (!thread || thread.error)) loadChat(w.id, nativeSession);
+  }, [w?.id, w?.offline, live, term, nativeSession, reconnects]);
   useEffect(() => {
     if (!w || w.offline || !(w.repos || []).length) { setDiff(null); return; }
     api(wpath(w.id) + '/diff').then(setDiff).catch(() => setDiff(null));
@@ -2913,20 +2990,24 @@ function Main({ onLogout }: { onLogout: () => void }) {
               </Fragment>
             ) : (
               <Fragment>
-                <ChatView w={w} thread={chats[w.id]} boxAct={boxAct} since={activity[w.id]} onOlder={(c: string) => loadOlder(w.id, c)}
+                <ChatView key={JSON.stringify([w.id, nativeSession])} w={w} thread={thread} boxAct={boxAct} since={activity[w.id]} onOlder={(c: string) => loadOlder(w.id, c, nativeSession)}
                   onDiff={() => setSheet({ kind: 'diff', w })} onTerminal={() => setTerm(true)} tms={tms}
                   onReply={(text: string) => window.dispatchEvent(new CustomEvent('lasagna:compose', { detail: { id: w.id, text } }))} />
-                <div class="foot">
-                  {prompt && (prompt.kind === 'plan'
-                    ? <PlanCard w={w} p={prompt} round={round} tms={tms} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} onBig={() => setSheet({ kind: 'plan' })} />
-                    : <PromptCard w={w} p={prompt} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} />)}
-                  {!prompt && round && <PlanCard w={w} p={null} round={round} tms={tms} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} onBig={() => setSheet({ kind: 'plan' })} />}
-                  {(w.approvals || []).map((a: any) => <ApprovalCard key={a.id} a={a} ro={ro} />)}
-                  {w.moving_to && <MovingCard w={w} />}
-                  {w.status === 'queued' && <QueuedCard w={w} onStart={() => startWork(w)} />}
-                  {w.status === 'ended' && <button class="btn" style="align-self:center" onClick={() => resume(w)}>Resume the agent</button>}
-                  <Composer key={w.id} w={w} blocked={!!prompt} models={models} onTerminal={() => setTerm(true)} tms={tms} onAsked={asked} />
-                </div>
+                <div class="foot">{nativeSession !== undefined ? (
+                  <NativeComposer key={JSON.stringify([w.id, nativeSession])} w={w} session={nativeSession} live={live} onTerminal={() => setTerm(true)} />
+                ) : (
+                  <Fragment>
+                    {prompt && (prompt.kind === 'plan'
+                      ? <PlanCard w={w} p={prompt} round={round} tms={tms} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} onBig={() => setSheet({ kind: 'plan' })} />
+                      : <PromptCard w={w} p={prompt} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} />)}
+                    {!prompt && round && <PlanCard w={w} p={null} round={round} tms={tms} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} onBig={() => setSheet({ kind: 'plan' })} />}
+                    {(w.approvals || []).map((a: any) => <ApprovalCard key={a.id} a={a} ro={ro} />)}
+                    {w.moving_to && <MovingCard w={w} />}
+                    {w.status === 'queued' && <QueuedCard w={w} onStart={() => startWork(w)} />}
+                    {w.status === 'ended' && <button class="btn" style="align-self:center" onClick={() => resume(w)}>Resume the agent</button>}
+                    <Composer key={w.id} w={w} blocked={!!prompt} models={models} onTerminal={() => setTerm(true)} tms={tms} onAsked={asked} />
+                  </Fragment>
+                )}</div>
               </Fragment>
             )}
           </Fragment>

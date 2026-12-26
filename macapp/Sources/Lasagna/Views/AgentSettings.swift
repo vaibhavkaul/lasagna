@@ -14,10 +14,11 @@ struct AgentSettings: View {
                 if let list {
                     Picker("Default agent", selection: Binding(get: { list.defaultAgent }, set: setDefault)) {
                         if list.choice(list.defaultAgent) == nil {
-                            Text(AgentChoice.name(for: list.defaultAgent)).tag(list.defaultAgent)
+                            let name = AgentChoice.name(for: list.defaultAgent)
+                            Text(list.defaultAgent == "agy" ? "\(name) (experimental)" : name).tag(list.defaultAgent)
                         }
                         ForEach(list.agents) { agent in
-                            Text(agent.name).tag(agent.id).disabled(!agent.installed)
+                            Text(agent.pickerName).tag(agent.id).disabled(!agent.installed)
                         }
                     }
                     .disabled(busy)
@@ -36,7 +37,20 @@ struct AgentSettings: View {
                             Text(agent.status)
                                 .foregroundStyle(agent.signIn == "signed_out" ? Color.orange : .secondary)
                         } label: {
-                            Text(agent.name)
+                            HStack(spacing: 6) {
+                                Text(agent.settingsName)
+                                if agent.isExperimental {
+                                    Text("Experimental")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(Color.orange)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.orange.opacity(0.12), in: Capsule())
+                                }
+                            }
+                            if agent.isExperimental {
+                                Text("Terminal only. Lasagna tools may need /mcp.")
+                            }
                             if let guidance = agent.guidance(on: "this Mac") {
                                 Text(guidance)
                             } else if let version = agent.version {
@@ -130,16 +144,16 @@ struct WorkAgentPicker: View {
                             .quickPill(on: selected)
                         }
                         .buttonStyle(.plain)
-                        .help("\(agent.name) · \(agent.status)")
-                        .accessibilityLabel(agent.name)
+                        .help("\(agent.pickerName) · \(agent.status)")
+                        .accessibilityLabel(agent.pickerName)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                     Menu {
                         Picker("Agent", selection: $draft.agent) {
-                            let name = list.choice(list.defaultAgent)?.name ?? AgentChoice.name(for: list.defaultAgent)
+                            let name = list.choice(list.defaultAgent)?.pickerName ?? AgentChoice.name(for: list.defaultAgent)
                             Text("Machine default · \(name)").tag(nil as String?)
                             ForEach(list.agents) { choice in
-                                Text("\(choice.name) · \(choice.status)")
+                                Text("\(choice.pickerName) · \(choice.status)")
                                     .tag(Optional(choice.id))
                                     .disabled(!choice.installed)
                             }
@@ -162,7 +176,7 @@ struct WorkAgentPicker: View {
                 if let guidance = draft.selectedAgent?.guidance(on: draft.machineName) {
                     Text(guidance).font(Theme.meta).foregroundStyle(Palette.muted)
                 } else if let choice = draft.selectedAgent, choice.installed, !choice.chat {
-                    Text(choice.id == "agy" ? "Antigravity is experimental. Check /mcp if tools are missing." : "Opens in the terminal").font(Theme.meta).foregroundStyle(Palette.muted)
+                    Text(choice.isExperimental ? "Antigravity is experimental. Check /mcp if tools are missing." : "Opens in the terminal").font(Theme.meta).foregroundStyle(Palette.muted)
                 }
             }
         } else if draft.loadingAgents {

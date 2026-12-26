@@ -532,20 +532,32 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 		tickets = append(tickets, t)
 	}
 
-	id := work.NewID()
-	for {
-		if _, err := s.Store.Get(id); errors.Is(err, store.ErrNotFound) {
-			break
-		}
-		id = work.NewID()
-	}
-	// Every work runs here; its output folder is made the first time it
-	// saves something to keep (OutputFolder), a repo's worktree the first
-	// time it edits one.
-	folder := filepath.Join(s.StateDir, "work", id)
-	if err := os.MkdirAll(folder, 0o755); err != nil {
+	// Only a directory created by this daemon can be granted workspace
+	// trust. A deleted work may have left a folder with the same short ID.
+	root := filepath.Join(s.StateDir, "work")
+	if err := os.MkdirAll(root, 0700); err != nil {
 		return api.Work{}, err
 	}
+	if info, err := os.Lstat(root); err != nil || !info.IsDir() {
+		return api.Work{}, fmt.Errorf("expected a work directory at %s", root)
+	}
+	var id, folder string
+	for {
+		id = work.NewID()
+		if _, err := s.Store.Get(id); err == nil {
+			continue
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return api.Work{}, err
+		}
+		folder = filepath.Join(root, id)
+		if err := os.Mkdir(folder, 0700); errors.Is(err, os.ErrExist) {
+			continue
+		} else if err != nil {
+			return api.Work{}, err
+		}
+		break
+	}
+	// Output folders and repository worktrees are still created lazily.
 	command := req.Command
 	if command == "" {
 		command = agentID
@@ -1441,6 +1453,9 @@ func (s *Server) reap() {
 			s.activity.Delete(w.ID)
 			_ = s.setStatus(w.ID, api.StatusEnded, "")
 		} else if terminalAgent(w.Agent) && w.Status == api.StatusRunning && activity[agent] > 0 {
+			if hasNativeChat(w.Agent) {
+				s.nativeNews(w)
+			}
 			level := "quiet"
 			if time.Since(time.Unix(activity[agent], 0)) < 15*time.Second {
 				level = "active"
@@ -1498,6 +1513,7 @@ func (s *Server) createHandler(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		s.placeNew(wk.ID, req.Area)
 	}
+	wk.NativeChat = hasNativeChat(wk.Agent)
 	reply(w, http.StatusCreated, wk, err)
 }
 
@@ -1563,11 +1579,13 @@ func (s *Server) linkTicketHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) resumeHandler(w http.ResponseWriter, r *http.Request) {
 	wk, err := s.resume(r.PathValue("id"), r.URL.Query().Get("fresh") == "1")
+	wk.NativeChat = hasNativeChat(wk.Agent)
 	reply(w, http.StatusOK, wk, err)
 }
 
 func (s *Server) startHandler(w http.ResponseWriter, r *http.Request) {
 	wk, err := s.Start(r.PathValue("id"))
+	wk.NativeChat = hasNativeChat(wk.Agent)
 	reply(w, http.StatusOK, wk, err)
 }
 

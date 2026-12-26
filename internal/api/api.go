@@ -35,8 +35,10 @@ type Work struct {
 	Agent string `json:"agent"`
 	// AgentSessionID is the lead agent's native conversation ID, when known.
 	AgentSessionID string `json:"agent_session_id,omitempty"`
-	Activity       string `json:"activity,omitempty"` // active/quiet, independent of lifecycle
-	Status         string `json:"status"`
+	// NativeChat enables the rich composer for a terminal-led work on this daemon.
+	NativeChat bool   `json:"native_chat,omitempty"`
+	Activity   string `json:"activity,omitempty"` // active/quiet, independent of lifecycle
+	Status     string `json:"status"`
 	// StatusDetail says what a work needing input is waiting on ("asks
 	// permission: Bash", "has a question for you"). Empty otherwise.
 	StatusDetail string `json:"status_detail,omitempty"`

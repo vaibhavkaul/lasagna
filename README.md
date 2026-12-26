@@ -23,7 +23,7 @@ You've got five things on the go: a bug, two PRs waiting on review, a ticket nob
 | | |
 | --- | --- |
 | **One agent per piece of work** | Choose Claude Code, Codex, Muse or Antigravity per work, with its own folder and branch. [More](#works) |
-| **Chat or terminal** | Claude Code has the full chat and approval experience. Other agents open in their native terminal. [More](#the-mac-app) |
+| **Chat or terminal** | Read formatted replies from Claude Code, Codex and Muse. Switch to the same work’s terminal for interactive prompts. [More](#the-mac-app) |
 | **More machines, more agents** | Add your other Macs and send work to whichever has room. Machines shows each one's CPU, memory and room for more agents. [More](#more-machines) |
 | **Links itself** | Tickets, PRs, docs and screenshots attach to the right work as the agent goes. [More](#works) |
 | **Review profiles** | Simulations of how the people you work with review, built from GitHub. Agents plan with them in mind, and you can get a profile's take on a plan, diff or PR first. Never posted anywhere as the person. [More](#review-profiles) |
@@ -94,7 +94,9 @@ lasagna work new "Fix invoice retries" --agent codex
 
 Use `claude`, `codex`, `muse` or `agy`. Lasagna checks the CLI on the machine that will run the work; a remote machine needs its own installation. Sign in by opening that CLI in a terminal on that machine, then refresh agent availability. Lasagna does not install or manage sign-in for the newer CLIs.
 
-Claude Code keeps Lasagna's chat, permission cards, plan mode, automatic write guard and Claude-specific workflow features. Codex, Muse and Antigravity run in their native terminal; they do not get Claude's chat, permission cards, plan mode, pairing, build-box routing or workflow-triggered typing. Their work instructions tell them to call `repo_add` before repository writes and to pause if it is unavailable. This relies on the agent following the instructions: Lasagna cannot prevent a non-Claude agent from writing to a shared checkout. Ordinary folders that are not repositories can be used directly.
+Lasagna skips the folder trust question for its own work directory (`~/.lasagna/work/<id>`) on launch and resume. Claude saves trust for that path. Codex, Muse and Antigravity receive it for the current launch. Your repositories and output folders keep their own trust settings. Sign-in, hook review and command approvals still happen in Terminal when required.
+
+Claude Code keeps Lasagna's chat, permission cards, plan mode, automatic write guard and Claude-specific workflow features. Codex and Muse support Chat and Terminal. Antigravity is experimental and uses Terminal only. Permission cards, plan mode, pairing, build-box routing and workflow-triggered typing remain specific to Claude. Their work instructions tell them to call `repo_add` before repository writes and to pause if it is unavailable. This relies on the agent following the instructions: Lasagna cannot prevent a non-Claude agent from writing to a shared checkout. Ordinary folders that are not repositories can be used directly.
 
 For newer agents, Lasagna stores the native conversation ID when the CLI reports it and uses that ID to resume. If no ID was reported, you can confirm **Start fresh** to keep the files and tickets and start another conversation. Child works inherit their parent’s agent unless you pick one explicitly.
 
@@ -104,9 +106,11 @@ For newer agents, Lasagna stores the native conversation ID when the CLI reports
   <img src="docs/images/chat-light.png" alt="The Mac app in light mode: the works sidebar, a chat with a table of the release PRs and a changes card, and the work's ticket, repo, PRs and reviewers on the right" width="100%">
 </p>
 
-The same works, with Claude Code shown as a chat and Codex, Muse and Antigravity in their native terminal. Every agent runs in tmux. The work list shows **Active** when terminal output changes, **Quiet** when the pane is open without recent output, and **Ended** when the pane exits. Quiet does not mean the work is finished.
+For Codex and Muse, Chat displays messages and formatted replies from the saved conversation. Press ⌘T to switch between Chat and the same terminal. Use Terminal to sign in, review hooks, approve commands or finish a draft already there. If the agent’s prompt is busy or unrecognized, Lasagna keeps the unsent draft for you to review. Every agent runs in tmux. The work list shows **Active** when terminal output changes, **Quiet** when the pane is open without recent output, and **Ended** when the pane exits. Quiet does not mean the work is finished.
 
 Press ⌘, for Settings. On Mac, the sections are **Workspace**, **Agents** (lead agent and Helper models), **General**, **Appearance**, **Voice**, and **Connections** (Web access and Jira). **Machines** is now a main-sidebar destination; ⇧⌘M opens it. The web UI and phone use the same organization where those settings are available; Mac-only **General** options do not appear on the web.
+
+With **Settings > Voice** set up on your Mac, hold the talk key or click the microphone in Chat. Review the transcription, edit it if needed, then press Return to send. Voice uses the same message box for Claude Code, Codex and Muse.
 
 ### Claude's live chat
 

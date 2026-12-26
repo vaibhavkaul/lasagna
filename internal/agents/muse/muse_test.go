@@ -94,3 +94,29 @@ func TestMCPRequiresLasagnaExecutable(t *testing.T) {
 		t.Fatal("Launch accepted a missing Lasagna executable")
 	}
 }
+
+func TestFolderTrustFlagOnLaunchAndResume(t *testing.T) {
+	folder := t.TempDir()
+	launch := agents.LaunchContext{
+		Executable:        "/bin/muse",
+		LasagnaExecutable: "/bin/lasagna",
+		Folder:            folder,
+		TrustedFolder:     folder,
+		Prompt:            "Hello Muse",
+	}
+	driver := muse.Driver{}
+	fresh, err := driver.Launch(t.Context(), launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(fresh.Args[2:], []string{"--trust-workspace", launch.Prompt}) {
+		t.Errorf("launch args = %v", fresh.Args)
+	}
+	resumed, err := driver.Resume(t.Context(), launch, "exact-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(resumed.Args[:2], []string{"resume", "exact-id"}) || !reflect.DeepEqual(resumed.Args[4:], []string{"--trust-workspace"}) {
+		t.Errorf("resume args = %v", resumed.Args)
+	}
+}

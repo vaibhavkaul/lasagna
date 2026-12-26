@@ -43,7 +43,7 @@ func runChecks(t *testing.T, name, checks string) {
 
 func TestAgentSelection(t *testing.T) {
 	runChecks(t, "agent_selection_check.ts", `
-import { activityLabel, agentName, agentReady, agentStatus, isClaude, selectedAgent, showTerminal, type Agent } from './agent-selection';
+import { activityLabel, agentName, agentReady, agentStatus, belongsToNativeChat, isClaude, selectedAgent, showTerminal, type Agent } from './agent-selection';
 const eq = (got: unknown, want: unknown) => {
   if (got !== want) throw new Error(String(got) + ' != ' + String(want));
 };
@@ -72,6 +72,14 @@ eq(isClaude({}), true);
 eq(showTerminal({}, false), false);
 eq(showTerminal({ agent: 'claude' }, true), true);
 eq(showTerminal({ agent: 'codex' }, false), true);
+eq(showTerminal({ agent: 'codex', status: 'running', native_chat: true }, false), false);
+eq(showTerminal({ agent: 'muse', status: 'running', native_chat: true }, true), true);
+eq(showTerminal({ agent: 'muse', status: 'ended', native_chat: true }, false), true);
+eq(showTerminal({ agent: 'agy', status: 'running', native_chat: true }, false), true);
+eq(belongsToNativeChat('thread-1:12:0', 'thread-1'), true);
+eq(belongsToNativeChat('thread-12:12:0', 'thread-1'), false);
+eq(belongsToNativeChat('thread-1:12:0', 'thread-2'), false);
+eq(belongsToNativeChat(':12:0', ''), false);
 eq(activityLabel({ agent: 'muse', status: 'running', activity: 'active' }), 'Active');
 eq(activityLabel({ agent: 'codex', status: 'running', activity: 'quiet' }), 'Quiet');
 eq(activityLabel({ agent: 'codex', status: 'ended', activity: 'quiet' }), '');

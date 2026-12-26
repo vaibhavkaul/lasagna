@@ -3,6 +3,7 @@ package agy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -74,6 +75,15 @@ func (d Driver) prepare(ctx context.Context, launch agents.LaunchContext, args [
 	rule := "---\ntrigger: always_on\n---\n\n" + mcpInstructions + "\n"
 	if err := fsutil.WriteFile(filepath.Join(dir, "rules", "lasagna-mcp.md"), []byte(rule), 0o600); err != nil {
 		return agents.Command{}, fmt.Errorf("writing Antigravity MCP instructions: %w", err)
+	}
+	if launch.TrustedFolder != "" {
+		settings, err := json.Marshal(struct {
+			TrustedWorkspaces []string `json:"trustedWorkspaces"`
+		}{TrustedWorkspaces: []string{launch.TrustedFolder}})
+		if err != nil {
+			return agents.Command{}, fmt.Errorf("encoding Antigravity folder trust: %w", err)
+		}
+		args = append(args, "--settings", string(settings))
 	}
 	return agents.Command{Executable: exe, Args: args, Env: launch.Environment()}, nil
 }

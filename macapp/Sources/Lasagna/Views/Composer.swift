@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 /// is kept per work, across switching works and restarts.
 struct Composer: View {
     @Environment(AppStore.self) private var store
+    @Environment(WorkPane.self) private var injectedPane: WorkPane?
     let work: Work
     /// A dialog is up: typing would go into it.
     let blocked: Bool
@@ -42,8 +43,11 @@ struct Composer: View {
     /// composer stays open.
     private var asleep: CloudBox? { store.asleepMachine(for: work) }
     private var offline: Bool { work.isOffline && asleep == nil }
+    private var nativeSend: NativeSendState? { work.hasClaudeControls ? nil : store.slot(work.id).nativeSend }
 
-    var disabled: Bool { blocked || offline || work.status == Status.ended || work.status == Status.queued }
+    var disabled: Bool {
+        blocked || offline || work.status == Status.ended || work.status == Status.queued || nativeSend == .sending
+    }
 
     var placeholder: String {
         if blocked { return "Waiting for your answer above" }
@@ -54,7 +58,7 @@ struct Composer: View {
         if work.isOffline { return "\(work.node ?? "That machine") is offline" }
         if work.status == Status.ended { return "The agent ended. Resume it from the ⋯ menu." }
         if work.status == Status.queued { return "Queued: press Start above to begin" }
-        if let p = work.pair, !work.isRemote { return "Ask anything. @\(p.firstName) to ask \(Teammate.profile(p.firstName))." }
+        if work.hasClaudeControls, let p = work.pair, !work.isRemote { return "Ask anything. @\(p.firstName) to ask \(Teammate.profile(p.firstName))." }
         return "Ask anything. Paste or drop a screenshot to attach it."
     }
 
@@ -92,6 +96,11 @@ struct Composer: View {
             mentionClosedFor = f
             focused = true
             store.slot(work.id).composerFill = nil
+        }
+        .onChange(of: nativeSend) { _, state in
+            if case .sent(let draft) = state, text == draft {
+                text = ""
+            }
         }
     }
 
@@ -165,6 +174,7 @@ struct Composer: View {
                             menuClosedFor = text
                             return .handled
                         }
+                        guard work.hasClaudeControls else { return .ignored }
                         interrupt()
                         return .handled
                     }
@@ -182,8 +192,10 @@ struct Composer: View {
             HStack(spacing: 8) {
                 IconButton(symbol: "paperclip", help: "Attach an image (or paste or drop one)") { pickFiles() }
                     .disabled(disabled)
-                ModelChip(work: work, disabled: disabled)
-                ModeChip(work: work, disabled: disabled)
+                if work.hasClaudeControls {
+                    ModelChip(work: work, disabled: disabled)
+                    ModeChip(work: work, disabled: disabled)
+                }
                 if store.voice?.isSetUp == true {
                     ComposerMic(capture: mic, work: work.id, disabled: disabled) { insertSpoken($0) }
                 }
@@ -210,6 +222,14 @@ struct Composer: View {
                 .disabled(!canSend)
                 .help("Send (Return)")
             }
+            if case .failed(let message) = nativeSend {
+                HStack(spacing: 8) {
+                    ErrorText(message)
+                    Spacer()
+                    Button("Open Terminal") { (injectedPane ?? store.main).setTerminal(true, for: work) }
+                        .buttonStyle(LasagnaButton(kind: .secondary))
+                }
+            }
             if let e = mic.error { ErrorText(e) }
         }
         .padding(.horizontal, 14)
@@ -229,7 +249,10 @@ struct Composer: View {
             focused = true
             store.loadCommands(work.id)
         }
-        .onDisappear { keepDraftNow() }
+        .onDisappear {
+            keepDraftNow()
+            if !work.hasClaudeControls { mic.cancel() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in keepDraftNow() }
         .confirmationDialog("Interrupt the agent?", isPresented: $askInterrupt) {
             Button("Interrupt") {
@@ -255,7 +278,7 @@ struct Composer: View {
 
     /// The commands the "/" menu shows for what's typed, or none.
     private var menuItems: [SlashCommand] {
-        guard !disabled, menuClosedFor != text, let q = SlashMenu.query(text) else { return [] }
+        guard work.hasClaudeControls, !disabled, menuClosedFor != text, let q = SlashMenu.query(text) else { return [] }
         let all = store.commands[work.id] ?? SlashMenu.builtins
         let found = SlashMenu.matches(q, in: all)
         // Typed in full already: nothing left to complete.
@@ -271,7 +294,7 @@ struct Composer: View {
     /// The teammates the "@" list shows for what's typed, or none. Only
     /// this Mac's works can ask teammates.
     private var mentions: [Teammate] {
-        guard !disabled, !work.isRemote, mentionClosedFor != text, let q = PairMention.query(text) else { return [] }
+        guard work.hasClaudeControls, !disabled, !work.isRemote, mentionClosedFor != text, let q = PairMention.query(text) else { return [] }
         let found = PairMention.candidates(q, pair: work.pair?.login, teammates: store.teammates)
         if found.count == 1, found[0].firstName.caseInsensitiveCompare(q) == .orderedSame { return [] }
         return Array(found.prefix(8))
@@ -295,13 +318,18 @@ struct Composer: View {
     }
 
     private var canSend: Bool {
-        !disabled && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard !disabled, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return work.hasClaudeControls || (store.slot(work.id).nativeChatReady && !mic.recording && !mic.working && !uploading)
     }
 
     /// What the agent is doing, beside the send button.
     private var agentLine: String {
         if asleep != nil { return store.isWaking(work) ? "Waking" : "Asleep" }
         if work.isOffline { return "Offline" }
+        if !work.hasClaudeControls {
+            if nativeSend == .sending { return "Sending…" }
+            return work.activityLabel ?? AgentChoice.name(for: work.agentID)
+        }
         switch work.status {
         case Status.working, Status.starting: return "Claude is working"
         case Status.needsInput: return "Claude is waiting on you"
@@ -331,8 +359,14 @@ struct Composer: View {
     }
 
     private func submit() {
+        guard canSend else { return }
+        if !work.hasClaudeControls {
+            draftWrite?.cancel()
+            draftWrite = nil
+            store.sendNative(text, to: work)
+            return
+        }
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, !disabled else { return }
         if !work.isRemote, let to = PairMention.route(t, pair: work.pair?.login, teammates: store.teammates) {
             // @Name goes to that teammate, not the agent.
             guard !to.question.isEmpty else { return }

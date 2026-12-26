@@ -57,7 +57,9 @@ The IDs are `claude`, `codex`, `muse` and `agy` (Antigravity). Install Codex, Mu
 
 Mac Settings are organized into **Workspace**, **Agents**, **General**, **Appearance**, **Voice**, and **Connections** (Web access and Jira). **Machines** is in the main sidebar, opened with ⇧⌘M. The web UI and phone use the same organization where those controls are available; Mac-only General options are not shown on the web.
 
-Claude Code keeps the app's chat, permission cards, plan mode, automatic write guard and Claude-specific workflow features. Codex, Muse and Antigravity open in their native terminal and do not have Claude's chat or automatic write guard. They receive work-specific `AGENTS.md` instructions and MCP configuration. Those instructions ask the agent to call `repo_add` before repository writes and to stop and report if the tool is unavailable. The instruction cannot prevent an agent from writing to a shared checkout if it ignores it. Ordinary folders that are not repositories can be used directly without a worktree.
+Lasagna skips the folder trust question for its own work directory (`~/.lasagna/work/<id>`) on launch and resume. Claude saves trust for that path. Codex, Muse and Antigravity receive it for the current launch. Your repositories and output folders keep their own trust settings. Sign-in, hook review and command approvals still happen in Terminal when required.
+
+Claude Code keeps the app's chat, permission cards, plan mode, automatic write guard and Claude-specific workflow features. Codex and Muse show formatted messages in Chat and keep their terminal available with ⌘T. Use the Mac composer for Voice and the terminal for setup and approvals. Antigravity is marked Experimental in Settings and uses Terminal only. These agents run without Claude’s automatic write guard. They receive work-specific `AGENTS.md` instructions and MCP configuration. Those instructions ask the agent to call `repo_add` before repository writes and to stop and report if the tool is unavailable. The instruction cannot prevent an agent from writing to a shared checkout if it ignores it. Ordinary folders that are not repositories can be used directly without a worktree.
 
 Lasagna resumes a saved native conversation ID when the agent reports one. If no ID was reported, choose **Start fresh** and confirm. Your files and tickets stay in the work. Child works inherit their parent’s agent unless you choose another.
 
@@ -66,8 +68,8 @@ Lasagna resumes a saved native conversation ID when the agent reports one. If no
 | CLI | First launch and recovery |
 | --- | --- |
 | Claude Code 2.1.358 | Verified terminal startup, plan mode, MCP, write guard and exact resume with a local test server providing scripted model replies. Sign in to Claude Code in your terminal before use. |
-| Codex 0.180.0 | Trust the work folder and review the Lasagna hooks. The hooks capture the conversation ID, sometimes only after the first prompt. This version accepts per-work MCP overrides via `-c` but warns that this mechanism is deprecated. |
-| Muse 1.5.5 | Trust the workspace. The MCP connection supplies the conversation ID. Login status may show as unknown even when Muse works. |
+| Codex 0.180.0 | Review the Lasagna hooks in Terminal when prompted. The hooks capture the conversation ID, sometimes only after the first prompt. This version accepts per-work MCP overrides via `-c` but warns that this mechanism is deprecated. |
+| Muse 1.5.5 | The MCP connection supplies the conversation ID. Login status may show as unknown even when Muse works. |
 | Antigravity 1.6.4 (experimental) | The first turn can start before MCP tools are available. Open `/mcp`, check that Lasagna is connected, then ask the agent to run `work_get` before continuing. Lasagna never resends the task automatically. |
 
 

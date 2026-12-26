@@ -1,0 +1,193 @@
+package daemon
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/vaibhavkaul/lasagna/internal/agents/codex"
+	"github.com/vaibhavkaul/lasagna/internal/agents/muse"
+	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/chat"
+)
+
+// Native chat follows the terminal's exact session. The terminal remains
+// the sole owner of the agent, including trust and permission dialogs.
+type nativeAdapter struct {
+	path  func(string, string) (string, error)
+	line  func([]byte) []api.ChatItem
+	ready func(string) bool
+}
+
+var nativeAdapters = map[string]nativeAdapter{
+	"codex": {codex.TranscriptPath, codex.ChatLine, codex.ChatReady},
+	"muse":  {muse.TranscriptPath, muse.ChatLine, muse.ChatReady},
+}
+
+func hasNativeChat(agent string) bool {
+	_, ok := nativeAdapters[agent]
+	return ok
+}
+
+// Protected by chatLog.mu. The offset advances only through complete
+// records. IDs are stable across daemon restarts and unique across sessions.
+type nativeLog struct {
+	session, path string
+	retry         time.Time
+	file          os.FileInfo
+	offset        int64
+	items         []api.ChatItem
+}
+
+func (l *nativeLog) read(a nativeAdapter, session string) ([]api.ChatItem, error) {
+	if l.session != session {
+		*l = nativeLog{session: session}
+	}
+	if session == "" || time.Now().Before(l.retry) {
+		return nil, nil
+	}
+	if l.path == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		p, err := a.path(home, session)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				// The first hook can arrive before the first logged turn.
+				l.retry = time.Now().Add(2 * time.Second)
+				return nil, nil
+			}
+			return nil, err
+		}
+		l.path = p
+	}
+	f, err := os.Open(l.path)
+	if err != nil {
+		l.path = ""
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, errors.New("invalid transcript")
+	}
+	if l.file != nil && (!os.SameFile(st, l.file) || st.Size() < l.offset) {
+		l.offset, l.items = 0, nil
+	}
+	l.file = st
+	if st.Size() == l.offset {
+		return nil, nil
+	}
+	before := len(l.items)
+	r := bufio.NewReaderSize(io.NewSectionReader(f, l.offset, st.Size()-l.offset), 64<<10)
+	for {
+		line, err := r.ReadBytes('\n')
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		for i, item := range a.line(line) {
+			item.ID = fmt.Sprintf("%s:%d:%d", session, l.offset, i)
+			l.items = append(l.items, chat.Capped(item))
+		}
+		l.offset += int64(len(line))
+	}
+	return l.items[before:], nil
+}
+
+// Only tail a transcript after a client has opened Chat. Use the existing
+// daemon watch tick, so idle works need no additional timers or processes.
+func (s *Server) nativeNews(w api.Work) {
+	s.mu.Lock()
+	watching := len(s.chatSubs) > 0
+	s.mu.Unlock()
+	if !watching {
+		return
+	}
+	cs := s.chats()
+	cs.mu.Lock()
+	l := cs.logs[w.ID]
+	cs.mu.Unlock()
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.native == nil {
+		return
+	}
+	s.readNative(w, l)
+}
+
+func (s *Server) readNative(w api.Work, l *chatLog) error {
+	changed, err := l.native.read(nativeAdapters[w.Agent], w.AgentSessionID)
+	if err == nil && len(changed) > 0 {
+		if len(changed) > freshTail {
+			changed = changed[len(changed)-freshTail:]
+		}
+		s.emit(api.Event{Type: "chat", ID: w.ID, Items: changed})
+	}
+	return err
+}
+
+func (s *Server) nativePage(w api.Work, after string, limit int) (api.ChatPage, error) {
+	l := s.chatLog(w.ID)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.native == nil {
+		l.native = &nativeLog{}
+	}
+	if err := s.readNative(w, l); err != nil {
+		return api.ChatPage{}, conflict("Could not read this conversation. Open Terminal to continue.")
+	}
+	return chat.Page(l.native.items, after, limit), nil
+}
+
+// Don't send text to an approval, login, or a draft already in the terminal.
+// Native TUIs get just one submit, never the Claude paste retry sequence.
+func (s *Server) nativeSend(w api.Work, req Send) error {
+	a, ok := nativeAdapters[w.Agent]
+	if !ok || !req.Enter || strings.TrimSpace(req.Text) == "" {
+		return badRequest("a native chat message needs a supported agent and text")
+	}
+	if strings.IndexFunc(req.Text, func(r rune) bool { return r < 32 && r != '\n' && r != '\t' || r == 127 }) >= 0 {
+		return badRequest("unsupported control character in message")
+	}
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	current, err := s.Store.Get(w.ID)
+	if err != nil {
+		return err
+	}
+	if current.Status != api.StatusRunning || current.Agent != w.Agent || current.AgentSessionID != w.AgentSessionID ||
+		(req.AgentSessionID != nil && *req.AgentSessionID != current.AgentSessionID) {
+		return conflict("The conversation changed. Open Terminal to check it before sending.")
+	}
+	pane, err := s.agentPane(w)
+	if err != nil {
+		return err
+	}
+	capture, err := s.Tmux.Run("display-message", "-p", "-t", pane, "#{cursor_x} #{pane_in_mode}", ";", "capture-pane", "-p", "-t", pane)
+	cursor, screen, _ := strings.Cut(capture, "\n")
+	if err != nil || cursor != "2 0" || !a.ready(screen) {
+		return conflict("Open Terminal to finish setup, answer a prompt, or clear the input before sending.")
+	}
+	if err := s.paste(pane, req.Text, false); err != nil {
+		return err
+	}
+	time.Sleep(125 * time.Millisecond)
+	if _, err := s.Tmux.Run("send-keys", "-t", pane, "Enter"); err != nil {
+		return conflict("Could not confirm submission. Check Terminal before retrying.")
+	}
+	return nil
+}

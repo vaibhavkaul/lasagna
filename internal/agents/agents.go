@@ -81,6 +81,9 @@ const (
 // LaunchID is a fresh correlation ID assigned by the daemon for each attempt.
 // Executable is the native CLI path if the caller already discovered it.
 type LaunchContext struct {
+	// TrustedFolder is the canonical path of this work's own Lasagna-created
+	// directory. It is empty for legacy user-selected workspaces.
+	TrustedFolder     string
 	WorkID            string
 	Folder            string
 	Prompt            string // The optional first message for a fresh conversation.

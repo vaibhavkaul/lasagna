@@ -131,10 +131,15 @@ struct LasagnaCommands: Commands {
                 .keyboardShortcut(store.settings.newWorkHotKey.menuShortcut)
         }
         CommandMenu("Work") {
-            if current?.hasClaudeControls != false {
-                Button(pane.showTerminal ? "Show Chat" : "Show Terminal") { pane.showTerminal.toggle() }
+            if let work = current, work.supportsChat {
+                let terminal = pane.showsTerminal(for: work)
+                Button(terminal ? "Show Chat" : "Show Terminal") { pane.setTerminal(!terminal, for: work) }
                     .keyboardShortcut("t")
-                    .disabled(current == nil || !(store.use.show.terminal || pane.showTerminal))
+                    .disabled(work.hasClaudeControls && !(store.use.show.terminal || terminal))
+            } else if current == nil {
+                Button(pane.showTerminal ? "Show Chat" : "Show Terminal") {}
+                    .keyboardShortcut("t")
+                    .disabled(true)
             }
             Button("Edit Summary") { pane.editingSummary = true }
                 .keyboardShortcut("e")

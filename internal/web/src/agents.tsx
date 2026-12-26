@@ -39,6 +39,7 @@ type AgentPickerProps = {
   machine: string;
 };
 
+const choiceName = (agent: Agent) => agent.id === 'agy' ? 'Antigravity (Experimental)' : agent.name;
 const quickName = (agent: Agent) => agent.id === 'agy' ? 'AGY' : agent.id === 'claude' ? 'Claude' : agent.name;
 
 function AgentHint({ agent, machine }: { agent: Agent; machine: string }) {
@@ -58,15 +59,15 @@ export function AgentPicker({ discovery, value, onChange, disabled, settings, ma
       <label class="lbl" for={id}>{label}</label>
       {installed.length > 0 && <div class="chips agent-pills" role="group" aria-label="Installed lead agents">
         {installed.map((a) => <button key={a.id} type="button" class={agent?.id === a.id ? 'on' : ''} aria-pressed={agent?.id === a.id}
-          aria-describedby={id + '-help'} title={a.name + ' · ' + agentStatus(a)} disabled={disabled} onClick={() => onChange(a.id)}>{quickName(a)}</button>)}
+          aria-describedby={id + '-help'} title={choiceName(a) + ' · ' + agentStatus(a)} disabled={disabled} onClick={() => onChange(a.id)}>{quickName(a)}</button>)}
       </div>}
       <div class="agent-picker-controls">
         <select id={id} class="field" value={value} aria-describedby={id + '-help'}
           disabled={disabled || !discovery.list || (settings && discovery.legacy)} onChange={(e: any) => onChange(e.currentTarget.value)}>
           {!discovery.list && <option value="">{discovery.loading ? 'Checking agents…' : 'Agents unavailable'}</option>}
-          {discovery.list && !settings && <option value="">Machine default · {agentName(discovery.list.default)}</option>}
+          {discovery.list && !settings && <option value="">Machine default · {discovery.list.default === 'agy' ? 'Antigravity (Experimental)' : agentName(discovery.list.default)}</option>}
           {discovery.list && settings && !discovery.list.agents.some((a) => a.id === value) && <option value={value}>{agentName(value)}</option>}
-          {discovery.list?.agents.map((a) => <option key={a.id} value={a.id}>{a.name}{a.version ? ' ' + a.version : ''} · {agentStatus(a)}</option>)}
+          {discovery.list?.agents.map((a) => <option key={a.id} value={a.id}>{choiceName(a)}{a.version ? ' ' + a.version : ''} · {agentStatus(a)}</option>)}
         </select>
         <button type="button" class="btn" disabled={disabled || discovery.loading} onClick={discovery.refresh}>Refresh</button>
       </div>
@@ -93,6 +94,12 @@ export function AgentSettings({ host }: { host: string }) {
   return (
     <section class="set-sub">
       <AgentPicker discovery={discovery} value={value} onChange={change} disabled={busy} settings machine={machine} />
+      {discovery.list?.agents.some(a => a.id === 'agy') && (
+        <div class="small muted agy-note">
+          <strong>Antigravity</strong> <span class="experimental-label">Experimental</span>
+          <div>Terminal only. If Lasagna tools are missing, check <code>/mcp</code> in Antigravity.</div>
+        </div>
+      )}
       <div class="row">
         <button class="btn" disabled={busy || discovery.legacy || value === discovery.list?.default || !agentReady(selectedAgent(discovery.list, value))}
           onClick={save}>Save default</button>

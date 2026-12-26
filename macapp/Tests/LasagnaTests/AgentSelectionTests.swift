@@ -82,6 +82,48 @@ final class AgentSelectionTests: XCTestCase {
         XCTAssertEqual(codex.activityLabel, "Ended")
     }
 
+    func testNativeChatUsesDaemonCapabilityAndRunningWork() throws {
+        for agent in ["codex", "muse", "agy"] {
+            let wire = #"{"id":"new","summary":"Native work","status":"running","agent":"\#(agent)","native_chat":true}"#
+            var work = try JSON.decoder.decode(Work.self, from: Data(wire.utf8))
+            XCTAssertEqual(work.supportsChat, agent != "agy")
+            XCTAssertEqual(work.showsTerminal(requested: false), agent == "agy")
+            XCTAssertTrue(work.showsTerminal(requested: true))
+            XCTAssertFalse(work.hasClaudeControls)
+            XCTAssertNil(work.nativeChatSource?.session)
+
+            for status in [Status.queued, Status.ended, Status.completed] {
+                work.status = status
+                XCTAssertTrue(work.showsTerminal(requested: false))
+            }
+        }
+    }
+
+    func testTerminalChoiceIsIndependentForEachNativeWork() {
+        let pane = WorkPane()
+        let codex = Work(id: "codex", summary: "Codex work", status: Status.running, agent: "codex", nativeChat: true)
+        let muse = Work(id: "muse", summary: "Muse work", status: Status.running, agent: "muse", nativeChat: true)
+        let claude = Work(id: "claude", summary: "Claude work", status: Status.idle)
+
+        pane.setTerminal(true, for: claude)
+        XCTAssertFalse(pane.showsTerminal(for: codex))
+        pane.setTerminal(true, for: codex)
+        XCTAssertTrue(pane.showsTerminal(for: codex))
+        XCTAssertFalse(pane.showsTerminal(for: muse))
+        pane.setTerminal(false, for: codex)
+        XCTAssertFalse(pane.showsTerminal(for: codex))
+        XCTAssertTrue(pane.showsTerminal(for: claude))
+    }
+
+    func testAntigravitySettingsNamesItExperimentalOnce() {
+        for name in ["Antigravity", "Antigravity (Experimental)"] {
+            let agent = AgentChoice(id: "agy", name: name, installed: true, signIn: "unknown", chat: false)
+            XCTAssertTrue(agent.isExperimental)
+            XCTAssertEqual(agent.settingsName, "Antigravity")
+            XCTAssertEqual(agent.pickerName, "Antigravity (experimental)")
+        }
+    }
+
     private func list(defaultAgent: String, installed: Set<String>) throws -> AgentList {
         let agents = ["claude", "codex", "muse", "agy"].map { id in
             [

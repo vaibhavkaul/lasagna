@@ -188,7 +188,7 @@ struct WorkMenu: View {
         Button("Edit Summary") {
             store.reveal(work.id)
             let pane = store.pane(for: work.id)
-            pane.showTerminal = false
+            pane.setTerminal(false, for: work)
             pane.editingSummary = true
         }
         .disabled(work.isOffline)
@@ -197,10 +197,10 @@ struct WorkMenu: View {
             store.sheet = .addLink(work.id)
         }
         .disabled(work.isOffline)
-        if work.hasClaudeControls {
+        if work.supportsChat {
             Button("Show Terminal") {
                 store.reveal(work.id)
-                store.pane(for: work.id).showTerminal = true
+                store.pane(for: work.id).setTerminal(true, for: work)
             }
             .disabled(work.isOffline)
         }

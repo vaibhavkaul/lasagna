@@ -18,6 +18,12 @@ enum Status {
 }
 
 struct Work: Codable, Identifiable, Hashable {
+    struct NativeChatSource: Hashable {
+        var agent: String
+        var node: String?
+        var session: String?
+    }
+
     var id: String
     var summary: String
     var folder: String?
@@ -56,13 +62,19 @@ struct Work: Codable, Identifiable, Hashable {
     var agent: String?
     var agentSessionId: String?
     var activity: String?
+    var nativeChat: Bool?
 
     var isPinned: Bool { pinned ?? false }
     var isRemote: Bool { node != nil && node != "" }
     var agentID: String { agent.nonEmpty ?? "claude" }
     var hasClaudeControls: Bool { agentID == "claude" }
     var hasSavedConversation: Bool { agentSessionId.nonEmpty != nil }
-    func showsTerminal(requested: Bool) -> Bool { !hasClaudeControls || requested }
+    var nativeChatSource: NativeChatSource? {
+        guard nativeChat == true, status == Status.running, ["codex", "muse"].contains(agentID) else { return nil }
+        return NativeChatSource(agent: agentID, node: node, session: agentSessionId.nonEmpty)
+    }
+    var supportsChat: Bool { hasClaudeControls || nativeChatSource != nil }
+    func showsTerminal(requested: Bool) -> Bool { !supportsChat || requested }
     var activityLabel: String? {
         guard !hasClaudeControls, status != Status.queued, status != Status.completed else { return nil }
         if status == Status.ended { return "Ended" }

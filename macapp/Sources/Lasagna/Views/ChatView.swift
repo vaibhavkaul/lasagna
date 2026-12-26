@@ -17,7 +17,7 @@ struct WorkView: View {
         VStack(spacing: 0) {
             WorkHeader(work: work, recover: recover)
                 .equatable()
-            if work.showsTerminal(requested: pane.showTerminal) {
+            if pane.showsTerminal(for: work) {
                 TerminalPane(work: work, recover: recover)
                     .id(work.hasClaudeControls ? work.id : "\(work.id):\(work.status == Status.ended)")
                     .padding(.horizontal, 12)
@@ -41,17 +41,12 @@ struct WorkView: View {
                 }
             } else {
                 ChatView(work: work)
+                    .id(work.nativeChatSource)
                     .environment(\.buildBoxName, work.buildBox?.title)
                     .environment(\.boxActivity, work.buildBox == nil ? nil : store.box(work.id))
                 VStack(spacing: 10) {
-                    if let p = store.prompt(work.id) {
-                        if p.isPlan {
-                            PlanCard(work: work, prompt: p)
-                        } else {
-                            PromptCard(work: work, prompt: p)
-                        }
-                    } else if store.planCardRound(work.id) != nil {
-                        PlanCard(work: work, prompt: nil)
+                    if work.hasClaudeControls {
+                        ClaudePromptArea(work: work)
                     }
                     ForEach(work.approvals ?? []) { a in
                         ApprovalCard(approval: a)
@@ -62,11 +57,12 @@ struct WorkView: View {
                     if work.status == Status.queued {
                         QueuedCard(work: work)
                     }
-                    Composer(work: work, blocked: store.prompt(work.id) != nil)
+                    Composer(work: work, blocked: work.hasClaudeControls && store.prompt(work.id) != nil)
                 }
                 .frame(maxWidth: Theme.chatWidth)
                 .padding(.horizontal, 24)
                 .padding(.bottom, 18)
+                .onAppear { loadNativeChat() }
             }
             if let e = store.error {
                 ErrorBar(message: e) { store.error = nil }
@@ -77,6 +73,7 @@ struct WorkView: View {
         }
         .frame(maxWidth: .infinity)
         .background(Palette.canvas)
+        .onChange(of: work.nativeChatSource) { loadNativeChat() }
         .alert("Start a fresh conversation?", isPresented: Binding(
             get: { freshWorkID != nil }, set: { if !$0 { freshWorkID = nil } }
         ), presenting: freshWorkID) { id in
@@ -87,11 +84,35 @@ struct WorkView: View {
         }
     }
 
+    private func loadNativeChat() {
+        guard work.nativeChatSource != nil, !pane.showsTerminal(for: work) else { return }
+        Task { await store.loadChat(work.id) }
+    }
+
     private func recover(fresh: Bool) {
         if !work.hasClaudeControls && (fresh || !work.hasSavedConversation) {
             freshWorkID = work.id
         } else {
             store.resume(work.id)
+        }
+    }
+}
+
+/// Observes the transcript for a pending plan without redrawing the work
+/// header and composer for each incoming chat item.
+private struct ClaudePromptArea: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+
+    var body: some View {
+        if let prompt = store.prompt(work.id) {
+            if prompt.isPlan {
+                PlanCard(work: work, prompt: prompt)
+            } else {
+                PromptCard(work: work, prompt: prompt)
+            }
+        } else if store.planCardRound(work.id) != nil {
+            PlanCard(work: work, prompt: nil)
         }
     }
 }
@@ -116,7 +137,7 @@ struct WorkHeader: View, Equatable {
             w.statusDetail = nil
             return w
         }
-        return key(a.work) == key(b.work)
+        return a.work.supportsChat == b.work.supportsChat && key(a.work) == key(b.work)
     }
 
     private var pane: WorkPane { injectedPane ?? store.main }
@@ -201,16 +222,17 @@ struct WorkHeader: View, Equatable {
                     TakeButton(work: work)
                 }
             }
-            if store.use.showsShip(work) {
+            if store.use.showsShip(work) && (work.nativeChatSource == nil || ShipButton.canShip(work)) {
                 ShipButton(work: work)
             }
-            if work.hasClaudeControls && (store.use.show.terminal || pane.showTerminal) {
+            if work.nativeChatSource != nil || (work.hasClaudeControls && (store.use.show.terminal || pane.showTerminal)) {
+                let terminal = pane.showsTerminal(for: work)
                 HStack(spacing: 2) {
-                    IconButton(symbol: "bubble.left.and.text.bubble.right", help: "Chat", active: !pane.showTerminal) {
-                        pane.showTerminal = false
+                    IconButton(symbol: "bubble.left.and.text.bubble.right", help: "Chat", active: !terminal) {
+                        pane.setTerminal(false, for: work)
                     }
-                    IconButton(symbol: "terminal", help: "Terminal (⌘T)", active: pane.showTerminal) {
-                        pane.showTerminal = true
+                    IconButton(symbol: "terminal", help: "Terminal (⌘T)", active: terminal) {
+                        pane.setTerminal(true, for: work)
                     }
                 }
                 .padding(2)
@@ -296,6 +318,7 @@ struct ChatView: View {
     /// Rows shown at first, and added each time the top is reached: the
     /// daemon's page size.
     static let window = 200
+    private static let terminalHint = "Open Terminal for sign-in, workspace trust, or interactive prompts."
 
     var body: some View {
         let _ = RenderCount.hit("ChatView")
@@ -338,8 +361,10 @@ struct ChatView: View {
                                 .equatable()
                                 .id(item.id)
                         }
-                        PendingMessages(workID: work.id) {
-                            withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                        if work.hasClaudeControls {
+                            PendingMessages(workID: work.id) {
+                                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                            }
                         }
                         if loaded && work.isWorking && !work.isOffline {
                             WorkingFooter(workID: work.id, turnStart: turnStart)
@@ -349,9 +374,9 @@ struct ChatView: View {
                         }
                         if let e = error {
                             VStack(spacing: 12) {
-                                EmptyNote(symbol: "exclamationmark.bubble", title: "Can't read this chat", detail: e)
-                                Button("Show the terminal") { (injectedPane ?? store.main).showTerminal = true }
-                                    .buttonStyle(LasagnaButton())
+                                EmptyNote(symbol: "exclamationmark.bubble", title: "Can't read this chat",
+                                          detail: work.hasClaudeControls ? e : "\(e)\n\(Self.terminalHint)")
+                                terminalButton
                             }
                             .frame(maxWidth: .infinity)
                         } else if !loaded {
@@ -384,8 +409,12 @@ struct ChatView: View {
                 .defaultScrollAnchor(.bottom)
                 .overlay {
                     if loaded && error == nil && empty {
-                        EmptyNote(symbol: "bubble.left.and.bubble.right", title: "Nothing said yet",
-                                  detail: "The agent's conversation shows here as it goes.")
+                        VStack(spacing: 12) {
+                            EmptyNote(symbol: "bubble.left.and.bubble.right", title: "Nothing said yet",
+                                      detail: work.hasClaudeControls ? "The agent's conversation shows here as it goes."
+                                          : Self.terminalHint)
+                            if !work.hasClaudeControls { terminalButton }
+                        }
                     }
                 }
                 .onAppear {
@@ -420,6 +449,13 @@ struct ChatView: View {
                 }
             }
         }
+    }
+
+    private var terminalButton: some View {
+        Button(work.hasClaudeControls ? "Show the terminal" : "Open Terminal") {
+            (injectedPane ?? store.main).setTerminal(true, for: work)
+        }
+            .buttonStyle(LasagnaButton())
     }
 }
 

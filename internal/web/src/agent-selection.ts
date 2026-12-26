@@ -12,7 +12,13 @@ export type Agents = { default: string; agents: Agent[] };
 const names: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', muse: 'Muse', agy: 'Antigravity' };
 export const agentName = (id?: string) => names[id || 'claude'] || id;
 export const isClaude = (w: { agent?: string }) => !w.agent || w.agent === 'claude';
-export const showTerminal = (w: { agent?: string }, requested: boolean) => !isClaude(w) || requested;
+type ChatWork = { agent?: string; status?: string; native_chat?: boolean };
+
+export const hasNativeChat = (w: ChatWork) => w.native_chat === true && w.status === 'running' && (w.agent === 'codex' || w.agent === 'muse');
+export const showTerminal = (w: ChatWork, requested: boolean) => requested || (!isClaude(w) && !hasNativeChat(w));
+
+// Native item IDs start with the exact session ID, followed by their offset.
+export const belongsToNativeChat = (id: unknown, session: string) => !!session && typeof id === 'string' && id.startsWith(session + ':');
 
 export function selectedAgent(list: Agents | null, id: string) {
   return list?.agents.find((a) => a.id === (id || list.default));

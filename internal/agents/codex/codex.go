@@ -22,6 +22,7 @@ func (Driver) Info() agents.Info {
 		ID:               agents.Codex,
 		Name:             "Codex",
 		InstructionsFile: "AGENTS.md",
+		Capabilities:     agents.Capabilities{Chat: true},
 	}
 }
 
@@ -59,6 +60,12 @@ func prepare(ctx context.Context, launch agents.LaunchContext, args []string) (a
 		if err != nil {
 			return agents.Command{}, fmt.Errorf("find Codex CLI: %w", err)
 		}
+	}
+	if launch.TrustedFolder != "" {
+		// Use an inline table so paths containing dots remain a single key.
+		// This leaves hook review, command approvals and sandboxing intact.
+		folder, _ := json.Marshal(launch.TrustedFolder)
+		args = append(args, "-c", fmt.Sprintf(`projects={%s={trust_level="trusted"}}`, folder))
 	}
 	if launch.HookSocket != "" {
 		if !filepath.IsAbs(launch.LasagnaExecutable) {

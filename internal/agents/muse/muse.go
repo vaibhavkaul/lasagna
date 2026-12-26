@@ -16,7 +16,10 @@ import (
 type Driver struct{}
 
 func (Driver) Info() agents.Info {
-	return agents.Info{ID: agents.Muse, Name: "Muse", InstructionsFile: "AGENTS.md"}
+	return agents.Info{
+		ID: agents.Muse, Name: "Muse", InstructionsFile: "AGENTS.md",
+		Capabilities: agents.Capabilities{Chat: true},
+	}
 }
 
 func (Driver) Discover(ctx context.Context) agents.Discovery {
@@ -74,6 +77,9 @@ func (d Driver) Launch(ctx context.Context, launch agents.LaunchContext) (agents
 		return agents.Command{}, err
 	}
 	args := []string{"-c", "mcpServers.lasagna=" + config}
+	if launch.TrustedFolder != "" {
+		args = append(args, "--trust-workspace")
+	}
 	if launch.Prompt != "" {
 		prompt := launch.Prompt
 		if strings.HasPrefix(prompt, "-") {
@@ -97,5 +103,8 @@ func (d Driver) Resume(ctx context.Context, launch agents.LaunchContext, convers
 		return agents.Command{}, err
 	}
 	args := []string{"resume", conversationID, "-c", "mcpServers.lasagna=" + config}
+	if launch.TrustedFolder != "" {
+		args = append(args, "--trust-workspace")
+	}
 	return agents.Command{Executable: path, Args: args, Env: launch.Environment()}, nil
 }

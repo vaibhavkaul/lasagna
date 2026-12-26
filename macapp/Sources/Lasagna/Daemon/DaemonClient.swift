@@ -259,9 +259,15 @@ final class DaemonClient: @unchecked Sendable {
     /// Types text into the work's agent as one paste, then Enter. A work on
     /// a sleeping Lasagna machine wakes it first, and the message waits for
     /// its agent's prompt, so this may take a few minutes.
-    func sendText(_ id: String, _ text: String) async throws {
-        struct Send: Encodable { var text: String; var enter: Bool }
-        var req = request("POST", work(id) + "/send", body: try JSON.encoder.encode(Send(text: text, enter: true)))
+    func sendText(_ id: String, _ text: String, agentSessionId: String? = nil) async throws {
+        struct Send: Encodable {
+            var text: String
+            var enter: Bool
+            var nativeChat: Bool?
+            var agentSessionId: String?
+        }
+        let body = Send(text: text, enter: true, nativeChat: agentSessionId.map { _ in true }, agentSessionId: agentSessionId)
+        var req = request("POST", work(id) + "/send", body: try JSON.encoder.encode(body))
         req.timeoutInterval = 330
         _ = try await send(req)
     }

@@ -118,6 +118,29 @@ final class StoreTests: XCTestCase {
         XCTAssertNil(s.chats["a"])
     }
 
+    func testNativeSessionChangeClearsHistoryAndAcceptsNewEvents() {
+        var s = StoreState()
+        var w = Work(id: "a", summary: "Native session", status: Status.running, agent: "codex", nativeChat: true)
+        s.apply(Event(type: .snapshot, works: [w]))
+        s.chats[w.id] = ChatThread(loaded: true)
+        w.agentSessionId = "first"
+        s.apply(Event(type: .updated, work: w))
+        XCTAssertNil(s.chats[w.id], "The blank session's chat is fetched again when its ID arrives")
+
+        s.chats[w.id] = ChatThread(loading: true, nativeSource: w.nativeChatSource)
+        s.apply(Event(type: .chat, id: w.id, items: [item("first:1"), item("first:1"), item("second:1")]))
+        XCTAssertEqual(s.chats[w.id]?.items.map(\.id), ["first:1"])
+
+        s.apply(Event(type: .snapshot, works: [w]))
+        XCTAssertEqual(s.chats[w.id]?.items.map(\.id), ["first:1"])
+        w.agentSessionId = "second"
+        s.apply(Event(type: .snapshot, works: [w]))
+        XCTAssertNil(s.chats[w.id], "A new native session has its own transcript and cursor")
+        s.chats[w.id] = ChatThread(loaded: true, nativeSource: w.nativeChatSource)
+        s.apply(Event(type: .chat, id: w.id, items: [item("first:2"), item("second:1")]))
+        XCTAssertEqual(s.chats[w.id]?.items.map(\.id), ["second:1"])
+    }
+
     func testPrompts() {
         var s = StoreState()
         s.apply(Event(type: .snapshot, works: [work("a")]))
