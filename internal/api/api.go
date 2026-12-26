@@ -500,6 +500,8 @@ type Event struct {
 	// Areas is the sidebar's areas and where each work is, on an "areas"
 	// event and the snapshot.
 	Areas *Areas `json:"areas,omitempty"`
+	// Voice is the machine's speech-to-text setup, on a "voice" event.
+	Voice *Voice `json:"voice,omitempty"`
 }
 
 // Kinds of chat item.

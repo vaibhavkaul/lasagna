@@ -15,6 +15,7 @@ final class AppSettings {
             Key.hotKeyModifiers: HotKey.Combo.default.modifiers,
             Key.newWorkHotKeyCode: HotKey.Combo.newWork.keyCode,
             Key.newWorkHotKeyModifiers: HotKey.Combo.newWork.modifiers,
+            Key.holdToTalk: HoldKey.rightOption.rawValue,
         ] + Dictionary(uniqueKeysWithValues: NoteKind.allCases.map { (Key.notify($0), true) }))
         startDaemon = defaults.bool(forKey: Key.startDaemon)
         reopenWorkWindows = defaults.bool(forKey: Key.reopenWorkWindows)
@@ -22,6 +23,7 @@ final class AppSettings {
                               modifiers: UInt32(defaults.integer(forKey: Key.hotKeyModifiers)))
         newWorkHotKey = HotKey.Combo(keyCode: UInt32(defaults.integer(forKey: Key.newWorkHotKeyCode)),
                                      modifiers: UInt32(defaults.integer(forKey: Key.newWorkHotKeyModifiers)))
+        holdToTalk = HoldKey(rawValue: defaults.string(forKey: Key.holdToTalk) ?? "") ?? .rightOption
         notify = Dictionary(uniqueKeysWithValues: NoteKind.allCases.map { ($0, defaults.bool(forKey: Key.notify($0))) })
     }
 
@@ -32,6 +34,7 @@ final class AppSettings {
         static let hotKeyModifiers = "hotKeyModifiers"
         static let newWorkHotKeyCode = "newWorkHotKeyCode"
         static let newWorkHotKeyModifiers = "newWorkHotKeyModifiers"
+        static let holdToTalk = "holdToTalk"
         static func notify(_ k: NoteKind) -> String { "notify." + k.rawValue }
     }
 
@@ -60,6 +63,11 @@ final class AppSettings {
             defaults.set(Int(newWorkHotKey.keyCode), forKey: Key.newWorkHotKeyCode)
             defaults.set(Int(newWorkHotKey.modifiers), forKey: Key.newWorkHotKeyModifiers)
         }
+    }
+
+    /// The key held to talk into the front work's composer.
+    var holdToTalk: HoldKey {
+        didSet { defaults.set(holdToTalk.rawValue, forKey: Key.holdToTalk) }
     }
 
     /// Which kinds of notification to post.

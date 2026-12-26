@@ -266,6 +266,9 @@ func runDaemon(args []string) error {
 	// stopped, and approvals still waiting for the user.
 	srv.ResumeDeliveries()
 	srv.ResumeApprovals()
+	// Voice: stop a whisper-server the last daemon left running, and load
+	// the model in the background.
+	srv.StartVoice()
 	go srv.CheckUpdates(context.Background())
 	go srv.WatchBrigade(context.Background())
 	go srv.Poll(context.Background())

@@ -51,6 +51,17 @@ type Config struct {
 	Updates Updates `yaml:"updates,omitempty"`
 	// Use is how this machine's Lasagna is used: Settings > Your Lasagna.
 	Use Use `yaml:"use,omitempty"`
+	// Voice is the speech-to-text setup: Settings > Voice.
+	Voice Voice `yaml:"voice,omitempty"`
+}
+
+// Voice is the Voice setting. Model is the chosen Whisper model; Engine is
+// whisper-server's path when it isn't found on its own; IdleMinutes is how
+// long whisper-server stays loaded after its last use (zero is two hours).
+type Voice struct {
+	Model       string `yaml:"model,omitempty"`
+	Engine      string `yaml:"engine,omitempty"`
+	IdleMinutes int    `yaml:"idle_minutes,omitempty"`
 }
 
 // Use is the Your Lasagna setting. Mode is developer (unset) or everyday;

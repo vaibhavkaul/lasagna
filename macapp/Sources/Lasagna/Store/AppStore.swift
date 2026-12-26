@@ -401,6 +401,8 @@ final class WorkSlot {
     /// Bumped to put the cursor in the composer, as a click on the chat's
     /// empty space does.
     var composerFocus = 0
+    /// The hold-to-talk key's last word to the composer.
+    var holdTalk = HoldSignal()
     /// When the work last did something the app heard of.
     var lastActive: Date?
     /// Bumped when the sidebar's age label for the work would read
@@ -530,6 +532,8 @@ final class AppStore {
     var search = ""
     /// Settings > Your Lasagna, as the daemon last said.
     var use = UseInfo.initial
+    /// The machine's speech-to-text (Settings > Voice); nil until asked.
+    var voice: VoiceInfo?
     /// The first-run question was put off until the app opens again.
     var welcomeLater = false
     /// The first-run question shows: the daemon asks, nothing else is up.
@@ -653,6 +657,7 @@ final class AppStore {
     @ObservationIgnored private var reconcileTask: Task<Void, Never>?
     @ObservationIgnored private var notifier: Notifier?
     @ObservationIgnored private var hotKey: HotKey?
+    @ObservationIgnored private var holdToTalk: HoldToTalkMonitor?
     @ObservationIgnored private var newWorkHotKey: HotKey?
     @ObservationIgnored private var quickPanel: QuickPanelController?
     @ObservationIgnored private var launched = false
@@ -802,6 +807,7 @@ final class AppStore {
         newWorkHotKey = HotKey { [weak self] in self?.newWorkFromAnywhere() }
         registerHotKey()
         registerNewWorkHotKey()
+        holdToTalk = HoldToTalkMonitor(store: self)
         Task {
             if settings.startDaemon, (try? await client.health()) == nil {
                 try? await DaemonLauncher.start(home: client.config.home)
@@ -922,6 +928,8 @@ final class AppStore {
             // Chats missed events while away: each loads again when opened.
             mutate { s in for id in s.chats.keys { s.chats[id]?.loaded = false } }
             Task { await loadAppearance() }
+            // For the composer's mic, which shows once voice is set up.
+            Task { if let v = try? await client.voice() { voice = v } }
             Task { await loadUse() }
             for id in [selectedID].compactMap({ $0 }) + popouts {
                 // Missed while away: load the chat again.
@@ -1027,6 +1035,7 @@ final class AppStore {
             notifier?.post(n, workTitle: n.work.flatMap { work($0)?.summary }, front: front, settings: settings)
         }
         if ev.type == .use, let u = ev.use { use = u }
+        if ev.type == .voice, let v = ev.voice { voice = v }
         if ev.type == .appearance, let a = ev.appearance {
             ThemeStore.shared.apply(a)
             if ThemeStore.shared.current == nil { Task { await loadAppearance() } }

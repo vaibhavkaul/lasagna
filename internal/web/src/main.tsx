@@ -9,7 +9,7 @@ import {
   ls, setSignedOut, HttpError, api, enc, safeHref, wpath, wsURL, isPhone, usePhone, isWide, when, ago, took, since, useNow, plural, useAction,
   showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText, tapFocus, Boundary, composing, memo, usePopover,
 } from './common';
-import { Settings, Welcome } from './settings';
+import { Settings, Welcome, onVoiceEvent } from './settings';
 import { WorkflowsSheet, WorkflowCard } from './workflows';
 import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, takeBlocker, Avatar, possessive, profileOf, profilesOf } from './teammates';
 import * as Look from './theme';
@@ -248,6 +248,7 @@ function useLive(enabled: boolean) {
         try { ev = JSON.parse(m.data); } catch { return; }
         if (ev.type === 'appearance') { Look.onEvent(ev.appearance); return; }
         if (ev.type === 'use') { Use.onEvent(ev.use); return; }
+        if (ev.type === 'voice') { onVoiceEvent(ev.voice); return; }
         if (ev.type === 'chat') {
           touch(ev.id);
           setChats((c) => {
