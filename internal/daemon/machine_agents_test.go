@@ -73,3 +73,23 @@ func TestMachineSignInIncludesAdditionalAgents(t *testing.T) {
 		t.Fatalf("agent state %+v", got)
 	}
 }
+
+func TestSecurityUpdatesForNewMachine(t *testing.T) {
+	on, off := true, false
+	for _, tc := range []struct {
+		provider cloud.Provider
+		enabled  *bool
+		want     bool
+	}{
+		{&cloud.AWS{}, nil, true},
+		{&cloud.AWS{}, &on, true},
+		{&cloud.AWS{}, &off, false},
+		{&cloud.AWS{AMI: "custom"}, &on, false},
+		{&cloud.AWS{SSHUser: "custom"}, nil, false},
+		{&cloud.Daytona{}, &on, false},
+	} {
+		if got := securityUpdatesForNewMachine(tc.provider, tc.enabled); got != tc.want {
+			t.Errorf("%T, enabled %v: got %t", tc.provider, tc.enabled, got)
+		}
+	}
+}

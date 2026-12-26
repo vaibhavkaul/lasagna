@@ -425,7 +425,7 @@ func TestAWSDefaultDebianUserDataScope(t *testing.T) {
 	script := awsFirstBootScript(t, &AWS{SSM: true, Arch: "arm64"}, true)
 	for _, want := range []string{
 		"latest/debian_arm64/amazon-ssm-agent.deb",
-		"apt-get -o DPkg::Lock::Timeout=600 install -y -qq sudo docker.io",
+		"apt-get -o DPkg::Lock::Timeout=600 install -y -qq docker.io",
 		"usermod -aG docker admin",
 		"systemctl enable --now docker",
 	} {
@@ -433,8 +433,8 @@ func TestAWSDefaultDebianUserDataScope(t *testing.T) {
 			t.Errorf("default Debian with SSM and Docker lacks %q", want)
 		}
 	}
-	if strings.Count(script, "apt-get update") != 1 {
-		t.Fatal("sudo and Docker should share the package index refresh")
+	if strings.Count(script, "apt-get update") != 1 || strings.Contains(script, "sudo") {
+		t.Fatal("only the requested Docker packages belong in the first-boot apt path")
 	}
 	for _, a := range []*AWS{{AMI: "ami-custom"}, {SSHUser: "custom-admin"}} {
 		if got := awsFirstBootScript(t, a, false); got != "" {
@@ -496,8 +496,8 @@ func TestAWSDefaultDebianFirstBoot(t *testing.T) {
 			if resolver, err := os.ReadFile(filepath.Join(dir, "systemd", "resolved.conf.d", "90-lasagna.conf")); err != nil || string(resolver) != "[Resolve]\nLLMNR=no\n" {
 				t.Fatalf("resolver defaults: %s %v", resolver, err)
 			}
-			if log, err := os.ReadFile(aptLog); err != nil || string(log) != "update -qq --error-on=any -o Acquire::Retries=3\n-o DPkg::Lock::Timeout=600 install -y -qq sudo\n" {
-				t.Fatalf("sudo refresh: %s %v", log, err)
+			if log, err := os.ReadFile(aptLog); !os.IsNotExist(err) {
+				t.Fatalf("unexpected first-boot apt invocation: %s %v", log, err)
 			}
 		})
 	}

@@ -99,6 +99,8 @@ type MachineSetup struct {
 // Lasagna build box, or another one, which is adopted), Alias (provider
 // "ssh": a host from ~/.ssh/config) or New (a new box) is set.
 type MakeMachine struct {
+	// Defaults to true on new AWS Lasagna machines using stock Debian.
+	ApplySecurityUpdates *bool `json:"apply_security_updates,omitempty"`
 	// Agent is the default. Legacy clients install only that agent and both tools.
 	Agents         []string    `json:"agents,omitempty"`
 	DeveloperTools []string    `json:"developer_tools"`

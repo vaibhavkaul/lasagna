@@ -57,7 +57,7 @@ func BootstrapWith(needs []api.Need, extra []Step) string {
 	return bootstrap(needs, extra, true)
 }
 
-func bootstrap(needs []api.Need, extra []Step, mise bool) string {
+func bootstrap(needs []api.Need, extra []Step, mise bool, first ...Step) string {
 	var tools, skipped []string
 	var pkgs, services []string
 	for _, n := range needs {
@@ -90,7 +90,7 @@ func bootstrap(needs []api.Need, extra []Step, mise bool) string {
 			// the versions check below reports it.
 		}
 	}
-	total := 3 + len(tools) + len(extra) // base packages, mise, each tool, extras, versions
+	total := 3 + len(tools) + len(first) + len(extra) // base packages, mise, each tool, extras, versions
 	if !mise {
 		total--
 	}
@@ -108,6 +108,10 @@ func bootstrap(needs []api.Need, extra []Step, mise bool) string {
 export DEBIAN_FRONTEND=noninteractive
 if [ "$(id -u)" = 0 ]; then SUDO=""; else SUDO="sudo -n"; fi
 mkdir -p ` + SetupDir + "\n" + aptWait)
+	for _, e := range first {
+		step(&b, e.What)
+		b.WriteString(strings.TrimRight(e.Script, "\n") + "\n")
+	}
 	step(&b, "installing base packages")
 	b.WriteString(`$SUDO apt-get update -qq
 $SUDO apt-get install -y -qq curl ca-certificates git build-essential unzip xz-utils >/dev/null

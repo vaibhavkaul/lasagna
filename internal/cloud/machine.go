@@ -1,13 +1,13 @@
 package cloud
 
 import (
-	"github.com/vaibhavkaul/lasagna/internal/api"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/vaibhavkaul/lasagna/internal/agents"
+	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/shell"
 )
 
@@ -59,9 +59,77 @@ func MachineSteps(lasagna, claude, agent string) []Step {
 // MachineBootstrap keeps explicit opt-outs across retries. Absent tool
 // selections retain the behavior of clients predating the Review controls.
 func MachineBootstrap(needs []api.Need, version, claude string, selected, tools []string) string {
-	steps := machineSteps(version, claude, selected, tools == nil || slices.Contains(tools, "git-crypt"))
-	return bootstrap(needs, steps, tools == nil || slices.Contains(tools, "mise"))
+	return machineBootstrap(needs, version, claude, selected, tools)
 }
+
+func machineBootstrap(needs []api.Need, version, claude string, selected, tools []string, first ...Step) string {
+	steps := machineSteps(version, claude, selected, tools == nil || slices.Contains(tools, "git-crypt"))
+	return bootstrap(needs, steps, tools == nil || slices.Contains(tools, "mise"), first...)
+}
+
+// MachineBootstrapWithSecurity applies Debian security updates before installing
+// tools. The daemon selects it for new stock Debian machines that opt in.
+func MachineBootstrapWithSecurity(needs []api.Need, version, claude string, selected, tools []string) string {
+	return machineBootstrap(needs, version, claude, selected, tools,
+		Step{What: "installing Debian security updates", Script: debianSecurityUpdates})
+}
+
+// Load security.conf after the system's apt.conf.d. Clear both lists because
+// unattended-upgrade combines them and APT appends list entries. APT_CONFIG
+// applies only to this invocation and leaves the periodic upgrade policy intact.
+const debianSecurityUpdates = `(
+  if [ "$(. /etc/os-release; printf '%s' "${ID:-}")" != debian ] ||
+     ! command -v unattended-upgrade >/dev/null 2>&1; then
+    echo "Debian security updates require unattended-upgrade on Debian" >&2
+    exit 1
+  fi
+
+  security_config=$($SUDO mktemp -d /run/lasagna-security.XXXXXX)
+  trap '$SUDO rm -rf "$security_config"' EXIT
+  printf 'Dir::Etc::main "%s/security.conf";\n' "$security_config" |
+    $SUDO tee "$security_config/entry.conf" >/dev/null
+  {
+    if [ -f /etc/apt/apt.conf ]; then printf '#include "/etc/apt/apt.conf";\n'; fi
+    cat <<'LASAGNA_SECURITY'
+#clear Unattended-Upgrade::Allowed-Origins;
+#clear Unattended-Upgrade::Origins-Pattern;
+Unattended-Upgrade::Origins-Pattern {
+  "origin=Debian,codename=${distro_codename},label=Debian-Security";
+  "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+};
+Unattended-Upgrade::Automatic-Reboot "false";
+Unattended-Upgrade::AutoFixInterruptedDpkg "false";
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "false";
+Unattended-Upgrade::Remove-New-Unused-Dependencies "false";
+Unattended-Upgrade::Remove-Unused-Dependencies "false";
+LASAGNA_SECURITY
+  } | $SUDO tee "$security_config/security.conf" >/dev/null
+
+  retry_apt_lock() {
+    retries=120
+    while :; do
+      if output=$("$@" 2>&1); then
+        printf '%s\n' "$output"
+        return 0
+      else
+        code=$?
+      fi
+      printf '%s\n' "$output" >&2
+      case "$output" in
+        *"Could not get lock"*|*"Unable to acquire"*"lock"*|*"Lock file is already taken"*|*"Cache lock can not be acquired"*|*"Lock could not be acquired"*)
+          [ "$retries" -gt 0 ] || return "$code"
+          retries=$((retries - 1))
+          sleep 5
+          ;;
+        *) return "$code" ;;
+      esac
+    done
+  }
+
+  retry_apt_lock $SUDO env LC_ALL=C apt-get update -qq --error-on=any -o Acquire::Retries=3
+  retry_apt_lock $SUDO env LC_ALL=C DEBIAN_FRONTEND=noninteractive \
+    APT_CONFIG="$security_config/entry.conf" unattended-upgrade --verbose
+)`
 
 func machineSteps(lasagna, claude string, selected []string, gitCrypt bool) []Step {
 	steps := []Step{{What: "installing tmux, gh and socat", Script: `$SUDO apt-get install -y -qq tmux git curl socat >/dev/null

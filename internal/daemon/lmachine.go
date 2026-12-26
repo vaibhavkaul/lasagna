@@ -39,11 +39,12 @@ import (
 
 // machineRecord is a Lasagna machine's part of its box record.
 type machineRecord struct {
-	Agents          []string `json:"agents,omitempty"`
-	DeveloperTools  []string `json:"developer_tools"`
-	InstalledAgents []string `json:"installed_agents"`
-	Agent           string   `json:"agent,omitempty"`
-	Name            string   `json:"name"`
+	ApplySecurityUpdates bool     `json:"apply_security_updates,omitempty"`
+	Agents               []string `json:"agents,omitempty"`
+	DeveloperTools       []string `json:"developer_tools"`
+	InstalledAgents      []string `json:"installed_agents"`
+	Agent                string   `json:"agent,omitempty"`
+	Name                 string   `json:"name"`
 	// Alias is an SSH host's alias in ~/.ssh/config.
 	Alias string `json:"alias,omitempty"`
 	// Home is the box user's home folder, where its end of the tunnel is.
@@ -235,6 +236,12 @@ func (s *Server) machineProvider(name string) cloud.Provider {
 
 // ---- making a machine ----
 
+// Resolve this once at creation so retries retain the original image policy.
+func securityUpdatesForNewMachine(p cloud.Provider, enabled *bool) bool {
+	a, ok := p.(*cloud.AWS)
+	return ok && a.AMI == "" && a.SSHUser == "" && (enabled == nil || *enabled)
+}
+
 // MakeMachine makes a box a Lasagna machine: one of Lasagna's build boxes
 // (it keeps building for its works), another box in the provider's account
 // (adopted: Lasagna's labels are added), a new box, or a host from
@@ -262,7 +269,9 @@ func (s *Server) MakeMachine(ctx context.Context, req api.MakeMachine) (api.Mach
 	if req.New != nil {
 		n := *req.New
 		n.Provider = req.Provider
-		box, err := s.newBox(ctx, n, configuredMachine("", sleep, req))
+		machine := configuredMachine("", sleep, req)
+		machine.ApplySecurityUpdates = securityUpdatesForNewMachine(p, req.ApplySecurityUpdates)
+		box, err := s.newBox(ctx, n, machine)
 		if err != nil {
 			return api.MachineSetup{}, err
 		}
@@ -588,7 +597,11 @@ func (s *Server) machineInstall(p cloud.Provider, id string) error {
 			claudeV, _, _ = strings.Cut(strings.TrimSpace(ci.Version), " ")
 		}
 	}
-	script := cloud.MachineBootstrap(rec.Needs, s.Version, claudeV, selected, rec.Machine.DeveloperTools)
+	bootstrap := cloud.MachineBootstrap
+	if rec.Machine.ApplySecurityUpdates {
+		bootstrap = cloud.MachineBootstrapWithSecurity
+	}
+	script := bootstrap(rec.Needs, s.Version, claudeV, selected, rec.Machine.DeveloperTools)
 	run := func(cmd string, t time.Duration) (cloud.Result, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), t+30*time.Second)
 		defer cancel()

@@ -614,7 +614,7 @@ if [ "$ssh_result" -ne 0 ] || [ "$resolve_result" -ne 0 ]; then result=1; fi
 // Lasagna pinned on this Mac. Then a script runs as root: the Session
 // Manager agent (Debian's image doesn't carry it) and Docker Engine, when
 // asked. The stock Debian image also gets Lasagna's SSH and resolver
-// defaults and an up-to-date sudo package.
+// defaults.
 //
 // User data isn't secret. Anyone in the account allowed
 // ec2:DescribeInstanceAttribute can read it, and so can anything on the
@@ -633,22 +633,20 @@ func (a *AWS) userData(region string, docker bool, hostPrivate, hostPublic strin
 fi
 `, region, region, arch)
 	}
-	if a.AMI == "" && a.SSHUser == "" {
-		// Keep apt in cloud-init's existing Docker install path. Lasagna's
-		// own package setup waits for cloud-init to finish before using apt.
+	stockDebian := a.AMI == "" && a.SSHUser == ""
+	if stockDebian {
 		b.WriteString("result=$?\n")
 		b.WriteString(awsDebianDefaults)
-		packages := "sudo"
-		if docker {
-			packages += " docker.io"
+	}
+	if docker {
+		if stockDebian {
+			fmt.Fprintf(&b, "(apt-get update -qq --error-on=any -o Acquire::Retries=3 && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -qq docker.io && usermod -aG docker %s && systemctl enable --now docker) || result=1\n", a.sshUser())
+		} else {
+			fmt.Fprintf(&b, "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io && usermod -aG docker %s && systemctl enable --now docker\n", a.sshUser())
 		}
-		fmt.Fprintf(&b, "(apt-get update -qq --error-on=any -o Acquire::Retries=3 && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -qq %s", packages)
-		if docker {
-			fmt.Fprintf(&b, " && usermod -aG docker %s && systemctl enable --now docker", a.sshUser())
-		}
-		b.WriteString(") || result=1\nexit \"$result\"\n")
-	} else if docker {
-		fmt.Fprintf(&b, "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io && usermod -aG docker %s && systemctl enable --now docker\n", a.sshUser())
+	}
+	if stockDebian {
+		b.WriteString("exit \"$result\"\n")
 	}
 	cfg := map[string]any{
 		"ssh_deletekeys":  true,
