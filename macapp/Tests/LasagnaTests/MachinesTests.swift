@@ -294,6 +294,35 @@ final class NewMachineDraftTests: XCTestCase {
         XCTAssertNil(build?["developer_tools"])
     }
 
+    func testAWSMachineSecurityUpdatesDefaultAndOptOut() throws {
+        var draft = NewMachineDraft()
+        draft.provider = "aws"
+        draft.role = MachineRole.machine
+        let enabled = try JSONSerialization.jsonObject(with: JSON.encoder.encode(draft.machineRequest())) as? [String: Any]
+        XCTAssertEqual(enabled?["apply_security_updates"] as? Bool, true)
+
+        draft.aws.ami = "custom"
+        XCTAssertNil(draft.machineRequest().applySecurityUpdates)
+        draft.aws.ami = nil
+        draft.aws.sshUser = "custom"
+        XCTAssertNil(draft.machineRequest().applySecurityUpdates)
+        draft.aws.sshUser = nil
+        draft.applySecurityUpdates = false
+        let disabled = try JSONSerialization.jsonObject(with: JSON.encoder.encode(draft.machineRequest())) as? [String: Any]
+        XCTAssertEqual(disabled?["apply_security_updates"] as? Bool, false)
+
+        draft.role = MachineRole.build
+        let build = try JSONSerialization.jsonObject(with: JSON.encoder.encode(draft.request())) as? [String: Any]
+        XCTAssertNil(build?["apply_security_updates"])
+
+        draft.role = MachineRole.machine
+        for provider in ["daytona", "ssh"] {
+            draft.provider = provider
+            let machine = try JSONSerialization.jsonObject(with: JSON.encoder.encode(draft.machineRequest())) as? [String: Any]
+            XCTAssertNil(machine?["apply_security_updates"])
+        }
+    }
+
     func testUnsupportedLocalDefaultUsesAnInstalledSupportedAgent() {
         var draft = NewMachineDraft()
         let local = AgentList(defaultAgent: "agy", agents: [

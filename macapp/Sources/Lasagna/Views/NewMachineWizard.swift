@@ -40,6 +40,7 @@ struct NewMachineDraft: Equatable {
     var name = ""
     var autoStopMinutes = 60
     var sleepMinutes = 60
+    var applySecurityUpdates = true
     /// AWS: the profile and where its machines go, and whether the account
     /// check found nothing blocking.
     var aws = AWSSettings(profile: "")
@@ -54,6 +55,9 @@ struct NewMachineDraft: Equatable {
 
     var isSSH: Bool { provider == "ssh" }
     var isAWS: Bool { provider == "aws" }
+    var supportsSecurityUpdates: Bool {
+        isAWS && isMachine && (aws.ami ?? "").isEmpty && (aws.sshUser ?? "").isEmpty
+    }
     var isMachine: Bool { isSSH || role == MachineRole.machine }
 
     /// The steps for these choices: AWS asks which access and checks the
@@ -156,7 +160,8 @@ struct NewMachineDraft: Equatable {
                                agent: agent.rawValue, agents: selected, developerTools: tools)
         }
         return MakeMachine(provider: provider ?? "", new: request(), sleepMinutes: sleepMinutes,
-                           agent: agent.rawValue, agents: selected, developerTools: tools)
+                           agent: agent.rawValue, agents: selected, developerTools: tools,
+                           applySecurityUpdates: supportsSecurityUpdates ? applySecurityUpdates : nil)
     }
 }
 
@@ -509,6 +514,7 @@ struct NewMachineWizard: View {
                 if draft.isMachine {
                     agentSelection
                     developerToolSelection
+                    if draft.supportsSecurityUpdates { securityUpdatesSelection }
                 } else {
                     reviewRow("Installs", draft.request().needs.map { $0.name + ($0.version.map { " \($0)" } ?? "") }.joined(separator: ", "))
                 }
@@ -550,6 +556,18 @@ struct NewMachineWizard: View {
             Text(footnote)
                 .font(.ui(size: 12)).foregroundStyle(Palette.faint)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var securityUpdatesSelection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Apply security updates", isOn: $draft.applySecurityUpdates)
+                .toggleStyle(.checkbox)
+                .font(.ui(size: 13))
+            Text("Installs Debian security updates during first setup on the default AWS image. This can make setup take longer.")
+                .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 20)
         }
     }
 

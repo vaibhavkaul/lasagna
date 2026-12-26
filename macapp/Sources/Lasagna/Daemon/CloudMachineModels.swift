@@ -153,6 +153,7 @@ struct MakeMachine: Codable, Hashable {
     var agent: String?
     var agents: [String]?
     var developerTools: [String]?
+    var applySecurityUpdates: Bool?
 }
 
 /// GET /machines/adoptable: a box in a provider's account that can become a
@@ -336,7 +337,7 @@ extension DaemonClient {
     }
 
     func makeLasagnaMachine(_ req: MakeMachine) async throws -> MachineSetup {
-        if req.agents != nil || req.developerTools != nil {
+        if req.agents != nil || req.developerTools != nil || req.applySecurityUpdates != nil {
             do {
                 return try await call("POST", "/machines/lasagna/options", req)
             } catch DaemonError.http(404, "404 page not found") {
