@@ -174,7 +174,13 @@ struct WorkAgentPicker: View {
                     if draft.loadingAgents { ProgressView().controlSize(.mini) }
                 }
                 .disabled(draft.busy || draft.loadingAgents)
-                if let guidance = draft.selectedAgent?.guidance(on: draft.machineName) {
+                if list.installed.isEmpty {
+                    Text("No supported agents found on \(draft.machineName). Install an agent there, then refresh the list.")
+                        .font(Theme.meta).foregroundStyle(Palette.muted)
+                } else if draft.selectedAgent?.installed != true {
+                    Text("Choose an installed agent to start this work.")
+                        .font(Theme.meta).foregroundStyle(Palette.muted)
+                } else if let guidance = draft.selectedAgent?.guidance(on: draft.machineName) {
                     Text(guidance).font(Theme.meta).foregroundStyle(Palette.muted)
                 } else if let choice = draft.selectedAgent, choice.installed, !choice.chat {
                     Text(choice.isExperimental ? "Antigravity is experimental. Check /mcp if tools are missing." : "Opens in the terminal").font(Theme.meta).foregroundStyle(Palette.muted)

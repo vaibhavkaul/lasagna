@@ -242,7 +242,7 @@ struct RepoBadge: View {
 /// A borderless icon button with a hover fill.
 struct IconButton: View {
     let symbol: String
-    var help = ""
+    let help: String
     var active = false
     let action: () -> Void
     @State private var hovering = false
@@ -253,11 +253,13 @@ struct IconButton: View {
                 .font(.ui(size: 13, weight: .medium))
                 .foregroundStyle(active ? Palette.text : Palette.muted)
                 .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
                 .background(hovering || active ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: Theme.r(7)))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .help(help)
+        .accessibilityLabel(help)
     }
 }
 

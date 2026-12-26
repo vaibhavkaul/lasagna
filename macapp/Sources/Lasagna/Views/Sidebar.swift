@@ -13,9 +13,10 @@ struct Sidebar: View {
         VStack(spacing: 0) {
             // The window's buttons sit at the top left; the name goes after them.
             HStack(spacing: 8) {
-                Spacer().frame(width: 72)
+                Spacer().frame(width: 65)
                 LasagnaMark()
                 Text("Lasagna")
+                    .lineLimit(1).minimumScaleFactor(0.8)
                     .font(.ui(size: 14, weight: .semibold))
                     .foregroundStyle(Palette.titleFG ?? Palette.text)
                 Spacer()
@@ -37,6 +38,7 @@ struct Sidebar: View {
                         .textFieldStyle(.plain)
                         .font(.ui(size: 13))
                         .focused($searching)
+                        .accessibilityLabel("Search works")
                 }
                 .padding(.horizontal, 9)
                 .frame(height: 30)
@@ -44,6 +46,7 @@ struct Sidebar: View {
                 IconButton(symbol: "rectangle.stack.badge.plus", help: "New area") { store.openAreaEditor() }
                     .accessibilityLabel("New area")
                 IconButton(symbol: "square.and.pencil", help: "New work (⌘N)") { store.sheet = .newWork }
+                    .accessibilityLabel("New work")
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 6)

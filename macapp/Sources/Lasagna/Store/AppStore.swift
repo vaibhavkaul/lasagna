@@ -1572,12 +1572,10 @@ final class AppStore {
         }
     }
 
-    func loadDiff(_ id: String) async {
-        do {
-            diffs[id] = try await client.diff(id)
-        } catch {
-            self.error = error.localizedDescription
-        }
+    func loadDiff(_ id: String) async throws -> Diff {
+        let diff = try await client.diff(id)
+        diffs[id] = diff
+        return diff
     }
 
     /// Asks the daemon to commit, push and open a PR.

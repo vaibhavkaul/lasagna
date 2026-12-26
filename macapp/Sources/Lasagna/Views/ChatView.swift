@@ -144,7 +144,20 @@ struct WorkHeader: View, Equatable {
 
     var body: some View {
         let _ = RenderCount.hit("WorkHeader")
-        HStack(spacing: 8) {
+        GeometryReader { geometry in
+            header(width: geometry.size.width)
+        }
+        .frame(height: Theme.topBar)
+    }
+
+    /// Keep the title, view switch and details reachable in narrow panes.
+    /// Secondary actions move into the work menu as space runs out.
+    private func header(width: CGFloat) -> some View {
+        let compact = width < 950
+        let narrow = width < 570
+        let builds = work.hasClaudeControls && !work.isRemote && (work.buildBox != nil || !store.buildBoxes.isEmpty)
+        let ship = store.use.showsShip(work) && (work.nativeChatSource == nil || ShipButton.canShip(work))
+        return HStack(spacing: narrow ? 4 : 8) {
             if pane.isPopout {
                 // The window's own buttons sit at the top left.
                 Spacer().frame(width: 60)
@@ -152,7 +165,7 @@ struct WorkHeader: View, Equatable {
                 Spacer().frame(width: 60)
                 IconButton(symbol: "sidebar.left", help: "Show Sidebar (⌃⌘S)") { store.toggleSidebar() }
             }
-            if let r = work.repoNames.first {
+            if width >= 1100, let r = work.repoNames.first {
                 RepoBadge(name: r)
                 // The repo line gives way to the summary first. In a
                 // monospaced theme the summary is wide enough to squeeze it
@@ -188,68 +201,92 @@ struct WorkHeader: View, Equatable {
                     .foregroundStyle(Palette.text)
                     .lineLimit(1)
                     .onTapGesture(count: 2) { if !work.isOffline { pane.editingSummary = true } }
-                    .help("Double-click or ⌘E to edit")
+                    .help(work.isOffline ? work.summary : work.summary + "\nDouble-click or press ⌘E to edit")
             }
-            if work.isRemote {
-                HStack(spacing: 4) {
-                    Image(systemName: "desktopcomputer").font(.ui(size: 10, weight: .medium))
-                    Text(work.node ?? "")
+            if !narrow {
+                if work.isRemote {
+                    HStack(spacing: 4) {
+                        Image(systemName: "desktopcomputer").font(.ui(size: 10, weight: .medium))
+                        Text(work.node ?? "").lineLimit(1).truncationMode(.middle)
+                    }
+                    .font(.ui(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.node)
+                    .padding(.horizontal, 7)
+                    .frame(height: 20)
+                    .help(work.node ?? "")
+                    .background(Palette.node.opacity(0.12), in: Pill())
                 }
-                .font(.ui(size: 12, weight: .medium))
-                .foregroundStyle(Palette.node)
-                .padding(.horizontal, 7)
-                .frame(height: 20)
-                .background(Palette.node.opacity(0.12), in: Pill())
-            }
-            Text(AgentChoice.name(for: work.agentID))
-                .font(.ui(size: 12, weight: .medium))
-                .foregroundStyle(Palette.muted)
-                .lineLimit(1)
-                .fixedSize()
-            if let activity = work.activityLabel, !work.isOffline {
-                Text(activity).font(Theme.meta).foregroundStyle(Palette.muted).lineLimit(1)
+                Text(AgentChoice.name(for: work.agentID))
+                    .font(.ui(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+                    .fixedSize()
+                if let activity = work.activityLabel, !work.isOffline {
+                    Text(activity).font(Theme.meta).foregroundStyle(Palette.muted).lineLimit(1)
+                }
             }
             Spacer(minLength: 12)
-            if work.hasClaudeControls {
+            if !compact && work.hasClaudeControls {
                 PlanModePill(work: work)
                 if let n = work.workflows, n > 0 {
                     WorkflowsChip(count: n)
                 }
-                if !work.isRemote && (work.buildBox != nil || !store.buildBoxes.isEmpty) {
+                if builds {
                     BuildsChip(work: work)
                 }
-                if !store.teammates.isEmpty {
+                if width >= 1150 && !store.teammates.isEmpty {
                     TakeButton(work: work)
                 }
             }
-            if store.use.showsShip(work) && (work.nativeChatSource == nil || ShipButton.canShip(work)) {
+            if ship && !compact {
                 ShipButton(work: work)
             }
             if work.nativeChatSource != nil || (work.hasClaudeControls && (store.use.show.terminal || pane.hasDisplayChoice(for: work))) {
                 let terminal = pane.showsTerminal(for: work)
-                Picker("Work view", selection: Binding(get: { terminal }, set: { pane.setTerminal($0, for: work) })) {
-                    Text("Chat").tag(false)
-                    Text("Terminal").tag(true)
+                if narrow {
+                    Button(terminal ? "Chat" : "Terminal") { pane.setTerminal(!terminal, for: work) }
+                        .buttonStyle(LasagnaButton(kind: .secondary))
+                        .help(terminal ? "Show rich-text Chat (⌘T)" : "Show Terminal (⌘T)")
+                        .fixedSize()
+                } else {
+                    HStack(spacing: 2) {
+                        modeButton("Chat", active: !terminal) { pane.setTerminal(false, for: work) }
+                        modeButton("Terminal", active: terminal) { pane.setTerminal(true, for: work) }
+                    }
+                    .padding(2)
+                    .surface(Palette.sidebar, radius: 9)
+                    .fixedSize()
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize()
-                .help("Switch between rich-text Chat and Terminal (⌘T)")
             }
-            IconButton(symbol: "iphone", help: "Open on Phone…") { store.sheet = .phone(work.id) }
+            if !narrow {
+                IconButton(symbol: "iphone", help: "Open on Phone…") { store.sheet = .phone(work.id) }
+            }
             if store.use.show.results {
                 IconButton(symbol: "sidebar.right", help: "Details (⌥⌘0)", active: pane.showDetails) {
                     pane.showDetails.toggle()
                 }
             }
-            if pane.isPopout {
+            if !narrow && pane.isPopout {
                 IconButton(symbol: "arrow.down.left.square", help: "Move Back to Main Window") { store.popIn(work.id) }
-            } else {
+            } else if !narrow {
                 IconButton(symbol: "arrow.up.right.square", help: "Open in New Window (or ⌘-click it in the sidebar)") {
                     store.popOut(work.id)
                 }
             }
             Menu {
+                if narrow {
+                    Text([AgentChoice.name(for: work.agentID), work.node, work.activityLabel].compactMap { $0 }.joined(separator: " · "))
+                    Button("Open on Phone…") { store.sheet = .phone(work.id) }
+                }
+                if compact {
+                    if builds { Menu("Builds") { BuildChoices(work: work) } }
+                    if (work.workflows ?? 0) > 0 { Button("Workflows…") { store.openWorkflows() } }
+                    if ship {
+                        Button("Commit & PR…") { store.sheet = .ship(work.id) }
+                            .disabled(store.shipping.contains(work.id) || !ShipButton.canShip(work))
+                    }
+                    Divider()
+                }
                 if work.status == Status.queued {
                     Button("Start") { store.start(work.id) }
                         .disabled(work.isOffline)
@@ -291,6 +328,8 @@ struct WorkHeader: View, Equatable {
                     .frame(width: 28, height: 28)
             }
             .modifier(ThemedMenuStyle())
+            .accessibilityLabel("Work actions")
+            .help("Work actions")
             .menuIndicator(.hidden)
             .fixedSize()
         }
@@ -299,6 +338,21 @@ struct WorkHeader: View, Equatable {
         .padding(.trailing, 12)
         .frame(height: Theme.topBar)
     }
+    private func modeButton(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.ui(size: 12, weight: .medium))
+                .foregroundStyle(active ? Palette.text : Palette.muted)
+                .padding(.horizontal, 9)
+                .frame(height: 26)
+                .background(active ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: Theme.r(7)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .help("Switch between rich-text Chat and Terminal (⌘T)")
+    }
+
 }
 
 struct ChatView: View {

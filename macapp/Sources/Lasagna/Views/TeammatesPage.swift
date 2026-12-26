@@ -113,7 +113,7 @@ struct TeammatesPage: View {
             HStack(alignment: .top, spacing: Theme.large) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Review profiles").font(.ui(size: 22, weight: .semibold)).foregroundStyle(Palette.text)
-                    Text("Simulations of how the people you work with review and write code, built from their GitHub history. Lasagna uses them when your agents plan, and for a take on your work based on how they usually review.")
+                    Text("Simulations of how the people you work with review and write code, built from their GitHub history. Pair a Claude Code work with a profile for review notes, or ask a profile for a take on a work.")
                         .font(.ui(size: 13)).foregroundStyle(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -155,8 +155,9 @@ struct TeammateCard: View {
                 TeammateAvatar(login: t.login, name: t.name, has: t.hasAvatar, url: t.avatarUrl)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(Teammate.profile(t.display)).font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)
-                    Text("@\(t.login)" + (t.repoNames.isEmpty ? "" : " · " + t.repoNames))
-                        .font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1)
+                        .help(Teammate.profile(t.display))
+                    let scope = "@\(t.login)" + (t.repoNames.isEmpty ? "" : " · " + t.repoNames)
+                    Text(scope).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1).help(scope)
                 }
                 Spacer(minLength: 6)
                 if !t.isBuilding, let d = t.updatedDate {
@@ -354,7 +355,7 @@ struct TeammateProfile: View {
             .modifier(ThemedMenuStyle())
             .menuIndicator(.hidden)
             .fixedSize()
-            .accessibilityLabel("More")
+            .accessibilityLabel("More options for \(Teammate.profile(t.display))")
         }
     }
 
@@ -632,7 +633,7 @@ struct AddTeammateSheet: View {
             }
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "lock").font(.ui(size: 12)).foregroundStyle(Palette.muted)
-                Text("Uses your **gh** login, so only what you can already see. The profile stays on this Mac. A few minutes and one Claude pass.")
+                Text("Claude Code builds the profile from reviews and pull requests your GitHub CLI login can access. The profile stays on this Mac.")
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             }
             .padding(10)

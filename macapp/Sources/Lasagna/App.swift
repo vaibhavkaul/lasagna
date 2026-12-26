@@ -257,66 +257,74 @@ struct RootView: View {
     }
 
     @ViewBuilder private var content: some View {
-        @Bindable var store = store
         if store.daemonDown && store.mainPage != .machines {
             OfflineView()
         } else {
-            HStack(spacing: 0) {
-                Sidebar()
-                    .frame(width: store.sidebarWidth)
-                    .frame(width: store.sidebarCollapsed ? 0 : store.sidebarWidth, alignment: .trailing)
-                    .clipped()
-                    .allowsHitTesting(!store.sidebarCollapsed)
-                    .accessibilityHidden(store.sidebarCollapsed)
-                if !store.sidebarCollapsed {
-                    ResizeHandle(width: $store.sidebarWidth, pane: .sidebar, direction: 1)
-                }
-                if store.mainPage == .machines {
-                    MachinesPage()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if store.showTeammates {
-                    TeammatesPage()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .overlay(alignment: .topLeading) { ShowSidebarButton() }
-                } else if store.showWorkflows {
-                    WorkflowsPage()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .overlay(alignment: .topLeading) { ShowSidebarButton() }
-                } else if let w = store.selected {
-                    WorkView(work: w)
-                        .id(w.id)
-                    if store.showDetails && store.use.show.results {
-                        ResizeHandle(width: $store.detailsWidth, pane: .details, direction: -1)
-                        RightPanel(work: w)
-                            .equatable()
-                            .frame(width: store.detailsWidth)
-                    }
-                } else {
-                    EmptyNote(symbol: "square.stack.3d.up", title: "No work open",
-                              detail: "Pick one on the left, or start one with ⌘N.")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+            GeometryReader { geometry in
+                let showRight = store.showDetails && store.use.show.results && store.selected != nil && store.mainPage == .work
+                let sizes = PaneWidth.fitting(window: geometry.size.width,
+                                              left: store.sidebarCollapsed ? 0 : store.sidebarWidth,
+                                              right: showRight ? store.detailsWidth : 0)
+                panels(left: sizes.left, right: sizes.right)
             }
-            .background(Palette.canvas)
-            .animation(.easeInOut(duration: 0.22), value: store.sidebarCollapsed)
-            .overlay(alignment: .top) {
-                VStack(spacing: 8) {
-                    if store.reconnecting {
-                        ConnectionBanner()
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                    // Over the work, clear of the sidebar.
-                    ApprovalBar()
-                        .padding(.leading, store.sidebarCollapsed ? 0 : store.sidebarWidth)
-                        .padding(.trailing, store.showDetails && store.use.show.results && store.selected != nil && store.mainPage == .work
-                                 ? store.detailsWidth : 0)
+        }
+    }
+
+    private func panels(left: Double, right: Double) -> some View {
+        @Bindable var store = store
+        return HStack(spacing: 0) {
+            Sidebar()
+                .frame(width: store.sidebarCollapsed ? store.sidebarWidth : left)
+                .frame(width: store.sidebarCollapsed ? 0 : left, alignment: .trailing)
+                .clipped()
+                .allowsHitTesting(!store.sidebarCollapsed)
+                .accessibilityHidden(store.sidebarCollapsed)
+            if !store.sidebarCollapsed {
+                ResizeHandle(width: $store.sidebarWidth, pane: .sidebar, direction: 1)
+            }
+            if store.mainPage == .machines {
+                MachinesPage()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if store.showTeammates {
+                TeammatesPage()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .topLeading) { ShowSidebarButton() }
+            } else if store.showWorkflows {
+                WorkflowsPage()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .topLeading) { ShowSidebarButton() }
+            } else if let w = store.selected {
+                WorkView(work: w)
+                    .id(w.id)
+                if store.showDetails && store.use.show.results {
+                    ResizeHandle(width: $store.detailsWidth, pane: .details, direction: -1)
+                    RightPanel(work: w)
+                        .equatable()
+                        .frame(width: right)
+                }
+            } else {
+                EmptyNote(symbol: "square.stack.3d.up", title: "No work open",
+                          detail: "Pick one on the left, or start one with ⌘N.")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(Palette.canvas)
+        .animation(.easeInOut(duration: 0.22), value: store.sidebarCollapsed)
+        .overlay(alignment: .top) {
+            VStack(spacing: 8) {
+                if store.reconnecting {
+                    ConnectionBanner()
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
-                .padding(.top, Theme.topBar + 6)
+                // Over the work, clear of the sidebar.
+                ApprovalBar()
+                    .padding(.leading, left)
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
-            .animation(.easeOut(duration: 0.2), value: store.reconnecting)
-            .animation(.easeOut(duration: 0.2), value: store.pendingApprovals.count)
+            .padding(.top, Theme.topBar + 6)
         }
+        .animation(.easeOut(duration: 0.2), value: store.reconnecting)
+        .animation(.easeOut(duration: 0.2), value: store.pendingApprovals.count)
     }
 }
 

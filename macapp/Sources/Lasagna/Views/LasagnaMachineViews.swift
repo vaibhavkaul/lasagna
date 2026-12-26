@@ -232,6 +232,7 @@ struct LasagnaMachineCard: View {
             HStack(spacing: 8) {
                 Image(systemName: "cloud").font(.ui(size: 13)).foregroundStyle(Palette.node)
                 Text(machine.name).font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
+                    .lineLimit(1).truncationMode(.middle).help(machine.name)
                 ProviderChip(provider: box.provider)
                 Text("Lasagna machine").font(.ui(size: 11, weight: .medium)).foregroundStyle(Palette.muted)
                     .padding(.horizontal, 7).frame(height: 18).background(Palette.raised, in: Pill())

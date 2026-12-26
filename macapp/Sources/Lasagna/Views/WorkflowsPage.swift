@@ -484,6 +484,7 @@ struct RuleCard: View {
                 } else {
                     Text(rule.name).font(.ui(size: 14, weight: .semibold))
                         .foregroundStyle(rule.on ? Palette.text : Palette.muted)
+                        .lineLimit(2).help(rule.name)
                 }
                 if rule.asksFirst {
                     Text("ASKS FIRST").font(.ui(size: 11, weight: .bold)).foregroundStyle(Palette.warning)
@@ -522,9 +523,6 @@ struct RuleCard: View {
                 HStack(spacing: Theme.large) {
                     RuleOptions(rule: $edit)
                     Spacer()
-                    if let p = problem ?? RuleText.problems(edit).first {
-                        Label(p, systemImage: "exclamationmark.circle.fill").foregroundStyle(Palette.danger)
-                    }
                     Button("Cancel") {
                         edit = rule
                         problem = nil
@@ -538,6 +536,9 @@ struct RuleCard: View {
                 .toggleStyle(.checkbox)
                 .font(.ui(size: 13))
                 .foregroundStyle(Palette.text2)
+                if let p = problem ?? RuleText.problems(edit).first {
+                    ErrorText(p)
+                }
             } else {
                 Text(RuleText.summary(rule, catalog)).font(.ui(size: 13))
                     .foregroundStyle(rule.on ? Palette.text2 : Palette.muted)

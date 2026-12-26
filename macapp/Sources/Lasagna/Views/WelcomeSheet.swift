@@ -7,6 +7,7 @@ import SwiftUI
 struct WelcomeSheet: View {
     @Environment(AppStore.self) private var store
     @State private var developer = false
+    @State private var saving = false
     @State private var error: String?
 
     var body: some View {
@@ -14,22 +15,31 @@ struct WelcomeSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             if developer || use.ask == UseInfo.askCode {
                 Text("Where does your code live?").font(.ui(size: 18, weight: .semibold))
-                Text("Pick the folder your repos are in, or where new ones should go. Lasagna clones repos a work needs into it and learns each repo the first time a work edits in it. You can change it later in Settings > Workspace.")
+                    .accessibilityAddTraits(.isHeader)
+                Text("Choose where Lasagna should find and clone your repos. You can change this folder in Settings > Workspace.")
                     .font(Theme.meta).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     if use.ask == UseInfo.askMode {
-                        Button("Back") { developer = false }
+                        Button("Back") {
+                            error = nil
+                            developer = false
+                        }
                     }
                     Spacer()
+                    if saving { ProgressView().controlSize(.small).accessibilityLabel("Saving workspace") }
                     Button("Later") { store.welcomeLater = true }
+                        .keyboardShortcut(.cancelAction)
                     Button("Choose folder…") { choose() }.keyboardShortcut(.defaultAction)
                 }
+                .disabled(saving)
             } else {
                 Text("How will you use Lasagna?").font(.ui(size: 18, weight: .semibold))
-                HStack(spacing: 12) {
+                    .accessibilityAddTraits(.isHeader)
+                HStack(alignment: .top, spacing: 12) {
                     ForEach(YourLasagnaSettings.modes, id: \.id) { m in
                         ModeCard(title: UseInfo.title(m.id), symbol: m.symbol, about: m.about, on: false) {
                             if m.id == UseInfo.developer {
+                                error = nil
                                 developer = true
                             } else {
                                 save { try await store.setUse(mode: m.id) }
@@ -37,7 +47,12 @@ struct WelcomeSheet: View {
                         }
                     }
                 }
-                Text("You can change this later in Settings > Workspace.").font(Theme.meta).foregroundStyle(.secondary)
+                .disabled(saving)
+                HStack {
+                    Text("You can change this in Settings > Workspace.").font(Theme.meta).foregroundStyle(.secondary)
+                    Spacer()
+                    if saving { ProgressView().controlSize(.small).accessibilityLabel("Saving workspace") }
+                }
             }
             if let error { ErrorText(error) }
         }
@@ -51,10 +66,13 @@ struct WelcomeSheet: View {
     }
 
     private func save(_ change: @escaping () async throws -> Void) {
+        guard !saving else { return }
+        saving = true
+        error = nil
         Task {
+            defer { saving = false }
             do {
                 try await change()
-                error = nil
             } catch {
                 self.error = error.localizedDescription
             }

@@ -338,7 +338,7 @@ struct NewMachineWizard: View {
     @ViewBuilder private var purposeStep: some View {
         Text("What is it for?").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
         VStack(spacing: 8) {
-            OptionCard(title: "A build box", detail: "Heavy commands run there. Claude stays on this Mac. No sign-ins on it.",
+            OptionCard(title: "A build box", detail: "Heavy commands run there while your agent stays on this Mac.",
                        on: draft.role == MachineRole.build) { draft.role = MachineRole.build }
             OptionCard(title: "A Lasagna machine",
                        detail: "Runs the agents you choose, with its own agent and GitHub sign-ins. You can send it work like any other machine.",

@@ -117,26 +117,7 @@ struct BuildsChip: View {
         let ports = current?.cloud?.sync?.ports ?? []
         HStack(spacing: 6) {
         Menu {
-            Section("Builds run on") {
-                Toggle(isOn: Binding(get: { work.buildBox == nil }, set: { if $0 { store.setBuildBox(work.id, nil) } })) {
-                    Label("This Mac", systemImage: "laptopcomputer")
-                }
-                ForEach(boxes) { m in
-                    Toggle(isOn: Binding(get: { work.buildBox?.id == m.cloud?.id },
-                                         set: { if $0 { store.setBuildBox(work.id, m) } })) {
-                        Label(m.name, systemImage: "server.rack")
-                    }
-                }
-            }
-            if !ports.isEmpty {
-                Section("Forwarded from \(current?.name ?? "the box")") {
-                    ForEach(ports, id: \.remote) { p in
-                        Button(String("localhost:\(p.local)") + (p.local == p.remote ? "" : String("  (box :\(p.remote))"))) {
-                            store.open("http://localhost:\(p.local)")
-                        }
-                    }
-                }
-            }
+            BuildChoices(work: work)
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: work.buildBox == nil ? "laptopcomputer" : "server.rack")
@@ -286,5 +267,36 @@ struct BoxActivityPill: View {
         .background(Palette.box.opacity(0.14), in: Pill())
         .fixedSize()
         .help(activity.isWaking ? "Waking \(activity.box) for a command" : "Running on \(activity.box)")
+    }
+}
+
+struct BuildChoices: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+
+    var body: some View {
+        let boxes = store.buildBoxes
+        let current = work.buildBox.flatMap { b in boxes.first { $0.cloud?.id == b.id } }
+        let ports = current?.cloud?.sync?.ports ?? []
+        Section("Builds run on") {
+            Toggle(isOn: Binding(get: { work.buildBox == nil }, set: { if $0 { store.setBuildBox(work.id, nil) } })) {
+                Label("This Mac", systemImage: "laptopcomputer")
+            }
+            ForEach(boxes) { m in
+                Toggle(isOn: Binding(get: { work.buildBox?.id == m.cloud?.id },
+                                     set: { if $0 { store.setBuildBox(work.id, m) } })) {
+                    Label(m.name, systemImage: "server.rack")
+                }
+            }
+        }
+        if !ports.isEmpty {
+            Section("Forwarded from \(current?.name ?? "the box")") {
+                ForEach(ports, id: \.remote) { p in
+                    Button(String("localhost:\(p.local)") + (p.local == p.remote ? "" : String("  (box :\(p.remote))"))) {
+                        store.open("http://localhost:\(p.local)")
+                    }
+                }
+            }
+        }
     }
 }

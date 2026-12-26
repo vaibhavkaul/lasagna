@@ -73,7 +73,7 @@ struct ModelChip: View {
                 askOther = true
             }
         } label: {
-            ChipLabel(symbol: "cpu", text: ModelName.short(model))
+            ChipLabel(symbol: "cpu", text: ModelName.short(model), maxLabelWidth: 136)
         }
         .modifier(ChipStyle())
         .disabled(disabled)

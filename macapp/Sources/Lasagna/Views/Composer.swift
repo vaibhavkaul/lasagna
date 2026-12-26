@@ -116,6 +116,7 @@ struct Composer: View {
                         .allowsHitTesting(false)
                 }
                 TextEditor(text: $text)
+                    .accessibilityLabel("Message")
                     .font(Theme.body)
                     .foregroundStyle(Palette.text)
                     .scrollContentBackground(.hidden)
@@ -204,13 +205,19 @@ struct Composer: View {
                 }
                 if uploading {
                     ProgressView().controlSize(.small)
-                    Text("Attaching…").font(Theme.meta).foregroundStyle(Palette.muted)
+                    Text("Attaching…").font(Theme.meta).foregroundStyle(Palette.muted).lineLimit(1)
                 }
                 Spacer()
-                HStack(spacing: 5) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 5) {
+                        StatusDot(color: agentColor, size: 6)
+                        Text(agentLine).lineLimit(1)
+                    }
                     StatusDot(color: agentColor, size: 6)
-                    Text(agentLine)
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(agentLine)
+                .help(agentLine)
                 .font(.ui(size: 12))
                 .foregroundStyle(Palette.muted)
                 Button(action: submit) {
@@ -223,7 +230,8 @@ struct Composer: View {
                 .buttonStyle(.plain)
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!canSend)
-                .help("Send (Return)")
+                .accessibilityLabel("Send message")
+                .help("Return to send, Shift-Return for a new line")
             }
             if case .failed(let message) = nativeSend {
                 HStack(spacing: 8) {

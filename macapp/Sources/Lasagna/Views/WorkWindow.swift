@@ -3,8 +3,8 @@ import SwiftUI
 
 /// A work in a window of its own: its header, chat and composer, with the
 /// details panel folded away until asked for. No sidebar. It shares the
-/// store, so it stays live with every other window; scrolling, the
-/// chat-or-terminal switch and the details panel are its own.
+/// store, so it stays live with every other window; scrolling and the details panel
+/// are its own. The Chat or Terminal choice follows the work.
 struct WorkWindowRoot: View {
     @Environment(AppStore.self) private var store
     let workID: String
@@ -33,13 +33,16 @@ struct WorkWindowContent: View {
             if store.daemonDown {
                 OfflineView()
             } else if let w = store.work(workID) {
-                HStack(spacing: 0) {
-                    WorkView(work: w)
-                    if pane.showDetails && store.use.show.results {
-                        ResizeHandle(width: $store.detailsWidth, pane: .details, direction: -1)
-                        RightPanel(work: w)
-                            .equatable()
-                            .frame(width: store.detailsWidth)
+                GeometryReader { geometry in
+                    HStack(spacing: 0) {
+                        WorkView(work: w)
+                        if pane.showDetails && store.use.show.results {
+                            let sizes = PaneWidth.fitting(window: geometry.size.width, left: 0, right: store.detailsWidth)
+                            ResizeHandle(width: $store.detailsWidth, pane: .details, direction: -1)
+                            RightPanel(work: w)
+                                .equatable()
+                                .frame(width: sizes.right)
+                        }
                     }
                 }
             } else {

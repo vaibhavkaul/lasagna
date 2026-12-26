@@ -33,6 +33,7 @@ struct HistoryView: View {
                             ForEach(works) { w in
                                 HistoryRow(work: w) { if let l = Self.link(w) { store.open(l) } }
                                     .disabled(Self.link(w) == nil)
+                                    .help(Self.link(w) == nil ? "No linked PR or ticket" : "Open linked PR or ticket")
                             }
                         }
                     }
@@ -67,14 +68,18 @@ struct HistoryRow: View {
                 if let r = work.repoNames.first { RepoBadge(name: r) }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(work.summary).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text).lineLimit(1)
-                    Text(([work.tickets?.first?.key] + work.allPRs.prefix(3).map { "#\($0.pr.number)" })
-                        .compactMap { $0 }.joined(separator: "  ·  "))
-                        .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                    let details = ([work.tickets?.first?.key] + work.allPRs.prefix(3).map { "#\($0.pr.number)" })
+                        .compactMap { $0 }.joined(separator: "  ·  ")
+                    if !details.isEmpty {
+                        Text(details)
+                            .font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1)
+                    }
                 }
                 Spacer()
                 if let c = work.completed, c > 0 {
                     Text(Date(timeIntervalSince1970: TimeInterval(c)), style: .date)
                         .font(.ui(size: 12)).foregroundStyle(Palette.faint)
+                        .fixedSize()
                 }
             }
             .padding(.horizontal, 10)

@@ -152,7 +152,7 @@ struct MachinesSettings: View {
             AWSProviderPanel(provider: p, live: live)
         } else if let name = MachinesSelection.providerName(chosen), let p = store.providers.first(where: { $0.name == name }) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Build boxes run your builds: commands only, no Claude or Lasagna on them. Lasagna makes them at \(p.title) with your own account.")
+                Text("Build boxes run build and test commands. Lasagna creates them in your \(p.title) account.")
                     .font(.ui(size: 13)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 ProviderSetupPanel(provider: p)
