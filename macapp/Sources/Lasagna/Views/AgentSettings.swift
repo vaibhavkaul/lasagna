@@ -33,39 +33,20 @@ struct AgentSettings: View {
             Section {
                 if let list {
                     ForEach(list.agents) { agent in
-                        LabeledContent {
-                            Text(agent.status)
-                                .foregroundStyle(agent.signIn == "signed_out" ? Color.orange : .secondary)
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(agent.settingsName)
-                                if agent.isExperimental {
-                                    Text("Experimental")
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(Color.orange)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.orange.opacity(0.12), in: Capsule())
-                                }
-                            }
-                            if agent.isExperimental {
-                                Text("Terminal only. Lasagna tools may need /mcp.")
-                            }
-                            if let guidance = agent.guidance(on: "this Mac") {
-                                Text(guidance)
-                            } else if let version = agent.version {
-                                Text(version)
-                            }
-                        }
+                        AgentAvailabilityRow(agent: agent, isDefault: agent.id == list.defaultAgent)
                     }
                 }
-                HStack {
+                HStack(spacing: 12) {
                     Text("Sign in using Terminal, then refresh.")
                         .font(.callout).foregroundStyle(.secondary)
-                    Spacer()
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
                     if busy { ProgressView().controlSize(.small) }
-                    Button("Refresh") { Task { await refresh() } }.disabled(busy)
+                    Button("Refresh") { Task { await refresh() } }
+                        .disabled(busy)
+                        .fixedSize()
                 }
+                .padding(.vertical, 4)
             } header: {
                 Text("Agent availability")
             }
@@ -119,6 +100,79 @@ struct AgentSettings: View {
                 self.error = error.localizedDescription
             }
         }
+    }
+}
+
+private struct AgentAvailabilityRow: View {
+    let agent: AgentChoice
+    let isDefault: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 20) {
+                    nameAndBadges.fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
+                    status.frame(minWidth: 128, alignment: .leading).fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    nameAndBadges
+                    status
+                }
+            }
+            if let version = agent.version, !version.isEmpty {
+                Text(version).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+            if agent.isExperimental {
+                note("Terminal only. Lasagna tools may need /mcp.")
+            }
+            if let guidance = agent.guidance(on: "this Mac") { note(guidance) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 8)
+    }
+
+    private var nameAndBadges: some View {
+        FlowLayout(spacing: 8, lineSpacing: 4) {
+            Text(agent.settingsName).font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
+            if isDefault { badge("Default", color: Palette.accent) }
+            if agent.isExperimental { badge("Experimental", color: Palette.warning) }
+        }
+    }
+
+    private var status: some View {
+        let appearance = statusAppearance
+        return HStack(spacing: 7) {
+            Image(systemName: appearance.symbol)
+                .foregroundStyle(appearance.color)
+                .frame(width: 14)
+                .accessibilityHidden(true)
+            Text(agent.status).foregroundStyle(.secondary)
+        }
+        .font(.callout)
+    }
+
+    private var statusAppearance: (symbol: String, color: Color) {
+        guard agent.installed else { return ("minus.circle", Palette.muted) }
+        switch agent.signIn {
+        case "signed_in": return ("checkmark.circle.fill", Palette.success)
+        case "signed_out": return ("exclamationmark.circle.fill", Palette.warning)
+        default: return ("questionmark.circle", Palette.muted)
+        }
+    }
+
+    private func badge(_ title: String, color: Color) -> some View {
+        Text(title).font(.caption.weight(.medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(color.opacity(0.12), in: Capsule())
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(.callout).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
