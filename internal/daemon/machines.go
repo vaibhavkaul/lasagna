@@ -76,7 +76,11 @@ func (s *Server) Machine() api.MachineStats {
 		}
 	}
 	st = machine.WithRoom(st)
-	st.Claude = s.claudeInstall()
+	// Missing Claude is only a setup issue when it is the default agent.
+	// Keep diagnostics for an installed copy regardless of the default.
+	if ci := s.claudeInstall(); ci != nil && (ci.Path != "" || !terminalAgent(s.config().DefaultAgent)) {
+		st.Claude = ci
+	}
 	c.mu.Lock()
 	c.stats, c.at = st, time.Now()
 	c.mu.Unlock()
