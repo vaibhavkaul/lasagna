@@ -3,6 +3,17 @@ import XCTest
 
 @MainActor
 final class AgentSelectionTests: XCTestCase {
+    func testSignInGuidanceOnlyForInstalledSignedOutAgents() {
+        var agent = AgentChoice(id: "muse", name: "Muse", installed: true, signIn: "signed_in", chat: true)
+        XCTAssertNil(agent.guidance(on: "this Mac"))
+        agent.signIn = "unknown"
+        XCTAssertNil(agent.guidance(on: "this Mac"))
+        agent.signIn = "signed_out"
+        XCTAssertEqual(agent.guidance(on: "this Mac"), "Run muse in a terminal on this Mac to sign in, then refresh.")
+        agent.installed = false
+        XCTAssertEqual(agent.guidance(on: "this Mac"), "Install Muse on this Mac, then refresh.")
+    }
+
     func testMachineChangeClearsOverrideAndUsesTargetDefault() throws {
         let draft = NewWorkDraft()
         draft.agentList = try list(defaultAgent: "claude", installed: ["claude", "codex"])

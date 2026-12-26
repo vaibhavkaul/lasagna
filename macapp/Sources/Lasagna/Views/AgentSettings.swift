@@ -23,32 +23,31 @@ struct AgentSettings: View {
                     }
                     .disabled(busy)
                 }
-                if busy && list == nil { ProgressView().controlSize(.small) }
-                if let error { ErrorText(error) }
             } header: {
                 Text("New work on this Mac")
             } footer: {
                 Text("Choose another agent in New Work to override this default. Existing conversations keep their agent.")
             }
             Section {
-                if let list {
+                if let list, !list.agents.isEmpty {
                     ForEach(list.agents) { agent in
                         AgentAvailabilityRow(agent: agent, isDefault: agent.id == list.defaultAgent)
                     }
+                } else if error == nil {
+                    Text(list == nil || busy ? "Checking installed agents…" : "No agents found.")
+                        .foregroundStyle(.secondary)
                 }
+                if let error { ErrorText(error) }
+            } header: {
                 HStack(spacing: 12) {
-                    Text("Sign in using Terminal, then refresh.")
-                        .font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Agent availability")
                     Spacer(minLength: 0)
                     if busy { ProgressView().controlSize(.small) }
                     Button("Refresh") { Task { await refresh() } }
+                        .buttonStyle(.borderless)
                         .disabled(busy)
                         .fixedSize()
                 }
-                .padding(.vertical, 4)
-            } header: {
-                Text("Agent availability")
             }
             Section("Helpers") {
                 LabeledContent {
