@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -396,6 +397,109 @@ func TestAWSCreate(t *testing.T) {
 	args := strings.Join(a.SSHArgs("i-0new", SSHLogin{Port: 22, KnownHostsFile: filepath.Join(a.KeyDir, "known_hosts"), HostKeyAlias: "i-0new"}), " ")
 	if !strings.Contains(args, "StrictHostKeyChecking=yes") {
 		t.Fatalf("ssh args: %s", args)
+	}
+}
+
+func awsFirstBootScript(t *testing.T, a *AWS, docker bool) string {
+	t.Helper()
+	data, err := base64.StdEncoding.DecodeString(a.userData("us-east-1", docker, "private", "public"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Run [][]string `json:"runcmd"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(string(data), "#cloud-config\n")), &config); err != nil {
+		t.Fatal(err)
+	}
+	if len(config.Run) == 0 {
+		return ""
+	}
+	if len(config.Run) != 1 || len(config.Run[0]) != 3 || config.Run[0][0] != "sh" || config.Run[0][1] != "-c" {
+		t.Fatalf("unexpected first-boot command: %v", config.Run)
+	}
+	return config.Run[0][2]
+}
+
+func TestAWSDefaultDebianUserDataScope(t *testing.T) {
+	script := awsFirstBootScript(t, &AWS{SSM: true, Arch: "arm64"}, true)
+	for _, want := range []string{
+		"latest/debian_arm64/amazon-ssm-agent.deb",
+		"apt-get -o DPkg::Lock::Timeout=600 install -y -qq sudo docker.io",
+		"usermod -aG docker admin",
+		"systemctl enable --now docker",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("default Debian with SSM and Docker lacks %q", want)
+		}
+	}
+	if strings.Count(script, "apt-get update") != 1 {
+		t.Fatal("sudo and Docker should share the package index refresh")
+	}
+	for _, a := range []*AWS{{AMI: "ami-custom"}, {SSHUser: "custom-admin"}} {
+		if got := awsFirstBootScript(t, a, false); got != "" {
+			t.Fatalf("custom machine has unexpected first-boot changes: %s", got)
+		}
+		got := awsFirstBootScript(t, a, true)
+		if want := "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io && usermod -aG docker " + a.sshUser() + " && systemctl enable --now docker\n"; got != want {
+			t.Fatalf("custom machine Docker setup: %s", got)
+		}
+	}
+}
+
+func TestAWSDefaultDebianFirstBoot(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		failReload bool
+	}{{"success", false}, {"failed SSH reload", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write := func(path, content string, mode os.FileMode) {
+				t.Helper()
+				full := filepath.Join(dir, path)
+				if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(full, []byte(content), mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("ssh/sshd_config", "X11Forwarding yes\n", 0o644)
+			write("bin/sshd", "#!/bin/sh\nif [ \"$1\" = -T ]; then printf 'permitrootlogin no\nx11forwarding no\nallowtcpforwarding yes\ndisableforwarding no\n'; fi\n", 0o755)
+			write("bin/apt-get", "#!/bin/sh\nprintf '%s\n' \"$*\" >> \"$APT_LOG\"\n", 0o755)
+			write("bin/systemctl", "#!/bin/sh\nif [ \"$1\" = reload ] && [ \"$FAIL_RELOAD\" = true ]; then exit 1; fi\n", 0o755)
+
+			script := awsFirstBootScript(t, &AWS{}, false)
+			// Only sandbox paths and stubbed service/package commands are used.
+			script = strings.NewReplacer(
+				"/usr/sbin/sshd", filepath.Join(dir, "bin", "sshd"),
+				"/etc/ssh", filepath.Join(dir, "ssh"),
+				"/etc/systemd", filepath.Join(dir, "systemd"),
+				"/run/sshd", filepath.Join(dir, "run", "sshd"),
+			).Replace(script)
+			cmd := exec.Command("/bin/sh", "-c", script)
+			aptLog := filepath.Join(dir, "apt.log")
+			cmd.Env = append(cmd.Environ(), "PATH="+filepath.Join(dir, "bin")+":"+os.Getenv("PATH"),
+				"FAIL_RELOAD="+fmt.Sprint(tc.failReload), "APT_LOG="+aptLog)
+			out, err := cmd.CombinedOutput()
+			if (err != nil) != tc.failReload {
+				t.Fatalf("first boot: %v\n%s", err, out)
+			}
+			ssh, err := os.ReadFile(filepath.Join(dir, "ssh", "sshd_config.d", "00-lasagna.conf"))
+			if tc.failReload {
+				if !os.IsNotExist(err) || !strings.Contains(string(out), "restored SSH configuration") {
+					t.Fatalf("expected SSH rollback: %s %v\n%s", ssh, err, out)
+				}
+			} else if err != nil || string(ssh) != "PermitRootLogin no\nX11Forwarding no\n" {
+				t.Fatalf("SSH defaults: %s %v", ssh, err)
+			}
+			if resolver, err := os.ReadFile(filepath.Join(dir, "systemd", "resolved.conf.d", "90-lasagna.conf")); err != nil || string(resolver) != "[Resolve]\nLLMNR=no\n" {
+				t.Fatalf("resolver defaults: %s %v", resolver, err)
+			}
+			if log, err := os.ReadFile(aptLog); err != nil || string(log) != "update -qq --error-on=any -o Acquire::Retries=3\n-o DPkg::Lock::Timeout=600 install -y -qq sudo\n" {
+				t.Fatalf("sudo refresh: %s %v", log, err)
+			}
+		})
 	}
 }
 

@@ -16,6 +16,7 @@ Lasagna signs in through a profile in `~/.aws/config` and `~/.aws/credentials` (
 ## What a machine is
 
 - An EC2 instance on the latest Debian 13, from the public SSM parameter `/aws/service/debian/release/13/latest/{amd64,arm64}`, or the image the person names. The login is `admin`.
+- On first boot with the default image and login, cloud-init requests the latest available sudo package, turns off LLMNR, and disables direct root SSH login and X11 forwarding. Lasagna checks that TCP forwarding is still available for its tunnel before reloading SSH. Check the cloud-init log if a first-boot step fails. Existing machines, custom images and custom SSH logins keep their current configuration.
 - Its type is the cheapest from a small built-in table that fits the vCPUs and memory asked for: t3 and m7i (amd64), t4g and m7g (arm64). Prices are us-east-1 on-demand estimates and vary by region.
 - It goes in a default subnet of the default VPC, or a chosen subnet.
 - It gets a key pair of its own. The private half stays on the Mac in `~/.lasagna/ssh/aws`, mode 0600.

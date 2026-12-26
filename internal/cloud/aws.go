@@ -550,13 +550,71 @@ func (a *AWS) newKey(ctx context.Context, keyName string) ([]byte, error) {
 	return pub, os.Chmod(path, 0o600)
 }
 
+// Debian's sshd includes drop-ins before its packaged settings. Check the
+// proposed configuration and the installed drop-in before reloading sshd.
+const awsDebianDefaults = `(
+  set -eu
+  install -d -m 0755 /run/sshd /etc/ssh/sshd_config.d
+  ssh_dropin=/etc/ssh/sshd_config.d/00-lasagna.conf
+  tmp=$(mktemp -d /etc/ssh/sshd_config.d/.lasagna.XXXXXX)
+  trap 'rm -rf "$tmp"' EXIT
+  printf 'PermitRootLogin no\nX11Forwarding no\n' > "$tmp/defaults"
+  cat "$tmp/defaults" /etc/ssh/sshd_config > "$tmp/sshd_config"
+
+  ssh_defaults_ok() {
+    /usr/sbin/sshd -t "$@" &&
+      effective=$(/usr/sbin/sshd -T "$@") &&
+      printf '%s\n' "$effective" | grep -qx 'permitrootlogin no' &&
+      printf '%s\n' "$effective" | grep -qx 'x11forwarding no' &&
+      printf '%s\n' "$effective" | grep -Eqx 'allowtcpforwarding (yes|all)' &&
+      printf '%s\n' "$effective" | grep -qx 'disableforwarding no'
+  }
+  reload_ssh() {
+    if systemctl is-active --quiet ssh.service; then
+      systemctl reload ssh.service
+    fi
+  }
+
+  if ! ssh_defaults_ok -f "$tmp/sshd_config"; then
+    echo "Lasagna: proposed SSH defaults failed validation" >&2
+    exit 1
+  fi
+  if [ -e "$ssh_dropin" ]; then cp -p "$ssh_dropin" "$tmp/previous"; fi
+  chmod 0644 "$tmp/defaults"
+  mv "$tmp/defaults" "$ssh_dropin"
+  if ! ssh_defaults_ok || ! reload_ssh; then
+    if [ -f "$tmp/previous" ]; then
+      mv "$tmp/previous" "$ssh_dropin"
+    else
+      rm -f "$ssh_dropin"
+    fi
+    reload_ssh || true
+    echo "Lasagna: restored SSH configuration after validation or reload failed" >&2
+    exit 1
+  fi
+)
+ssh_result=$?
+
+(
+  set -eu
+  install -d -m 0755 /etc/systemd/resolved.conf.d
+  printf '[Resolve]\nLLMNR=no\n' > /etc/systemd/resolved.conf.d/90-lasagna.conf
+  if systemctl is-active --quiet systemd-resolved.service; then
+    systemctl restart systemd-resolved.service
+  fi
+)
+resolve_result=$?
+if [ "$ssh_result" -ne 0 ] || [ "$resolve_result" -ne 0 ]; then result=1; fi
+`
+
 // userData is the first-boot setup EC2 hands cloud-init, as cloud-config
 // (JSON, which YAML reads as it is). It carries the machine's host key,
 // which cloud-init writes before sshd first starts, in place of any key
 // the image would make, so the only key the box ever shows is the one
 // Lasagna pinned on this Mac. Then a script runs as root: the Session
 // Manager agent (Debian's image doesn't carry it) and Docker Engine, when
-// asked.
+// asked. The stock Debian image also gets Lasagna's SSH and resolver
+// defaults and an up-to-date sudo package.
 //
 // User data isn't secret. Anyone in the account allowed
 // ec2:DescribeInstanceAttribute can read it, and so can anything on the
@@ -575,7 +633,21 @@ func (a *AWS) userData(region string, docker bool, hostPrivate, hostPublic strin
 fi
 `, region, region, arch)
 	}
-	if docker {
+	if a.AMI == "" && a.SSHUser == "" {
+		// Keep apt in cloud-init's existing Docker install path. Lasagna's
+		// own package setup waits for cloud-init to finish before using apt.
+		b.WriteString("result=$?\n")
+		b.WriteString(awsDebianDefaults)
+		packages := "sudo"
+		if docker {
+			packages += " docker.io"
+		}
+		fmt.Fprintf(&b, "(apt-get update -qq --error-on=any -o Acquire::Retries=3 && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -qq %s", packages)
+		if docker {
+			fmt.Fprintf(&b, " && usermod -aG docker %s && systemctl enable --now docker", a.sshUser())
+		}
+		b.WriteString(") || result=1\nexit \"$result\"\n")
+	} else if docker {
 		fmt.Fprintf(&b, "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io && usermod -aG docker %s && systemctl enable --now docker\n", a.sshUser())
 	}
 	cfg := map[string]any{
