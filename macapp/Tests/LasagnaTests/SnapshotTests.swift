@@ -132,10 +132,12 @@ final class SnapshotTests: XCTestCase {
             .environment(SampleData.store())), CGSize(width: 760, height: 220)),
             ("diff", AnyView(DiffSheet(workID: "w-324c").environment(SampleData.store())), CGSize(width: 1100, height: 720)),
             ("ship", AnyView(ShipSheet(workID: "w-cac8").environment(SampleData.store())), CGSize(width: 520, height: 560)),
-            ("models-settings", AnyView(ModelsSettings(preview: SampleData.helpers, previewSelection: "codex").environment(SampleData.store())),
-             CGSize(width: 780, height: 560)),
-            ("models-settings-missing", AnyView(ModelsSettings(preview: SampleData.helpers, previewSelection: "agy").environment(SampleData.store())),
-             CGSize(width: 780, height: 560)),
+            ("models-settings", AnyView(SettingsForm(.agents) {
+                ModelsSettings(preview: SampleData.helpers, previewSelection: "codex")
+            }.background(Palette.canvas).environment(SampleData.store())), CGSize(width: 620, height: 560)),
+            ("models-settings-missing", AnyView(SettingsForm(.agents) {
+                ModelsSettings(preview: SampleData.helpers, previewSelection: "agy")
+            }.background(Palette.canvas).environment(SampleData.store())), CGSize(width: 360, height: 560)),
             ("brigade-update-available", AnyView(BrigadeDetail(tool: SampleData.oldBrigade, check: {}, preview: true).padding(20)
                 .frame(maxHeight: .infinity, alignment: .top).background(Palette.canvas)), CGSize(width: 560, height: 260)),
             ("brigade-updating", AnyView(BrigadeDetail(tool: SampleData.oldBrigade, check: {}, phase: .updating, preview: true).padding(20)
