@@ -64,13 +64,17 @@ func (s *Server) setFlow(id, tool string, f *signInFlow) {
 	fs.by[id+"/"+tool] = f
 }
 
-// signInView shows GitHub and the machine's selected agent, with their
+// signInView shows GitHub and installed agents, with their
 // pending flows overlaid on the stored sign-ins.
-func (s *Server) signInView(id, agent string, stored api.MachineSignIns) api.MachineSignIns {
+func (s *Server) signInView(id, agent string, stored api.MachineSignIns, installed ...string) api.MachineSignIns {
 	out := api.MachineSignIns{GitHub: stored.GitHub, Claude: api.SignIn{State: api.SignInNone}}
-	agentIn := agentSignIn(&out, agent)
-	*agentIn = stored.Agent(agent)
-	for tool, dst := range map[string]*api.SignIn{"github": &out.GitHub, agent: agentIn} {
+	visible := map[string]*api.SignIn{"github": &out.GitHub}
+	for _, tool := range append([]string{agent}, installed...) {
+		dst := agentSignIn(&out, tool)
+		*dst = stored.Agent(tool)
+		visible[tool] = dst
+	}
+	for tool, dst := range visible {
 		if f := s.flow(id, tool); f != nil {
 			f.mu.Lock()
 			if f.view.State == api.SignInStarted || (f.view.State == api.SignInFailed && dst.State != api.SignInDone) {
@@ -271,7 +275,7 @@ func (s *Server) StartSignIn(ctx context.Context, provider, id, tool string, req
 		return api.SignIn{}, err
 	}
 	agent := rec.Machine.agent()
-	if tool != "github" && tool != agent {
+	if tool != "github" && !rec.Machine.hasAgent(tool) {
 		return api.SignIn{}, badRequest("sign in to GitHub or " + api.MachineAgentName(agent))
 	}
 	token := strings.TrimSpace(req.Token)
@@ -321,9 +325,11 @@ func (s *Server) StartSignIn(ctx context.Context, provider, id, tool string, req
 		return api.SignIn{}, err
 	}
 	s.setFlow(id, tool, f)
-	s.setStage(id, api.StageSignIn, func(st *api.MachineStage) {
-		st.State, st.Step = api.StageWaiting, "signing in to "+name
-	})
+	if tool == "github" || tool == agent {
+		s.setStage(id, api.StageSignIn, func(st *api.MachineStage) {
+			st.State, st.Step = api.StageWaiting, "signing in to "+name
+		})
+	}
 	found := make(chan struct{})
 	var once sync.Once
 	drained := make(chan struct{})
@@ -408,7 +414,9 @@ func (s *Server) endSignIn(p cloud.Provider, id, tool string, f *signInFlow, err
 		cancel()
 	}
 	s.probeSignIn(context.Background(), p, id)
-	s.kickMachine(id)
+	if rec, ok := s.boxRecord(id); ok && rec.isMachine() && (tool == "github" || tool == rec.Machine.agent()) {
+		s.kickMachine(id)
+	}
 }
 
 // SendClaudeCode writes the code Claude's sign-in page showed to the
@@ -418,7 +426,7 @@ func (s *Server) SendClaudeCode(ctx context.Context, provider, id, code string) 
 	if err != nil {
 		return api.SignIn{}, err
 	}
-	if rec.Machine.agent() != "claude" {
+	if !rec.Machine.hasAgent("claude") {
 		return api.SignIn{}, badRequest("this machine is set up for " + api.MachineAgentName(rec.Machine.agent()))
 	}
 	code = strings.TrimSpace(code)
@@ -527,30 +535,33 @@ func (s *Server) probeSignIn(ctx context.Context, p cloud.Provider, id string) (
 		return false, false, false
 	}
 	agent := rec.Machine.agent()
-	probe := claudeSignInProbe
-	switch agent {
-	case "codex":
-		probe = codexSignInProbe
-	case "muse":
-		probe = museSignInProbe
+	probes := []string{ghSignInProbe}
+	for _, a := range []string{"claude", "muse", "codex"} {
+		if rec.Machine.hasAgent(a) {
+			probes = append(probes, map[string]string{"claude": claudeSignInProbe, "muse": museSignInProbe, "codex": codexSignInProbe}[a])
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	out, err := s.boxSSH(ctx, p, id, ghSignInProbe+"\n"+probe, nil)
+	out, err := s.boxSSH(ctx, p, id, strings.Join(probes, "\n"), nil)
 	if err != nil {
 		return false, false, false
 	}
-	ghIn, agentIn := readSignInProbe(out)
-	if agent != "claude" {
-		agentIn = api.SignIn{State: deviceSignInState(out, agent)}
+	ghIn, cl := readSignInProbe(out)
+	states := map[string]api.SignIn{
+		"claude": cl,
+		"codex":  {State: deviceSignInState(out, "codex")},
+		"muse":   {State: deviceSignInState(out, "muse")},
 	}
 	s.updateMachine(id, func(m *machineRecord) {
 		m.SignIn.GitHub = ghIn
-		if agentIn.State != "" && m.agent() == agent {
-			*agentSignIn(&m.SignIn, agent) = agentIn
+		for a, state := range states {
+			if rec.Machine.hasAgent(a) && m.hasAgent(a) && state.State != "" {
+				*agentSignIn(&m.SignIn, a) = state
+			}
 		}
 	})
-	return ghIn.State == api.SignInDone, agentIn.State == api.SignInDone, agentIn.State != ""
+	return ghIn.State == api.SignInDone, states[agent].State == api.SignInDone, states[agent].State != ""
 }
 
 // machineSignedIn is the Sign in stage: done once the box is signed in to
@@ -619,7 +630,7 @@ func (s *Server) signInStatusHandler(w http.ResponseWriter, r *http.Request) {
 		rec, _ = s.boxRecord(id)
 	}
 	m := rec.machine()
-	writeJSON(w, http.StatusOK, s.signInView(id, m.agent(), m.SignIn))
+	writeJSON(w, http.StatusOK, s.signInView(id, m.agent(), m.SignIn, m.InstalledAgents...))
 }
 
 func (s *Server) signInHandler(tool string) http.HandlerFunc {

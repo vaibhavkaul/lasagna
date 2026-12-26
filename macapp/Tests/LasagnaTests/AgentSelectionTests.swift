@@ -100,7 +100,7 @@ final class AgentSelectionTests: XCTestCase {
     }
 
     func testTerminalChoiceIsIndependentForEachNativeWork() {
-        let pane = WorkPane()
+        let pane = WorkPane(modes: WorkDisplayModes())
         let codex = Work(id: "codex", summary: "Codex work", status: Status.running, agent: "codex", nativeChat: true)
         let muse = Work(id: "muse", summary: "Muse work", status: Status.running, agent: "muse", nativeChat: true)
         let claude = Work(id: "claude", summary: "Claude work", status: Status.idle)
@@ -113,6 +113,45 @@ final class AgentSelectionTests: XCTestCase {
         pane.setTerminal(false, for: codex)
         XCTAssertFalse(pane.showsTerminal(for: codex))
         XCTAssertTrue(pane.showsTerminal(for: claude))
+    }
+
+    func testNewWorksDefaultToTerminalAndChatChoiceFollowsWork() {
+        let modes = WorkDisplayModes()
+        let main = WorkPane(modes: modes)
+        let popout = WorkPane(popout: "remote", modes: modes)
+        let existing = Work(id: "existing", summary: "Existing", status: Status.idle)
+        let local = Work(id: "local", summary: "Local", status: Status.idle)
+        let remote = Work(id: "remote", summary: "Remote", status: Status.running,
+                          node: "builder", agent: "codex", nativeChat: true)
+        XCTAssertFalse(main.showsTerminal(for: existing))
+
+        modes.begin(local.id)
+        modes.begin(remote.id)
+        XCTAssertTrue(main.showsTerminal(for: local))
+        XCTAssertTrue(popout.showsTerminal(for: remote))
+        popout.setTerminal(false, for: remote)
+        modes.begin(remote.id) // A late create response must not override the choice.
+        XCTAssertFalse(main.showsTerminal(for: remote))
+        XCTAssertTrue(main.showsTerminal(for: local))
+        XCTAssertFalse(main.showsTerminal(for: existing))
+        main.setTerminal(true, for: remote)
+        XCTAssertTrue(popout.showsTerminal(for: remote))
+    }
+
+    func testTerminalChoicePersistsAndUnsupportedChatStillUsesTerminal() throws {
+        let suite = "LasagnaTests.displayModes.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let modes = WorkDisplayModes(defaults: defaults)
+        modes.begin("work")
+        modes.set(false, for: "work")
+        let restored = WorkDisplayModes(defaults: defaults)
+        XCTAssertEqual(restored.terminal(for: "work"), false)
+        let pane = WorkPane(modes: restored)
+        let terminalOnly = Work(id: "work", summary: "Terminal only", status: Status.running, agent: "agy")
+        XCTAssertTrue(pane.showsTerminal(for: terminalOnly))
+        restored.remove("work")
+        XCTAssertNil(WorkDisplayModes(defaults: defaults).terminal(for: "work"))
     }
 
     func testAntigravitySettingsNamesItExperimentalOnce() {

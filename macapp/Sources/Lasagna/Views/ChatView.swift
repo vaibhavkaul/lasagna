@@ -225,18 +225,16 @@ struct WorkHeader: View, Equatable {
             if store.use.showsShip(work) && (work.nativeChatSource == nil || ShipButton.canShip(work)) {
                 ShipButton(work: work)
             }
-            if work.nativeChatSource != nil || (work.hasClaudeControls && (store.use.show.terminal || pane.showTerminal)) {
+            if work.nativeChatSource != nil || (work.hasClaudeControls && (store.use.show.terminal || pane.hasDisplayChoice(for: work))) {
                 let terminal = pane.showsTerminal(for: work)
-                HStack(spacing: 2) {
-                    IconButton(symbol: "bubble.left.and.text.bubble.right", help: "Chat", active: !terminal) {
-                        pane.setTerminal(false, for: work)
-                    }
-                    IconButton(symbol: "terminal", help: "Terminal (⌘T)", active: terminal) {
-                        pane.setTerminal(true, for: work)
-                    }
+                Picker("Work view", selection: Binding(get: { terminal }, set: { pane.setTerminal($0, for: work) })) {
+                    Text("Chat").tag(false)
+                    Text("Terminal").tag(true)
                 }
-                .padding(2)
-                .surface(Palette.sidebar, radius: 9)
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .help("Switch between rich-text Chat and Terminal (⌘T)")
             }
             IconButton(symbol: "iphone", help: "Open on Phone…") { store.sheet = .phone(work.id) }
             if store.use.show.results {

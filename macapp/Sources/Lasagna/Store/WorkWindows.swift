@@ -12,25 +12,61 @@ final class WorkPane {
     /// selected one.
     let popout: String?
     var showTerminal = false
-    private var nativeTerminals: Set<String> = []
+    private let modes: WorkDisplayModes
     var editingSummary = false
     var showDetails: Bool
 
-    init(popout: String? = nil, showDetails: Bool = true) {
+    init(popout: String? = nil, showDetails: Bool = true, modes: WorkDisplayModes? = nil) {
         self.popout = popout
         self.showDetails = showDetails
+        self.modes = modes ?? .shared
     }
 
     var isPopout: Bool { popout != nil }
 
     func showsTerminal(for work: Work) -> Bool {
-        work.showsTerminal(requested: work.hasClaudeControls ? showTerminal : nativeTerminals.contains(work.id))
+        work.showsTerminal(requested: modes.terminal(for: work.id) ?? (work.hasClaudeControls && showTerminal))
     }
 
     func setTerminal(_ showing: Bool, for work: Work) {
-        if work.hasClaudeControls { showTerminal = showing }
-        else if showing { nativeTerminals.insert(work.id) }
-        else { nativeTerminals.remove(work.id) }
+        modes.set(showing, for: work.id)
+    }
+
+    func hasDisplayChoice(for work: Work) -> Bool { modes.terminal(for: work.id) != nil }
+}
+
+/// Display choices follow a work between windows and across restarts. Works
+/// without a choice retain their previous display behavior until created here
+/// or announced by the daemon.
+@Observable
+@MainActor
+final class WorkDisplayModes {
+    static let shared = WorkDisplayModes(defaults: .standard)
+    private static let key = "workTerminalChoices"
+    private let defaults: UserDefaults?
+    private var choices: [String: Bool]
+
+    init(defaults: UserDefaults? = nil) {
+        self.defaults = defaults
+        choices = defaults?.dictionary(forKey: Self.key) as? [String: Bool] ?? [:]
+    }
+
+    func terminal(for id: String) -> Bool? { choices[id] }
+
+    func set(_ terminal: Bool, for id: String) {
+        choices[id] = terminal
+        defaults?.set(choices, forKey: Self.key)
+    }
+
+    /// New works open in Terminal. A choice already made for this work wins,
+    /// including when a create response arrives after its event.
+    func begin(_ id: String) {
+        if choices[id] == nil { set(true, for: id) }
+    }
+
+    func remove(_ id: String) {
+        guard choices.removeValue(forKey: id) != nil else { return }
+        defaults?.set(choices, forKey: Self.key)
     }
 }
 

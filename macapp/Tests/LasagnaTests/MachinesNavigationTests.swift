@@ -47,4 +47,39 @@ final class MachinesNavigationTests: XCTestCase {
         store.closeMachines()
         XCTAssertEqual(store.mainPage, .teammates)
     }
+
+    func testNewMachineKeepsItsRowAndSelectionWhileProviderListIsStale() throws {
+        let store = SampleData.store()
+        let existing = store.machines + [SampleData.orzo]
+        let created = SampleData.alDente
+        let box = try XCTUnwrap(created.cloud)
+        let pending = MachinesSelection.Pending(id: box.id, name: created.name, provider: box.provider)
+
+        for machines in [existing, [SampleData.orzo], existing] {
+            let rows = MachinesSelection.rows(machines, pending: pending)
+            XCTAssertEqual(MachinesSelection.resolve(pending.selectionID, rows: rows, providers: store.providers), pending.selectionID)
+            XCTAssertEqual(rows.first { $0.id == pending.selectionID }, pending.row)
+            XCTAssertNil(MachinesSelection.machine(pending.selectionID, in: machines))
+        }
+
+        let refreshed = existing + [created]
+        let rows = MachinesSelection.rows(refreshed, pending: pending)
+        XCTAssertEqual(rows.filter { $0.id == pending.selectionID }.count, 1)
+        XCTAssertEqual(MachinesSelection.machine(pending.selectionID, in: refreshed), created)
+        XCTAssertEqual(MachinesSelection.resolve(pending.selectionID, rows: rows, providers: store.providers), pending.selectionID)
+    }
+
+    func testPendingCreationDoesNotOverrideManualMachineSelection() throws {
+        let store = SampleData.store()
+        let existing = store.machines + [SampleData.orzo]
+        let created = SampleData.alDente
+        let box = try XCTUnwrap(created.cloud)
+        let pending = MachinesSelection.Pending(id: box.id, name: created.name, provider: box.provider)
+        let manualSelection = MachinesSelection.id(SampleData.orzo)
+
+        for machines in [existing, existing + [created]] {
+            let rows = MachinesSelection.rows(machines, pending: pending)
+            XCTAssertEqual(MachinesSelection.resolve(manualSelection, rows: rows, providers: store.providers), manualSelection)
+        }
+    }
 }

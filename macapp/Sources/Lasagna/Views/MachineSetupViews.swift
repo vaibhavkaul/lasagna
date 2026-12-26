@@ -25,12 +25,32 @@ struct RemoteMachineAgentPicker: View {
 
 // MARK: - Sign-in cards
 
-/// GitHub and the selected agent's sign-ins during setup and after expiry.
+/// GitHub and the default agent during setup, or one sign-in on a ready machine.
 struct MachineSignInSection: View {
     @Environment(AppStore.self) private var store
     let name: String
     let box: CloudBox
-    let agent: RemoteMachineAgent
+    enum Scope {
+        case setup(RemoteMachineAgent)
+        case github
+        case agent(RemoteMachineAgent)
+
+        var showsGitHub: Bool {
+            switch self {
+            case .setup, .github: true
+            case .agent: false
+            }
+        }
+
+        var agent: RemoteMachineAgent? {
+            switch self {
+            case .setup(let agent), .agent(let agent): agent
+            case .github: nil
+            }
+        }
+    }
+
+    let scope: Scope
     let signIns: MachineSignIns
     /// The machine was signed in before: these sign-ins ran out.
     var expired = false
@@ -44,19 +64,24 @@ struct MachineSignInSection: View {
 
     var body: some View {
         let gh = github ?? signIns.github
-        let selected = agentSignIn ?? signIns.forAgent(agent)
-        let waitingOnGitHub = !expired && !gh.isSignedIn && !selected.isWaiting
-        let waiting = gh.isWaiting || selected.isWaiting
+        let agent = scope.agent
+        let selected = agent.map { agentSignIn ?? signIns.forAgent($0) }
+        let waiting = (scope.showsGitHub && gh.isWaiting) || selected?.isWaiting == true
         VStack(alignment: .leading, spacing: 10) {
-            GitHubSignInCard(machine: name, signIn: gh, codeShownAt: codeShownAt, expired: expired, busy: busy == "github",
-                             start: { start("github") }, useToken: { tokenFor = "github" })
-            if agent == .claude {
-                ClaudeSignInCard(machine: name, signIn: selected, waitingOnGitHub: waitingOnGitHub,
-                                 expired: expired, busy: busy == agent.rawValue,
-                                 start: { start(agent.rawValue) }, send: sendCode, useToken: { tokenFor = agent.rawValue })
-            } else {
-                AgentDeviceSignInCard(machine: name, agent: agent, signIn: selected, waitingOnGitHub: waitingOnGitHub,
-                                      expired: expired, busy: busy == agent.rawValue, start: { start(agent.rawValue) })
+            if scope.showsGitHub {
+                GitHubSignInCard(machine: name, signIn: gh, codeShownAt: codeShownAt, expired: expired, busy: busy == "github",
+                                 start: { start("github") }, useToken: { tokenFor = "github" })
+            }
+            if let agent, let selected {
+                let waitingOnGitHub = scope.showsGitHub && !expired && !gh.isSignedIn && !selected.isWaiting
+                if agent == .claude {
+                    ClaudeSignInCard(machine: name, signIn: selected, waitingOnGitHub: waitingOnGitHub,
+                                     expired: expired, busy: busy == agent.rawValue,
+                                     start: { start(agent.rawValue) }, send: sendCode, useToken: { tokenFor = agent.rawValue })
+                } else {
+                    AgentDeviceSignInCard(machine: name, agent: agent, signIn: selected, waitingOnGitHub: waitingOnGitHub,
+                                          expired: expired, busy: busy == agent.rawValue, start: { start(agent.rawValue) })
+                }
             }
             if let error {
                 ErrorText(error)
@@ -75,8 +100,8 @@ struct MachineSignInSection: View {
                 try? await Task.sleep(for: .seconds(3))
                 guard !Task.isCancelled else { return }
                 if let s = try? await store.client.machineSignIns(box.provider, box.id) {
-                    let selected = s.forAgent(agent)
-                    let finished = !s.github.isWaiting && !selected.isWaiting
+                    let selected = agent.map(s.forAgent)
+                    let finished = (!scope.showsGitHub || !s.github.isWaiting) && selected?.isWaiting != true
                     if finished { await store.refreshMachines() }
                     github = s.github
                     agentSignIn = selected
@@ -241,7 +266,12 @@ private struct AgentDeviceSignInCard: View {
                          : "Approve \(machine)'s \(agent.signInName) sign-in in this Mac's browser.")
                         .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
                 }
-                Button(busy ? "Starting…" : "Get a code", action: start)
+                if agent == .codex {
+                    Text("Enable device code login before requesting a code. In ChatGPT, open Settings → Security. For a managed workspace, ask an administrator to enable device code login for the workspace.")
+                        .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button(busy ? "Starting…" : signIn.state == SignInState.failed ? "Try again" : "Get a code", action: start)
                     .buttonStyle(LasagnaButton(kind: waitingOnGitHub ? .secondary : .primary))
                     .disabled(busy)
             }

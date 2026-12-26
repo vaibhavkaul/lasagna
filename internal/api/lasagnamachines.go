@@ -59,7 +59,8 @@ const (
 // MachineSetup is a Lasagna machine's own state: GET
 // /machines/cloud/{provider}/{id}/machine.
 type MachineSetup struct {
-	// Agent is the CLI selected at provisioning. Older machines use Claude.
+	InstalledAgents []string `json:"installed_agents"`
+	// Agent is the current default CLI. Older machines use Claude.
 	Agent    string         `json:"agent"`
 	Provider string         `json:"provider"`
 	ID       string         `json:"id"`
@@ -98,25 +99,27 @@ type MachineSetup struct {
 // Lasagna build box, or another one, which is adopted), Alias (provider
 // "ssh": a host from ~/.ssh/config) or New (a new box) is set.
 type MakeMachine struct {
-	// Agent selects one CLI to install. Omitted means Claude Code.
-	Agent    string      `json:"agent,omitempty"`
-	Provider string      `json:"provider"`
-	ID       string      `json:"id,omitempty"`
-	Alias    string      `json:"alias,omitempty"`
-	New      *NewMachine `json:"new,omitempty"`
+	// Agent is the default. Legacy clients install only that agent and both tools.
+	Agents         []string    `json:"agents,omitempty"`
+	DeveloperTools []string    `json:"developer_tools"`
+	Agent          string      `json:"agent,omitempty"`
+	Provider       string      `json:"provider"`
+	ID             string      `json:"id,omitempty"`
+	Alias          string      `json:"alias,omitempty"`
+	New            *NewMachine `json:"new,omitempty"`
 	// HostKey is the SSH host's public key ("type base64") the person
 	// confirmed from POST /machines/ssh-hosts/hostkey. Lasagna pins it and
 	// requires it on every connection. A host Lasagna already pins a key
 	// for may leave it empty to keep that key.
 	HostKey string `json:"host_key,omitempty"`
 	// SleepMinutes is how long after its last work goes idle it sleeps; 0
-	// is the default (30).
+	// is the default (60).
 	SleepMinutes int `json:"sleep_minutes,omitempty"`
 }
 
 // DefaultSleepMinutes is how long a machine stays up once its works are
 // idle, unless set.
-const DefaultSleepMinutes = 30
+const DefaultSleepMinutes = 60
 
 // AdoptableBox is GET /machines/adoptable: a box in a provider's account
 // that can become a Lasagna machine: a Lasagna build box, or a sandbox

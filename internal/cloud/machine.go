@@ -1,7 +1,9 @@
 package cloud
 
 import (
+	"github.com/vaibhavkaul/lasagna/internal/api"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -10,7 +12,7 @@ import (
 )
 
 // A Lasagna machine is a box agents run on: on top of a build box's tools
-// it gets tmux, gh, git-crypt, one agent CLI and Lasagna itself, its own
+// it gets tmux, gh, selected agent CLIs and Lasagna itself, its own
 // daemon, and a way back to the main (the Mac) that never opens anything
 // to the internet.
 
@@ -51,7 +53,18 @@ var claudeVersion = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 // Claude Code uses the Mac's version when specified. For a development
 // build of Lasagna, the daemon uploads its own binary.
 func MachineSteps(lasagna, claude, agent string) []Step {
-	steps := []Step{{What: "installing tmux, gh, git-crypt and socat", Script: `$SUDO apt-get install -y -qq tmux git curl git-crypt socat >/dev/null
+	return machineSteps(lasagna, claude, []string{agent}, true)
+}
+
+// MachineBootstrap keeps explicit opt-outs across retries. Absent tool
+// selections retain the behavior of clients predating the Review controls.
+func MachineBootstrap(needs []api.Need, version, claude string, selected, tools []string) string {
+	steps := machineSteps(version, claude, selected, tools == nil || slices.Contains(tools, "git-crypt"))
+	return bootstrap(needs, steps, tools == nil || slices.Contains(tools, "mise"))
+}
+
+func machineSteps(lasagna, claude string, selected []string, gitCrypt bool) []Step {
+	steps := []Step{{What: "installing tmux, gh and socat", Script: `$SUDO apt-get install -y -qq tmux git curl socat >/dev/null
 if ! command -v gh >/dev/null 2>&1; then
   $SUDO apt-get install -y -qq gh >/dev/null 2>&1 || {
     curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | $SUDO dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg status=none
@@ -60,14 +73,20 @@ if ! command -v gh >/dev/null 2>&1; then
   }
 fi
 gh --version | head -1`}, {What: "making sure tmux is 3.4 or newer", Script: TmuxScript}}
-	steps = append(steps, machineAgentInstall(claude, agent))
+	if gitCrypt {
+		steps = append(steps, Step{What: "installing git-crypt", Script: "$SUDO apt-get install -y -qq git-crypt >/dev/null"})
+	}
+	for _, agent := range selected {
+		steps = append(steps, MachineAgentInstall(claude, agent))
+	}
 	if IsRelease(lasagna) {
 		steps = append(steps, Step{What: "installing Lasagna " + lasagna, Script: LasagnaInstallScript(lasagna)})
 	}
 	return steps
 }
 
-func machineAgentInstall(claude, agent string) Step {
+// MachineAgentInstall is shared by initial provisioning and later installs.
+func MachineAgentInstall(claude, agent string) Step {
 	switch agents.ID(agent) {
 	case "", agents.Claude:
 		args := ""

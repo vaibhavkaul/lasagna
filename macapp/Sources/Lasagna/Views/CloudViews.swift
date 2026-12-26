@@ -150,9 +150,7 @@ struct ProviderSetupPanel: View {
 
 // MARK: - New machine wizard
 
-/// A build box's size: the size shortcuts, CPU and memory sliders within
-/// the provider's limits, and what it costs, running and stopped. The New
-/// build box wizard and Resize use it.
+/// Size shortcuts, CPU and memory controls, and the estimated cost.
 struct BoxSizePicker: View {
     @Binding var vcpu: Int
     @Binding var memoryGib: Int
@@ -162,22 +160,23 @@ struct BoxSizePicker: View {
     /// price is that type's.
     var aws = false
 
-    // No limits of Lasagna's own: you pick, and if the provider refuses a
-    // size its error says why.
-    private var maxVCPU: Int { NewMachineDraft.maxVCPU }
-    private var maxMemory: Int { NewMachineDraft.maxMemory }
-
-    private func price(vcpu: Int, memoryGib: Int) -> Double {
+    private func price(vcpu: Int, memoryGib: Int) -> Double? {
         aws ? AWSFormat.price(vcpu: vcpu, memoryGib: memoryGib) : CloudFormat.price(provider, vcpu: vcpu, memoryGib: memoryGib)
     }
 
     private func label(_ s: SizePreset) -> String {
         let base = "\(s.vcpu) vCPU · \(s.memoryGib) GiB"
-        let type = aws ? AWSFormat.pick(vcpu: s.vcpu, memoryGib: s.memoryGib).name + " · " : ""
-        return type + base + " · " + CloudFormat.hourly(price(vcpu: s.vcpu, memoryGib: s.memoryGib))
+        let type = aws ? AWSFormat.pick(vcpu: s.vcpu, memoryGib: s.memoryGib).map { $0.name + " · " } ?? "" : ""
+        return type + base + (price(vcpu: s.vcpu, memoryGib: s.memoryGib).map { " · " + CloudFormat.hourly($0) } ?? "")
     }
 
     private var current: SizePreset? { SizePreset.all.first { $0.vcpu == vcpu && $0.memoryGib == memoryGib } }
+
+    private var runningCost: String {
+        guard let price = price(vcpu: vcpu, memoryGib: memoryGib) else { return "No matching AWS instance type" }
+        let type = aws ? AWSFormat.instanceType(vcpu: vcpu, memoryGib: memoryGib) + " · about " : "About "
+        return type + "\(CloudFormat.hourly(price)) while it runs"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -201,15 +200,14 @@ struct BoxSizePicker: View {
                 Spacer()
             }
             VStack(spacing: 12) {
-                SizeStepper(label: "CPU", unit: "vCPU", value: $vcpu, range: 1...maxVCPU)
-                SizeStepper(label: "Memory", unit: "GiB", value: $memoryGib, range: 1...maxMemory)
+                SizeControl(label: "CPU", unit: "vCPU", value: $vcpu, sliderRange: 2...24)
+                SizeControl(label: "Memory", unit: "GiB", value: $memoryGib, sliderRange: 4...64)
             }
             .padding(14)
             .surface(Palette.canvas, radius: 12)
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text((aws ? AWSFormat.instanceType(vcpu: vcpu, memoryGib: memoryGib) + " · about " : "About ")
-                         + "\(CloudFormat.hourly(price(vcpu: vcpu, memoryGib: memoryGib))) while it runs")
+                    Text(runningCost)
                         .font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
                     if !aws {
                         Text("and " + CloudFormat.whileStopped(provider, diskGib: diskGib))
@@ -223,7 +221,7 @@ struct BoxSizePicker: View {
     }
 }
 
-/// The sizes the Size menu offers; the sliders pick anything in between.
+/// The sizes the Size menu offers.
 struct SizePreset: Hashable {
     let vcpu: Int
     let memoryGib: Int
@@ -296,21 +294,36 @@ struct ResizeBoxSheet: View {
     }
 }
 
-/// A labelled − value + stepper with a slider, for CPU or memory.
-struct SizeStepper: View {
+/// The slider covers common sizes, and the field accepts any positive integer.
+private struct SizeControl: View {
     let label: String
     let unit: String
     @Binding var value: Int
-    let range: ClosedRange<Int>
+    let sliderRange: ClosedRange<Int>
+    @State private var text: String?
+    @FocusState private var editing: Bool
 
     var body: some View {
         HStack(spacing: 12) {
             Text(label).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text).frame(width: 70, alignment: .leading)
-            Slider(value: Binding(get: { Double(value) }, set: { value = Int($0.rounded()) }),
-                   in: Double(range.lowerBound)...Double(max(range.upperBound, range.lowerBound + 1)))
-            Stepper("", value: $value, in: range).labelsHidden()
-            Text("\(value) \(unit)").font(.ui(size: 13, weight: .semibold).monospacedDigit())
-                .foregroundStyle(Palette.text).frame(width: 70, alignment: .trailing)
+            Slider(value: Binding(get: { Double(min(max(value, sliderRange.lowerBound), sliderRange.upperBound)) },
+                                  set: { value = Int($0) }),
+                   in: Double(sliderRange.lowerBound)...Double(sliderRange.upperBound), step: 1)
+                .accessibilityLabel(label)
+            TextField(label, text: Binding(get: { text ?? String(value) }, set: { input in
+                guard input.utf8.allSatisfy({ (48...57).contains($0) }) else { return }
+                text = input
+                if let number = Int(input), number > 0 { value = number }
+            }))
+            .labelsHidden()
+            .focused($editing)
+            .multilineTextAlignment(.trailing)
+            .monospacedDigit()
+            .lasagnaField()
+            .frame(width: 72)
+            .onChange(of: editing) { _, isEditing in if !isEditing { text = nil } }
+            .onChange(of: value) { _, number in if text.flatMap({ Int($0) }) != number { text = nil } }
+            Text(unit).font(.ui(size: 13)).foregroundStyle(Palette.muted).frame(width: 34, alignment: .leading)
         }
     }
 }

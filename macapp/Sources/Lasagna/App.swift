@@ -135,7 +135,7 @@ struct LasagnaCommands: Commands {
                 let terminal = pane.showsTerminal(for: work)
                 Button(terminal ? "Show Chat" : "Show Terminal") { pane.setTerminal(!terminal, for: work) }
                     .keyboardShortcut("t")
-                    .disabled(work.hasClaudeControls && !(store.use.show.terminal || terminal))
+                    .disabled(work.hasClaudeControls && !(store.use.show.terminal || pane.hasDisplayChoice(for: work)))
             } else if current == nil {
                 Button(pane.showTerminal ? "Show Chat" : "Show Terminal") {}
                     .keyboardShortcut("t")

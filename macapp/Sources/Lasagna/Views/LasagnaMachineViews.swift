@@ -181,12 +181,18 @@ struct LasagnaMachineCard: View {
                     .surface(Palette.canvas, radius: 12)
                 }
                 if let failed = setup.failed { failure(failed) }
-                if needsSignIn(setup) {
-                    MachineSignInSection(name: machine.name, box: box, agent: setup.selectedAgent, signIns: setup.signin,
+                if setup.ready {
+                    readyFacts(setup)
+                    if canManageAgents(setup), setup.signin.github.isKnown, !setup.signin.github.isSignedIn {
+                        MachineSignInSection(name: machine.name, box: box, scope: .github, signIns: setup.signin,
+                                             expired: setup.signin.github.state == SignInState.signedOut, live: live)
+                    }
+                    MachineAgentsSection(name: machine.name, box: box, setup: setup, connected: canManageAgents(setup), live: live)
+                } else if needsSignIn(setup) {
+                    MachineSignInSection(name: machine.name, box: box, scope: .setup(setup.selectedAgent), signIns: setup.signin,
                                          expired: setup.stage(StageName.signIn)?.state == StageState.done, live: live)
                 }
                 checks(setup)
-                if setup.ready { readyFacts(setup) }
                 sleepSection(setup)
             }
             actions
@@ -211,7 +217,7 @@ struct LasagnaMachineCard: View {
 
     /// What Destroy says: it signs the box out first.
     static func destroyMessage(box: CloudBox, works: Int) -> String {
-        let signOut = "Lasagna signs it out of GitHub and \(box.selectedAgent.signInName) first."
+        let signOut = "Lasagna signs it out of GitHub and its configured agents first."
         let worksLine = works == 0 ? "" : works == 1 ? " Its 1 work leaves this Mac's list." : " Its \(works) works leave this Mac's list."
         if box.provider == "ssh" {
             return signOut + " Then it forgets the host; the server itself isn't touched." + worksLine
@@ -265,7 +271,7 @@ struct LasagnaMachineCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Destroying \(machine.name)")
                     .font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
-                Text("Signing it out of GitHub and \(box.selectedAgent.signInName), then deleting the box at \(CloudMachineFormat.provider(box.provider)). This carries on if you leave this page; the machine disappears from the list when it's gone.")
+                Text("Signing it out of GitHub and its configured agents, then deleting the box at \(CloudMachineFormat.provider(box.provider)). This carries on if you leave this page; the machine disappears from the list when it's gone.")
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -315,17 +321,21 @@ struct LasagnaMachineCard: View {
         return st.state == StageState.done && s.connected && (out(s.signin.github) || out(s.signin.forAgent(s.selectedAgent)))
     }
 
+    private func canManageAgents(_ setup: MachineSetup) -> Bool {
+        setup.connected && !setup.asleep && !box.isAsleep
+    }
+
     @ViewBuilder private func checks(_ s: MachineSetup) -> some View {
-        let failing = (s.checks ?? []).filter { !$0.ok }
+        let failing = (s.checks ?? []).filter { !$0.ok && $0.optional != true }
         if !failing.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Setup checks").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
                 ForEach(failing) { c in
                     HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: c.optional == true ? "minus.circle" : "exclamationmark.circle.fill")
-                            .foregroundStyle(c.optional == true ? Palette.faint : Palette.warning)
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .foregroundStyle(Palette.warning)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(c.name + (c.optional == true ? " (optional)" : "")).font(.ui(size: 13)).foregroundStyle(Palette.text)
+                            Text(c.name).font(.ui(size: 13)).foregroundStyle(Palette.text)
                             if let d = c.detail { Text(d).font(.ui(size: 12)).foregroundStyle(Palette.muted) }
                         }
                         Spacer()
@@ -342,22 +352,24 @@ struct LasagnaMachineCard: View {
         }
     }
 
-    /// A machine that's up: how it reaches this Mac, who it's signed in
-    /// as, what's on it.
+    /// How the machine reaches this Mac and which GitHub account it uses.
     private func readyFacts(_ s: MachineSetup) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             fact("Reaches this Mac", s.transport == "relay" ? "Through a relay over the provider's SSH link"
                  : "Through an ssh tunnel this Mac opens" + (s.transportUp || box.isAsleep ? "" : " (down: \(s.transportError ?? "reconnecting"))"))
-            fact("Signed in", "GitHub " + Self.signedIn(s.signin.github)
-                 + " · \(s.selectedAgent.signInName) " + Self.signedIn(s.signin.forAgent(s.selectedAgent)))
+            fact("GitHub", Self.signedIn(s.signin.github))
         }
         .font(.ui(size: 12))
     }
 
-    /// Who a sign-in is, or yes, no, or checking… before the box was asked.
-    static func signedIn(_ i: SignIn) -> String {
-        guard i.isKnown else { return "checking…" }
-        return i.account ?? (i.isSignedIn ? "yes" : "no")
+    private static func signedIn(_ signIn: SignIn) -> String {
+        switch signIn.state {
+        case SignInState.signedIn: signIn.account.map { "Signed in as \($0)" } ?? "Signed in"
+        case SignInState.signedOut: "Signed out"
+        case SignInState.waiting: "Sign-in in progress"
+        case SignInState.failed: "Sign-in failed"
+        default: "Status unknown"
+        }
     }
 
     private func fact(_ k: String, _ v: String) -> some View {
@@ -417,7 +429,7 @@ struct LasagnaMachineCard: View {
             }
             Button(isSSH ? "Forget…" : "Destroy…") { confirmDestroy = true }
                 .buttonStyle(LasagnaButton(kind: .danger))
-                .help("Signs it out of GitHub and \(box.selectedAgent.signInName), then " + (isSSH ? "forgets the host" : "deletes the box"))
+                .help("Signs it out of GitHub and its configured agents, then " + (isSSH ? "forgets the host" : "deletes the box"))
             if action.busy { ProgressView().controlSize(.small) }
             Spacer()
         }

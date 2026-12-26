@@ -71,13 +71,9 @@ func (s *Server) machineCheck(id string) error {
 		return s.failStage(id, api.StageCheck, errors.New("the checks' answer wasn't JSON"), tail(out, 10))
 	}
 	s.updateMachine(id, func(m *machineRecord) { m.Checks = checks })
-	var failing, optional []string
+	var failing []string
 	for _, c := range checks {
-		switch {
-		case c.OK:
-		case c.Optional:
-			optional = append(optional, c.Name)
-		default:
+		if !c.OK && !c.Optional {
 			failing = append(failing, c.Name)
 		}
 	}
@@ -86,9 +82,6 @@ func (s *Server) machineCheck(id string) error {
 	}
 	s.setStage(id, api.StageCheck, func(st *api.MachineStage) {
 		st.State, st.Step, st.Detail = api.StageDone, "", "ready for work"
-		if len(optional) > 0 {
-			st.Detail += " (optional: " + strings.Join(optional, ", ") + ")"
-		}
 	})
 	return nil
 }

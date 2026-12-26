@@ -42,13 +42,14 @@ struct MachinesSettings: View {
     var previewSelection: String?
     @AppStorage(MachinesSelection.key) private var stored = MachinesSelection.thisMac
     @State private var wizard = false
+    @State private var pending: MachinesSelection.Pending?
     @State private var adopting = false
     @State private var invite: NodeInvite?
     @State private var removing: Node?
     @State private var error: String?
 
     var body: some View {
-        let rows = MachinesSelection.rows(store.machines)
+        let rows = MachinesSelection.rows(store.machines, pending: pending)
         let chosen = MachinesSelection.resolve(previewSelection ?? store.machineDestination ?? stored, rows: rows, providers: store.providers)
         HStack(spacing: 0) {
             ScrollView {
@@ -106,10 +107,18 @@ struct MachinesSettings: View {
                 try? await Task.sleep(for: .seconds(4))
             }
         }
+        .onChange(of: store.machines) { _, machines in
+            if let pending, MachinesSelection.machine(pending.selectionID, in: machines) != nil {
+                self.pending = nil
+            }
+        }
         .sheet(isPresented: $wizard) {
-            NewMachineWizard(live: live) { box in
+            NewMachineWizard(live: live) { created in
                 wizard = false
-                if let box { choose(MachinesSelection.cloud(box.id)) }
+                if let created {
+                    pending = MachinesSelection.machine(created.selectionID, in: store.machines) == nil ? created : nil
+                    choose(created.selectionID)
+                }
             }
             .environment(store)
             .padding(22)
@@ -152,8 +161,10 @@ struct MachinesSettings: View {
             VStack(alignment: .leading, spacing: 14) {
                 if let box = m.cloud, box.isLasagnaMachine {
                     LasagnaMachineCard(machine: m, box: box, live: live)
+                        .id(box.id)
                 } else if let box = m.cloud {
                     CloudMachineCard(machine: m, box: box)
+                        .id(box.id)
                 } else {
                     MachineCard(machine: m, mainVersion: store.machines.first(where: \.isThis)?.version)
                     if let claude = m.stats?.claude {
@@ -173,6 +184,17 @@ struct MachinesSettings: View {
                     ErrorText(error)
                 }
             }
+        } else if let pending, pending.selectionID == chosen {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(pending.name).font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Waiting for setup progress…").font(.ui(size: 13)).foregroundStyle(Palette.muted)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .surface(Palette.canvas, radius: 12)
         } else {
             EmptyNote(symbol: "desktopcomputer", title: "Reading the machines…",
                       detail: "An older daemon can't say; update it with lasagna update.")
@@ -404,6 +426,21 @@ enum MachinesSelection {
         var chip: String?
     }
 
+    /// A creation acknowledged by the daemon whose provider listing can still lag.
+    struct Pending {
+        let id: String
+        let name: String
+        let provider: String
+        var build = false
+
+        var selectionID: String { cloud(id) }
+
+        var row: Row {
+            Row(id: selectionID, title: name, dot: .warn, hint: "setting up", build: build, busy: true,
+                symbol: build ? "server.rack" : "cloud", chip: build ? nil : provider)
+        }
+    }
+
     static func id(_ m: Machine) -> String {
         if m.isThis { return thisMac }
         if let box = m.cloud { return cloud(box.id) }
@@ -412,9 +449,9 @@ enum MachinesSelection {
 
     /// This Mac first, then joined machines, then cloud machines, each in
     /// the order the daemon lists them.
-    static func rows(_ machines: [Machine]) -> [Row] {
+    static func rows(_ machines: [Machine], pending: Pending? = nil) -> [Row] {
         let order: (Machine) -> Int = { $0.isThis ? 0 : $0.isBuildBox ? 3 : $0.isCloudMachine ? 2 : 1 }
-        return machines.enumerated()
+        var rows = machines.enumerated()
             .sorted { (order($0.element), $0.offset) < (order($1.element), $1.offset) }
             .map { _, m in
                 Row(id: id(m), title: m.name, dot: dot(m), hint: m.isThis ? "this Mac" : hint(m),
@@ -422,6 +459,10 @@ enum MachinesSelection {
                     symbol: m.isBuildBox ? "server.rack" : m.isCloudMachine ? "cloud" : m.isThis ? "laptopcomputer" : "desktopcomputer",
                     chip: m.isCloudMachine ? m.cloud?.provider : nil)
             }
+        if let pending, !rows.contains(where: { $0.id == pending.selectionID }) {
+            rows.append(pending.row)
+        }
+        return rows
     }
 
     static func machine(_ id: String, in machines: [Machine]) -> Machine? {

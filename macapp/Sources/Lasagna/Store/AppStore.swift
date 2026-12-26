@@ -1091,6 +1091,9 @@ final class AppStore {
 
     func receive(_ ev: Event) {
         let before = core
+        if ev.type == .created, let w = ev.work, !before.works.contains(where: { $0.id == w.id }) {
+            WorkDisplayModes.shared.begin(w.id)
+        }
         let changed = core.apply(ev)
         if changed { sync(after: ev) }
         if ev.type == .nodes {
@@ -1131,7 +1134,10 @@ final class AppStore {
         if ev.type == .removed, ev.id == selectedID {
             selectedID = firstInMain
         }
-        if ev.type == .removed, let id = ev.id { drafts.clear(id) }
+        if ev.type == .removed, let id = ev.id {
+            drafts.clear(id)
+            WorkDisplayModes.shared.remove(id)
+        }
         if ev.type == .snapshot {
             let ids = Set(core.works.map(\.id))
             drafts.keep(only: ids)
@@ -1417,7 +1423,7 @@ final class AppStore {
         guard !opens else {
             run {
                 try await self.client.sendText(id, text)
-                self.pane(for: id).showTerminal = true
+                if let work = self.work(id) { self.pane(for: id).setTerminal(true, for: work) }
             }
             return
         }
@@ -1666,6 +1672,7 @@ final class AppStore {
             for (name, data) in r.images { _ = try await client.attach(w.id, name: name, data: data) }
             w = try await client.start(w.id)
         }
+        WorkDisplayModes.shared.begin(w.id)
         mutate { $0.applyAnswer(w) }
         select(w.id)
         return w

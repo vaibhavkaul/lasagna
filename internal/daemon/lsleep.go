@@ -299,7 +299,9 @@ func (s *Server) signOutMachine(p cloud.Provider, id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if m, err := p.Get(ctx, id); err == nil && m.State == cloud.Running {
-		_, _ = s.boxSSH(ctx, p, id, cloud.MachineSignOutScript(rec.Machine.agent()), nil)
+		for _, agent := range rec.Machine.selectedAgents() {
+			_, _ = s.boxSSH(ctx, p, id, cloud.MachineSignOutScript(agent), nil)
+		}
 	}
 	s.stopTransport(id)
 	if _, err := s.Store.FindNode(rec.Machine.Name); err == nil {

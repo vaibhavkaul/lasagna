@@ -443,23 +443,25 @@ struct FlowTags: View {
 /// m7i that fits, us-east-1 on-demand estimates.
 enum AWSFormat {
     static let table: [(name: String, vcpu: Int, mem: Int, price: Double)] = [
-        ("t3.small", 2, 2, 0.0208), ("t3.medium", 2, 4, 0.0416), ("t3.large", 2, 8, 0.0832),
+        ("t3.micro", 2, 1, 0.0104), ("t3.small", 2, 2, 0.0208), ("t3.medium", 2, 4, 0.0416), ("t3.large", 2, 8, 0.0832),
         ("t3.xlarge", 4, 16, 0.1664), ("t3.2xlarge", 8, 32, 0.3328),
         ("m7i.4xlarge", 16, 64, 0.8064), ("m7i.8xlarge", 32, 128, 1.6128),
         ("m7i.12xlarge", 48, 192, 2.4192), ("m7i.16xlarge", 64, 256, 3.2256),
     ]
 
-    static func pick(vcpu: Int, memoryGib: Int) -> (name: String, vcpu: Int, mem: Int, price: Double) {
-        table.first { $0.vcpu >= vcpu && $0.mem >= memoryGib } ?? table.last!
+    static func pick(vcpu: Int, memoryGib: Int) -> (name: String, vcpu: Int, mem: Int, price: Double)? {
+        table.first { $0.vcpu >= vcpu && $0.mem >= memoryGib }
     }
 
     /// "t3.xlarge · 4 vCPU · 16 GiB".
     static func instanceType(vcpu: Int, memoryGib: Int) -> String {
-        let t = pick(vcpu: vcpu, memoryGib: memoryGib)
+        guard let t = pick(vcpu: vcpu, memoryGib: memoryGib) else {
+            return "\(vcpu) vCPU · \(memoryGib) GiB"
+        }
         return "\(t.name) · \(t.vcpu) vCPU · \(t.mem) GiB"
     }
 
-    static func price(vcpu: Int, memoryGib: Int) -> Double { pick(vcpu: vcpu, memoryGib: memoryGib).price }
+    static func price(vcpu: Int, memoryGib: Int) -> Double? { pick(vcpu: vcpu, memoryGib: memoryGib)?.price }
 }
 
 // MARK: - SSH hosts

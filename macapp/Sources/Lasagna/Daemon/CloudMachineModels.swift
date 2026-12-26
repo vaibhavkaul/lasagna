@@ -73,6 +73,7 @@ struct MachineSetup: Codable, Hashable {
     var signin: MachineSignIns
     var checks: [MachineCheck]?
     var agent: String?
+    var installedAgents: [String]?
 
     var selectedAgent: RemoteMachineAgent { agent.flatMap(RemoteMachineAgent.init(rawValue:)) ?? .claude }
 
@@ -150,6 +151,8 @@ struct MakeMachine: Codable, Hashable {
     /// requires it on every connection.
     var hostKey: String?
     var agent: String?
+    var agents: [String]?
+    var developerTools: [String]?
 }
 
 /// GET /machines/adoptable: a box in a provider's account that can become a
@@ -333,6 +336,13 @@ extension DaemonClient {
     }
 
     func makeLasagnaMachine(_ req: MakeMachine) async throws -> MachineSetup {
+        if req.agents != nil || req.developerTools != nil {
+            do {
+                return try await call("POST", "/machines/lasagna/options", req)
+            } catch DaemonError.http(404, "404 page not found") {
+                throw DaemonError.http(404, "Update the Lasagna daemon on this Mac to choose agents and developer tools.")
+            }
+        }
         // Older daemons ignore an agent field on the original route and install Claude.
         guard let agent = req.agent, !agent.isEmpty, agent != RemoteMachineAgent.claude.rawValue else {
             return try await call("POST", "/machines/lasagna", req)
@@ -343,6 +353,13 @@ extension DaemonClient {
             throw DaemonError.http(404, "Update the Lasagna daemon on this Mac to set up a remote machine with \(AgentChoice.name(for: agent)).")
         }
     }
+    func machineAgent(provider: String, id: String, agent: String, action: String) async throws -> MachineSetup {
+        var req = request("POST", machinePath(provider, id) + "/agents",
+                          body: try JSON.encoder.encode(["agent": agent, "action": action]))
+        req.timeoutInterval = 300
+        return try JSON.decoder.decode(MachineSetup.self, from: try await send(req))
+    }
+
     func adoptableBoxes() async throws -> [AdoptableBox] { (try await get("/machines/adoptable") as [AdoptableBox]?) ?? [] }
     func sshHosts() async throws -> [SSHHostOption] { (try await get("/machines/ssh-hosts") as [SSHHostOption]?) ?? [] }
     func sshHostKey(_ alias: String) async throws -> SSHHostKey {
