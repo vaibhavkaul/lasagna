@@ -47,6 +47,8 @@ With `acli`, the daemon creates tickets and refreshes their status. With the con
 
 ## Choose an agent
 
+The initial default is Claude Code. If you installed only Codex or Muse, set your default before you start or pick the agent in New Work. If an installed CLI is missing, check that the daemon can find an executable on its PATH. Shell aliases won’t work. On Mac, Lasagna also checks `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and mise shims.
+
 The New Work form discovers installed agents on the machine selected to run the work. Use **Settings > Agents** to set that machine's lead-agent default, or choose an agent for one work. Agents also contains Helper models. The CLI accepts the same per-work choice:
 
 ```sh
@@ -114,9 +116,9 @@ Each work's folder is also added as trusted in `~/.claude.json`, so Claude start
 
 Claude opens PRs with `gh pr create` and makes tickets with its own Jira tools, under Claude Code's permission mode. Lasagna doesn't ask for them itself; it links what they make.
 
-Other agents get work-specific `AGENTS.md` instructions and the MCP configuration their CLI supports. They run in the native terminal. Lasagna does not add Claude's permission mode, hook-based write guard, chat transcript, pairing, plan mode or build-box command routing to them.
+Codex, Muse and Antigravity get work-specific `AGENTS.md` instructions and MCP configuration. Codex and Muse Chat follow the same session as Terminal. The [model menu](user-guide.md#the-mac-app) uses the CLI’s local catalog and shows the model reported by that session. Antigravity uses Terminal only. Claude’s permission mode, write guard, pairing, plan mode and build boxes remain specific to Claude Code.
 
-**PRs and tickets the agent touches join the work too.** When the agent pushes a branch that has an open PR, or merges, edits, comments on, reviews, readies, closes, reopens, checks out or updates a PR with `gh` or the GitHub tools, that PR is linked under PRs. When it opens a PR with `gh pr create`, the URL it prints is linked. When it creates, edits, transitions, comments on or assigns a ticket with `acli` or the Jira tools, the ticket is linked. Reads are not linked automatically; the agent is told to link a ticket it works from and a doc it reads or writes for the work with `ticket_link` and `link_add`, without being asked, and to skip what is already linked or belongs to other work.
+**Claude’s hooks can link PRs and tickets automatically.** When the agent pushes a branch that has an open PR, or merges, edits, comments on, reviews, readies, closes, reopens, checks out or updates a PR with `gh` or the GitHub tools, that PR is linked under PRs. When it opens a PR with `gh pr create`, the URL it prints is linked. When it creates, edits, transitions, comments on or assigns a ticket with `acli` or the Jira tools, the ticket is linked. Reads are not linked automatically; the agent is told to link a ticket it works from and a doc it reads or writes for the work with `ticket_link` and `link_add`, without being asked, and to skip what is already linked or belongs to other work.
 
 ## Uninstall
 
