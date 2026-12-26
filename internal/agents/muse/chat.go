@@ -257,6 +257,10 @@ func composerHeader(line string) bool {
 	if composerRule(line) {
 		return true
 	}
+	// Muse shows this shortcut above an idle composer after tool use.
+	if rest, ok := strings.CutPrefix(line, "── ctrl+o to expand "); ok {
+		return composerRule(rest)
+	}
 	if !strings.HasPrefix(line, "── Voice input (") {
 		return false
 	}

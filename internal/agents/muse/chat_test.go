@@ -159,3 +159,21 @@ func TestChatReady(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoteMuseCollapsedOutput(t *testing.T) {
+	const idle = "\x1b[2m\x1b[38;5;236m── \x1b[0m\x1b[38;5;239mctrl+o to expand\x1b[2m\x1b[38;5;236m ──────────\n" +
+		"\x1b[0m\x1b[38;5;214m❯ \x1b[39m\n\x1b[2m\x1b[38;5;236m──────────────────────────────\n" +
+		"\x1b[0m\x1b[38;5;63mmuse-wonder-1.0 · max · ~/work · YOLO\x1b[39m\n"
+	if !muse.ChatReadyANSI(idle) {
+		t.Fatal("empty composer with collapsed tool output should accept a message")
+	}
+	for _, screen := range []string{
+		strings.Replace(idle, "❯ ", "❯ draft", 1),
+		strings.Replace(idle, "ctrl+o to expand", "press enter to confirm", 1),
+		"Working (esc to interrupt)\n" + idle,
+	} {
+		if muse.ChatReadyANSI(screen) {
+			t.Fatal("unsafe composer accepted")
+		}
+	}
+}
