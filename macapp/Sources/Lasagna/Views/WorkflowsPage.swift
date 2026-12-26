@@ -88,12 +88,18 @@ struct NewRuleDraft: Equatable {
 /// card.
 struct WorkflowsPage: View {
     @Environment(AppStore.self) private var store
-    @State private var composing: Bool
     @State private var sentence: String
     @State private var parsing = false
     @State private var draft: NewRuleDraft?
     @State private var parseError: String?
     @FocusState private var typing: Bool
+
+    private enum Selection: Equatable {
+        case all, new, rule(String)
+    }
+
+    @State private var selection: Selection
+    @State private var query = ""
 
     static let examples = [
         "When checks fail, tell the agent to fix them",
@@ -103,63 +109,137 @@ struct WorkflowsPage: View {
     init(previewDraft: NewRuleDraft? = nil, previewSentence: String = "", composing: Bool = false) {
         _draft = State(initialValue: previewDraft)
         _sentence = State(initialValue: previewSentence)
-        _composing = State(initialValue: composing || previewDraft != nil)
+        let creating = composing || previewDraft != nil
+        _selection = State(initialValue: creating ? .new : .all)
+    }
+
+    private var matches: [Workflow] {
+        let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !terms.isEmpty else { return store.workflows }
+        return store.workflows.filter { w in
+            let text = [w.name, w.trigger.kind, w.trigger.status ?? "",
+                        RuleText.trigger(w.trigger, store.catalog) ?? ""].joined(separator: " ")
+            return terms.allSatisfy { text.localizedCaseInsensitiveContains($0) }
+        }
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: Theme.large) {
-                    header
-                    if composing { composer }
-                    if draft != nil {
-                        DraftCard(draft: Binding(get: { draft ?? .stepByStep() }, set: { draft = $0 }),
-                                  catalog: store.catalog,
-                                  cancel: { draft = nil },
-                                  save: save)
+        GeometryReader { geometry in
+            PageNavigation(title: "Workflows", prompt: "Search workflows", query: $query,
+                           back: store.closePage, submit: search) {
+                VStack(alignment: .leading, spacing: 4) {
+                    PageNavigationRow(active: selection == .all, action: { selection = .all }) {
+                        Image(systemName: "list.bullet").frame(width: 19)
+                        Text("All workflows").lineLimit(1)
                     }
-                    if store.workflows.isEmpty && !composing && draft == nil {
-                        starter
+                    PageNavigationRow(active: selection == .new, action: {
+                        beginCreating()
+                    }) {
+                        Image(systemName: "plus").frame(width: 19)
+                        Text("New workflow").lineLimit(1)
                     }
-                    VStack(spacing: Theme.small + 2) {
-                        ForEach(store.workflows) { w in
-                            RuleCard(rule: w, catalog: store.catalog, reveal: store.revealRule == w.id)
-                                .id(w.id)
+                    if !matches.isEmpty {
+                        Text("Workflows")
+                            .font(.ui(size: 11, weight: .semibold))
+                            .foregroundStyle(Palette.muted)
+                            .padding(.horizontal, 12)
+                            .padding(.top, 12)
+                    }
+                    ForEach(matches) { w in
+                        PageNavigationRow(active: selection == .rule(w.id), action: { selection = .rule(w.id) }) {
+                            Image(systemName: WorkflowSymbol.name).frame(width: 19)
+                            Text(w.name).lineLimit(1).truncationMode(.tail)
                         }
+                        .help(w.name)
                     }
                 }
-                .frame(maxWidth: 840, alignment: .leading)
-                .padding(.horizontal, 24)
-                .padding(.top, 20)
-                .padding(.bottom, 32)
-                .frame(maxWidth: .infinity, alignment: .center)
+            } detail: {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        heading
+                        switch selection {
+                        case .all:
+                            if store.workflows.isEmpty {
+                                starter
+                            } else if matches.isEmpty {
+                                Text("No workflows match your search.")
+                                    .font(.ui(size: 13)).foregroundStyle(Palette.muted)
+                            } else {
+                                ForEach(matches) { w in ruleCard(w) }
+                            }
+                        case .new:
+                            composer
+                            if let _ = draft {
+                                DraftCard(draft: Binding(get: { draft ?? .stepByStep() }, set: { draft = $0 }),
+                                          catalog: store.catalog, cancel: { draft = nil }, save: save)
+                            }
+                        case .rule(let id):
+                            if let w = store.workflows.first(where: { $0.id == id }) {
+                                ruleCard(w)
+                            } else {
+                                Text("This workflow is no longer available.")
+                                    .font(.ui(size: 13)).foregroundStyle(Palette.muted)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: 820, alignment: .leading)
+                    .padding(.horizontal, geometry.size.width < 720 ? 14 : 34)
+                    .padding(.vertical, 25)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                }
             }
-            .onAppear { reveal(proxy) }
-            .onChange(of: store.revealRule) { _, _ in reveal(proxy) }
         }
-        .padding(.top, Theme.topBar - 20)
-        .background(Palette.canvas)
+        .onAppear { revealRule() }
+        .onChange(of: store.revealRule) { _, _ in revealRule() }
+        .onChange(of: query) { _, text in if !text.isEmpty { selection = .all } }
     }
 
-    private func reveal(_ proxy: ScrollViewProxy) {
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(headingTitle)
+                .font(.ui(size: 24, weight: .bold))
+                .foregroundStyle(Palette.text)
+                .accessibilityAddTraits(.isHeader)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(headingDescription)
+                .font(.ui(size: 13)).foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var headingTitle: String {
+        switch selection {
+        case .all: return "Workflows"
+        case .new: return "New workflow"
+        case .rule(let id): return store.workflows.first { $0.id == id }?.name ?? "Workflow"
+        }
+    }
+
+    private var headingDescription: String {
+        switch selection {
+        case .all: return "Run actions when a pull request, check, or ticket changes."
+        case .new: return "Describe what should happen, then review the workflow before saving."
+        case .rule(let id):
+            guard let w = store.workflows.first(where: { $0.id == id }) else { return "Review this workflow." }
+            return RuleText.trigger(w.trigger, store.catalog) ?? "Review this workflow."
+        }
+    }
+
+    private func ruleCard(_ w: Workflow) -> some View {
+        RuleCard(rule: w, catalog: store.catalog, reveal: store.revealRule == w.id)
+            .id(w.id)
+    }
+
+    private func revealRule() {
         guard let id = store.revealRule else { return }
-        DispatchQueue.main.async {
-            withAnimation { proxy.scrollTo(id, anchor: .top) }
-        }
+        query = ""
+        selection = .rule(id)
     }
 
-    private var header: some View {
-        HStack(alignment: .top, spacing: Theme.medium) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Workflows").font(.ui(size: 22, weight: .semibold)).foregroundStyle(Palette.text)
-                Text("Run actions when a pull request, check, or ticket changes.")
-                    .font(.ui(size: 13)).foregroundStyle(Palette.muted)
-            }
-            Spacer()
-            Button(action: beginCreating) { Label("New workflow", systemImage: "plus") }
-                .buttonStyle(LasagnaButton(kind: composing || draft != nil ? .secondary : .primary))
-                .help("Make a new workflow")
-        }
+    private func search() {
+        if let first = matches.first { selection = .rule(first.id) }
+        else { selection = .all }
     }
 
     /// Say what should happen, then Check workflow; or build it from pills.
@@ -183,7 +263,7 @@ struct WorkflowsPage: View {
                     .font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: Theme.small) {
+            WorkflowActionLayout {
                 Button("Build step by step") {
                     parseError = nil
                     draft = .stepByStep()
@@ -191,12 +271,12 @@ struct WorkflowsPage: View {
                 .buttonStyle(LasagnaButton(kind: .secondary))
                 .disabled(parsing)
                 Button("Cancel") {
-                    composing = false
+                    draft = nil
                     parseError = nil
                     sentence = ""
+                    selection = .all
                 }
                 .buttonStyle(LasagnaButton(kind: .quiet))
-                Spacer()
                 if parsing { ProgressView().controlSize(.small) }
                 Button(parsing ? "Checking…" : draft == nil ? "Check workflow" : "Check again", action: parse)
                     .buttonStyle(LasagnaButton(kind: draft == nil ? .primary : .secondary))
@@ -222,7 +302,7 @@ struct WorkflowsPage: View {
                 ForEach(Self.examples, id: \.self) { ex in
                     ExampleRow(text: ex) {
                         sentence = ex
-                        beginCreating(keep: true)
+                        beginCreating()
                     }
                 }
             }
@@ -231,11 +311,8 @@ struct WorkflowsPage: View {
         .surface(Palette.card, radius: 12, stroke: Palette.border)
     }
 
-    private func beginCreating() { beginCreating(keep: false) }
-
-    private func beginCreating(keep: Bool) {
-        if !keep && draft == nil && !composing { sentence = "" }
-        composing = true
+    private func beginCreating() {
+        selection = .new
         parseError = nil
         DispatchQueue.main.async { typing = true }
     }
@@ -249,6 +326,7 @@ struct WorkflowsPage: View {
             defer { parsing = false }
             do {
                 let d = try await store.parseWorkflow(s)
+                guard !sentence.isEmpty else { return }
                 draft = NewRuleDraft(workflow: d.workflow, parts: d.parts ?? [], problems: d.problems ?? [], notes: d.notes ?? [])
             } catch {
                 parseError = "Couldn't check that: " + error.localizedDescription
@@ -267,13 +345,26 @@ struct WorkflowsPage: View {
                 try await store.saveWorkflow(w)
                 draft = nil
                 sentence = ""
-                composing = false
+                if selection == .new { selection = .all }
             } catch {
                 d.saving = false
                 d.problems = [error.localizedDescription]
                 d.checked = d.workflow.forSaving
                 draft = d
             }
+        }
+    }
+}
+
+/// Keep the actions together when space permits and stack them in narrow
+/// panes, where the navigation column leaves less room for the detail.
+private struct WorkflowActionLayout<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Theme.medium) { content() }
+            VStack(alignment: .leading, spacing: Theme.small) { content() }
         }
     }
 }
@@ -290,11 +381,13 @@ struct ExampleRow: View {
             HStack(spacing: Theme.small) {
                 Image(systemName: WorkflowSymbol.name).font(.ui(size: 12)).foregroundStyle(Palette.pasta)
                 Text(text).font(.ui(size: 13)).foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Image(systemName: "arrow.up.left").font(.ui(size: 11, weight: .semibold)).foregroundStyle(Palette.muted)
             }
             .padding(.horizontal, Theme.medium)
-            .frame(height: 36)
+            .padding(.vertical, 8)
+            .frame(minHeight: 36)
             .frame(maxWidth: .infinity)
             .background(hovering ? Palette.hover : Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(8), style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.r(8), style: .continuous).strokeBorder(Palette.border))
@@ -332,9 +425,8 @@ struct DraftCard: View {
                     RuleNotes(notes: draft.notes)
                 }
             }
-            HStack(spacing: Theme.large) {
+            WorkflowActionLayout {
                 RuleOptions(rule: $draft.workflow)
-                Spacer()
                 Button("Cancel", action: cancel).buttonStyle(LasagnaButton(kind: .quiet))
                 Button(draft.saving ? "Saving…" : "Save", action: save)
                     .buttonStyle(LasagnaButton(kind: .primary))
@@ -478,41 +570,16 @@ struct RuleCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.small) {
-            HStack(spacing: Theme.small + 2) {
-                if editing {
-                    NameField(text: $edit.name)
-                } else {
-                    Text(rule.name).font(.ui(size: 14, weight: .semibold))
-                        .foregroundStyle(rule.on ? Palette.text : Palette.muted)
-                        .lineLimit(2).help(rule.name)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Theme.small + 2) {
+                    cardTitle
+                    Spacer(minLength: 4)
+                    cardControls
                 }
-                if rule.asksFirst {
-                    Text("ASKS FIRST").font(.ui(size: 11, weight: .bold)).foregroundStyle(Palette.warning)
+                VStack(alignment: .leading, spacing: Theme.small) {
+                    cardTitle
+                    cardControls
                 }
-                Spacer()
-                IconButton(symbol: "pencil", help: "Edit workflow", active: editing) {
-                    if editing && !dirty { editing = false } else { editing = true }
-                }
-                .accessibilityLabel("Edit \(rule.name)")
-                Menu {
-                    Button("Edit") { editing = true }
-                    Divider()
-                    Button("Delete…", role: .destructive) { confirmDelete = true }
-                } label: {
-                    Image(systemName: "ellipsis").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.muted)
-                        .frame(width: 28, height: 28)
-                }
-                .modifier(ThemedMenuStyle())
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("More")
-                .accessibilityLabel("More for \(rule.name)")
-                Toggle("Turn \(rule.name) on", isOn: Binding(get: { rule.on }, set: { store.setWorkflowOn(rule, $0) }))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .labelsHidden()
-                    .tint(Palette.success)
-                    .help(rule.on ? "On: turn it off" : "Off: turn it on")
             }
             if editing {
                 RuleSentence(rule: $edit, catalog: catalog)
@@ -520,9 +587,8 @@ struct RuleCard: View {
                 if problem == nil && RuleText.problems(edit).isEmpty {
                     RuleNotes(notes: notes)
                 }
-                HStack(spacing: Theme.large) {
+                WorkflowActionLayout {
                     RuleOptions(rule: $edit)
-                    Spacer()
                     Button("Cancel") {
                         edit = rule
                         problem = nil
@@ -557,7 +623,10 @@ struct RuleCard: View {
             if !saving && !(editing && dirty) { edit = new }
         }
         .onChange(of: reveal) { _, on in
-            if on { editing = true }
+            if on {
+                editing = true
+                if store.revealRule == rule.id { store.revealRule = nil }
+            }
         }
         .onAppear {
             if reveal { store.revealRule = nil }
@@ -568,6 +637,47 @@ struct RuleCard: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("It stops running. Works it already ran on keep what it did.")
+        }
+    }
+
+    @ViewBuilder private var cardTitle: some View {
+        if editing {
+            NameField(text: $edit.name)
+        } else {
+            Text(rule.name).font(.ui(size: 14, weight: .semibold))
+                .foregroundStyle(rule.on ? Palette.text : Palette.muted)
+                .lineLimit(2).help(rule.name)
+        }
+        if rule.asksFirst {
+            Text("ASKS FIRST").font(.ui(size: 11, weight: .bold)).foregroundStyle(Palette.warning)
+        }
+    }
+
+    private var cardControls: some View {
+        HStack(spacing: Theme.small + 2) {
+            IconButton(symbol: "pencil", help: "Edit workflow", active: editing) {
+                if editing && !dirty { editing = false } else { editing = true }
+            }
+            .accessibilityLabel("Edit \(rule.name)")
+            Menu {
+                Button("Edit") { editing = true }
+                Divider()
+                Button("Delete…", role: .destructive) { confirmDelete = true }
+            } label: {
+                Image(systemName: "ellipsis").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.muted)
+                    .frame(width: 28, height: 28)
+            }
+            .modifier(ThemedMenuStyle())
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("More")
+            .accessibilityLabel("More for \(rule.name)")
+            Toggle("Turn \(rule.name) on", isOn: Binding(get: { rule.on }, set: { store.setWorkflowOn(rule, $0) }))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .labelsHidden()
+                .tint(Palette.success)
+                .help(rule.on ? "On: turn it off" : "Off: turn it on")
         }
     }
 

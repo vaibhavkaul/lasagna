@@ -90,36 +90,19 @@ struct SettingsView: View {
     @State private var query = ""
 
     @Environment(AppStore.self) private var store
-    @FocusState private var searching: Bool
-    @State private var hovered: SettingsPane?
 
     private var pane: SettingsPane { SettingsPane(saved: saved) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Palette.border.frame(height: 1)
-            GeometryReader { proxy in
-                HStack(spacing: 0) {
-                    categories.frame(width: proxy.size.width < 760 ? 178 : 196)
-                    Palette.border.frame(width: 1)
-                    detail
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .tint(Palette.accent)
-                }
-            }
+        PageNavigation(title: "Settings", prompt: "Search settings", query: $query, back: store.closeSettings) {
+            if let first = SettingsPane.matching(query).first { select(first) }
+        } sidebar: {
+            categories
+        } detail: {
+            detail
         }
-        .font(.ui(size: 13))
-        .foregroundStyle(Palette.text)
-        .background(Palette.canvas)
         .background {
             Group {
-                if !store.showSwitcher {
-                    Button("Dismiss settings search or return") {
-                        if query.isEmpty { store.closeSettings() } else { query = "" }
-                    }
-                    .keyboardShortcut(.cancelAction)
-                }
                 Button("Previous settings page") {
                     if let previous = history.goBack(from: pane) { restore(previous) }
                 }
@@ -134,90 +117,25 @@ struct SettingsView: View {
             .opacity(0)
             .accessibilityHidden(true)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .focusSettingsSearch)) { _ in searching = true }
-    }
-
-    private var header: some View {
-        HStack(spacing: 12) {
-            if store.sidebarCollapsed {
-                Spacer().frame(width: 60)
-                IconButton(symbol: "sidebar.left", help: "Show Sidebar (⌃⌘S)") { store.toggleSidebar() }
-            }
-            Button { store.closeSettings() } label: {
-                Label("Back to work", systemImage: "chevron.left")
-                    .frame(height: 30)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Return to the previous page (Esc)")
-            Palette.border.frame(width: 1, height: 18)
-            Text("Settings")
-                .font(.ui(size: 16, weight: .semibold))
-                .foregroundStyle(Palette.text)
-            Spacer()
-            HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass")
-                TextField("Search settings", text: $query)
-                    .textFieldStyle(.plain)
-                    .focused($searching)
-                    .foregroundStyle(Palette.text)
-                    .onSubmit {
-                        if let first = SettingsPane.matching(query).first { select(first) }
-                    }
-                if !query.isEmpty {
-                    Button { query = ""; searching = true } label: {
-                        Image(systemName: "xmark.circle.fill")
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear search")
-                }
-            }
-            .padding(.horizontal, 10)
-            .frame(width: 205, height: 30)
-            .background(Palette.card, in: RoundedRectangle(cornerRadius: Theme.r(8)))
-            .overlay(RoundedRectangle(cornerRadius: Theme.r(8)).stroke(searching ? Palette.accent : .clear))
-        }
-        .foregroundStyle(Palette.muted)
-        .frame(height: 58)
-        .padding(.horizontal, 24)
     }
 
     private var categories: some View {
         let matches = SettingsPane.matching(query)
-        return ScrollView {
-            VStack(spacing: 4) {
-                ForEach(matches) { item in
-                    let active = pane == item
-                    Button { select(item) } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: item.symbol).frame(width: 19)
-                            Text(item.title).fontWeight(active ? .semibold : .medium)
-                                .lineLimit(1).minimumScaleFactor(0.85)
-                            Spacer(minLength: 0)
-                        }
-                        .foregroundStyle(active ? Palette.accent : Palette.muted)
-                        .padding(.horizontal, 12)
-                        .frame(height: 37)
-                        .background(active ? Palette.accent.opacity(0.14) : (hovered == item ? Palette.hover : .clear),
-                                    in: RoundedRectangle(cornerRadius: Theme.r(8)))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(active ? .isSelected : [])
-                    .onHover { over in hovered = over ? item : nil }
-                }
-                if matches.isEmpty {
-                    Text("No matching settings").foregroundStyle(Palette.muted)
+        return VStack(spacing: 4) {
+            ForEach(matches) { item in
+                PageNavigationRow(active: pane == item, action: { select(item) }) {
+                    Image(systemName: item.symbol).frame(width: 19)
+                    Text(item.title).lineLimit(1).minimumScaleFactor(0.85)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 22)
+            if matches.isEmpty {
+                Text("No matching settings").foregroundStyle(Palette.muted)
+            }
         }
     }
 
     private func restore(_ destination: SettingsPane) {
         query = ""
-        searching = false
         saved = destination.rawValue
     }
 

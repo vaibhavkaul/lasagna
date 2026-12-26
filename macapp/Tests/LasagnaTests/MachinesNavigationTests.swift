@@ -82,4 +82,39 @@ final class MachinesNavigationTests: XCTestCase {
             XCTAssertEqual(MachinesSelection.resolve(manualSelection, rows: rows, providers: store.providers), manualSelection)
         }
     }
+
+    func testMachineSearchFindsStatusProviderAndCommands() {
+        let store = SampleData.cloudStore()
+        let rows = MachinesSelection.rows(store.machines)
+        func ids(_ query: String) -> [String] {
+            MachinesSelection.matching(query, rows: rows, providers: store.providers).map(\.id)
+        }
+        XCTAssertEqual(ids("Orzo asleep"), [MachinesSelection.cloud("sb-7")])
+        XCTAssertEqual(ids("aws providers"), [MachinesSelection.provider("aws")])
+        XCTAssertEqual(ids("BOX commands"), [MachinesSelection.commands])
+        XCTAssertEqual(ids("this mac"), [MachinesSelection.thisMac])
+        XCTAssertTrue(ids("no such instance").isEmpty)
+    }
+
+    func testInlinePagesGoBackWithoutCyclesOrSheets() {
+        let store = SampleData.store()
+        let selected = store.selectedID
+        store.openCompleted()
+        XCTAssertEqual(store.mainPage, .completed)
+        XCTAssertNil(store.sheet)
+        store.showWorkflows = true
+        store.showTeammates = true
+        store.showMachines()
+        store.openSettings()
+        store.showWorkflows = true
+        store.closePage()
+        XCTAssertEqual(store.mainPage, .completed)
+        store.closePage()
+        XCTAssertEqual(store.mainPage, .work)
+        XCTAssertEqual(store.selectedID, selected)
+        store.openCompleted()
+        store.select(selected)
+        XCTAssertEqual(store.mainPage, .work)
+        XCTAssertEqual(store.previousPage, .work)
+    }
 }

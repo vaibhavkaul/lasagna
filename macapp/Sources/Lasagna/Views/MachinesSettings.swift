@@ -1,38 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Machines in the main window, with a way back even if the work sidebar
-/// is hidden.
-struct MachinesPage: View {
-    @Environment(AppStore.self) private var store
-    var live = true
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                if store.sidebarCollapsed {
-                    Spacer().frame(width: 60)
-                    IconButton(symbol: "sidebar.left", help: "Show Sidebar (⌃⌘S)") { store.toggleSidebar() }
-                        .accessibilityLabel("Show Sidebar")
-                }
-                IconButton(symbol: "chevron.left", help: "Back") { store.closeMachines() }
-                    .accessibilityLabel("Back from Machines")
-                Text("Machines").font(Theme.title).foregroundStyle(Palette.text)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-            }
-            .padding(.horizontal, 20)
-            .frame(height: Theme.topBar)
-            .background(Palette.canvas)
-            Divider()
-            MachinesSettings(live: live)
-            if let error = store.error {
-                ErrorBar(message: error) { store.error = nil }
-            }
-        }
-    }
-}
-
 /// Machine, build-box, and provider management with a list and details.
 struct MachinesSettings: View {
     @Environment(AppStore.self) private var store
@@ -48,56 +16,31 @@ struct MachinesSettings: View {
     @State private var removing: Node?
     @State private var error: String?
 
+    @State private var query = ""
+
     var body: some View {
         let rows = MachinesSelection.rows(store.machines, pending: pending)
         let chosen = MachinesSelection.resolve(previewSelection ?? store.machineDestination ?? stored, rows: rows, providers: store.providers)
-        HStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    SidebarHeading(text: "Lasagna machines")
-                    ForEach(rows.filter { !$0.build }) { r in
-                        MachineSidebarRow(row: r, selected: r.id == chosen) { choose(r.id) }
-                    }
-                    SidebarActionRow(symbol: "plus", title: "Add existing sandbox…",
-                                     help: "Make a sandbox you made in your provider's dashboard a Lasagna machine") { adopting = true }
-                    let updatable = store.nodes.filter { $0.canUpdate && !$0.isUpdating }
-                    if !updatable.isEmpty {
-                        SidebarActionRow(symbol: "arrow.down.circle", title: updatable.count == 1 ? "Update \(updatable[0].name)" : "Update all (\(updatable.count))",
-                                         help: "Run lasagna update on every joined machine that's behind") { updateAll() }
-                            .disabled(!live)
-                    }
-                    SidebarHeading(text: "Build boxes").padding(.top, 10)
-                    ForEach(rows.filter(\.build)) { r in
-                        MachineSidebarRow(row: r, selected: r.id == chosen) { choose(r.id) }
-                    }
-                    NewMachineRow { wizard = true }
-                    MachineSidebarRow(row: MachinesSelection.Row(id: MachinesSelection.commands, title: "Box commands",
-                                                                 dot: .unknown, symbol: "terminal"),
-                                      selected: chosen == MachinesSelection.commands, showsDot: false) {
-                        choose(MachinesSelection.commands)
-                    }
-                    SidebarHeading(text: "Providers").padding(.top, 10)
-                    ForEach(store.providers) { p in
-                        ProviderSidebarRow(title: p.title, dot: MachinesSelection.dot(p),
-                                           count: MachinesSelection.providerState(p),
-                                           selected: chosen == MachinesSelection.provider(p.name)) {
-                            choose(MachinesSelection.provider(p.name))
-                        }
-                    }
+        let matches = MachinesSelection.matching(query, rows: rows, providers: store.providers)
+        PageNavigation(title: "Machines", prompt: "Search machines", query: $query, back: store.closeMachines) {
+            if let first = matches.first { choose(first.id) }
+        } sidebar: {
+            navigation(matches, chosen: chosen)
+        } detail: {
+            VStack(spacing: 0) {
+                ScrollView {
+                    detail(chosen)
+                        .frame(maxWidth: 820, alignment: .leading)
+                        .padding(.horizontal, 34)
+                        .padding(.vertical, 25)
+                        .frame(maxWidth: .infinity)
                 }
-                .padding(10)
-            }
-            .frame(width: 246)
-            .background(Palette.pane)
-            Divider()
-            ScrollView {
-                detail(chosen)
-                    .padding(20)
-                    .frame(maxWidth: 840, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                .id(chosen)
+                if let error = store.error {
+                    ErrorBar(message: error) { store.error = nil }
+                }
             }
         }
-        .background(Palette.canvas)
         .task {
             guard live else { return }
             await store.refreshProviders()
@@ -140,7 +83,42 @@ struct MachinesSettings: View {
         }
     }
 
+    private func navigation(_ matches: [MachinesSelection.Row], chosen: String) -> some View {
+        let filtering = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(alignment: .leading, spacing: 4) {
+            if !filtering {
+                SidebarActionRow(symbol: "plus", title: "New machine…",
+                                 help: "Create a Lasagna machine or build box") { wizard = true }
+                SidebarActionRow(symbol: "square.and.arrow.down", title: "Add sandbox…",
+                                 help: "Add an existing sandbox from your provider") { adopting = true }
+                let updatable = store.nodes.filter { $0.canUpdate && !$0.isUpdating }
+                if !updatable.isEmpty {
+                    SidebarActionRow(symbol: "arrow.down.circle", title: "Update all (\(updatable.count))",
+                                     help: "Update joined machines running an older version") { updateAll() }
+                        .disabled(!live)
+                }
+            }
+            ForEach(MachinesSelection.Group.allCases, id: \.self) { group in
+                let items = matches.filter { $0.group == group }
+                if !items.isEmpty {
+                    Text(group.rawValue)
+                        .font(.ui(size: 12, weight: .semibold))
+                        .foregroundStyle(Palette.muted)
+                        .padding(.leading, 12).padding(.top, 14).padding(.bottom, 3)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(items) { row in
+                        MachineSidebarRow(row: row, selected: row.id == chosen) { choose(row.id) }
+                    }
+                }
+            }
+            if matches.isEmpty {
+                Text("No matching machines or providers").foregroundStyle(Palette.muted)
+            }
+        }
+    }
+
     private func choose(_ id: String) {
+        query = ""
         stored = id
         store.machineDestination = nil
     }
@@ -152,13 +130,14 @@ struct MachinesSettings: View {
             AWSProviderPanel(provider: p, live: live)
         } else if let name = MachinesSelection.providerName(chosen), let p = store.providers.first(where: { $0.name == name }) {
             VStack(alignment: .leading, spacing: 12) {
+                Text(p.title).font(.ui(size: 24, weight: .bold)).accessibilityAddTraits(.isHeader)
                 Text("Build boxes run build and test commands. Lasagna creates them in your \(p.title) account.")
                     .font(.ui(size: 13)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 ProviderSetupPanel(provider: p)
             }
         } else if let m = MachinesSelection.machine(chosen, in: store.machines) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 22) {
                 if let box = m.cloud, box.isLasagnaMachine {
                     LasagnaMachineCard(machine: m, box: box, live: live)
                         .id(box.id)
@@ -186,7 +165,7 @@ struct MachinesSettings: View {
             }
         } else if let pending, pending.selectionID == chosen {
             VStack(alignment: .leading, spacing: 12) {
-                Text(pending.name).font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+                Text(pending.name).font(.ui(size: 24, weight: .bold)).foregroundStyle(Palette.text)
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("Waiting for setup progress…").font(.ui(size: 13)).foregroundStyle(Palette.muted)
@@ -194,7 +173,7 @@ struct MachinesSettings: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .surface(Palette.canvas, radius: 12)
+            .surface(Palette.card, radius: 12)
         } else {
             EmptyNote(symbol: "desktopcomputer", title: "Reading the machines…",
                       detail: "An older daemon can't say; update it with lasagna update.")
@@ -229,7 +208,7 @@ struct MachinesSettings: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .surface(Palette.canvas, radius: 12)
+        .surface(Palette.card, radius: 12)
     }
 
     /// For a joined machine: its login warnings, and Remove.
@@ -293,23 +272,11 @@ struct SidebarActionRow: View {
     let title: String
     var help = ""
     let action: () -> Void
-    @State private var hovering = false
-
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol).font(.ui(size: 11, weight: .semibold)).frame(width: 12)
-                Text(title).lineLimit(1)
-                Spacer()
-            }
-            .foregroundStyle(Palette.accent)
-            .padding(.horizontal, 10)
-            .frame(height: 30)
-            .background(hovering ? Palette.listHover : .clear, in: RoundedRectangle(cornerRadius: Theme.r(7), style: .continuous))
-            .contentShape(Rectangle())
+        PageNavigationRow(active: false, action: action) {
+            Image(systemName: symbol).frame(width: 19)
+            Text(title).lineLimit(1).minimumScaleFactor(0.85)
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
         .help(help)
     }
 }
@@ -371,30 +338,6 @@ struct NodeUpdateRow: View {
     }
 }
 
-/// "+ New machine…" at the foot of the machine list.
-struct NewMachineRow: View {
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: "plus").font(.ui(size: 11, weight: .semibold)).frame(width: 7)
-                Text("New machine…")
-                Spacer()
-            }
-            .foregroundStyle(Palette.accent)
-            .padding(.horizontal, 10)
-            .frame(height: 30)
-            .background(hovering ? Palette.listHover : .clear, in: RoundedRectangle(cornerRadius: Theme.r(7), style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help("Make a build box or a Lasagna machine at Daytona, at AWS, or on a box you can SSH to")
-    }
-}
-
 /// The Machines page's rows and what is selected: "this" for this Mac,
 /// "node:<name>" for a joined machine, "cloud:<id>" for a cloud machine and
 /// "provider:<name>" for a provider.
@@ -424,6 +367,29 @@ enum MachinesSelection {
         var symbol = "desktopcomputer"
         /// A cloud Lasagna machine's provider: Daytona, AWS or SSH.
         var chip: String?
+
+        var group: Group {
+            if MachinesSelection.providerName(id) != nil { return .providers }
+            return build ? .boxes : .machines
+        }
+    }
+
+    enum Group: String, CaseIterable {
+        case machines = "Lasagna machines", boxes = "Build boxes", providers = "Providers"
+    }
+
+    /// Search the visible labels and metadata. Filtering never changes the
+    /// saved destination until a result is explicitly chosen.
+    static func matching(_ query: String, rows: [Row], providers: [Provider]) -> [Row] {
+        let terms = query.split(whereSeparator: \.isWhitespace)
+        let commandsRow = Row(id: commands, title: "Box commands", dot: .unknown, build: true, symbol: "terminal")
+        let destinations = rows.filter { !$0.build } + rows.filter(\.build) + [commandsRow] + providers.map {
+            Row(id: provider($0.name), title: $0.title, dot: dot($0), hint: providerState($0), symbol: "cloud")
+        }
+        return destinations.filter { row in
+            let text = [row.title, row.hint, row.chip, row.group.rawValue].compactMap { $0 }.joined(separator: " ")
+            return terms.allSatisfy { text.localizedStandardContains(String($0)) }
+        }
     }
 
     /// A creation acknowledged by the daemon whose provider listing can still lag.
@@ -524,36 +490,32 @@ enum MachinesSelection {
 struct MachineSidebarRow: View {
     let row: MachinesSelection.Row
     var selected = false
-    var showsDot = true
-    var choose: () -> Void = {}
-    @State private var hovering = false
+    var choose: () -> Void
 
     var body: some View {
-        Button(action: choose) {
-            HStack(spacing: 8) {
-                ZStack {
-                    if row.busy {
-                        ProgressView().controlSize(.mini)
-                    } else if showsDot {
-                        StatusDot(color: row.dot.color)
+        PageNavigationRow(active: selected, action: choose) {
+            Image(systemName: row.symbol).frame(width: 19)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(row.title).lineLimit(2).truncationMode(.middle)
+                if row.busy || row.hint != nil || row.chip != nil {
+                    HStack(spacing: 5) {
+                        if row.busy {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            StatusDot(color: row.dot.color)
+                        }
+                        ViewThatFits(in: .horizontal) {
+                            Text([row.chip.map(CloudMachineFormat.provider), row.hint].compactMap { $0 }.joined(separator: " · "))
+                                .fixedSize()
+                            Text(row.hint ?? row.chip ?? "").lineLimit(1).truncationMode(.middle)
+                        }
+                        .font(.ui(size: 11)).foregroundStyle(Palette.muted)
                     }
                 }
-                .frame(width: 12)
-                Image(systemName: row.symbol).font(.ui(size: 11)).foregroundStyle(.secondary).frame(width: 14)
-                Text(row.title).lineLimit(1).foregroundStyle(Palette.label).truncationMode(.middle)
-                if let chip = row.chip { ProviderChip(provider: chip, small: true) }
-                Spacer(minLength: 4)
-                if let hint = row.hint { Text(hint).font(Theme.meta).foregroundStyle(.secondary).lineLimit(1).fixedSize() }
             }
-            .padding(.horizontal, 10)
-            .frame(height: 30)
-            .background(selected ? Palette.accent.opacity(0.18) : hovering ? Palette.listHover : .clear,
-                        in: RoundedRectangle(cornerRadius: Theme.r(7), style: .continuous))
-            .contentShape(Rectangle())
+            .padding(.vertical, 6)
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help(row.title)
+        .help([row.title, row.chip, row.hint].compactMap { $0 }.joined(separator: " · "))
     }
 }
 
@@ -588,6 +550,6 @@ struct ClaudeInstallSection: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .surface(Palette.canvas, radius: 12)
+        .surface(Palette.card, radius: 12)
     }
 }

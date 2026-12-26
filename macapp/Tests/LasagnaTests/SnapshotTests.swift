@@ -56,7 +56,7 @@ final class SnapshotTests: XCTestCase {
             .environment(\.buildBoxName, "crispy-rigatoni")
             .environment(SampleData.store(selected: "w-cac8"))), CGSize(width: 760, height: 330)),
             ("new-work", AnyView(NewWorkSheet().environment(SampleData.store())), CGSize(width: 520, height: 420)),
-            ("history-empty", AnyView(HistoryView().environment(SampleData.store())), CGSize(width: 600, height: 520)),
+            ("history-empty", AnyView(HistoryView(preview: []).environment(SampleData.store())), CGSize(width: 900, height: 640)),
             ("new-machine-where-setup", AnyView(NewMachineWizard(draft: NewMachineDraft(), repos: SampleData.repoNames, live: false) { _ in }
                 .padding(22).frame(width: 640, height: 620).background(Palette.card)
                 .environment(SampleData.store(providers: SampleData.providersEmpty))), CGSize(width: 640, height: 620)),

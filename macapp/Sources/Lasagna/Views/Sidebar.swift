@@ -99,9 +99,9 @@ struct Sidebar: View {
             Rectangle().fill(Palette.border).frame(height: 1)
             VStack(spacing: 1) {
                 UpdateFootRow()
-                FootRow(symbol: "checkmark.circle", title: "Completed", help: "Completed works") {
+                FootRow(symbol: "checkmark.circle", title: "Completed", help: "Completed works", active: store.mainPage == .completed) {
                     Text("\(store.completedCount)").foregroundStyle(Palette.faint)
-                } action: { store.sheet = .history }
+                } action: { store.openCompleted() }
                 FootRow(symbol: WorkflowSymbol.name, title: "Workflows",
                         help: "Workflows · \(store.workflowsOn) on", active: store.showWorkflows) {
                     Text(store.workflowsOn == 0 ? "" : "\(store.workflowsOn) on").foregroundStyle(Palette.faint)

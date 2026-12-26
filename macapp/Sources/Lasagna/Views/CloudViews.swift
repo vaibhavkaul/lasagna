@@ -431,87 +431,69 @@ struct CloudMachineCard: View {
 
     var body: some View {
         let busy = BoxStatus.busy(box)
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "server.rack").font(.ui(size: 13)).foregroundStyle(Palette.primary)
-                Text(machine.name).font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
-                Text("Build box · " + CloudMachineFormat.provider(box.provider))
-                    .font(.ui(size: 11, weight: .medium)).foregroundStyle(Palette.muted)
-                    .padding(.horizontal, 7).frame(height: 18)
-                    .background(Palette.raised, in: Pill())
-                Spacer()
-                HStack(spacing: 6) {
-                    if busy != nil {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        StatusDot(color: BoxStatus.dot(box).color)
-                    }
-                    Text(BoxStatus.short(box)).lineLimit(1)
-                }
-                .font(.ui(size: 12)).foregroundStyle(Palette.text2)
-            }
-            if let repos = box.repos, !repos.isEmpty {
-                HStack(spacing: 6) {
-                    Text("For").foregroundStyle(Palette.muted)
-                    ForEach(repos, id: \.self) { r in
-                        HStack(spacing: 5) { RepoBadge(name: r); Text(r) }
-                    }
-                }
-                .font(.ui(size: 12)).foregroundStyle(Palette.text2)
-            }
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 20) {
+            header(busy: busy != nil)
+            section("Configuration") {
                 Label(CloudFormat.size(box), systemImage: "cpu")
-                Label(CloudFormat.both(box), systemImage: "dollarsign.circle")
-                HStack(spacing: 10) {
-                    if !CloudFormat.soFar(box.costSoFar).isEmpty { Text(CloudFormat.soFar(box.costSoFar)) }
-                    if let m = box.autoStopMinutes {
-                        Text("Stops itself after \(Formatting.minutes(m)) idle")
+                if let minutes = box.autoStopMinutes {
+                    Label("Stops after \(Formatting.minutes(minutes)) idle", systemImage: "clock")
+                }
+                if let repos = box.repos, !repos.isEmpty {
+                    ChipFlow(spacing: 8) {
+                        Text("Repositories").foregroundStyle(Palette.muted)
+                        ForEach(repos, id: \.self) { repo in
+                            HStack(spacing: 5) {
+                                RepoBadge(name: repo)
+                                Text(repo).lineLimit(1).truncationMode(.middle).help(repo)
+                            }
+                        }
                     }
                 }
-                .foregroundStyle(Palette.faint)
             }
-            .font(.ui(size: 12)).foregroundStyle(Palette.muted)
-            if let sync = box.sync {
-                BoxSyncSection(sync: sync)
+            if let sync = box.sync, [sync.works?.isEmpty, sync.health?.isEmpty, sync.ports?.isEmpty].contains(false) {
+                section("Activity") {
+                    BoxSyncSection(sync: sync)
+                }
             }
             if let busy {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(busy).font(.ui(size: 13)).foregroundStyle(Palette.text2)
-                    if BoxStatus.slow(box) {
-                        Text("still working…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                section("Progress") {
+                    HStack(alignment: .top, spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(busy).fixedSize(horizontal: false, vertical: true)
+                            if BoxStatus.slow(box) {
+                                Text("Still working…").foregroundStyle(Palette.muted)
+                            }
+                        }
                     }
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(8)))
             }
             if let r = box.resize {
-                HStack(spacing: 8) {
-                    if box.isResizing { ProgressView().controlSize(.small) }
-                    Text(r.label).font(.ui(size: 13))
-                        .foregroundStyle(box.isResizing ? Palette.text2 : Palette.danger)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                section("Resize") {
+                    HStack(alignment: .top, spacing: 8) {
+                        if box.isResizing { ProgressView().controlSize(.small) }
+                        Text(r.label)
+                            .foregroundStyle(box.isResizing ? Palette.text2 : Palette.danger)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(8)))
             }
             if box.phase == "setup not confirmed" && busy == nil {
-                Text("Lasagna can't confirm this box's tools were installed. Re-run setup to install and check them.")
-                    .font(.ui(size: 12)).foregroundStyle(Palette.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+                section("Setup") {
+                    Text("Lasagna can't confirm this box's tools were installed. Re-run setup to install and check them.")
+                        .foregroundStyle(Palette.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             if (box.phase == "failed" || box.state == "failed") && busy == nil {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(box.error ?? "It didn't come up.").font(.ui(size: 12)).foregroundStyle(Palette.danger)
+                section("Setup") {
+                    ErrorText(box.error ?? "It didn't come up.")
                     if let log = box.logTail, !log.isEmpty { logBox(log) }
                 }
             }
             if box.phase == "ready", let v = box.versions, !v.isEmpty, busy == nil {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Installed").font(Theme.sectionTitle).foregroundStyle(Palette.muted)
+                section("Installed") {
                     logBox(v)
                 }
             }
@@ -519,34 +501,35 @@ struct CloudMachineCard: View {
                 ErrorText(e)
             }
             if !box.isResizing {
-                HStack(spacing: 8) {
-                    if box.state == "stopped" {
-                        Button("Start") { act("start") }.buttonStyle(LasagnaButton())
-                    } else if box.state == "running" {
-                        Button("Stop") { act("stop") }.buttonStyle(LasagnaButton())
-                            .disabled((box.sync?.busy ?? 0) > 0)
-                            .help((box.sync?.busy ?? 0) > 0 ? "A command is running on it; stop it once that finishes" : "")
-                        if ["ready", "failed", "setup not confirmed"].contains(box.phase ?? "") {
-                            Button("Re-run setup") { act("setup") }.buttonStyle(LasagnaButton())
+                section("Actions") {
+                    ChipFlow(spacing: 8) {
+                        if box.state == "stopped" {
+                            Button("Start") { act("start") }.buttonStyle(LasagnaButton())
+                        } else if box.state == "running" {
+                            Button("Stop") { act("stop") }.buttonStyle(LasagnaButton())
+                                .disabled((box.sync?.busy ?? 0) > 0)
+                                .help((box.sync?.busy ?? 0) > 0 ? "A command is running on it; stop it once that finishes" : "")
+                            if ["ready", "failed", "setup not confirmed"].contains(box.phase ?? "") {
+                                Button("Re-run setup") { act("setup") }.buttonStyle(LasagnaButton())
+                            }
                         }
+                        if box.state == "running" || box.state == "stopped" {
+                            Button("Resize…") { resizing = true }.buttonStyle(LasagnaButton())
+                                .disabled((box.sync?.busy ?? 0) > 0)
+                                .help((box.sync?.busy ?? 0) > 0 ? "A command is running on it; resize it once that finishes" : "Replace it with a box of another size")
+                        }
+                        Button("Destroy…") { confirmDestroy = true }.buttonStyle(LasagnaButton(kind: .danger))
+                        if action.busy { ProgressView().controlSize(.small) }
                     }
+                    .disabled(action.busy || !BoxStatus.canAct(box))
                     if box.state == "running" || box.state == "stopped" {
-                        Button("Resize…") { resizing = true }.buttonStyle(LasagnaButton())
-                            .disabled((box.sync?.busy ?? 0) > 0)
-                            .help((box.sync?.busy ?? 0) > 0 ? "A command is running on it; resize it once that finishes" : "Replace it with a box of another size")
-                    }
-                    Button("Destroy…") { confirmDestroy = true }.buttonStyle(LasagnaButton(kind: .danger))
-                    if action.busy { ProgressView().controlSize(.small) }
-                    Spacer()
-                }
-                .disabled(action.busy || !BoxStatus.canAct(box))
-                if box.state == "running" || box.state == "stopped" {
-                    HStack(spacing: 10) {
-                        Button("Make it a Lasagna machine…") { making = true }.buttonStyle(LasagnaButton())
-                            .disabled(action.busy || !BoxStatus.canAct(box))
-                        Text(Self.makeNote(box.sync?.works?.count ?? 0))
-                            .font(.ui(size: 12)).foregroundStyle(Palette.faint)
-                            .fixedSize(horizontal: false, vertical: true)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button("Make it a Lasagna machine…") { making = true }.buttonStyle(LasagnaButton())
+                                .disabled(action.busy || !BoxStatus.canAct(box))
+                            Text(Self.makeNote(box.sync?.works?.count ?? 0))
+                                .font(.ui(size: 12)).foregroundStyle(Palette.faint)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
             }
@@ -554,9 +537,7 @@ struct CloudMachineCard: View {
                 ErrorText(error)
             }
         }
-        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .surface(Palette.canvas, radius: 12)
         .sheet(isPresented: $resizing) {
             ResizeBoxSheet(name: machine.name, box: box) { resizing = false }
                 .environment(store)
@@ -570,6 +551,45 @@ struct CloudMachineCard: View {
         } message: {
             Text("The box and everything on its disk are deleted at \(box.provider.capitalized). Your repos on this Mac aren't touched." + destroyWorks(box.sync?.works?.count ?? 0))
         }
+    }
+
+    private func header(busy: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(machine.name)
+                .font(.ui(size: 24, weight: .bold)).foregroundStyle(Palette.text)
+                .lineLimit(2).truncationMode(.middle).help(machine.name)
+                .accessibilityAddTraits(.isHeader)
+            ChipFlow(spacing: 8) {
+                Text("Build box")
+                ProviderChip(provider: box.provider)
+                HStack(spacing: 6) {
+                    if busy {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        StatusDot(color: BoxStatus.dot(box).color)
+                    }
+                    Text(BoxStatus.short(box))
+                }
+                .foregroundStyle(Palette.text2)
+                .fixedSize()
+                Text(CloudFormat.both(box))
+                let cost = CloudFormat.soFar(box.costSoFar)
+                if !cost.isEmpty { Text(cost) }
+            }
+            .font(.ui(size: 13)).foregroundStyle(Palette.muted)
+        }
+    }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
+                .accessibilityAddTraits(.isHeader)
+            content()
+                .font(.ui(size: 13)).foregroundStyle(Palette.text2)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surface()
     }
 
     /// Under Make it a Lasagna machine…: what happens to the works it

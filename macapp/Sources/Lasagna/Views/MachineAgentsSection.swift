@@ -82,10 +82,11 @@ struct MachineAgentsSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Agents on this machine")
-                    .font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+                    .font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 actionButton(.refresh, title: "Refresh", pending: "Refreshing…")
                     .help("Check for agents installed or signed in on this machine")
@@ -98,12 +99,13 @@ struct MachineAgentsSection: View {
                 ErrorText(failure.message)
             }
             ForEach(RemoteMachineAgent.allCases) { agent in
+                Palette.border.frame(height: 1).accessibilityHidden(true)
                 row(agent)
             }
         }
-        .padding(12)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .surface(Palette.canvas, radius: 10)
+        .surface()
         .task(id: connected) {
             guard live, connected, setup.installedAgents == nil, !checkedOnOpen else { return }
             checkedOnOpen = true
@@ -122,8 +124,9 @@ struct MachineAgentsSection: View {
                         if isDefault { TagChip(text: "Default", color: Palette.primary) }
                     }
                     Text(status.label).font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
+                Spacer(minLength: 0)
                 if status == .notInstalled {
                     actionButton(.install(agent), title: "Install", pending: "Installing…")
                         .accessibilityLabel("Install \(agent.name)")
@@ -132,6 +135,7 @@ struct MachineAgentsSection: View {
                         expanded = expanded == agent ? nil : agent
                     }
                     .buttonStyle(LasagnaButton())
+                    .fixedSize()
                     .accessibilityHint("For \(agent.name) on this machine")
                     .disabled(!live || busy != nil)
                 } else if case .signedIn = status, !isDefault {
@@ -147,8 +151,7 @@ struct MachineAgentsSection: View {
                 MachineSignInSection(name: name, box: box, scope: .agent(agent), signIns: setup.signin, live: live)
             }
         }
-        .padding(10)
-        .surface(Palette.raised, radius: 8)
+        .frame(minHeight: 38, alignment: .leading)
     }
 
     private func signInTitle(_ status: MachineAgentStatus, expanded: Bool) -> String {
@@ -161,6 +164,7 @@ struct MachineAgentsSection: View {
             Task { await perform(operation) }
         }
         .buttonStyle(LasagnaButton())
+        .fixedSize()
         .disabled(!live || !connected || busy != nil)
     }
 

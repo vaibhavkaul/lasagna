@@ -109,6 +109,10 @@ struct LasagnaCommands: Commands {
         run()
     }
 
+    private var searchTitle: String {
+        pane.isPopout || store.mainPage == .work ? "Search Works" : "Search \(store.mainPage.title)"
+    }
+
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
             AppMenuItems(store: store)
@@ -171,16 +175,16 @@ struct LasagnaCommands: Commands {
             // has its own window brings that window forward.
             Button("Go to Work…") { inMain { store.showSwitcher = true } }
                 .keyboardShortcut("k")
-            Button(store.mainPage == .settings && !pane.isPopout ? "Search Settings" : "Search Works") {
-                let settings = store.mainPage == .settings && !pane.isPopout
-                NotificationCenter.default.post(name: settings ? .focusSettingsSearch : .focusSearch, object: nil)
+            Button(searchTitle) {
+                let page = store.mainPage != .work && !pane.isPopout
+                NotificationCenter.default.post(name: page ? .focusPageSearch : .focusSearch, object: nil)
             }
             .keyboardShortcut("f")
-            Button("History") { store.sheet = .history }
-            Button("Workflows") { store.openWorkflows() }
+            Button("Completed") { store.openCompleted() }
+            Button("Workflows") { inMain { store.openWorkflows() } }
             Button("Machines") { store.showMachines() }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
-            Button("Review Profiles") { store.openTeammates() }
+            Button("Review Profiles") { inMain { store.openTeammates() } }
         }
         CommandGroup(after: .help) {
             // For a bug report: the app's works next to the daemon's.
@@ -192,7 +196,7 @@ struct LasagnaCommands: Commands {
                 .disabled(pane.isPopout)
             Button(pane.showDetails ? "Hide Details" : "Show Details") { pane.showDetails.toggle() }
                 .keyboardShortcut("0", modifiers: [.command, .option])
-                .disabled(!store.use.show.results || (!pane.isPopout && store.mainPage == .settings))
+                .disabled(!store.use.show.results || (!pane.isPopout && store.mainPage != .work))
             Divider()
             Button("Arrange Work Windows") { store.arrangeWorkWindows() }
                 .disabled(store.popouts.isEmpty)
@@ -204,7 +208,7 @@ struct LasagnaCommands: Commands {
 }
 
 extension Notification.Name {
-    static let focusSettingsSearch = Notification.Name("LasagnaFocusSettingsSearch")
+    static let focusPageSearch = Notification.Name("LasagnaFocusPageSearch")
     static let focusSearch = Notification.Name("LasagnaFocusSearch")
 }
 
@@ -262,8 +266,8 @@ struct RootView: View {
         } else {
             GeometryReader { geometry in
                 let showRight = store.showDetails && store.use.show.results && store.selected != nil && store.mainPage == .work
-                // Keep both Settings columns accessible without changing the saved sidebar width.
-                let sidebar = store.mainPage == .settings ? min(store.sidebarWidth, max(PaneWidth.sidebar.min, geometry.size.width - 660)) : store.sidebarWidth
+                // Keep both navigation columns accessible without changing the saved sidebar width.
+                let sidebar = store.mainPage != .work ? min(store.sidebarWidth, max(PaneWidth.sidebar.min, geometry.size.width - 660)) : store.sidebarWidth
                 let sizes = PaneWidth.fitting(window: geometry.size.width,
                                               left: store.sidebarCollapsed ? 0 : sidebar,
                                               right: showRight ? store.detailsWidth : 0)
@@ -284,19 +288,19 @@ struct RootView: View {
             if !store.sidebarCollapsed {
                 ResizeHandle(width: $store.sidebarWidth, pane: .sidebar, direction: 1)
             }
-            if store.mainPage == .settings {
+            if store.mainPage == .completed {
+                HistoryView()
+            } else if store.mainPage == .settings {
                 SettingsView()
             } else if store.mainPage == .machines {
-                MachinesPage()
+                MachinesSettings()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if store.showTeammates {
                 TeammatesPage()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .topLeading) { ShowSidebarButton() }
             } else if store.showWorkflows {
                 WorkflowsPage()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .topLeading) { ShowSidebarButton() }
             } else if let w = store.selected {
                 WorkView(work: w)
                     .id(w.id)

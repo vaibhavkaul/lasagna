@@ -597,46 +597,57 @@ struct AWSProviderPanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Lasagna makes AWS machines as EC2 instances in your own account, through a profile on this Mac. It never stores an AWS secret.")
-                .font(.ui(size: 13)).foregroundStyle(Palette.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            if let p = bannerProfile {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(provider.title)
+                    .font(.ui(size: 24, weight: .bold)).foregroundStyle(Palette.text)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Lasagna makes AWS machines as EC2 instances in your own account, through a profile on this Mac. It never stores an AWS secret.")
+                    .font(.ui(size: 13)).foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 14) {
+                if let p = bannerProfile {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Palette.warning)
+                        Text("The sign-in for \(p) ran out. Sleeping machines can't wake until you sign in again.")
+                            .font(.ui(size: 12)).foregroundStyle(Palette.text2)
+                        Spacer()
+                        Button(signingIn == p ? "Signing in…" : "Sign in again") { signIn(p) }
+                            .buttonStyle(LasagnaButton(kind: .primary))
+                            .disabled(signingIn != nil)
+                    }
+                    .padding(10)
+                    .surface(Palette.canvas, radius: 10)
+                }
+                SectionLabel(text: "Which access")
+                AWSProfileList(profiles: profiles, chosen: $chosen, signingIn: signingIn,
+                               signInRequired: signInRequired, bannerProfile: bannerProfile,
+                               signIn: signIn, setUpSSO: { sheet = .sso }, pasteKeys: { sheet = .keys })
                 HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Palette.warning)
-                    Text("The sign-in for \(p) ran out. Sleeping machines can't wake until you sign in again.")
-                        .font(.ui(size: 12)).foregroundStyle(Palette.text2)
-                    Spacer()
-                    Button(signingIn == p ? "Signing in…" : "Sign in again") { signIn(p) }
+                    Button(provider.profile == chosen && provider.configured ? "Check again" : "Use \(chosen ?? "this profile")") { use() }
                         .buttonStyle(LasagnaButton(kind: .primary))
-                        .disabled(signingIn != nil)
+                        .disabled(chosen == nil || action.busy || (signingIn != nil && signingIn == chosen))
+                    if action.busy { ProgressView().controlSize(.small) }
                 }
-                .padding(10)
-                .surface(Palette.canvas, radius: 10)
-            }
-            SectionLabel(text: "Which access")
-            AWSProfileList(profiles: profiles, chosen: $chosen, signingIn: signingIn,
-                           signInRequired: signInRequired, bannerProfile: bannerProfile,
-                           signIn: signIn, setUpSSO: { sheet = .sso }, pasteKeys: { sheet = .keys })
-            HStack(spacing: 8) {
-                Button(provider.profile == chosen && provider.configured ? "Check again" : "Use \(chosen ?? "this profile")") { use() }
-                    .buttonStyle(LasagnaButton(kind: .primary))
-                    .disabled(chosen == nil || action.busy || (signingIn != nil && signingIn == chosen))
-                if action.busy { ProgressView().controlSize(.small) }
-            }
-            if identity != nil || report != nil {
-                AWSAccountCheck(profile: chosen ?? "", identity: identity, report: report, tags: settings.tags ?? [:],
-                                checking: action.busy) { keys in
-                    var t = settings.tags ?? [:]
-                    for k in keys where t[k] == nil { t[k] = "" }
-                    settings.tags = t
-                    save()
+                if identity != nil || report != nil {
+                    AWSAccountCheck(profile: chosen ?? "", identity: identity, report: report, tags: settings.tags ?? [:],
+                                    checking: action.busy) { keys in
+                        var t = settings.tags ?? [:]
+                        for k in keys where t[k] == nil { t[k] = "" }
+                        settings.tags = t
+                        save()
+                    }
+                }
+                if let error = action.error {
+                    ErrorText(error)
                 }
             }
-            if let error = action.error {
-                ErrorText(error)
-            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .surface(Palette.card, radius: 12)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: signingIn) { await waitForSignIn() }
         .task {
             if let p = preview {

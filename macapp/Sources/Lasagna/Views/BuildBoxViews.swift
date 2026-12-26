@@ -209,7 +209,7 @@ struct BoxSyncSection: View {
             if let ports = sync.ports, !ports.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     heading("Forwarded ports")
-                    HStack(spacing: 6) {
+                    FlowLayout(spacing: 6, lineSpacing: 6) {
                         ForEach(ports, id: \.remote) { p in
                             Button(String("localhost:\(p.local)")) { store.open("http://localhost:\(p.local)") }
                                 .buttonStyle(.plain)
