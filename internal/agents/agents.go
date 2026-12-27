@@ -81,6 +81,7 @@ const (
 // LaunchID is a fresh correlation ID assigned by the daemon for each attempt.
 // Executable is the native CLI path if the caller already discovered it.
 type LaunchContext struct {
+	TerminalMode string // Resolved terminal appearance at launch (light or dark).
 	// TrustedFolder is the canonical path of this work's own Lasagna-created
 	// directory. It is empty for legacy user-selected workspaces.
 	TrustedFolder     string
@@ -109,6 +110,12 @@ func (l LaunchContext) Environment() []string {
 	}
 	if l.LaunchID != "" {
 		env = append(env, LaunchEnv+"="+l.LaunchID)
+	}
+	switch l.TerminalMode {
+	case "light":
+		env = append(env, "COLORTERM=truecolor", "COLORFGBG=0;15")
+	case "dark":
+		env = append(env, "COLORTERM=truecolor", "COLORFGBG=15;0")
 	}
 	return env
 }

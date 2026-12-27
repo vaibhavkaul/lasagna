@@ -54,6 +54,7 @@ func (s *Server) nodeNamed(name string) (api.Node, bool, error) {
 // callHTTP has a node serve one of its API calls.
 func (s *Server) callHTTP(ctx context.Context, n api.Node, req api.NodeHTTP) (api.NodeHTTPRes, error) {
 	var res api.NodeHTTPRes
+	s.forwardTerminalMode(&req)
 	body, err := s.Call(ctx, n.ID, "http", req)
 	if errors.Is(err, ErrNodeOffline) {
 		return res, badRequestf("%s is offline", n.Name)
@@ -461,6 +462,7 @@ func (s *Server) createForMain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Command, req.Node = "", ""
+	req.TerminalMode = r.URL.Query().Get("terminal_mode")
 	wk, err := s.CreateWork(req)
 	reply(w, http.StatusCreated, wk, err)
 }

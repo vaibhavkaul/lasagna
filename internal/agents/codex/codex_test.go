@@ -194,3 +194,32 @@ func TestManagedFolderTrust(t *testing.T) {
 		t.Fatalf("resume = %q, %v", resumed.Args, err)
 	}
 }
+
+func TestTerminalModeAndFolderTrust(t *testing.T) {
+	for _, mode := range []string{"light", "dark", "unknown"} {
+		l := agents.LaunchContext{TerminalMode: mode, Folder: "/managed/work/w-1", TrustedFolder: "/managed/work/w-1", Executable: "codex"}
+		for _, id := range []string{"", "session"} {
+			var c agents.Command
+			var err error
+			if id == "" {
+				c, err = Driver{}.Launch(context.Background(), l)
+			} else {
+				c, err = Driver{}.Resume(context.Background(), l, id)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := strings.Join(c.Args, " ")
+			if !strings.Contains(args, `projects={"/managed/work/w-1"={trust_level="trusted"}}`) || strings.Contains(args, "bypass") {
+				t.Fatal(args)
+			}
+			if mode == "unknown" {
+				if strings.Contains(args, "tui.theme") {
+					t.Fatal(args)
+				}
+			} else if !slices.Contains(c.Args, `tui.theme="base16-ocean-`+mode+`"`) {
+				t.Fatal(args)
+			}
+		}
+	}
+}

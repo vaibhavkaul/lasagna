@@ -61,6 +61,10 @@ func prepare(ctx context.Context, launch agents.LaunchContext, args []string) (a
 			return agents.Command{}, fmt.Errorf("find Codex CLI: %w", err)
 		}
 	}
+	// Codex uses a separate syntax theme for diffs and code blocks.
+	if launch.TerminalMode == "light" || launch.TerminalMode == "dark" {
+		args = append(args, "-c", fmt.Sprintf(`tui.theme="base16-ocean-%s"`, launch.TerminalMode))
+	}
 	if launch.TrustedFolder != "" {
 		// Use an inline table so paths containing dots remain a single key.
 		// This leaves hook review, command approvals and sandboxing intact.

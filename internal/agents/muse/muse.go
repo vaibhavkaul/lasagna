@@ -77,6 +77,7 @@ func (Driver) Launch(_ context.Context, launch agents.LaunchContext) (agents.Com
 		return agents.Command{}, fmt.Errorf("configure Muse repository guard: %w", err)
 	}
 	args := []string{"-c", "mcpServers.lasagna=" + config}
+	args = withTerminalTheme(args, launch.TerminalMode)
 	if launch.TrustedFolder != "" {
 		args = append(args, "--trust-workspace")
 	}
@@ -106,8 +107,16 @@ func (Driver) Resume(_ context.Context, launch agents.LaunchContext, conversatio
 		return agents.Command{}, fmt.Errorf("configure Muse repository guard: %w", err)
 	}
 	args := []string{"resume", conversationID, "-c", "mcpServers.lasagna=" + config}
+	args = withTerminalTheme(args, launch.TerminalMode)
 	if launch.TrustedFolder != "" {
 		args = append(args, "--trust-workspace")
 	}
 	return agents.Command{Executable: path, Args: args, Env: launch.Environment()}, nil
+}
+
+func withTerminalTheme(args []string, mode string) []string {
+	if mode == "light" || mode == "dark" {
+		return append(args, "-c", `tui.terminal_background="`+mode+`"`)
+	}
+	return args
 }

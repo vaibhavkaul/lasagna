@@ -77,6 +77,14 @@ func (t Theme) For(dark bool) Mode {
 	return t.Light
 }
 
+// TerminalMode follows the terminal background, which may differ from the canvas.
+func (m Mode) TerminalMode() string {
+	if lum(m.Colors["term_bg"]) >= .5 {
+		return ModeLight
+	}
+	return ModeDark
+}
+
 // All returns the themes, in the order a picker shows them.
 func All() []Theme { return all }
 

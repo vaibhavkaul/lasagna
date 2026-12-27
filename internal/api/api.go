@@ -394,6 +394,8 @@ type AddLink struct {
 // CreateWork is the body of POST /works. Keys in the summary are linked; with
 // none, JiraSpace (a Jira project key) gets a new ticket.
 type CreateWork struct {
+	TerminalMode string `json:"-"` // Launch hint forwarded by the main daemon.
+
 	Summary   string `json:"summary"`
 	JiraSpace string `json:"jira_space,omitempty"`
 	// Agent selects the lead agent. Empty uses the machine's default.
@@ -1231,6 +1233,8 @@ type Moved struct {
 // it is, the branches its repos are on (pushed before it leaves), its
 // build box, and its CLAUDE.md, which the moved work's note is built from.
 type MoveBundle struct {
+	TerminalMode string `json:"terminal_mode,omitempty"`
+
 	ID        string     `json:"id"`
 	From      string     `json:"from"`
 	Summary   string     `json:"summary"`

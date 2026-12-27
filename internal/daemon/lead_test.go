@@ -48,6 +48,7 @@ esac
 if [ -n "$LASAGNA_TEST_MUSE_ENV" ]; then
     printf '%s\n' "$LASAGNA_TEST_MUSE_ENV" > "$LASAGNA_LAUNCH_ID.login-env"
 fi
+printf '%s %s' "$COLORTERM" "$COLORFGBG" > "$LASAGNA_LAUNCH_ID.colors"
 printf '%s\n' "$LASAGNA_LAUNCH_ID" "$LASAGNA_WORK" "$@" > "$LASAGNA_LAUNCH_ID.args"
 exec sleep 300
 `
@@ -101,14 +102,17 @@ cd /
 			if err != nil || w.Agent != agent || w.Status != api.StatusQueued {
 				t.Fatal(w, err)
 			}
-			if err := setup.Save(s.StateDir, setup.Config{DefaultAgent: "claude"}); err != nil {
+			if err := setup.Save(s.StateDir, setup.Config{DefaultAgent: "claude", Appearance: setup.Appearance{Mode: "light", Theme: "nyc"}}); err != nil {
 				t.Fatal(err)
 			}
 			if _, err = c.Start(w.ID); err != nil {
 				t.Fatal(err)
 			}
-			checkLoginEnv := func(launch string) {
+			checkLoginEnv := func(launch, colors string) {
 				t.Helper()
+				if data, err := os.ReadFile(filepath.Join(w.Folder, launch+".colors")); err != nil || string(data) != "truecolor "+colors {
+					t.Fatalf("agent colours %q: %v", data, err)
+				}
 				if museLogin {
 					raw, err := os.ReadFile(filepath.Join(w.Folder, launch+".login-env"))
 					if err != nil || string(raw) != "from zshrc\n" {
@@ -117,7 +121,7 @@ cd /
 				}
 			}
 			launch, args := readLaunch(t, w, "")
-			checkLoginEnv(launch)
+			checkLoginEnv(launch, "0;15")
 			if !strings.Contains(args, w.Summary) {
 				t.Fatalf("missing prompt %s", args)
 			}
@@ -173,11 +177,14 @@ cd /
 				t.Fatal(err)
 			}
 			s.Reap()
+			if err := setup.Save(s.StateDir, setup.Config{Appearance: setup.Appearance{Mode: "dark", Theme: "nyc"}}); err != nil {
+				t.Fatal(err)
+			}
 			if _, err = c.Resume(w.ID); err != nil {
 				t.Fatal(err)
 			}
 			resumed, args := readLaunch(t, w, launch)
-			checkLoginEnv(resumed)
+			checkLoginEnv(resumed, "15;0")
 			if strings.Contains(args, w.Summary) || !strings.Contains(args, "native-123") {
 				t.Fatalf("resume %q", args)
 			}

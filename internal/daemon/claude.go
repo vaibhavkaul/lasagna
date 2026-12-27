@@ -47,6 +47,7 @@ type startWatch struct {
 	at      time.Time
 	command string
 	prompt  string
+	mode    string
 	retried bool
 }
 
@@ -109,7 +110,7 @@ func claudeCommand(command string) string {
 }
 
 // watchStart follows a Claude agent just started, until its first hook.
-func (s *Server) watchStart(id, command, prompt string) {
+func (s *Server) watchStart(id, command, prompt, mode string) {
 	st := s.claudeState()
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -117,7 +118,7 @@ func (s *Server) watchStart(id, command, prompt string) {
 	if old := st.starts[id]; old != nil {
 		retried = old.retried
 	}
-	st.starts[id] = &startWatch{at: time.Now(), command: command, prompt: prompt, retried: retried}
+	st.starts[id] = &startWatch{at: time.Now(), command: command, prompt: prompt, mode: mode, retried: retried}
 	delete(st.failed, id)
 }
 
@@ -188,7 +189,7 @@ func (s *Server) restartStalled(w api.Work, sw *startWatch) {
 	sw.retried = true
 	st.mu.Unlock()
 	_ = s.setStatus(w.ID, api.StatusStarting, fmt.Sprintf("Claude didn't start in %v; trying once more", startStall))
-	if err := s.start(w, sw.command, sw.prompt); err != nil {
+	if err := s.start(w, sw.command, sw.prompt, sw.mode); err != nil {
 		s.failStart(w)
 	}
 }

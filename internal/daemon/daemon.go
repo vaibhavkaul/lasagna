@@ -658,7 +658,7 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 		s.held[id] = command
 		s.mu.Unlock()
 	default:
-		if err := s.start(w, command, s.firstPrompt(w)); err != nil {
+		if err := s.start(w, command, s.firstPrompt(w), req.TerminalMode); err != nil {
 			return fail(err)
 		}
 	}
@@ -698,6 +698,10 @@ func (s *Server) abandon(w api.Work) {
 // the summary and the images uploaded since. Starting a started work does
 // nothing.
 func (s *Server) Start(id string) (api.Work, error) {
+	return s.startHeld(id, "")
+}
+
+func (s *Server) startHeld(id, mode string) (api.Work, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	s.mu.Lock()
@@ -726,7 +730,7 @@ func (s *Server) Start(id string) (api.Work, error) {
 			return w, err
 		}
 	}
-	if err := s.start(w, command, s.firstPrompt(w)); err != nil {
+	if err := s.start(w, command, s.firstPrompt(w), mode); err != nil {
 		if queued {
 			// Keep it queued, so it can be started again.
 			_ = s.setStatus(id, api.StatusQueued, "")
@@ -746,10 +750,10 @@ func (s *Server) Start(id string) (api.Work, error) {
 // folder with the same settings. It carries on the last conversation there
 // when Claude kept one, and otherwise starts afresh with the first prompt.
 func (s *Server) Resume(id string) (api.Work, error) {
-	return s.resume(id, false)
+	return s.resume(id, false, "")
 }
 
-func (s *Server) resume(id string, fresh bool) (api.Work, error) {
+func (s *Server) resume(id string, fresh bool, mode string) (api.Work, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	s.resumeMu.Lock()
@@ -794,7 +798,7 @@ func (s *Server) resume(id string, fresh bool) (api.Work, error) {
 			return w, err
 		}
 	}
-	if err := s.start(w, command, prompt); err != nil {
+	if err := s.start(w, command, prompt, mode); err != nil {
 		if native && fresh {
 			// Setting up the pane may have failed after tmux opened it.
 			_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
@@ -896,7 +900,7 @@ func (s *Server) CreateWork(req api.CreateWork) (api.Work, error) {
 		}
 	}
 	if start {
-		return s.Start(w.ID)
+		return s.startHeld(w.ID, req.TerminalMode)
 	}
 	return s.Store.Get(w.ID)
 }
@@ -956,11 +960,14 @@ func repoRefs(cfg setup.Config) []work.RepoRef {
 
 // start opens the work's tmux session with the lead agent, its only pane.
 // Claude is given prompt as its first message.
-func (s *Server) start(w api.Work, command, prompt string) error {
-	if !terminalAgent(w.Agent) && isClaude(command) && s.HookSocket != "" {
-		s.watchStart(w.ID, command, prompt)
+func (s *Server) start(w api.Work, command, prompt, mode string) error {
+	if mode != "light" && mode != "dark" && (terminalAgent(w.Agent) || isClaude(command)) {
+		mode = s.terminalMode()
 	}
-	command, env, err := s.leadCommand(w, command, prompt)
+	if !terminalAgent(w.Agent) && isClaude(command) && s.HookSocket != "" {
+		s.watchStart(w.ID, command, prompt, mode)
+	}
+	command, env, err := s.leadCommand(w, command, prompt, mode)
 	if err != nil {
 		return err
 	}
@@ -1694,13 +1701,13 @@ func (s *Server) linkTicketHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) resumeHandler(w http.ResponseWriter, r *http.Request) {
-	wk, err := s.resume(r.PathValue("id"), r.URL.Query().Get("fresh") == "1")
+	wk, err := s.resume(r.PathValue("id"), r.URL.Query().Get("fresh") == "1", r.URL.Query().Get("terminal_mode"))
 	wk.NativeChat = hasNativeChat(wk.Agent)
 	reply(w, http.StatusOK, wk, err)
 }
 
 func (s *Server) startHandler(w http.ResponseWriter, r *http.Request) {
-	wk, err := s.Start(r.PathValue("id"))
+	wk, err := s.startHeld(r.PathValue("id"), r.URL.Query().Get("terminal_mode"))
 	wk.NativeChat = hasNativeChat(wk.Agent)
 	reply(w, http.StatusOK, wk, err)
 }
