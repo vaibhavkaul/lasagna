@@ -171,7 +171,19 @@ func TestNativeInteractionHTTP(t *testing.T) {
 				t.Fatal("unchanged prompt got a different token")
 			}
 			post(initial.Seen, "Enter", http.StatusConflict)
+			// A remote prompt can change while Chat still shows the last
+			// connected screen. Neither attempt may send a key to the new prompt.
+			if remote {
+				host.StopRemote()
+				eventually(t, "node went offline", func() bool { return !connected(main)() })
+				post(initial.Seen, "confirm", http.StatusServiceUnavailable)
+				checkKeys("")
+			}
 			write("command", "printf QB")
+			if remote {
+				host.RestoreRemote()
+				eventually(t, "node reconnected", connected(main))
+			}
 			post(initial.Seen, "confirm", http.StatusConflict)
 			changed := get()
 			write("pid", "5678")

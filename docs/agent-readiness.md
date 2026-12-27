@@ -25,7 +25,21 @@ This follow-up covers 12 priority items. Live here means a request through the l
 | C09 · Background work | Live Codex job list and stop-all, followed by an empty list and exit 143. Live Muse task selection, return to Chat, stop and cancellation in the task list. Replay covers a missing exit and later correction. | Muse selection and stop require a recognized single-task footer. Multiple jobs or alternate layouts may need Terminal. |
 | C10 · Plans and context | Live Muse plan updates, Codex Plan mode, warnings and session status. Replayed compaction and context events. | Threshold and compaction events depend on what the CLI records. |
 
-The Swift app built locally. Focused Swift fixtures and headless browser tests exercised prompt changes, details, background handoff and late results. A physical phone, installed native UI, live Claude, and a live remote run of these new controls are outside this pass. The checkboxes below track full release sign-off across targets.
+The Swift app built locally. Focused Swift fixtures and headless browser tests exercised prompt changes, details, background handoff and late results. The separate disconnect pass below exercised some of these controls against live remote Muse. The checkboxes track full release sign-off across targets.
+
+### Disconnect recovery on PR #81
+
+Live Muse 1.5.5 ran on Linux with isolated Mac and Linux daemons built from `181a761`. The Mac test listener bound to loopback. Only the test SSH tunnel was interrupted. The remote agent continued running.
+
+| Check | Observed result |
+| --- | --- |
+| B10, F08 · Disconnect during a turn | The same remote session and terminal process returned. History was intact and the reply appeared once. The offline send returned HTTP 503. A simultaneous local turn stayed local. |
+| D12, F05 · Changed approval | While disconnected, the selection moved from Yes to No in Terminal. After reconnect, the stale confirmation returned HTTP 409. The current selection stayed on No and the agent reported denial after confirmation. |
+| F04 · Interrupted upload | The failed upload left zero attachments. One retry produced one PNG matching the original 3,147,060 bytes. |
+| F05 · Queue and cancellation | Queued three messages behind the model picker, disconnected, reconnected and cancelled the first. After a remote daemon restart the old picker action failed. Closing the current picker delivered the two remaining messages once each in order. |
+| F05–06 · Drafts and missed replies | The Swift store kept the selection and draft across a tunnel drop and received one missed reply. In phone-width Chrome the Mac test daemon was paused during the outage. The browser showed the offline state, recovered one reply and kept the unsent draft through reload. |
+
+The process pause simulated a stalled client. Physical sleep and wake, a physical phone, the installed Mac UI, mixed live daemon versions and the same disconnect sequence with Codex remain unverified. Only Muse was signed in on this test host.
 
 ## Local verification on the 0.8.3 branch
 
@@ -71,7 +85,7 @@ Linux Muse rotated to a gray 256-color prompt hint that Lasagna mistook for a dr
 - **B06–12, C01–12**. Fixtures cover replay, stale starts, partial records and transcript replacement. Tool cards use selected metadata and filtered excerpts. Longer child histories, concurrent failures and downloadable artifacts still need broader coverage.
 - **D01–16**. Draft recovery, a missing receipt, queue cancellation, replay and session replacement have fixtures. Supported permissions and questions have native controls and stale-answer checks. Initial trust and unrecognized prompts still require Terminal. The slash list is curated. Browser fixtures include synthetic IME, multiline paste, queue replay and draft recovery at phone and desktop widths. Test a real IME, large attachments and offline recovery separately.
 - **E01–12**. Fixtures cover origin mismatch, ambiguous PRs, folder overrides, missing roots, collisions, symlinks and completion on case-insensitive volumes. The hook recognizes direct GitHub clones and some shared-checkout writes. It cannot contain arbitrary scripts or replace a filesystem sandbox. Older sessions need a fresh launch to load new hooks. Check explicit work area changes, exports and all entry points before sign-off.
-- **F01–08**. Remote testing covered the cases above on one Linux machine. Sleep and wake, version skew, full interactive approval handling, physical phone use, and repeated latency and isolation measurements remain open.
+- **F01–08**. The remote runs above cover normal use on both agents and a separate Muse disconnect pass. Physical sleep and wake, live version skew, broader approval layouts, physical phone use and repeated latency and isolation measurements remain open.
 
 ## A. Agent selection and startup
 

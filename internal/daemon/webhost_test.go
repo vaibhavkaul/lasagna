@@ -164,6 +164,25 @@ func TestWebHostFromConfig(t *testing.T) {
 	}
 }
 
+// An ephemeral port assigned to the daemon can be the last TCP port.
+func TestWebAutoPortAtUpperLimit(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:65535")
+	if err != nil {
+		t.Skipf("could not reserve the last port: %v", err)
+	}
+	defer ln.Close()
+	srv, c := webServer(t, setUpNode(t), loopback)
+	srv.Addr = ln.Addr().String()
+	st, err := c.SetWeb(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, err := net.SplitHostPort(st.Listening)
+	if err != nil || port == "65535" {
+		t.Fatalf("expected a fallback listener, got %q", st.Listening)
+	}
+}
+
 // When the port is taken, turning it on fails and says why; nothing changes.
 func TestWebOnPortTaken(t *testing.T) {
 	dir := setUpNode(t)
