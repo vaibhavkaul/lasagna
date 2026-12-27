@@ -20,7 +20,7 @@ import (
 // the sole owner of the agent, including trust and permission dialogs.
 type nativeAdapter struct {
 	path    func(string, string) (string, error)
-	line    func([]byte) []api.ChatItem
+	line    func([]byte) ([]api.ChatItem, *bool)
 	ready   func(string) bool
 	models  func(string, string) (string, []agents.ModelChoice)
 	command func(string) string
@@ -28,12 +28,12 @@ type nativeAdapter struct {
 
 var nativeAdapters = map[string]nativeAdapter{
 	"codex": {
-		path: codex.TranscriptPath, line: codex.ChatLine,
+		path: codex.TranscriptPath, line: codex.ChatRecord,
 		ready:  func(raw string) bool { return codex.ChatReady(chat.Strip(raw)) },
 		models: codex.Models, command: codex.ModelCommand,
 	},
 	"muse": {
-		path: muse.TranscriptPath, line: muse.ChatLine, ready: muse.ChatReadyANSI,
+		path: muse.TranscriptPath, line: muse.ChatRecord, ready: muse.ChatReadyANSI,
 		models: muse.Models, command: muse.ModelCommand,
 	},
 }
@@ -51,6 +51,7 @@ type nativeLog struct {
 	file          os.FileInfo
 	offset        int64
 	items         []api.ChatItem
+	turn          api.NativeTurn
 }
 
 func (l *nativeLog) read(a nativeAdapter, session string) ([]api.ChatItem, error) {
@@ -90,7 +91,7 @@ func (l *nativeLog) read(a nativeAdapter, session string) ([]api.ChatItem, error
 		return nil, errors.New("invalid transcript")
 	}
 	if l.file != nil && (!os.SameFile(st, l.file) || st.Size() < l.offset) {
-		l.offset, l.items = 0, nil
+		l.offset, l.items, l.turn = 0, nil, api.NativeTurn{}
 	}
 	l.file = st
 	if st.Size() == l.offset {
@@ -106,7 +107,11 @@ func (l *nativeLog) read(a nativeAdapter, session string) ([]api.ChatItem, error
 		if err != nil {
 			return nil, err
 		}
-		for i, item := range a.line(line) {
+		items, working := a.line(line)
+		if working != nil {
+			l.turn = api.NativeTurn{Session: session, Working: *working}
+		}
+		for i, item := range items {
 			item.ID = fmt.Sprintf("%s:%d:%d", session, l.offset, i)
 			l.items = append(l.items, chat.Capped(item))
 		}
@@ -140,14 +145,27 @@ func (s *Server) nativeNews(w api.Work) {
 }
 
 func (s *Server) readNative(w api.Work, l *chatLog) error {
+	before := l.native.turn
 	changed, err := l.native.read(nativeAdapters[w.Agent], w.AgentSessionID)
-	if err == nil && len(changed) > 0 {
+	if err != nil {
+		return err
+	}
+	turn := l.native.turn
+	var status *api.NativeTurn
+	if turn.Session != "" {
+		status = &turn
+	} else if before.Working && before.Session == w.AgentSessionID {
+		// A replaced transcript can lose the start of an active turn.
+		// Clear the live indicator for this session.
+		status = &api.NativeTurn{Session: before.Session}
+	}
+	if len(changed) > 0 || (status != nil && turn != before) {
 		if len(changed) > freshTail {
 			changed = changed[len(changed)-freshTail:]
 		}
-		s.emit(api.Event{Type: "chat", ID: w.ID, Items: changed})
+		s.emit(api.Event{Type: "chat", ID: w.ID, Items: changed, NativeTurn: status})
 	}
-	return err
+	return nil
 }
 
 func (s *Server) nativePage(w api.Work, after string, limit int) (api.ChatPage, error) {
@@ -160,7 +178,11 @@ func (s *Server) nativePage(w api.Work, after string, limit int) (api.ChatPage, 
 	if err := s.readNative(w, l); err != nil {
 		return api.ChatPage{}, conflict("Could not read this conversation. Open Terminal to continue.")
 	}
-	return chat.Page(l.native.items, after, limit), nil
+	page := chat.Page(l.native.items, after, limit)
+	if l.native.turn.Session != "" {
+		page.NativeTurn = new(l.native.turn)
+	}
+	return page, nil
 }
 
 // Don't send text to an approval, login, or a draft already in the terminal.

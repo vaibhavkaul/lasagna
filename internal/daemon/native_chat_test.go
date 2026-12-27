@@ -47,8 +47,10 @@ func TestNativeChatLifecycle(t *testing.T) {
 		appendTo(sid, `{"type":"session_meta","payload":{"id":"`+sid+`"}}`+"\n")
 	}
 	const prompt = `{"type":"event_msg","payload":{"type":"user_message","message":"Hello"}}`
-	const reply = `{"type":"event_msg","payload":{"type":"agent_message","message":"**Hi**"}}`
-	appendTo(id, prompt+"\n"+reply)
+	const started = `{"type":"event_msg","payload":{"type":"task_started"}}` + "\n"
+	const reply = `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","content":[{"type":"Text","text":"**Hi**"}],"phase":"commentary"}}}`
+	const completed = `{"type":"event_msg","payload":{"type":"task_complete"}}` + "\n"
+	appendTo(id, started+prompt+"\n"+reply)
 	appendTo(other, strings.Replace(prompt, "Hello", "Different", 1)+"\n")
 	get := func(after string, n int) api.ChatPage {
 		t.Helper()
@@ -58,7 +60,7 @@ func TestNativeChatLifecycle(t *testing.T) {
 		}
 		return p
 	}
-	if p := get("", 10); len(p.Items) != 0 {
+	if p := get("", 10); len(p.Items) != 0 || p.NativeTurn != nil {
 		t.Fatal("unbound conversation leaked", p)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -87,31 +89,64 @@ func TestNativeChatLifecycle(t *testing.T) {
 		t.Fatal(ev)
 	}
 	p := get("", 10)
-	if len(p.Items) != 1 || p.Items[0].Text != "Hello" {
+	working, idle := api.NativeTurn{Session: id, Working: true}, api.NativeTurn{Session: id}
+	if len(p.Items) != 1 || p.Items[0].Text != "Hello" || p.NativeTurn == nil || *p.NativeTurn != working {
 		t.Fatal(p)
 	}
-	if ev := next("chat"); ev.ID != w.ID || len(ev.Items) != 1 || ev.Items[0].ID != p.Items[0].ID {
+	if ev := next("chat"); ev.ID != w.ID || len(ev.Items) != 1 || ev.Items[0].ID != p.Items[0].ID || ev.NativeTurn == nil || *ev.NativeTurn != working {
 		t.Fatal(ev)
+	}
+	// Losing the tmux agent option must not stop live transcript delivery.
+	if _, err := s.Tmux.Run("set-option", "-u", "-t", "="+w.Session+":", "@lasagna_agent"); err != nil {
+		t.Fatal(err)
 	}
 	appendTo(id, "\n")
 	s.Reap()
-	if ev := next("chat"); ev.ID != w.ID || len(ev.Items) != 1 || ev.Items[0].Markdown != "**Hi**" {
+	if ev := next("chat"); ev.ID != w.ID || len(ev.Items) != 1 || ev.Items[0].Markdown != "**Hi**" || ev.NativeTurn == nil || *ev.NativeTurn != working {
 		t.Fatal(ev)
 	}
 	last := get("", 1)
 	if len(last.Items) != 1 || last.Items[0].Markdown != "**Hi**" || last.Cursor == "" {
 		t.Fatal(last)
 	}
-	if first := get(last.Cursor, 1); len(first.Items) != 1 || first.Items[0].ID != p.Items[0].ID {
+	if first := get(last.Cursor, 1); len(first.Items) != 1 || first.Items[0].ID != p.Items[0].ID || first.NativeTurn == nil || *first.NativeTurn != working {
 		t.Fatal(first)
 	}
-	if p := get("", 10); len(p.Items) != 2 {
+	appendTo(id, completed)
+	s.Reap()
+	if ev := next("chat"); ev.ID != w.ID || len(ev.Items) != 0 || ev.NativeTurn == nil || *ev.NativeTurn != idle {
+		t.Fatal(ev)
+	}
+	if p := get("", 10); len(p.Items) != 2 || p.NativeTurn == nil || *p.NativeTurn != idle {
 		t.Fatal("re-reading duplicated items", p)
+	}
+	appendTo(id, started)
+	s.Reap()
+	if ev := next("chat"); ev.ID != w.ID || len(ev.Items) != 0 || ev.NativeTurn == nil || *ev.NativeTurn != working {
+		t.Fatal(ev)
 	}
 	if err := s.Store.SetAgentSessionID(w.ID, other); err != nil {
 		t.Fatal(err)
 	}
-	if p := get("", 10); len(p.Items) != 1 || p.Items[0].Text != "Different" {
+	if p := get("", 10); len(p.Items) != 1 || p.Items[0].Text != "Different" || p.NativeTurn != nil {
+		t.Fatal(p)
+	}
+	if ev := next("chat"); ev.ID != w.ID || len(ev.Items) != 1 || ev.NativeTurn != nil {
+		t.Fatal(ev)
+	}
+	appendTo(other, started)
+	s.Reap()
+	if ev := next("chat"); ev.ID != w.ID || len(ev.Items) != 0 || ev.NativeTurn == nil || ev.NativeTurn.Session != other || !ev.NativeTurn.Working {
+		t.Fatal(ev)
+	}
+	if err := os.Truncate(file(other), 0); err != nil {
+		t.Fatal(err)
+	}
+	s.Reap()
+	if ev := next("chat"); ev.ID != w.ID || len(ev.Items) != 0 || ev.NativeTurn == nil || ev.NativeTurn.Session != other || ev.NativeTurn.Working {
+		t.Fatal(ev)
+	}
+	if p := get("", 10); len(p.Items) != 0 || p.NativeTurn != nil {
 		t.Fatal(p)
 	}
 	// The stub has no ready composer. An explicit Chat request must not
@@ -123,4 +158,67 @@ func TestNativeChatLifecycle(t *testing.T) {
 	if p, err := s.Tmux.Run("capture-pane", "-p", "-t", "="+w.Session+":"); err != nil || strings.Contains(p, "do not type") {
 		t.Fatal(p, err)
 	}
+}
+
+func TestNativeChatThroughNode(t *testing.T) {
+	main := nodeDaemon(t, t.TempDir(), "", nil)
+	node := nodeDaemon(t, t.TempDir(), "", nil)
+	const session = "01234567-89ab-4def-8000-000000000001"
+	const remoteID = "mini:w-1"
+	if _, err := node.Store.Insert(api.Work{ID: "w-1", Agent: "muse", AgentSessionID: session}); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(t.TempDir(), "sessions")
+	t.Setenv("MUSE_SESSIONS_DIR", root)
+	dir := filepath.Join(root, "2026", "01", "01", session)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.Create(filepath.Join(dir, "session.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	record := func(kind string) {
+		t.Helper()
+		line := `{"schema_version":1,"record_type":"event","durability":"durable","stream":{"kind":"session"},"payload_type":"runtime.session","payload_schema_version":1,"payload":{"kind":"run","event":{"kind":"` + kind + `"}}}` + "\n"
+		if _, err := log.WriteString(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	join(t, main, node)
+	c := clientOf(main)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	events := listen(t, ctx, c)
+	get := func(working bool) {
+		t.Helper()
+		page, err := c.Chat(remoteID, "", 1)
+		if err != nil || len(page.Items) != 0 || page.NativeTurn == nil || *page.NativeTurn != (api.NativeTurn{Session: session, Working: working}) {
+			t.Fatalf("native chat page for working=%v = %+v, %v", working, page, err)
+		}
+	}
+	// The node subscribes asynchronously. Keep reading new boundaries
+	// until the main receives a completion without any visible chat items.
+	for ctx.Err() == nil {
+		record("started")
+		get(true)
+		record("terminal")
+		get(false)
+		timeout := time.After(150 * time.Millisecond)
+	wait:
+		for {
+			select {
+			case ev := <-events:
+				if ev.Type == "chat" && ev.ID == remoteID && len(ev.Items) == 0 && ev.NativeTurn != nil && *ev.NativeTurn == (api.NativeTurn{Session: session}) {
+					return
+				}
+			case <-timeout:
+				break wait
+			case <-ctx.Done():
+				break wait
+			}
+		}
+	}
+	t.Fatal("no native completion event from the node")
 }

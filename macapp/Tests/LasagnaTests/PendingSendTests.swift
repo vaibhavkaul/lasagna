@@ -49,7 +49,7 @@ final class PendingSendTests: XCTestCase {
                                  addr: "127.0.0.1:9", token: "sample"),
             session: URLSession(configuration: config)))
         s.receive(Event(type: .snapshot, works: [work]))
-        s.mutate { $0.chats[work.id] = ChatThread(loaded: true) }
+        s.mutate { $0.chats[work.id] = ChatThread(loaded: true, nativeSource: work.nativeChatSource) }
         return s
     }
 
@@ -121,13 +121,73 @@ final class PendingSendTests: XCTestCase {
 
         let draft = " Run the test\n"
         s.sendNative(draft, to: work)
+        XCTAssertEqual(s.slot(work.id).outbox.map(\.text), ["Run the test"])
         wait("native draft send failed") { s.slot(work.id).nativeSend == .failed("this work has no running agent") }
+        XCTAssertTrue(s.slot(work.id).outbox.isEmpty)
         XCTAssertEqual(s.drafts.text(work.id), draft)
 
         StubDaemon.status = 204
         s.sendNative(draft, to: work)
         wait("native draft sent") { s.slot(work.id).nativeSend == .sent(draft: draft) }
         XCTAssertEqual(s.drafts.text(work.id), "")
+        XCTAssertEqual(s.slot(work.id).outbox.first?.delivered, true)
+        s.receive(Event(type: .chat, id: work.id, items: [
+            ChatItem(id: "session-1:4:0", kind: ChatKind.user, text: "Run the  test")
+        ]))
         XCTAssertTrue(s.slot(work.id).outbox.isEmpty)
+    }
+
+    func testNativeEchoBeforeAcknowledgementAndReplay() throws {
+        var work = Work(id: "echo", summary: "Native echo", status: Status.running, agent: "codex",
+                        agentSessionId: "first", nativeChat: true)
+        let s = store(status: 204, work: work)
+        let suite = "lasagna-echo-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        s.drafts = Drafts(defaults: defaults)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let slot = s.slot(work.id)
+        func echo(_ id: String) {
+            s.receive(Event(type: .chat, id: work.id, items: [ChatItem(id: id, kind: ChatKind.user, text: "Again")]))
+        }
+        echo("first:1:0")
+        s.sendNative("Again", to: work)
+        s.sendNative("Again", to: work)
+        XCTAssertEqual(slot.outbox.count, 1)
+        echo("first:1:0")
+        echo("other:2:0")
+        XCTAssertEqual(slot.outbox.count, 1)
+        echo("first:2:0")
+        XCTAssertTrue(slot.outbox.isEmpty)
+        wait("acknowledgement after echo") { slot.nativeSend == .sent(draft: "Again") }
+        XCTAssertTrue(slot.outbox.isEmpty)
+        s.sendNative("Again", to: work)
+        wait("second acknowledgement") { slot.outbox.first?.delivered == true }
+        echo("first:2:0")
+        XCTAssertEqual(slot.outbox.count, 1)
+        work.agentSessionId = "second"
+        s.receive(Event(type: .updated, work: work))
+        XCTAssertTrue(slot.outbox.isEmpty)
+        XCTAssertNil(slot.nativeSend)
+    }
+
+    func testNativeWorkingLineFollowsSessionIncludingEmptyUpdates() throws {
+        let work = Work(id: "native", summary: "Activity", status: Status.running, agent: "codex",
+                        agentSessionId: "current", activity: "quiet", nativeChat: true)
+        let s = store(status: 204, work: work)
+        let slot = s.slot(work.id)
+        func turn(_ session: String, _ working: Bool) throws {
+            let json = #"{"type":"chat","id":"native","native_turn":{"session":"\#(session)","working":\#(working)}}"#
+            s.receive(try JSON.decoder.decode(Event.self, from: Data(json.utf8)))
+        }
+        XCTAssertFalse(slot.thread.showsWorking(for: work))
+        try turn("current", true)
+        s.receive(Event(type: .chat, id: work.id, items: [ChatItem(id: "current:2:0", kind: ChatKind.assistant, markdown: "Checking…")]))
+        try turn("previous", false)
+        XCTAssertTrue(slot.thread.showsWorking(for: work))
+        try turn("current", false)
+        var active = work
+        active.activity = "active"
+        XCTAssertFalse(slot.thread.showsWorking(for: active))
+        XCTAssertEqual(slot.thread.items.count, 1)
     }
 }

@@ -87,15 +87,12 @@ struct UserBubble: View {
 struct PendingMessages: View {
     @Environment(AppStore.self) private var store
     let workID: String
-    /// Brings the chat's foot into view when a message goes out.
-    var reveal: () -> Void = {}
 
     var body: some View {
         let outbox = store.slot(workID).outbox
         ForEach(outbox) { m in
             PendingBubble(message: m, workID: workID)
         }
-        .onChange(of: outbox.count) { old, new in if new > old { reveal() } }
     }
 }
 

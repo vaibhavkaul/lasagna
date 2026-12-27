@@ -25,6 +25,51 @@ export function viewportFrame(v: Viewport): { height: number; shift: number; key
   return { height, shift: Math.max(0, Math.round(v.pageTop || 0)), keyboard: layout - height > 120 };
 }
 
+// ---- native chat -----------------------------------------------------------
+
+type ChatPosition = { offset: number; index: number };
+type NativeChatItem = { id: string; kind: string; text?: string; truncated?: boolean };
+export type NativeEcho = { id: number; text: string; after?: ChatPosition; expiresAt?: number };
+
+// Native transcript IDs end in a byte offset and an index within that line.
+// Unlike a list index, this position doesn't move when earlier pages load.
+function chatPosition(id: string): ChatPosition | undefined {
+  const match = /:(\d+):(\d+)$/.exec(id);
+  if (match) return { offset: Number(match[1]), index: Number(match[2]) };
+}
+
+const compareChatPositions = (a: ChatPosition, b: ChatPosition) => a.offset - b.offset || a.index - b.index;
+const echoText = (text: string) => text.trim().replace(/\s+/g, ' ');
+
+export function nativeEchoAfter(items: NativeChatItem[]): ChatPosition | undefined {
+  return items.reduce<ChatPosition | undefined>((last, it) => {
+    const position = chatPosition(it.id);
+    return position && (!last || compareChatPositions(position, last) > 0) ? position : last;
+  }, undefined);
+}
+
+export function reconcileNativeEchoes(pending: NativeEcho[], items: NativeChatItem[]): NativeEcho[] {
+  if (!pending.length) return pending;
+  const users = items.flatMap((it) => {
+    if (it.kind !== 'user' || !it.text) return [];
+    const position = chatPosition(it.id);
+    return position ? [{ ...it, position, normalized: echoText(it.text) }] : [];
+  }).sort((a, b) => compareChatPositions(a.position, b.position));
+  let matched: ChatPosition | undefined;
+  const remaining = pending.flatMap((echo) => {
+    const after = matched && (!echo.after || compareChatPositions(matched, echo.after) > 0) ? matched : echo.after;
+    const normalized = echoText(echo.text);
+    const found = users.find((it) => {
+      if (after && compareChatPositions(it.position, after) <= 0) return false;
+      return it.normalized === normalized || (!!it.truncated && !!it.normalized && normalized.startsWith(it.normalized));
+    });
+    if (!found) return [after === echo.after ? echo : { ...echo, after }];
+    matched = found.position;
+    return [];
+  });
+  return matched ? remaining : pending;
+}
+
 // ---- @mentions -----------------------------------------------------------------
 
 export type Person = { login: string; name?: string; asks?: any[]; style?: any[]; blocks?: any[] };

@@ -481,6 +481,8 @@ type Event struct {
 	Detail string `json:"detail,omitempty"`
 	// Items are a work's new or changed chat items, on a "chat" event.
 	Items []ChatItem `json:"items,omitempty"`
+	// NativeTurn reports the current native turn status on a "chat" event.
+	NativeTurn *NativeTurn `json:"native_turn,omitempty"`
 	// Prompt is the dialog a work's agent shows, on a "prompt" event; none
 	// means the dialog is gone.
 	Prompt *Prompt `json:"prompt,omitempty"`
@@ -908,8 +910,15 @@ type DiffHunk struct {
 // ChatPage is GET /works/{id}/chat: items oldest first, and the cursor that
 // pages further back (empty when there is nothing older).
 type ChatPage struct {
-	Items  []ChatItem `json:"items"`
-	Cursor string     `json:"cursor"`
+	Items      []ChatItem  `json:"items"`
+	Cursor     string      `json:"cursor"`
+	NativeTurn *NativeTurn `json:"native_turn,omitempty"`
+}
+
+// NativeTurn is the turn status for one native chat session.
+type NativeTurn struct {
+	Session string `json:"session"`
+	Working bool   `json:"working"`
 }
 
 // Kinds of prompt.

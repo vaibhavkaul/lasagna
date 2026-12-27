@@ -33,6 +33,7 @@ func TestCloseOldPanesLeavesTheAgent(t *testing.T) {
 	}
 	_, _ = tm.Run("split-window", "-h", "-t", "=w-1:", "-P", "-F", "#{pane_id}", "'/x/lasagna' workpane")
 
+	t.Setenv("LC_ALL", "C")
 	n, err := CloseOldPanes(tm)
 	if err != nil {
 		t.Fatal(err)

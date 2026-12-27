@@ -136,6 +136,8 @@ cd /
 					want = 409
 				}
 				leadRequest(t, c, "GET", "/works/"+w.ID+"/chat", "", want)
+				// Background services can run without a UTF-8 locale.
+				t.Setenv("LC_ALL", "C")
 				s.Reap()
 				got, err := c.Get(w.ID)
 				if err != nil || got.Status != api.StatusRunning || got.Activity != "active" {

@@ -315,6 +315,7 @@ struct Event: Codable {
     var status: String?
     var detail: String?
     var items: [ChatItem]?
+    var nativeTurn: NativeTurn?
     var prompt: Prompt?
     var boxActivity: BoxActivity?
     /// The machine's new mode and theme, on an "appearance" event.
@@ -541,9 +542,15 @@ struct OpenedPR: Codable {
     var url: String
 }
 
+struct NativeTurn: Codable, Equatable {
+    var session: String
+    var working: Bool
+}
+
 struct ChatPage: Codable {
     var items: [ChatItem]
     var cursor: String
+    var nativeTurn: NativeTurn?
 }
 
 enum PromptKind {

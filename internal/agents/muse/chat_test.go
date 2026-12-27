@@ -104,6 +104,12 @@ func TestChatLineRetainedFrameAndPrivateEvents(t *testing.T) {
 		{"record_json": record(`{"kind":"assistant_message_committed","phase":"final_answer","text":"## Public answer"}`)},
 		{"record_json": record(`{"kind":"tool_result","text":"private tool output"}`)},
 	}
+	if items, working := muse.ChatRecord([]byte(record(`{"kind":"started"}`))); len(items) != 0 || working == nil || !*working {
+		t.Fatalf("start without a visible prompt: %#v, %v", items, working)
+	}
+	if items, working := muse.ChatRecord([]byte(record(`{"kind":"terminal"}`))); len(items) != 0 || working == nil || *working {
+		t.Fatalf("terminal record: %#v, %v", items, working)
+	}
 	frame := map[string]any{"retained_frame": "session_permission_transaction", "frame_schema_version": 1, "children": children}
 	line, err := json.Marshal(frame)
 	if err != nil {
@@ -114,11 +120,19 @@ func TestChatLineRetainedFrameAndPrivateEvents(t *testing.T) {
 		{Kind: api.ChatAssistant, Markdown: "public commentary"},
 		{Kind: api.ChatAssistant, Markdown: "## Public answer"},
 	}
-	if got := muse.ChatLine(line); !reflect.DeepEqual(got, want) {
-		t.Fatalf("chat items = %#v, want %#v", got, want)
+	if got, working := muse.ChatRecord(line); !reflect.DeepEqual(got, want) || working == nil || !*working {
+		t.Fatalf("chat items = %#v, want %#v, working = %v", got, want, working)
 	}
-	if got := muse.ChatLine(line[:len(line)-1]); len(got) != 0 {
-		t.Errorf("partial frame returned items: %#v", got)
+	if got, working := muse.ChatRecord(line[:len(line)-1]); len(got) != 0 || working != nil {
+		t.Errorf("partial frame returned items or status: %#v, %v", got, working)
+	}
+	frame["children"] = append(children, map[string]string{"record_json": record(`{"kind":"terminal"}`)})
+	line, err = json.Marshal(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, working := muse.ChatRecord(line); !reflect.DeepEqual(got, want) || working == nil || *working {
+		t.Fatalf("finished frame items = %#v, want %#v, working = %v", got, want, working)
 	}
 }
 

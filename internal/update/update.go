@@ -27,7 +27,7 @@ var startCommand = regexp.MustCompile(`^'?[^' ]*lasagna'? (rail|workpane|welcome
 // agents: ones marked with roleOption, and older ones by their start
 // command.
 func oldPanes(t tmux.Tmux) ([]string, error) {
-	out, err := t.Run("list-panes", "-a", "-F", "#{pane_id}\t#{"+roleOption+"}\t#{pane_start_command}")
+	out, err := t.ListAllPanes("#{pane_id}\t#{" + roleOption + "}\t#{pane_start_command}")
 	if err != nil {
 		if tmux.NoServer(err) {
 			return nil, nil

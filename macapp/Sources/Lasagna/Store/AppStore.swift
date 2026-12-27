@@ -25,6 +25,7 @@ struct ChatThread: Equatable {
     var error: String?
     private let nativeSource: Work.NativeChatSource?
     private(set) var latestNativeReplyID: String?
+    private(set) var nativeTurn: NativeTurn?
 
     private var stored: [ChatItem] = []
     private var index: [String: Int]?
@@ -49,7 +50,7 @@ struct ChatThread: Equatable {
 
     static func == (a: ChatThread, b: ChatThread) -> Bool {
         a.stored == b.stored && a.cursor == b.cursor && a.loaded == b.loaded && a.loading == b.loading
-            && a.error == b.error && a.nativeSource == b.nativeSource
+            && a.error == b.error && a.nativeSource == b.nativeSource && a.nativeTurn == b.nativeTurn
     }
 
     /// The first item changed since `revision` of this same chat (count
@@ -81,8 +82,15 @@ struct ChatThread: Equatable {
     /// tool calls grew), a new one goes at the end. Says whether anything
     /// changed.
     @discardableResult
-    mutating func merge(_ new: [ChatItem]) -> Bool {
-        guard !new.isEmpty else { return false }
+    mutating func merge(_ new: [ChatItem], turn: NativeTurn? = nil) -> Bool {
+        // A turn can finish without adding a message. Ignore late updates
+        // from a previous session, including when a new chat is loading.
+        var turnChanged = false
+        if let turn, turn.session == nativeSource?.session, turn != nativeTurn {
+            nativeTurn = turn
+            turnChanged = true
+        }
+        guard !new.isEmpty else { return turnChanged }
         ensureIndex()
         var first = Int.max
         for item in new where accepts(item.id) {
@@ -98,7 +106,7 @@ struct ChatThread: Equatable {
                 if nativeSource != nil && item.kind == ChatKind.assistant { latestNativeReplyID = item.id }
             }
         }
-        guard first != .max else { return false }
+        guard first != .max else { return turnChanged }
         edited(from: first)
         return true
     }
@@ -114,7 +122,13 @@ struct ChatThread: Equatable {
     /// items.
     func isSame(as other: ChatThread) -> Bool {
         token == other.token && revision == other.revision && cursor == other.cursor
-            && loaded == other.loaded && loading == other.loading && error == other.error
+            && loaded == other.loaded && loading == other.loading && error == other.error && nativeTurn == other.nativeTurn
+    }
+
+    func showsWorking(for work: Work) -> Bool {
+        guard loaded, !work.isOffline else { return false }
+        guard work.nativeChatSource != nil else { return work.isWorking }
+        return nativeTurn?.working ?? (work.activity == "active")
     }
 
     /// Puts an older page in front.
@@ -233,7 +247,7 @@ struct StoreState: Equatable {
         case .chat:
             // A chat not opened yet loads whole when it is.
             guard let id = ev.id, var t = chats[id], t.loaded || t.loading else { return false }
-            let changed = t.merge(ev.items ?? [])
+            let changed = t.merge(ev.items ?? [], turn: ev.nativeTurn)
             if changed { chats[id] = t }
             return changed
         case .box:
@@ -409,11 +423,22 @@ enum NativeSendState: Equatable {
 @Observable
 @MainActor
 final class WorkSlot {
-    var work: Work?
+    var work: Work? {
+        didSet {
+            guard let old = oldValue?.nativeChatSource, old != work?.nativeChatSource else { return }
+            // An unbound first turn can acquire its session during the send.
+            if let new = work?.nativeChatSource, old.agent == new.agent, old.node == new.node, old.session == nil { return }
+            outbox.removeAll()
+            nativeRequest = nil
+            nativeSend = nil
+        }
+    }
     var thread = ChatThread()
     /// Messages sent from the composer that the chat doesn't show yet.
     var outbox: [OutgoingMessage] = []
     var nativeSend: NativeSendState?
+    var nativeRequest: UUID?
+    @ObservationIgnored private var nativeCursor: String?
     var nativeChatReady = false
     var nativeReplyID: String?
     var prompt: Prompt?
@@ -439,8 +464,22 @@ final class WorkSlot {
 
     init() {}
 
+    func enqueueNative(_ message: OutgoingMessage) {
+        if outbox.isEmpty { nativeCursor = thread.items.last?.id }
+        outbox.append(message)
+        nativeRequest = message.id
+        nativeSend = .sending
+    }
+
     func setThread(_ chat: ChatThread) {
         thread = chat
+        // Settle only new, accepted rows, even across a reconnect. Replayed
+        // events and older pages must not consume another identical send.
+        if work?.nativeChatSource != nil, chat.loaded, !outbox.isEmpty, let last = chat.items.last, last.id != nativeCursor {
+            let start = nativeCursor.flatMap { id in chat.items.lastIndex { $0.id == id } }.map { $0 + 1 } ?? 0
+            settle(Array(chat.items[start...]))
+            nativeCursor = last.id
+        }
         if let reply = chat.latestNativeReplyID, chat.loaded, nativeReplyID != reply { nativeReplyID = reply }
     }
 
@@ -492,7 +531,10 @@ final class WorkSlot {
         for item in items where item.kind == ChatKind.user {
             guard let text = item.text else { continue }
             let key = OutgoingMessage.key(text)
-            if let i = left.firstIndex(where: { OutgoingMessage.key($0.text) == key }) { left.remove(at: i) }
+            if let i = left.firstIndex(where: {
+                let sent = OutgoingMessage.key($0.text)
+                return sent == key || (item.truncated == true && !key.isEmpty && sent.hasPrefix(key))
+            }) { left.remove(at: i) }
         }
         if left.count != outbox.count { outbox = left }
     }
@@ -1160,7 +1202,9 @@ final class AppStore {
         if let id = ev.id ?? ev.work?.id, [.status, .chat, .prompt, .updated].contains(ev.type) {
             slot(id).heard(at: Date())
         }
-        if ev.type == .chat, let id = ev.id, let items = ev.items { slots[id]?.settle(items) }
+        if ev.type == .chat, let id = ev.id, let items = ev.items, slots[id]?.work?.hasClaudeControls == true {
+            slots[id]?.settle(items)
+        }
         if ev.type == .snapshot || ev.type == .removed { closeGoneWorkWindows(before: before) }
         if ev.type == .snapshot, !restoredWorkWindows { restoreWorkWindows() }
         if ev.type == .snapshot, selectedID == nil || !core.works.contains(where: { $0.id == selectedID }) {
@@ -1383,8 +1427,8 @@ final class AppStore {
             guard let live = core.chats[id], live.token == request.token else { return }
             var thread = ChatThread(loaded: true, nativeSource: source)
             if !page.cursor.isEmpty && thread.accepts(page.cursor) { thread.cursor = page.cursor }
-            thread.merge(page.items)
-            thread.merge(live.items)
+            thread.merge(page.items, turn: page.nativeTurn)
+            thread.merge(live.items, turn: live.nativeTurn)
             updateThread(id, thread)
         } catch {
             guard var thread = core.chats[id], thread.token == request.token else { return }
@@ -1417,17 +1461,30 @@ final class AppStore {
         guard work.nativeChatSource != nil, !text.isEmpty else { return }
         let id = work.id
         let s = slot(id)
-        guard s.nativeChatReady, s.nativeSend != .sending else { return }
-        s.nativeSend = .sending
+        guard s.nativeChatReady, s.work?.nativeChatSource == work.nativeChatSource, s.nativeSend != .sending else { return }
+        let message = OutgoingMessage(text: text)
+        s.enqueueNative(message)
         drafts.set(id, draft)
         noteWaking(for: id)
         Task {
             do {
                 try await client.sendText(id, text, agentSessionId: work.agentSessionId ?? "")
+                guard s.nativeRequest == message.id else { return }
+                s.nativeRequest = nil
                 if drafts.text(id) == draft { drafts.clear(id) }
                 s.nativeSend = .sent(draft: draft)
+                await markDelivered(message.id, in: s)
             } catch {
-                s.nativeSend = .failed(error.localizedDescription)
+                guard s.nativeRequest == message.id else { return }
+                s.nativeRequest = nil
+                if s.outbox.contains(where: { $0.id == message.id }) {
+                    s.outbox.removeAll { $0.id == message.id }
+                    s.nativeSend = .failed(error.localizedDescription)
+                } else {
+                    // The transcript confirmed the send before the request failed.
+                    if drafts.text(id) == draft { drafts.clear(id) }
+                    s.nativeSend = .sent(draft: draft)
+                }
             }
         }
     }
@@ -1485,16 +1542,20 @@ final class AppStore {
     /// showing it, such as one Claude Code queued behind a long turn.
     static let pendingFor: Duration = .seconds(120)
 
+    private func markDelivered(_ message: UUID, in s: WorkSlot) async {
+        guard let i = s.outbox.firstIndex(where: { $0.id == message }) else { return }
+        s.outbox[i].delivered = true
+        try? await Task.sleep(for: Self.pendingFor)
+        s.outbox.removeAll { $0.id == message && $0.delivered }
+    }
+
     private func deliver(_ message: UUID, to id: String) {
         let s = slot(id)
         guard let text = s.outbox.first(where: { $0.id == message })?.text else { return }
         Task {
             do {
                 try await client.sendText(id, text)
-                guard let i = s.outbox.firstIndex(where: { $0.id == message }) else { return }
-                s.outbox[i].delivered = true
-                try? await Task.sleep(for: Self.pendingFor)
-                s.outbox.removeAll { $0.id == message && $0.delivered }
+                await markDelivered(message, in: s)
             } catch {
                 if let i = s.outbox.firstIndex(where: { $0.id == message }) {
                     s.outbox[i].error = error.localizedDescription

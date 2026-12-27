@@ -21,7 +21,7 @@ import {
   PairTabs, PairTab, PairChatCard, MentionList, PairPicker, PairFace, mentionsFor, pairBlocker, pairPeople, startPair, endPair,
   askPair, unreadFor, type Pairing,
 } from './pairing';
-import { viewportFrame, mentionQuery, mentionRoute, mergePairItem, markdown, firstName, hasProfile, prStacks } from './logic';
+import { viewportFrame, mentionQuery, mentionRoute, mergePairItem, markdown, firstName, hasProfile, prStacks, nativeEchoAfter, reconcileNativeEchoes, type NativeEcho } from './logic';
 import { AgentPicker, useAgents } from './agents';
 import { activityLabel, agentName, agentReady, belongsToNativeChat, compactAgentName, hasNativeChat, isClaude, selectedAgent, showTerminal } from './agent-selection';
 
@@ -202,7 +202,8 @@ function Login({ onDone }: { onDone: () => void }) {
 
 // ---- live state ----------------------------------------------------------
 
-type Thread = { items: Item[]; cursor: string; loaded: boolean; error?: string; session?: string };
+type NativeTurn = { session: string; working: boolean };
+type Thread = { items: Item[]; cursor: string; loaded: boolean; error?: string; session?: string; nativeTurn?: NativeTurn };
 
 // The works, each work's chat and dialog, kept live from /events?chat=1.
 function useLive(enabled: boolean) {
@@ -254,17 +255,21 @@ function useLive(enabled: boolean) {
         if (ev.type === 'use') { Use.onEvent(ev.use); return; }
         if (ev.type === 'voice') { onVoiceEvent(ev.voice); return; }
         if (ev.type === 'chat') {
-          touch(ev.id);
+          if (ev.items?.length) touch(ev.id);
           setChats((c) => {
             const t = c[ev.id];
             if (!t) return c;
+            const nativeTurn = t.session && ev.native_turn?.session === t.session ? ev.native_turn : t.nativeTurn;
+            if (!ev.items?.length) {
+              return nativeTurn === t.nativeTurn ? c : { ...c, [ev.id]: { ...t, nativeTurn } };
+            }
             const items = t.items.slice();
-            for (const it of ev.items || []) {
+            for (const it of ev.items) {
               if (t.session !== undefined && !belongsToNativeChat(it.id, t.session)) continue;
               const i = items.findIndex((x) => x.id === it.id);
               if (i >= 0) items[i] = it; else items.push(it);
             }
-            return { ...c, [ev.id]: { ...t, items } };
+            return { ...c, [ev.id]: { ...t, items, nativeTurn } };
           });
           return;
         }
@@ -333,7 +338,11 @@ function useLive(enabled: boolean) {
     const generation = chatGeneration.current;
     if (session !== undefined) {
       // Start collecting live items before requesting the initial page.
-      setChats((c) => ({ ...c, [id]: { items: [], cursor: '', loaded: !session, session } }));
+      setChats((c) => {
+        const current = c[id];
+        const thread = current?.session === session ? current : { items: [], cursor: '', session };
+        return { ...c, [id]: { ...thread, loaded: !session, error: undefined } };
+      });
       if (!session) return;
     }
     try {
@@ -348,12 +357,14 @@ function useLive(enabled: boolean) {
           items = [...items, ...c[id].items.filter((it) => !known.has(it.id))];
           if (!belongsToNativeChat(cursor, session)) cursor = '';
         }
-        return { ...c, [id]: { items, cursor, loaded: true, session } };
+        const nativeTurn = session ? c[id].nativeTurn || (page.native_turn?.session === session ? page.native_turn : undefined) : undefined;
+        return { ...c, [id]: { items, cursor, loaded: true, session, nativeTurn } };
       });
     } catch (e: any) {
       setChats((c) => {
         if (chatGeneration.current !== generation || (session !== undefined && c[id]?.session !== session)) return c;
-        return { ...c, [id]: { items: [], cursor: '', loaded: true, error: e.message, session } };
+        const thread = session === undefined ? { items: [], cursor: '', session } : c[id];
+        return { ...c, [id]: { ...thread, loaded: true, error: e.message } };
       });
     }
   }, []);
@@ -882,6 +893,7 @@ const ChatItem = memo(function ChatItem({ it, now, bx, w, tms, onReply }: { it: 
           {it.images > 0 && <div class="imgs">{Array.from({ length: it.images }).map((_, i) => <span key={i}>▧</span>)}</div>}
           {it.text && <div class="bubble">{it.text}</div>}
           {it.truncated && <div class="faint small" style="text-align:right">{CUT_SHORT}</div>}
+          {it.pendingStatus && <div class="faint small" style="text-align:right" role="status">{it.pendingStatus}</div>}
         </div></div>
       );
     case 'assistant': return <AssistantItem it={it} w={w} tms={tms} />;
@@ -908,11 +920,14 @@ const ChatItem = memo(function ChatItem({ it, now, bx, w, tms, onReply }: { it: 
   return null;
 });
 
-function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTerminal, tms, onReply }: any) {
+function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onRetry, onDiff, onTerminal, tms, onReply, pending = [] }: {
+  w: Work; thread?: Thread; boxAct: any; since?: number; onOlder: (cursor: string) => void;
+  onRetry?: () => void; onDiff: () => void; onTerminal: () => void; tms: any[] | null; onReply: (text: string) => void; pending?: NativeEcho[];
+}) {
   const box = useRef<HTMLDivElement>(null);
   const bottom = useRef(true);
   const [unseen, setUnseen] = useState(false);
-  const isWorking = working(w) || (hasNativeChat(w) && w.activity === 'active');
+  const isWorking = thread?.nativeTurn?.working ?? (working(w) || (hasNativeChat(w) && w.activity === 'active'));
   const runningCall = (thread?.items || []).some(ticking);
   const use = Use.useUse();
   const boxName = w.build_box ? boxTitle(w.build_box) : undefined;
@@ -927,6 +942,8 @@ function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTer
   const items: Item[] = thread?.items || [];
   const lastUser = [...items].reverse().find((x) => x.kind === 'user');
   const lastId = items.length ? items[items.length - 1].id : '';
+  const latestEcho = pending[pending.length - 1]?.id || 0;
+  const shownEcho = useRef(0);
 
   // Earlier messages load above what's shown: the scroll height before,
   // so what the user is reading stays put instead of jumping.
@@ -941,14 +958,26 @@ function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTer
   };
   useEffect(() => {
     const el = box.current; if (!el) return;
+    if (latestEcho > shownEcho.current) {
+      shownEcho.current = latestEcho;
+      anchor.current = null;
+      bottom.current = true;
+      setUnseen(false);
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
     if (anchor.current && anchor.current.cursor !== thread?.cursor) {
       el.scrollTop += el.scrollHeight - anchor.current.h;
       anchor.current = null;
       return;
     }
     if (bottom.current) el.scrollTop = el.scrollHeight; else setUnseen(true);
-  }, [lastId, items.length, thread?.loaded, thread?.cursor]);
+  }, [lastId, items.length, thread?.loaded, thread?.cursor, latestEcho, pending.length]);
   useEffect(() => { bottom.current = true; setUnseen(false); const el = box.current; if (el) el.scrollTop = el.scrollHeight; }, [w.id]);
+  useEffect(() => {
+    const el = box.current;
+    if (bottom.current && el) el.scrollTop = el.scrollHeight;
+  }, [isWorking]);
   // When the chat gets shorter (a phone's keyboard comes up, a card shows
   // over the composer), the newest message stays in view if it was.
   useEffect(() => {
@@ -971,12 +1000,17 @@ function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTer
       <div class="col">
         {thread?.cursor && <button class="btn quiet" style="align-self:center" onClick={older}>Load earlier</button>}
         {thread?.error ? (
-          <div class="empty"><b>Can't read this chat</b>{thread.error}<button class="btn" onClick={onTerminal}>Show the terminal</button></div>
-        ) : !thread?.loaded ? (
+          <div class="empty">
+            <b>Can't read this chat</b>{thread.error}
+            {onRetry && <button class="btn" onClick={onRetry}>Retry</button>}
+            <button class="btn" onClick={onTerminal}>Show the terminal</button>
+          </div>
+        ) : !thread?.loaded && !items.length ? (
           <div class="empty" style="padding-top:80px"><span class="spin" />Loading the conversation…</div>
-        ) : items.length === 0 ? (
+        ) : !items.length && !pending.length && !isWorking ? (
           <div class="empty" style="padding-top:120px"><b>Nothing said yet</b>The agent's conversation shows here as it goes.</div>
-        ) : items.map((it) => (
+        ) : null}
+        {items.map((it) => (
           <Fragment key={it.id}>
             <Boundary fallback={<div class="small faint">This part of the conversation couldn't be shown. The terminal has it.</div>}>
               <ChatItem it={it} now={ticking(it) ? now : 0} bx={bx} w={w} tms={tms} onReply={reply} />
@@ -984,6 +1018,8 @@ function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTer
             {changes[it.id] && Use.showsChanges(use, w) && <ChangesCard files={changes[it.id]} folder={w.folder} onDiff={onDiff} ro={!!w.offline} />}
           </Fragment>
         ))}
+        {pending.map((echo) => <ChatItem key={'native-echo:' + echo.id}
+          it={{ kind: 'user', text: echo.text, pendingStatus: echo.expiresAt ? 'Sent' : 'Sending…' }} now={0} bx={bx} />)}
         {isWorking && thread?.loaded && !w.offline && <WorkingLine at={lastUser?.at ? Date.parse(lastUser.at) : lastActive ? lastActive * 1000 : 0} now={now} act={bx.act} />}
       </div>
       {unseen && <button class="btn" style="position:sticky;bottom:10px;left:50%;transform:translateX(-50%);box-shadow:var(--shadow)"
@@ -1373,52 +1409,107 @@ function NativeModelMenu({ id, session, live, last, busy, run, onTerminal }: {
   );
 }
 
-// Where the user writes to the agent. Enter sends (on a phone, the send
-// button does), Shift-Enter makes a new line. A pasted or dropped image is
-// uploaded to the work and its path put in the message. Esc interrupts the
-// agent, after asking the first time.
-function NativeComposer({ w, session, live, last, onTerminal }: { w: Work; session: string; live: boolean; last?: string; onTerminal: () => void }) {
+const attachable = (files: File[]) => files.filter((file) => file.type.startsWith('image/') || file.type === 'application/pdf');
+
+async function attachToDraft(w: Work, draft: string, file: File, index: number) {
+  const result = await uploadAttachment(w.id, file, index);
+  const path = !w.node && w.folder ? w.folder.replace(/\/$/, '') + '/' + result.path : result.path;
+  return draft + (draft && !/\s$/.test(draft) ? ' ' : '') + path + ' ';
+}
+
+function NativeComposer({ w, session, live, chatReady, last, onTerminal, onSend, onSendFinished }: {
+  w: Work; session: string; live: boolean; chatReady: boolean; last?: string; onTerminal: () => void;
+  onSend: (text: string) => number; onSendFinished: (id: number, sent: boolean) => void;
+}) {
   const draftKey = 'native-draft.' + JSON.stringify([w.id, session]);
   const [text, setText] = useState(() => ls.get(draftKey));
   const [error, setError] = useState('');
   const [busy, run] = useAction();
+  const [sending, setSending] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
   const tap = useMemo(() => tapFocus(() => ta.current), []);
+  const canSend = live && !!session && chatReady && !busy && !!text.trim();
+  const canAttach = live && !!session && !busy;
+  const saveDraft = (value: string) => {
+    setText(value);
+    if (value) ls.set(draftKey, value); else ls.del(draftKey);
+  };
+  const upload = (files: File[]) => {
+    const attachments = attachable(files);
+    if (!canAttach || !attachments.length) return;
+    run(async () => {
+      setUploading(true);
+      try {
+        let draft = text;
+        for (const [index, file] of attachments.entries()) {
+          try {
+            draft = await attachToDraft(w, draft, file, index);
+            saveDraft(draft);
+          } catch (e) { fail(e); }
+        }
+      } finally {
+        setUploading(false);
+      }
+    });
+  };
   const send = () => {
-    if (!live || !session || !text.trim()) return;
+    if (!canSend) return;
     run(async () => {
       setError('');
+      setSending(true);
+      const echo = onSend(text);
       try {
         await api(wpath(w.id) + '/send', { method: 'POST', body: { native_chat: true, agent_session_id: session, text, enter: true } });
+        onSendFinished(echo, true);
         if (ls.get(draftKey) === text) ls.del(draftKey);
         setText((current) => current === text ? '' : current);
       } catch (e) {
+        onSendFinished(echo, false);
         setError(e instanceof Error ? e.message : 'Could not send this message.');
+      } finally {
+        setSending(false);
       }
     });
   };
 
   return (
-    <div class="surface composer">
+    <div class="surface composer" onDragOver={(e: DragEvent) => e.preventDefault()} onDrop={(e: DragEvent) => {
+      e.preventDefault();
+      upload(Array.from(e.dataTransfer?.files || []));
+    }}>
       <label for="composer" class="sr">Message to {agentName(w.agent)}</label>
-      <textarea id="composer" ref={ta} rows={2} value={text} disabled={!session}
+      <textarea id="composer" ref={ta} rows={2} value={sending ? '' : text} disabled={!session} readOnly={sending || uploading}
         placeholder={session ? 'Message ' + agentName(w.agent) : 'Finish setup in Terminal'} enterkeyhint={isPhone() ? 'enter' : 'send'}
         {...tap}
-        onInput={(e: any) => {
-          const value = e.currentTarget.value;
-          setText(value);
-          if (value) ls.set(draftKey, value); else ls.del(draftKey);
+        onInput={(e: Event) => saveDraft((e.currentTarget as HTMLTextAreaElement).value)}
+        onPaste={(e: ClipboardEvent) => {
+          const files = Array.from(e.clipboardData?.files || []);
+          if (files.length || uploading || sending) e.preventDefault();
+          if (files.length) upload(files);
         }}
         onKeyDown={(e: any) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !isPhone() && !composing(e)) { e.preventDefault(); send(); }
+          if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !isPhone() && !composing(e)) {
+            e.preventDefault();
+            if (!e.repeat) send();
+          }
         }} />
       {error && <div class="small c-danger" role="alert">{error}</div>}
       <div class="bar">
+        <label class="icon" title="Attach an image or PDF" style={canAttach ? '' : 'opacity:.5'}>⌁
+          <input type="file" accept="image/*,application/pdf" multiple class="sr" aria-label="Attach an image or PDF"
+            disabled={!canAttach} onChange={(e: Event) => {
+              const input = e.currentTarget as HTMLInputElement;
+              upload(Array.from(input.files || []));
+              input.value = '';
+            }} />
+        </label>
         <NativeModelMenu id={w.id} session={session} live={live} last={last} busy={busy} run={run} onTerminal={onTerminal} />
         {(!session || error) && <button class="btn quiet" onClick={onTerminal}>Open Terminal</button>}
         <span class="grow" />
-        {busy && <span class="spin" role="status" aria-label="Sending" />}
-        <button class="send" onClick={send} disabled={!live || !session || busy || !text.trim()} aria-label="Send" title="Send">↑</button>
+        {uploading && <span class="small muted attaching" role="status"><span class="spin" /> Attaching…</span>}
+        <button class="send" onClick={send} onMouseDown={(e: MouseEvent) => { if (document.activeElement === ta.current) e.preventDefault(); }}
+          disabled={!canSend} aria-label="Send" title="Send">↑</button>
       </div>
     </div>
   );
@@ -1503,7 +1594,7 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
   };
   const interrupt = () => api(wpath(w.id) + '/keys', { method: 'POST', body: { keys: ['Escape'] } }).catch(fail);
   const upload = async (files: File[]) => {
-    const imgs = files.filter((f) => f.type.startsWith('image/') || f.type === 'application/pdf');
+    const imgs = attachable(files);
     if (!imgs.length || disabled) return;
     setUploading(true);
     for (const [i, f] of imgs.entries()) {
@@ -3014,6 +3105,69 @@ function Main({ onLogout }: { onLogout: () => void }) {
   const w = works.find((x) => x.id === sel) || null;
   const nativeSession: string | undefined = w && hasNativeChat(w) ? w.agent_session_id || '' : undefined;
   const thread = w && chats[w.id]?.session === nativeSession ? chats[w.id] : undefined;
+  const nextEcho = useRef(0);
+  const [nativeEchoes, setNativeEchoes] = useState<Record<string, { session: string; items: NativeEcho[] }>>({});
+  const reconciledEchoes = useMemo(() => {
+    let next = nativeEchoes;
+    for (const [id, entry] of Object.entries(nativeEchoes)) {
+      const work = works.find((work) => work.id === id);
+      if (!work || work.agent_session_id !== entry.session) {
+        if (next === nativeEchoes) next = { ...next };
+        delete next[id];
+        continue;
+      }
+      const chat = chats[id];
+      if (chat?.session !== entry.session) continue;
+      const items = reconcileNativeEchoes(entry.items, chat.items);
+      if (items === entry.items) continue;
+      if (next === nativeEchoes) next = { ...next };
+      if (items.length) next[id] = { ...entry, items }; else delete next[id];
+    }
+    return next;
+  }, [nativeEchoes, works, chats]);
+  useEffect(() => {
+    if (reconciledEchoes !== nativeEchoes) setNativeEchoes((current) => current === nativeEchoes ? reconciledEchoes : current);
+  }, [nativeEchoes, reconciledEchoes]);
+  useEffect(() => {
+    const expiries = Object.values(nativeEchoes).flatMap((entry) => entry.items.map((echo) => echo.expiresAt ?? Infinity));
+    const nextExpiry = Math.min(...expiries);
+    if (!Number.isFinite(nextExpiry)) return;
+    const timer = setTimeout(() => {
+      setNativeEchoes((current) => {
+        const now = Date.now();
+        const next = { ...current };
+        for (const [id, entry] of Object.entries(current)) {
+          const items = entry.items.filter((echo) => (echo.expiresAt ?? Infinity) > now);
+          if (items.length) next[id] = { ...entry, items }; else delete next[id];
+        }
+        return next;
+      });
+    }, Math.max(0, nextExpiry - Date.now()));
+    return () => clearTimeout(timer);
+  }, [nativeEchoes]);
+  const pending = w && nativeSession && reconciledEchoes[w.id]?.session === nativeSession ? reconciledEchoes[w.id].items : undefined;
+  const showNativeEcho = (workId: string, session: string, text: string) => {
+    const id = ++nextEcho.current;
+    const echo = { id, text, after: nativeEchoAfter(thread?.items || []) };
+    setNativeEchoes((current) => {
+      const entry = current[workId];
+      const items = entry?.session === session ? entry.items : [];
+      return { ...current, [workId]: { session, items: [...items, echo] } };
+    });
+    return id;
+  };
+  const finishNativeEcho = (workId: string, session: string, id: number, sent: boolean) => {
+    const expiresAt = Date.now() + 120_000;
+    setNativeEchoes((current) => {
+      const entry = current[workId];
+      if (entry?.session !== session || !entry.items.some((echo) => echo.id === id)) return current;
+      const next = { ...current };
+      const items = sent ? entry.items.map((echo) => echo.id === id ? { ...echo, expiresAt } : echo) :
+        entry.items.filter((echo) => echo.id !== id);
+      if (items.length) next[workId] = { ...entry, items }; else delete next[workId];
+      return next;
+    });
+  };
   const waiting = works.filter((x) => waits(x) && !x.offline).length;
   useEffect(() => { document.title = waiting ? `(${waiting}) Lasagna` : 'Lasagna'; }, [waiting]);
   // What the daemon's own machine is called: the Mac app's "This Mac", or
@@ -3217,11 +3371,14 @@ function Main({ onLogout }: { onLogout: () => void }) {
               </Fragment>
             ) : (
               <Fragment>
-                <ChatView key={JSON.stringify([w.id, nativeSession])} w={w} thread={thread} boxAct={boxAct} since={activity[w.id]} onOlder={(c: string) => loadOlder(w.id, c, nativeSession)}
+                <ChatView key={JSON.stringify([w.id, nativeSession])} w={w} thread={thread} pending={pending} boxAct={boxAct} since={activity[w.id]} onOlder={(c: string) => loadOlder(w.id, c, nativeSession)}
+                  onRetry={nativeSession && live ? () => loadChat(w.id, nativeSession) : undefined}
                   onDiff={() => setSheet({ kind: 'diff', w })} onTerminal={() => setTerm(true)} tms={tms}
                   onReply={(text: string) => window.dispatchEvent(new CustomEvent('lasagna:compose', { detail: { id: w.id, text } }))} />
                 <div class="foot">{nativeSession !== undefined ? (
-                  <NativeComposer key={JSON.stringify([w.id, nativeSession])} w={w} session={nativeSession} live={live} last={thread?.items?.[thread.items.length - 1]?.id} onTerminal={() => setTerm(true)} />
+                  <NativeComposer key={JSON.stringify([w.id, nativeSession])} w={w} session={nativeSession} live={live} chatReady={!!thread?.loaded && !thread.error} last={thread?.items?.[thread.items.length - 1]?.id}
+                    onTerminal={() => setTerm(true)} onSend={(text) => showNativeEcho(w.id, nativeSession, text)}
+                    onSendFinished={(id, sent) => finishNativeEcho(w.id, nativeSession, id, sent)} />
                 ) : (
                   <Fragment>
                     {prompt && (prompt.kind === 'plan'
