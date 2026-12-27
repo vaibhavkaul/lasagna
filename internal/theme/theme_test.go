@@ -11,7 +11,7 @@ var hex = regexp.MustCompile(`^#[0-9a-f]{6}([0-9a-f]{2})?$`)
 // with a full terminal palette (Lasagna keeps each terminal's own).
 func TestThemesAreComplete(t *testing.T) {
 	want := []string{"Lasagna", "Solarized", "Dracula", "Gruvbox", "Monokai", "Terminal", "MS-DOS", "C64",
-		"Windows 95", "Windows 3.1", "Workers Unite", "Comrade", "High contrast"}
+		"Windows 95", "Windows 3.1", "Workers Unite", "Comrade", "NyC", "High contrast"}
 	if len(All()) != len(want) {
 		t.Fatalf("%d themes", len(All()))
 	}
@@ -63,7 +63,7 @@ func TestLasagnaIsTodaysLook(t *testing.T) {
 
 func TestGet(t *testing.T) {
 	for in, id := range map[string]string{"win95": "win95", "Windows 95": "win95", "windows-3.1": "win31",
-		"MS-DOS": "msdos", "high contrast": "high-contrast", "C64": "c64"} {
+		"MS-DOS": "msdos", "high contrast": "high-contrast", "C64": "c64", "NyC": "nyc"} {
 		if th, ok := Get(in); !ok || th.ID != id {
 			t.Errorf("Get(%q) = %q %v", in, th.ID, ok)
 		}

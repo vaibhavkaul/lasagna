@@ -143,3 +143,26 @@ func TestChatReady(t *testing.T) {
 		})
 	}
 }
+
+func TestFollowUpWhileWorking(t *testing.T) {
+	const rule = "─────────────────────────────────────────────────────────────────"
+	const header = "• Working (2m 10s • esc to interrupt)\n  ↳ Tip: Use /vim\n\n"
+	const composer = rule + "\n› Ask Codex to do anything\n" + rule + "\n  probe-model default · ~/work · Initial mock\n  ← for agents · ? for shortcuts   ⚠ 1 warning · f2 to view"
+	screen := header + composer
+	if !MessageReady(screen, 4) || ChatReady(screen) {
+		t.Fatal("expected message-only readiness")
+	}
+	for _, bad := range []string{
+		strings.Replace(screen, "Working", "Reconnecting", 1),
+		strings.Replace(screen, "Ask Codex to do anything", "draft", 1),
+		strings.Replace(screen, "  ↳ Tip: Use /vim", "Would you like to run this command?", 1),
+		screen + "\nEsc to cancel",
+	} {
+		if MessageReady(bad, 4) {
+			t.Fatalf("accepted blocked input %q", bad)
+		}
+	}
+	if MessageReady(screen, 3) || MessageReady(screen, 5) {
+		t.Fatal("accepted misplaced cursor")
+	}
+}

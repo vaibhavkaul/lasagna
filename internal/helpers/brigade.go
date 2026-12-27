@@ -3,6 +3,7 @@ package helpers
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,11 @@ import (
 
 // BrigadeRepo is where brigade is published.
 const BrigadeRepo = "github.com/sddamico/brigade"
+
+const brigadeMiseTool = "github:sddamico/brigade"
+
+// BrigadeInstallCommand is the command to install Brigade with mise.
+const BrigadeInstallCommand = "mise use -g " + brigadeMiseTool + "@latest"
 
 // Install methods.
 const (
@@ -96,7 +102,15 @@ func LatestFor(rs []Release, installed string) (api.HelperLatest, bool) {
 // the shim runs whichever version mise's config says.
 func (f Finder) BrigadePath() string {
 	p, err := f.LookPath(Brigade)
-	if err != nil {
+	if err != nil || p == "" {
+		// A new install may have created the bin directory after daemon startup.
+		if filepath.IsAbs(f.Home) {
+			for _, dir := range []string{".local/bin", ".local/share/mise/shims"} {
+				if bin := filepath.Join(f.Home, dir, Brigade); f.executable(bin) {
+					return bin
+				}
+			}
+		}
 		return ""
 	}
 	if i := strings.Index(p, "/mise/installs/"); i >= 0 {
@@ -141,13 +155,25 @@ func MethodOf(path, real, home, cargoHome string) string {
 func UpdateCommand(method, path, version string) string {
 	switch method {
 	case MethodMise:
-		return "mise use -g github:sddamico/brigade@" + version
+		return "mise use -g " + brigadeMiseTool + "@" + version
 	case MethodCargo:
 		return "cargo install --git https://" + BrigadeRepo + " --tag v" + version + " --force"
 	}
 	asset := fmt.Sprintf("brigade-v%s-%s.tar.gz", version, target())
 	return fmt.Sprintf("curl -fsSL https://%s/releases/download/v%s/%s | tar -xz -C %s brigade",
 		BrigadeRepo, version, asset, shell.QuoteIfNeeded(filepath.Dir(path)))
+}
+
+// InstallBrigade prefers mise if available, otherwise installs a release binary.
+func (f Finder) InstallBrigade(ctx context.Context) (command string, out []byte, ran bool, err error) {
+	if !filepath.IsAbs(f.Home) {
+		return "", nil, false, fmt.Errorf("couldn't locate the home directory for the Brigade install")
+	}
+	if mise, e := f.LookPath("mise"); e == nil && mise != "" {
+		out, err = f.Exec(ctx, f.Home, mise, "use", "-g", brigadeMiseTool+"@latest")
+		return BrigadeInstallCommand, out, true, err
+	}
+	return "", nil, true, downloadBrigade(ctx, f.Home, http.DefaultClient)
 }
 
 // target is brigade's name for this machine in its release files.
@@ -183,7 +209,7 @@ func (f Finder) Upgrade(ctx context.Context, path, version string) ([]byte, erro
 	}
 	switch method {
 	case MethodMise:
-		return f.Exec(ctx, f.Home, f.tool("mise", path), "use", "-g", "github:sddamico/brigade@"+version)
+		return f.Exec(ctx, f.Home, f.tool("mise", path), "use", "-g", brigadeMiseTool+"@"+version)
 	default:
 		return f.Exec(ctx, f.Home, f.tool("cargo", path), "install", "--git", "https://"+BrigadeRepo, "--tag", "v"+version, "--force")
 	}

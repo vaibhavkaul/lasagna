@@ -148,7 +148,7 @@ A QR code opens the same conversation in a phone browser. The web app supports r
 
 ## Themes
 
-Lasagna includes [**13 built-in themes**](docs/user-guide.md#themes), each with light and dark variants. The Mac app and web UI share the same theme, and both can follow the system appearance.
+Lasagna includes [**14 built-in themes**](docs/user-guide.md#themes), each with light and dark variants. **NyC** borrows its yellow, ink black and warm paper colors from the [Lasagna website](https://lasagna.vaibhavkaul.com/). The Mac app and web UI share the same theme, and both can follow the system appearance.
 
 <p align="center">
   <img src="docs/images/appearance-dark.png" width="772" alt="The Mac Appearance pane with Dracula selected. Other themes include Lasagna, Solarized, Gruvbox, Monokai, Terminal, MS-DOS, C64, Windows 95, Windows 3.1, Workers Unite, Comrade and High contrast.">

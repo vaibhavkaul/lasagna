@@ -23,7 +23,7 @@ type Store struct{ db *sql.DB }
 
 // The first builds' spaces table is dropped: works replace spaces, and those
 // builds kept no data worth moving.
-const schema = `
+const schema = outboxSchema + `
 DROP TABLE IF EXISTS spaces;
 CREATE TABLE IF NOT EXISTS works (
 	id         TEXT PRIMARY KEY,

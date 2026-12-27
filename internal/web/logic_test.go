@@ -104,7 +104,7 @@ console.log('ok');
 
 func TestNativeChatEchoes(t *testing.T) {
 	runChecks(t, "native_chat_echo_check.ts", `
-import { nativeEchoAfter, reconcileNativeEchoes, type NativeEcho } from './logic';
+import { isNativeSlashCommand, nativeEchoAfter, reconcileNativeEchoes, resolveNativeOutbox, type NativeEcho } from './logic';
 const eq = (got: unknown, want: unknown) => {
   if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(JSON.stringify(got) + ' != ' + JSON.stringify(want));
 };
@@ -112,7 +112,7 @@ const user = (id: string, text: string) => ({ id, kind: 'user', text });
 const historic = user('session:20:0', 'repeat me');
 const anchor = { id: 'session:100:1', kind: 'assistant' };
 const after = nativeEchoAfter([anchor, historic]);
-const first: NativeEcho = { id: 1, text: ' repeat\n me ', after };
+const first: NativeEcho = { id: 1, text: ' repeat\n me ', after, expiresAt: 120000 };
 const second: NativeEcho = { ...first, id: 2 };
 const repeated = user('session:100:2', 'repeat me');
 eq(reconcileNativeEchoes([first], [historic, anchor]), [first]);
@@ -124,6 +124,24 @@ eq(reconcileNativeEchoes(remaining, [user('session:102:0', 'repeat me'), repeate
 
 eq(reconcileNativeEchoes([{ ...first, after: undefined }], [repeated]), []);
 eq(reconcileNativeEchoes([first], [{ ...repeated, text: 'repeat m', truncated: true }]), []);
+const queued: NativeEcho = { ...first, expiresAt: undefined, queued: 'abc123' };
+eq(reconcileNativeEchoes([queued, second], [repeated]), [queued, second]);
+const sent = resolveNativeOutbox(queued, 'abc123', { state: 'sent' }, 120000)!;
+eq(reconcileNativeEchoes([sent, second], [repeated, user('session:102:0', 'repeat me')]), []);
+eq(resolveNativeOutbox(queued, 'stale', { state: 'cancelled' }, 120000), queued);
+eq(resolveNativeOutbox(queued, 'abc123', { state: 'queued' }, 120000), queued);
+eq(resolveNativeOutbox(queued, 'abc123', { state: 'cancelled' }, 120000), null);
+eq(resolveNativeOutbox(queued, 'abc123', { state: 'failed', error: 'Turn ended' }, 120000)?.notice, 'Turn ended');
+const unknown = resolveNativeOutbox(queued, 'abc123', { state: 'unknown' }, 120000)!;
+eq(unknown.notice, 'Queued message status unknown');
+eq(unknown.queued, undefined);
+eq(reconcileNativeEchoes([unknown, second], [repeated]), [unknown]);
+eq(isNativeSlashCommand('  /model\n'), true);
+eq(isNativeSlashCommand('/namespace:command-name_2 value'), true);
+eq(isNativeSlashCommand('/Users/example/file'), false);
+eq(isNativeSlashCommand('/tmp/screenshot.png please review'), false);
+eq(isNativeSlashCommand('Please explain /model'), false);
+eq(isNativeSlashCommand('/'), false);
 console.log('ok');
 `)
 }

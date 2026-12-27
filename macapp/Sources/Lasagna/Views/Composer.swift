@@ -262,6 +262,7 @@ struct Composer: View {
             focused = true
             store.loadCommands(work.id)
         }
+        .onChange(of: work.agentID) { store.loadCommands(work.id) }
         .onDisappear {
             keepDraftNow()
             if !work.hasClaudeControls { mic.cancel() }
@@ -291,9 +292,8 @@ struct Composer: View {
 
     /// The commands the "/" menu shows for what's typed, or none.
     private var menuItems: [SlashCommand] {
-        guard work.hasClaudeControls, !disabled, menuClosedFor != text, let q = SlashMenu.query(text) else { return [] }
-        let all = store.commands[work.id] ?? SlashMenu.builtins
-        let found = SlashMenu.matches(q, in: all)
+        guard !disabled, menuClosedFor != text, let q = SlashMenu.query(text) else { return [] }
+        let found = SlashMenu.matches(q, in: store.slashCommands(for: work))
         // Typed in full already: nothing left to complete.
         if found.count == 1, found[0].name == q { return [] }
         return found

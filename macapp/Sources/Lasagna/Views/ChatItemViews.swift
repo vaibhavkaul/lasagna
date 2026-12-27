@@ -122,7 +122,9 @@ struct PendingBubble: View {
                     .padding(.vertical, 10)
                     .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(16), style: .continuous))
                     .opacity(message.error == nil ? 0.6 : 1)
-                if let e = message.error {
+                if let queue = message.nativeQueue {
+                    nativeQueueStatus(queue)
+                } else if let e = message.error {
                     HStack(spacing: 8) {
                         Label("Not sent: \(e)", systemImage: "exclamationmark.circle")
                             .font(Theme.meta)
@@ -144,6 +146,39 @@ struct PendingBubble: View {
         }
         .padding(.top, 6)
         .accessibilityIdentifier("pending-message")
+    }
+
+    @ViewBuilder
+    private func nativeQueueStatus(_ queue: OutgoingMessage.NativeQueue) -> some View {
+        switch queue {
+        case .queued, .cancelling:
+            let cancelling: Bool = if case .cancelling = queue { true } else { false }
+            HStack(spacing: 8) {
+                Text(cancelling ? "Cancelling…" : "Queued")
+                    .font(Theme.meta)
+                    .foregroundStyle(Palette.muted)
+                Button("Cancel") { store.cancelNativeSend(message.id, to: workID) }
+                    .buttonStyle(LasagnaButton(kind: .secondary))
+                    .controlSize(.small)
+                    .disabled(cancelling)
+            }
+        case .failed(let error):
+            nativeQueueIssue("Not sent: \(error)")
+        case .unknown:
+            nativeQueueIssue("Delivery unconfirmed. Check Terminal before sending again.")
+        }
+    }
+
+    private func nativeQueueIssue(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            Label(text, systemImage: "exclamationmark.circle")
+                .font(Theme.meta)
+                .foregroundStyle(Palette.danger)
+                .lineLimit(2)
+            Button("Dismiss") { store.discardSend(message.id, to: workID) }
+                .buttonStyle(LasagnaButton(kind: .quiet))
+                .controlSize(.small)
+        }
     }
 }
 

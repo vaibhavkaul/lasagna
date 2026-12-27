@@ -368,7 +368,9 @@ func (s *Server) watchPanes(retry map[string]time.Time) {
 			delete(retry, pane)
 		}
 	}
-	for _, candidate := range s.reap() {
+	candidates := s.reap()
+	s.drainNativeOutbox()
+	for _, candidate := range candidates {
 		if retry != nil {
 			// A pane can sit at sign-in indefinitely. Bound the cost of
 			// checking its open files while still trying new panes at once.

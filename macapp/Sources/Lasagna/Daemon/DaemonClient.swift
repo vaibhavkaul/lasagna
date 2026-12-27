@@ -61,6 +61,21 @@ enum DaemonError: LocalizedError, Equatable {
     }
 }
 
+enum NativeSendReceipt {
+    case sent
+    case queued(String)
+    case terminal
+}
+
+struct NativeOutboxStatus: Decodable {
+    enum State: String, Decodable {
+        case queued, sent, failed, cancelled
+    }
+
+    var state: State
+    var error: String?
+}
+
 /// The daemon's HTTP API, with async/await.
 final class DaemonClient: @unchecked Sendable {
     let config: DaemonConfig
@@ -95,6 +110,10 @@ final class DaemonClient: @unchecked Sendable {
 
     /// Sends a request and returns the body of a 2xx answer.
     func send(_ req: URLRequest) async throws -> Data {
+        try await sendResponse(req).data
+    }
+
+    private func sendResponse(_ req: URLRequest) async throws -> (data: Data, status: Int) {
         let data: Data
         let resp: URLResponse
         do {
@@ -107,7 +126,7 @@ final class DaemonClient: @unchecked Sendable {
             let msg = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             throw DaemonError.http(status, msg.isEmpty ? HTTPURLResponse.localizedString(forStatusCode: status) : msg)
         }
-        return data
+        return (data, status)
     }
 
     func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
@@ -259,17 +278,40 @@ final class DaemonClient: @unchecked Sendable {
     /// Types text into the work's agent as one paste, then Enter. A work on
     /// a sleeping Lasagna machine wakes it first, and the message waits for
     /// its agent's prompt, so this may take a few minutes.
-    func sendText(_ id: String, _ text: String, agentSessionId: String? = nil) async throws {
+    @discardableResult
+    func sendText(_ id: String, _ text: String, agentSessionId: String? = nil) async throws -> NativeSendReceipt {
         struct Send: Encodable {
             var text: String
             var enter: Bool
             var nativeChat: Bool?
             var agentSessionId: String?
+            var queueIfBusy: Bool?
         }
-        let body = Send(text: text, enter: true, nativeChat: agentSessionId.map { _ in true }, agentSessionId: agentSessionId)
+        let canQueue = agentSessionId.nonEmpty != nil && !SlashMenu.isCommand(text)
+        let body = Send(text: text, enter: true, nativeChat: agentSessionId.map { _ in true },
+                        agentSessionId: agentSessionId, queueIfBusy: canQueue ? true : nil)
         var req = request("POST", work(id) + "/send", body: try JSON.encoder.encode(body))
         req.timeoutInterval = 330
-        _ = try await send(req)
+        let response = try await sendResponse(req)
+        if response.status == 202, agentSessionId != nil {
+            struct Queued: Decodable { var queued: String }
+            let receipt = try JSON.decoder.decode(Queued.self, from: response.data)
+            guard !receipt.queued.isEmpty else { throw URLError(.cannotParseResponse) }
+            return .queued(receipt.queued)
+        }
+        if response.status == 200, agentSessionId != nil {
+            struct Terminal: Decodable { var terminal: Bool }
+            let receipt = try JSON.decoder.decode(Terminal.self, from: response.data)
+            if receipt.terminal { return .terminal }
+        }
+        return .sent
+    }
+
+    func nativeOutbox(_ id: String, message: String, cancel: Bool = false) async throws -> NativeOutboxStatus {
+        let path = work(id) + "/outbox/" + Self.escape(message)
+        var req = request(cancel ? "DELETE" : "GET", path)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        return try JSON.decoder.decode(NativeOutboxStatus.self, from: await send(req))
     }
 
     func keys(_ id: String, _ keys: [String]) async throws {
@@ -371,6 +413,11 @@ final class DaemonClient: @unchecked Sendable {
     /// Looks up brigade's newest release now, then the helpers.
     func checkBrigade() async throws -> Helpers {
         try JSON.decoder.decode(Helpers.self, from: try await send(request("POST", "/helpers/brigade/check")))
+    }
+    func installBrigade() async throws -> HelperUpdate {
+        var req = request("POST", "/helpers/brigade/install")
+        req.timeoutInterval = 16 * 60
+        return try JSON.decoder.decode(HelperUpdate.self, from: try await send(req))
     }
     /// Updates brigade to its newest release; cargo builds it from source,
     /// so this can take minutes.

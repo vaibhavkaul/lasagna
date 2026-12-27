@@ -1,7 +1,7 @@
 // Workspace, agents, appearance, voice and connection settings, plus the
 // independent Machines view for joined machines and build boxes.
 import { h, Fragment } from 'preact';
-import { useState, useEffect } from 'preact/hooks';
+import { useState, useEffect, useRef } from 'preact/hooks';
 import { ls, api, enc, fail, Badge, Sheet, WorkspacePage, Switch, Dot, DotKind, copyText, useNow, ago, safeHref, usePhone } from './common';
 import * as Look from './theme';
 import * as Use from './use';
@@ -1145,12 +1145,12 @@ function groups(hh: any) {
   return out;
 }
 function groupDot(g: any, hh: any): DotKind {
-  if (!g.tool) return !g.models.length && g.id !== 'claude' ? 'unknown' : 'ok';
+  if (!g.tool) return 'unknown';
   const t = tool(hh, g.tool);
-  if (!t) return 'warn';
+  if (!t) return 'unknown';
   return Helper.ok(t) ? 'ok' : Helper.warn(t) ? 'warn' : 'unknown';
 }
-const brigadeDot = (hh: any): DotKind => { const t = tool(hh, 'brigade'); return t && Helper.ok(t) ? 'ok' : 'warn'; };
+const brigadeDot = (hh: any): DotKind => { const t = tool(hh, 'brigade'); return !t ? 'unknown' : Helper.ok(t) ? 'ok' : 'warn'; };
 const onCount = (g: any, allowed?: string[]) => (g.models.length ? `${g.models.filter((a: any) => allowedName(a.name, allowed)).length}/${g.models.length} on` : undefined);
 
 const Status = {
@@ -1167,7 +1167,7 @@ const Status = {
     if (s === 'free') return 'Free';
     if (s === 'full') return 'Full';
     if (s === 'unset_var') return 'Needs setup';
-    return s ? s.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase()) : 'Busy';
+    return s ? s.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase()) : 'Status unavailable';
   },
   color(a: any) {
     const s = a.status || (a.free ? 'ready' : 'limited');
@@ -1179,42 +1179,65 @@ const Status = {
 // brigade's version, and the newer one when out.
 const brigadeHint = (t: any) => (t?.version && t.latest?.newer ? `${t.version} → ${t.latest.version}` : t?.version);
 
+let helperSnapshot: any = null;
+
 function HelperSettings() {
-  const [hh, setHh] = useState<any>(null);
+  const [hh, setHh] = useState(() => helperSnapshot);
   const [error, setError] = useState('');
+  const [checking, setChecking] = useState(true);
   const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
   const [stored, setStored] = useState(ls.get('modelsProvider'));
   const [phase, setPhase] = useState<any>(null);
-  const load = () => api('/helpers').then((x: any) => { setHh(x); setError(''); }).catch((e: any) => setError(e.message || String(e)));
-  // Check again on brigade also looks up its newest release.
-  const checkBrigade = () => api('/helpers/brigade/check', { method: 'POST' }).then((x: any) => { setHh(x); setError(''); setPhase(null); })
-    .catch((e: any) => setError(e.message || String(e)));
-  const updateBrigade = async () => {
-    setPhase({ kind: 'updating' });
-    try {
-      const r: any = await api('/helpers/brigade/update', { method: 'POST' });
-      setHh(r.helpers);
-      setPhase(r.error ? { kind: 'failed', error: r.error, output: r.output || '', command: r.command || '' }
-        : r.ran ? { kind: 'updated', version: r.version } : null);
-    } catch (e: any) {
-      setPhase({ kind: 'failed', error: e.message || String(e), output: '', command: tool(hh, 'brigade')?.latest?.command || '' });
+  const remember = (snapshot: any) => {
+    if (!snapshot || typeof snapshot.enabled !== 'boolean') throw new Error('Helper status unavailable.');
+    if (snapshot.error && helperSnapshot && tool(snapshot, 'brigade')?.installed) {
+      snapshot = { ...snapshot, roster: helperSnapshot.roster };
+    }
+    helperSnapshot = snapshot;
+    setHh(snapshot);
+  };
+  const request = async (action: () => Promise<void>, check = false) => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setChecking(check);
+    setError('');
+    try { await action(); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally {
+      pending.current = false;
+      setChecking(false);
+      setBusy(false);
     }
   };
+  const load = () => request(async () => { remember(await api('/helpers')); }, true);
+  // Check again on brigade also looks up its newest release.
+  const checkBrigade = () => request(async () => {
+    remember(await api('/helpers/brigade/check', { method: 'POST' }));
+    setPhase(null);
+  }, true);
+  const changeBrigade = (operation: 'install' | 'update') => request(async () => {
+    setPhase({ kind: 'running', operation });
+    try {
+      const r: any = await api('/helpers/brigade/' + operation, { method: 'POST' });
+      if (r.helpers) remember(r.helpers);
+      setPhase(r.error ? { kind: 'failed', operation, error: r.error, output: r.output, command: r.command }
+        : r.ran ? { kind: 'done', operation, version: r.version } : null);
+    } catch (e: any) {
+      setPhase({ kind: 'failed', operation, error: e.message || String(e), command: operation === 'update' ? tool(hh, 'brigade')?.latest?.command : '' });
+    }
+  });
   useEffect(() => { load(); }, []);
-  const save = async (enabled: boolean, allowed: string[]) => {
-    setBusy(true);
-    try { setHh(await api('/helpers', { method: 'POST', body: { enabled, allowed } })); } catch (e: any) { setError(e.message || String(e)); }
-    setBusy(false);
-  };
-  if (!hh) return <section class="set-sub"><div class="set-sh">Helper models</div>
-    {error ? <div class="small c-danger">{error} <button class="btn" onClick={load}>Try again</button></div> : <span class="spin" aria-label="Loading helper models" />}
-  </section>;
-  const gs = groups(hh);
-  const brigadeOK = tool(hh, 'brigade')?.installed;
+  const save = (enabled: boolean, allowed: string[]) => request(async () => {
+    remember(await api('/helpers', { method: 'POST', body: { enabled, allowed } }));
+  });
+  const gs = groups(hh || {});
+  const brigade = hh && tool(hh, 'brigade');
   // The remembered provider while listed, else brigade when it needs
   // attention, else the first with a problem, else Claude.
   const chosen = stored === 'brigade' || gs.some((g) => g.id === stored) ? stored
-    : brigadeDot(hh) === 'warn' ? 'brigade' : gs.find((g) => groupDot(g, hh) === 'warn')?.id || 'claude';
+    : hh && brigadeDot(hh) !== 'warn' ? gs.find((g) => groupDot(g, hh) === 'warn')?.id || 'claude' : 'brigade';
   const choose = (id: string) => { setStored(id); ls.set('modelsProvider', id); };
   // The allowed list after one helper is switched; all on is empty.
   const toggle = (name: string, on: boolean) => {
@@ -1223,8 +1246,9 @@ function HelperSettings() {
     save(hh.enabled, set.size === (hh.roster || []).length ? [] : [...set].sort());
   };
   const g = gs.find((x) => x.id === chosen);
-  const main = chosen === 'brigade' ? <BrigadeDetail t={tool(hh, 'brigade')} check={checkBrigade} update={updateBrigade} phase={phase} />
-    : g ? <ProviderDetail g={g} hh={hh} enabled={hh.enabled && brigadeOK && !busy} check={load} toggle={toggle} /> : null;
+  const main = !hh ? null : chosen === 'brigade' ? <BrigadeDetail t={brigade} check={checkBrigade} change={changeBrigade} phase={phase} busy={busy || checking} />
+    : g ? <ProviderDetail g={g} hh={hh} enabled={hh.enabled && brigade?.installed && !busy && !checking && !hh.error}
+      check={load} busy={busy || checking} toggle={toggle} /> : null;
   return (
     <section class="set-stack helper-settings" aria-labelledby="helper-settings-title">
       <div class="set-sh" id="helper-settings-title">Helper models</div>
@@ -1233,16 +1257,19 @@ function HelperSettings() {
           <div style="font-weight:500">Let Claude hand tasks to other models</div>
           <div class="small muted">For Claude works. Enabled models can review or research tasks. New Work can override the setting for each work.</div>
         </div>
-        <Switch on={hh.enabled} disabled={busy || !brigadeOK} label="Let Claude hand tasks to other models" onChange={(on) => save(on, hh.allowed || [])} />
+        {hh && <Switch on={hh.enabled} disabled={busy || checking || !brigade?.installed} label="Let Claude hand tasks to other models" onChange={(on) => save(on, hh.allowed || [])} />}
       </div>
-      {error && <div class="small c-danger">{error}</div>}
+      {checking && <div class="small muted" role="status">Checking…{hh ? ' Showing the last check.' : ''}</div>}
+      {!checking && error && <div class="row"><span class="small c-danger" role="status">{error}{hh ? ' Showing the last check.' : ''}</span>
+        <button class="btn" disabled={busy} onClick={load}>Try again</button></div>}
+      {!checking && hh?.error && <div class="small c-danger" role="status">{hh.error}{hh.roster?.length ? ' Showing the last model list.' : ''}</div>}
       <div class="set-sub">
         <label for="helper-provider" class="lbl">Model provider or engine</label>
         <select id="helper-provider" class="field" value={chosen} onChange={(e: any) => choose(e.currentTarget.value)}>
           <optgroup label="Providers">
-            {gs.map((x) => { const count = onCount(x, hh.allowed); return <option key={x.id} value={x.id}>{x.title}{count ? ` · ${count}` : ''}</option>; })}
+            {gs.map((x) => { const count = onCount(x, hh?.allowed); return <option key={x.id} value={x.id}>{x.title}{count ? ` · ${count}` : ''}</option>; })}
           </optgroup>
-          <optgroup label="Engine"><option value="brigade">brigade {brigadeHint(tool(hh, 'brigade')) || ''}</option></optgroup>
+          <optgroup label="Engine"><option value="brigade">brigade {brigadeHint(brigade) || ''}</option></optgroup>
         </select>
       </div>
       {main}
@@ -1252,7 +1279,7 @@ function HelperSettings() {
 
 // The setup still to do for one CLI: the commands left, with Copy, its
 // docs and a re-check.
-function SetupBox({ t, check }: any) {
+function SetupBox({ t, check, busy }: any) {
   if (Helper.ok(t)) return null;
   const g = GUIDES[t.name];
   return (
@@ -1265,15 +1292,16 @@ function SetupBox({ t, check }: any) {
         </div>
       ))}
       <div class="row">{g && <a class="small" href={safeHref(g.docs)} target="_blank" rel="noopener">Its docs</a>}<span class="grow" />
-        <button class="btn" style="height:26px;padding:0 10px" onClick={check}>Check again</button></div>
+        <button class="btn" style="height:26px;padding:0 10px" disabled={busy} onClick={check}>Check again</button></div>
     </div>
   );
 }
 
-function ProviderDetail({ g, hh, enabled, check, toggle }: any) {
+function ProviderDetail({ g, hh, enabled, check, busy, toggle }: any) {
   const t = g.tool ? tool(hh, g.tool) : null;
+  const brigade = tool(hh, 'brigade');
   const guide = t ? GUIDES[t.name] : null;
-  const status = t ? Helper.state(t) : g.id === 'claude' ? 'Ready' : 'Through brigade';
+  const status = t ? Helper.state(t) : g.models.length ? 'Through brigade' : 'Status unavailable';
   const subtitle = t && guide ? [guide.what, t.version ? `${t.title} ${t.version}` : ''].filter(Boolean).join(' · ')
     : g.id === 'claude' ? 'Claude Code, which Lasagna already uses. Nothing to install.' : 'Offered by brigade from your own roster.';
   return (
@@ -1282,9 +1310,9 @@ function ProviderDetail({ g, hh, enabled, check, toggle }: any) {
         <div class="row" style="flex-wrap:nowrap"><b style="font-size:17px">{g.title}</b><span class="grow" /><Dot kind={groupDot(g, hh)} size={7} /><span class="small muted">{status}</span></div>
         <div class="small muted">{subtitle}</div>
       </div>
-      {t && <SetupBox t={t} check={check} />}
-      {!tool(hh, 'brigade')?.installed ? <div class="muted">Choose brigade under Engine for installation instructions.</div>
-        : !g.models.length ? <div class="muted">{hh.error || 'brigade offers no models here yet.'}</div>
+      {t && <SetupBox t={t} check={check} busy={busy} />}
+      {brigade?.installed === false ? <div class="muted">Choose brigade under Engine for installation instructions.</div>
+        : !g.models.length ? <div class="muted">{hh.error || !brigade ? 'Model list unavailable.' : 'brigade offers no models here yet.'}</div>
           : <Fragment>
             <div class="roster">
               {g.models.map((a: any) => (
@@ -1308,28 +1336,30 @@ function ProviderDetail({ g, hh, enabled, check, toggle }: any) {
 const noteLines = (body: string) => (body || '').split('\n').map((l) => l.trim().replace(/^[-*] /, ''))
   .filter((l) => l && !l.startsWith('Version '));
 
-function BrigadeDetail({ t, check, update, phase }: any) {
+function BrigadeDetail({ t, check, change, phase, busy }: any) {
   const l = t?.latest;
   const btn = 'height:26px;padding:0 10px';
-  const again = <button class="btn" style={btn} onClick={check} disabled={phase?.kind === 'updating'}>Check again</button>;
+  const again = <button class="btn" style={btn} onClick={check} disabled={busy}>Check again</button>;
   let box: any = null;
-  if (phase?.kind === 'updating') {
-    box = <div class="row"><span class="spin" /><span>Updating brigade{l ? ` to ${l.version}` : ''}</span></div>;
-  } else if (phase?.kind === 'updated') {
-    box = <Fragment><div class="row" style="flex-wrap:nowrap"><b class="grow">Updated to {phase.version}</b>{again}</div>
+  if (phase?.kind === 'running') {
+    box = <div class="row" role="status"><span class="spin" />
+      <span>{phase.operation === 'install' ? 'Installing Brigade…' : `Updating brigade${l ? ` to ${l.version}` : ''}…`}</span></div>;
+  } else if (phase?.kind === 'done') {
+    const result = phase.operation === 'install' ? 'Brigade installed' : 'Brigade updated';
+    box = <Fragment><div class="row" style="flex-wrap:nowrap"><b class="grow" role="status">{result}{phase.version ? ` · ${phase.version}` : ''}</b>{again}</div>
       <div class="small muted">The models under Providers are brigade's new roster.</div></Fragment>;
   } else if (phase?.kind === 'failed') {
     box = <Fragment>
-      <div class="row" style="flex-wrap:nowrap"><b class="grow">Couldn't update brigade</b>{again}
-        <button class="btn" style={btn} onClick={update}>Try again</button></div>
-      <div class="small muted">{phase.error}</div>
+      <div class="row" style="flex-wrap:nowrap"><b class="grow">Couldn't {phase.operation} brigade</b>{again}
+        <button class="btn" style={btn} disabled={busy} onClick={() => change(phase.operation)}>Try again</button></div>
+      <div class="small c-danger" role="status">{phase.error}</div>
       {phase.output && <pre class="mono small muted" style="white-space:pre-wrap;margin:0">{phase.output}</pre>}
-      {phase.command && <CopyLine cmd={phase.command} />}
+      {phase.operation === 'update' && phase.command && <CopyLine cmd={phase.command} />}
     </Fragment>;
   } else if (t && l?.newer) {
     box = <Fragment>
       <div class="row" style="flex-wrap:nowrap"><span class="grow"><b>brigade {l.version} is out</b> <span class="muted">· you have {t.version}</span></span>
-        {again}{l.auto && <button class="btn primary" style={btn} onClick={update}>Update</button>}</div>
+        {again}{l.auto && <button class="btn primary" style={btn} disabled={busy} onClick={() => change('update')}>Update</button>}</div>
       {(l.notes || []).length > 0 && <details><summary class="small">What's new</summary>
         {l.notes.map((n: any) => <div key={n.version} class="small" style="margin-top:6px"><b class="muted">{n.version}</b>
           {noteLines(n.body).map((x) => <div key={x}>• {x}</div>)}</div>)}</details>}
@@ -1340,12 +1370,19 @@ function BrigadeDetail({ t, check, update, phase }: any) {
     <Fragment>
       <div>
         <div class="row" style="flex-wrap:nowrap"><b style="font-size:17px">brigade</b><span class="grow" />
-          {t && <Fragment><Dot kind={Helper.ok(t) ? 'ok' : 'warn'} size={7} /><span class="small muted">{Helper.state(t)}</span></Fragment>}</div>
+          <Dot kind={!t ? 'unknown' : Helper.ok(t) ? 'ok' : 'warn'} size={7} /><span class="small muted">{t ? Helper.state(t) : 'Status unavailable'}</span></div>
         <div class="small muted">{GUIDES.brigade.what}</div>
       </div>
-      {t && <SetupBox t={t} check={check} />}
+      {t?.installed === false && phase?.kind !== 'running' && phase?.kind !== 'failed' && <div class="row">
+        <button class="btn primary" disabled={busy} onClick={() => change('install')}>Install Brigade</button>
+        {again}
+        <a class="small" href={GUIDES.brigade.docs} target="_blank" rel="noopener">Documentation</a>
+        <span class="small muted">Uses mise if available, otherwise downloads from GitHub.</span>
+      </div>}
+      {t?.installed && <SetupBox t={t} check={check} busy={busy} />}
       {box ? <div class="set-card" style="gap:8px">{box}</div>
         : t && Helper.ok(t) && <div class="row"><span class={l ? 'faint grow' : 'muted grow'}>{l ? `Up to date (${l.version})` : 'Ready.'}</span>{again}</div>}
+      {!t && !box && again}
       <div class="small muted">Cost is brigade's rough estimate per task.</div>
     </Fragment>
   );

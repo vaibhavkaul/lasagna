@@ -44,7 +44,7 @@ func (s *Server) Commands(id string) ([]api.Command, error) {
 	commandsMu.Unlock()
 
 	if terminalAgent(w.Agent) {
-		return []api.Command{}, nil
+		return commands.Native(w.Agent), nil
 	}
 	home, _ := os.UserHomeDir()
 	var repos []string

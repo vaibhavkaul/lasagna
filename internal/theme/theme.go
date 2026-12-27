@@ -424,6 +424,22 @@ var specs = []spec{
 			title: [3]string{"#c00000", "", "#000000"}, selBG: "#c00000", selFG: "#000000", termFG: "#ff4d4d", ansi: redANSI,
 		},
 	},
+	{id: "nyc", name: "NyC", about: "Newsprint, taxi yellow and red ink",
+		light: side{
+			base:  [13]string{"#fcfbf7", "#f0e9d8", "#fffdf7", "#e8dfca", "#b3a58b", "#121210", "#594e40", "#b82314", "#32613e", "#795200", "#a61e14", "#225e69", "#f7f0df"},
+			title: [3]string{"#ffdd14", "", "#121210"}, selBG: "#ffdd14", selFG: "#121210",
+			set: map[string]string{"faint": "#655848", "selected": "#ffdd14", "term_selection": "#ffdd1480"},
+			ansi: []string{"#121210", "#b82314", "#32613e", "#795200", "#244c88", "#773b63", "#225e69", "#514639",
+				"#655848", "#a61e14", "#31613b", "#6c4900", "#245291", "#803c67", "#245c66", "#3d342c"},
+		},
+		dark: side{
+			base:  [13]string{"#181711", "#211e17", "#28231a", "#342d22", "#655842", "#fcf2da", "#c9bca5", "#ffdd14", "#9ed59b", "#ffd27c", "#ff8875", "#92d5d3", "#14130f"},
+			title: [3]string{"#ffdd14", "", "#121210"}, selBG: "#ffdd14", selFG: "#121210",
+			set: map[string]string{"faint": "#ac9f89", "selected": "#4a3d24", "term_selection": "#ffdd1440"},
+			ansi: []string{"#211e17", "#ff8875", "#9ed59b", "#ffdd14", "#a6c5ff", "#eda7cc", "#92d5d3", "#f1e4cb",
+				"#ac9f89", "#ffa18d", "#bce7b5", "#ffe771", "#c1d7ff", "#ffbfde", "#b2ece8", "#fff9e9"},
+		},
+	},
 	{id: "high-contrast", name: "High contrast", about: "Maximum legibility",
 		light: side{
 			base: [13]string{"#ffffff", "#f2f2f2", "#ffffff", "#e8e8e8", "#000000", "#000000", "#2b2b2b", "#0040c0", "#006400", "#7a4100", "#b00000", "#005f5f", "#ffffff"},

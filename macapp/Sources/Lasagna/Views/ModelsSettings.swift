@@ -76,56 +76,76 @@ struct ModelsSettings: View {
     /// The provider to show first in previews; the app remembers the
     /// person's own choice.
     var previewSelection: String?
-    @State private var helpers: Helpers?
-    @State private var error: String?
-    @State private var busy = false
-    @State private var brigadePhase: BrigadeUpdates.Phase = .idle
     /// The update's progress to show in previews and the snapshot test.
     var previewPhase: BrigadeUpdates.Phase?
     @AppStorage("modelsProvider") private var stored = ""
 
     var body: some View {
-        Section("Helper Models") {
-            if let h = helpers ?? preview {
-                let groups = Providers.groups(h)
-                let chosen = Providers.selection(stored: previewSelection ?? stored, groups: groups, h)
-                masterSwitch(h)
-                Picker("Provider or engine", selection: Binding(get: { chosen }, set: { stored = $0 })) {
-                    ForEach(groups) { group in
-                        Text(optionTitle(group.title, detail: Providers.onCount(group, h.allowed))).tag(group.id)
-                    }
-                    Divider()
-                    Text(optionTitle("Brigade", detail: BrigadeUpdates.versionSummary(h.tool("brigade"))))
-                        .tag(Providers.brigadeID)
+        let status = store.agentSettings
+        let h = preview ?? status.helpers
+        let busy = preview == nil && status.helpersBusy
+        let error = preview == nil ? status.helperError : nil
+        let groups = Providers.groups(h)
+        let chosen = Providers.selection(stored: previewSelection ?? stored, groups: groups, h)
+        Section {
+            if let h { masterSwitch(h, busy: busy) }
+            Picker("Provider or engine", selection: Binding(get: { chosen }, set: { stored = $0 })) {
+                ForEach(groups) { group in
+                    Text(optionTitle(group.title, detail: Providers.onCount(group, h?.allowed))).tag(group.id)
                 }
-                .pickerStyle(.menu)
-                .disabled(preview != nil)
-                Group {
+                Divider()
+                Text(optionTitle("Brigade", detail: BrigadeUpdates.versionSummary(h?.tool("brigade"))))
+                    .tag(Providers.brigadeID)
+            }
+            .pickerStyle(.menu)
+            .disabled(preview != nil)
+            Group {
+                if let h {
                     if chosen == Providers.brigadeID {
-                        BrigadeDetail(tool: h.tool("brigade"), check: { Task { await load(check: true) } },
-                                      update: updateBrigade, phase: previewPhase ?? brigadePhase, preview: preview != nil)
+                        BrigadeDetail(tool: h.tool("brigade"), check: { refresh(checkBrigade: true) },
+                                      update: { Task { await status.updateBrigade(store.client) } },
+                                      install: {
+                                          stored = Providers.brigadeID
+                                          Task { await status.installBrigade(store.client) }
+                                      },
+                                      phase: previewPhase ?? status.brigadePhase, preview: preview != nil, busy: busy)
                     } else if let group = groups.first(where: { $0.id == chosen }) {
                         ProviderDetail(group: group, helpers: h,
                                        enabled: h.enabled && h.tool("brigade")?.installed == true && !busy && preview == nil,
                                        allowed: { Self.allowed($0, h.allowed) },
                                        setAllowed: { name, on in save(enabled: h.enabled, allowed: Self.toggle(name, on, h)) },
-                                       check: { Task { await load() } }, preview: preview != nil)
+                                       check: { refresh() }, preview: preview != nil, busy: busy)
+                    }
+                } else {
+                    let title = chosen == Providers.brigadeID ? "Brigade" : groups.first { $0.id == chosen }?.title ?? ""
+                    VStack(alignment: .leading, spacing: 4) {
+                        FlowLayout(spacing: 8, lineSpacing: 4) {
+                            Text(title).font(.ui(size: 17, weight: .semibold))
+                            Text(error == nil || busy ? "Checking…" : "Unable to check")
+                                .font(Theme.meta).foregroundStyle(.secondary)
+                        }
+                        if chosen == Providers.brigadeID, let guide = HelperSetup.guide("brigade") {
+                            Text(guide.what).font(Theme.meta).foregroundStyle(.secondary)
+                        }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 8)
-                if let error { ErrorText(error) }
-            } else if let error {
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 8)
+            if let error {
                 ErrorText(error)
-                Button("Check again") { Task { await load() } }
-            } else {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Checking helper models…").foregroundStyle(.secondary)
-                }
+                Button("Check again") { refresh() }.disabled(busy)
+            }
+        } header: {
+            HStack(spacing: 12) {
+                Text("Helper Models")
+                if busy { ProgressView().controlSize(.small) }
             }
         }
-        .task { if preview == nil { await load() } }
+    }
+
+    private func refresh(checkBrigade: Bool = false) {
+        Task { await store.agentSettings.refreshHelpers(store.client, checkBrigade: checkBrigade) }
     }
 
     private func optionTitle(_ title: String, detail: String?) -> String {
@@ -133,7 +153,7 @@ struct ModelsSettings: View {
         return "\(title) · \(detail)"
     }
 
-    private func masterSwitch(_ h: Helpers) -> some View {
+    private func masterSwitch(_ h: Helpers, busy: Bool) -> some View {
         Toggle(isOn: Binding(get: { h.enabled }, set: { save(enabled: $0, allowed: h.allowed ?? []) })) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Allow Claude to use helper models")
@@ -159,49 +179,8 @@ struct ModelsSettings: View {
         return set.count == h.roster.count ? [] : set.sorted()
     }
 
-    /// Reads the helpers; check looks up brigade's newest release first.
-    private func load(check: Bool = false) async {
-        do {
-            helpers = try await check ? store.client.checkBrigade() : store.client.helpers()
-            if check, case .updated = brigadePhase { brigadePhase = .idle }
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
-
-    /// Runs brigade's update and shows the roster after it.
-    private func updateBrigade() {
-        brigadePhase = .updating
-        Task {
-            do {
-                let r = try await store.client.updateBrigade()
-                helpers = r.helpers
-                if let e = r.error {
-                    brigadePhase = .failed(error: e, output: r.output ?? "", command: r.command ?? "")
-                } else if !r.ran {
-                    brigadePhase = .idle
-                } else {
-                    brigadePhase = .updated(r.version ?? "")
-                }
-            } catch {
-                brigadePhase = .failed(error: error.localizedDescription, output: "",
-                                       command: helpers?.tool("brigade")?.latest?.command ?? "")
-            }
-        }
-    }
-
     private func save(enabled: Bool, allowed: [String]) {
-        busy = true
-        Task {
-            do {
-                helpers = try await store.client.setHelpers(enabled: enabled, allowed: allowed)
-                error = nil
-            } catch {
-                self.error = error.localizedDescription
-            }
-            busy = false
-        }
+        Task { await store.agentSettings.saveHelpers(enabled: enabled, allowed: allowed, client: store.client) }
     }
 }
 
@@ -307,9 +286,9 @@ enum Providers {
         ("agy", "Antigravity (Google)", "agy"),
     ]
 
-    static func groups(_ h: Helpers) -> [ProviderGroup] {
+    static func groups(_ h: Helpers?) -> [ProviderGroup] {
         var out = known.map { ProviderGroup(id: $0.id, title: $0.title, tool: $0.tool, models: []) }
-        for a in h.roster {
+        for a in h?.roster ?? [] {
             let key = (a.harness.nonEmpty ?? a.product ?? "other").lowercased()
             if let i = out.firstIndex(where: { $0.id == key || ($0.id == "agy" && key == "antigravity") }) {
                 out[i].models.append(a)
@@ -346,8 +325,9 @@ enum Providers {
     /// The provider to show: the remembered one when it is still listed,
     /// else brigade when it needs attention, else the first provider with
     /// a problem, else Claude.
-    static func selection(stored: String, groups: [ProviderGroup], _ h: Helpers) -> String {
+    static func selection(stored: String, groups: [ProviderGroup], _ h: Helpers?) -> String {
         if stored == brigadeID || groups.contains(where: { $0.id == stored }) { return stored }
+        guard let h else { return brigadeID }
         if brigadeDot(h) == .warn { return brigadeID }
         return groups.first { dot($0, h) == .warn }?.id ?? "claude"
     }
@@ -369,6 +349,7 @@ struct SetupBox: View {
     let tool: HelperTool
     let check: () -> Void
     var preview = false
+    var busy = false
 
     var body: some View {
         let guide = HelperSetup.guide(tool.name)
@@ -383,7 +364,7 @@ struct SetupBox: View {
                         SwiftUI.Link("Documentation", destination: url).font(Theme.meta)
                     }
                     Spacer()
-                    Button("Check again", action: check).controlSize(.small).disabled(preview)
+                    Button("Check again", action: check).controlSize(.small).disabled(preview || busy)
                 }
             }
             .padding(12)
@@ -401,6 +382,7 @@ struct ProviderDetail: View {
     let setAllowed: (String, Bool) -> Void
     let check: () -> Void
     var preview = false
+    var busy = false
 
     var body: some View {
         let tool = group.tool.flatMap { helpers.tool($0) }
@@ -416,11 +398,13 @@ struct ProviderDetail: View {
                 }
                 Text(subtitle(tool)).font(Theme.meta).foregroundStyle(.secondary)
             }
-            if let tool { SetupBox(tool: tool, check: check, preview: preview) }
+            if let tool { SetupBox(tool: tool, check: check, preview: preview, busy: busy) }
             if helpers.tool("brigade")?.installed != true {
                 Text("Choose Brigade in the menu for installation instructions.").foregroundStyle(.secondary)
             } else if group.models.isEmpty {
-                Text(helpers.error ?? "Brigade offers no models here yet.").foregroundStyle(.secondary)
+                if helpers.error == nil {
+                    Text("Brigade offers no models here yet.").foregroundStyle(.secondary)
+                }
             } else {
                 RosterRows(roster: group.models, enabled: enabled, allowed: allowed, setAllowed: setAllowed)
                 Text("Cost is Brigade's rough estimate per task.").font(Theme.meta).foregroundStyle(.secondary)
@@ -449,8 +433,10 @@ struct BrigadeDetail: View {
     let tool: HelperTool?
     let check: () -> Void
     var update: () -> Void = {}
+    var install: () -> Void = {}
     var phase: BrigadeUpdates.Phase = .idle
     var preview = false
+    var busy = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -469,7 +455,23 @@ struct BrigadeDetail: View {
             }
             if let tool {
                 let state = BrigadeUpdates.state(tool, phase)
-                SetupBox(tool: tool, check: check, preview: preview)
+                if !tool.installed {
+                    FlowLayout(spacing: 8, lineSpacing: 6) {
+                        if case .installing = phase {
+                            ProgressView().controlSize(.small)
+                            Text("Installing…").foregroundStyle(.secondary)
+                        } else {
+                            Button("Install Brigade", action: install)
+                                .buttonStyle(LasagnaButton(kind: .primary))
+                                .disabled(preview || busy)
+                        }
+                        Button("Check again", action: check).disabled(preview || busy)
+                        Link("Documentation", destination: URL(string: "https://github.com/sddamico/brigade")!)
+                    }
+                    Text("Uses mise if available, otherwise downloads from GitHub.").font(Theme.meta).foregroundStyle(.secondary)
+                } else {
+                    SetupBox(tool: tool, check: check, preview: preview, busy: busy)
+                }
                 switch state {
                 case .none, .upToDate:
                     if HelperSetup.ok(tool) {
@@ -479,11 +481,13 @@ struct BrigadeDetail: View {
                             } else {
                                 Text("Ready.").foregroundStyle(.secondary)
                             }
-                            Button("Check again", action: check).controlSize(.small).disabled(preview)
+                            Button("Check again", action: check).controlSize(.small).disabled(preview || busy)
                         }
                     }
+                case .installing:
+                    EmptyView()
                 default:
-                    BrigadeUpdateBox(state: state, check: check, update: update, preview: preview)
+                    BrigadeUpdateBox(state: state, check: check, update: update, preview: preview, busy: busy)
                 }
             }
         }
@@ -497,6 +501,9 @@ enum BrigadeUpdates {
     /// The Update button's progress.
     enum Phase: Hashable {
         case idle
+        case installing
+        case installed(String)
+        case installFailed(error: String, output: String)
         case updating
         case updated(String)
         case failed(error: String, output: String, command: String)
@@ -505,6 +512,9 @@ enum BrigadeUpdates {
     enum State: Hashable {
         /// No newer release known, or the version can't be read.
         case none
+        case installing
+        case installed(String)
+        case installFailed(error: String, output: String)
         case upToDate(String)
         /// A newer release: the Update button when auto, else the command
         /// to copy.
@@ -528,6 +538,9 @@ enum BrigadeUpdates {
 
     static func state(_ t: HelperTool, _ phase: Phase) -> State {
         switch phase {
+        case .installing: return .installing
+        case let .installed(v): return .installed(v)
+        case let .installFailed(e, o): return .installFailed(error: e, output: o)
         case .updating: return .updating(t.latest?.version ?? "")
         case let .updated(v): return .updated(v)
         case let .failed(e, o, c): return .failed(error: e, output: o, command: c)
@@ -559,11 +572,26 @@ struct BrigadeUpdateBox: View {
     let check: () -> Void
     let update: () -> Void
     var preview = false
+    var busy = false
     @State private var open = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             switch state {
+            case .installing:
+                EmptyView()
+            case .installed(let version):
+                Label(version.isEmpty ? "Brigade installed" : "Brigade \(version) installed", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(Palette.success)
+            case .installFailed(let error, let output):
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Couldn't install Brigade", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(Palette.warning)
+                    Text(error).font(Theme.meta).foregroundStyle(.secondary).textSelection(.enabled)
+                    if !output.isEmpty {
+                        Text(output).font(Theme.mono).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                }
             case let .available(latest, installed, notes, auto, command):
                 FlowLayout(spacing: 8) {
                     Label {
@@ -572,9 +600,9 @@ struct BrigadeUpdateBox: View {
                         Image(systemName: "arrow.up.circle.fill").foregroundStyle(Palette.accent)
                     }
                     Text("You have \(installed)").foregroundStyle(.secondary)
-                    Button("Check again", action: check).controlSize(.small).disabled(preview)
+                    Button("Check again", action: check).controlSize(.small).disabled(preview || busy)
                     if auto {
-                        Button("Update", action: update).buttonStyle(LasagnaButton(kind: .primary)).disabled(preview)
+                        Button("Update", action: update).buttonStyle(LasagnaButton(kind: .primary)).disabled(preview || busy)
                     }
                 }
                 if !notes.isEmpty {
@@ -610,7 +638,7 @@ struct BrigadeUpdateBox: View {
                     } icon: {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.success)
                     }
-                    Button("Check again", action: check).controlSize(.small).disabled(preview)
+                    Button("Check again", action: check).controlSize(.small).disabled(preview || busy)
                 }
                 Text("The helper roster has been refreshed.").font(Theme.meta).foregroundStyle(.secondary)
             case let .failed(error, output, command):
@@ -620,8 +648,8 @@ struct BrigadeUpdateBox: View {
                     } icon: {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.warning)
                     }
-                    Button("Check again", action: check).controlSize(.small).disabled(preview)
-                    Button("Try again", action: update).controlSize(.small).disabled(preview)
+                    Button("Check again", action: check).controlSize(.small).disabled(preview || busy)
+                    Button("Try again", action: update).controlSize(.small).disabled(preview || busy)
                 }
                 Text(error).font(Theme.meta).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if !output.isEmpty {

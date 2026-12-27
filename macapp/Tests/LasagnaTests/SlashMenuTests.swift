@@ -30,4 +30,12 @@ final class SlashMenuTests: XCTestCase {
         XCTAssertFalse(SlashMenu.opensTerminal("what does /model do?", commands: list))
         XCTAssertTrue(SlashMenu.opensTerminal("/mcp", commands: []))
     }
+
+    func testNativeCommandSyntaxSeparatesCommandsFromPaths() {
+        XCTAssertTrue(SlashMenu.isCommand(" /model "))
+        XCTAssertTrue(SlashMenu.isCommand("/Plugin:do_this\targument"))
+        XCTAssertFalse(SlashMenu.isCommand("/Users/me/project"))
+        XCTAssertFalse(SlashMenu.isCommand("/.config"))
+        XCTAssertFalse(SlashMenu.isCommand("run /model"))
+    }
 }

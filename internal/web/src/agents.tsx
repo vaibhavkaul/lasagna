@@ -6,6 +6,7 @@ import { agentName, agentReady, agentStatus, compactAgentName, selectedAgent, ty
 const legacy: Agents = { default: 'claude', agents: [{ id: 'claude', name: 'Claude Code', installed: true, sign_in: 'unknown', chat: true }] };
 
 type Discovery = { node: string; list: Agents | null; error: string; legacy: boolean };
+const agentSnapshots = new Map<string, Agents>();
 
 export function useAgents(node: string) {
   const [data, setData] = useState<Discovery | null>(null);
@@ -13,20 +14,27 @@ export function useAgents(node: string) {
   useEffect(() => {
     let gone = false;
     api('/agents' + (node ? '?node=' + enc(node) : '')).then((list) => {
-      if (!gone) setData({ node, list, error: '', legacy: false });
+      if (gone) return;
+      if (!Array.isArray(list?.agents)) throw new Error('Invalid agent list');
+      agentSnapshots.set(node, list);
+      setData({ node, list, error: '', legacy: false });
     }).catch((err) => {
       if (gone) return;
-      if (err instanceof HttpError && err.status === 404) setData({ node, list: legacy, error: '', legacy: true });
-      else setData({ node, list: null, error: 'Could not check agents on this machine.', legacy: false });
+      const cached = agentSnapshots.get(node);
+      if (!cached && err instanceof HttpError && err.status === 404) setData({ node, list: legacy, error: '', legacy: true });
+      else setData({ node, list: cached || null, error: 'Could not check agents on this machine.', legacy: false });
     });
     return () => { gone = true; };
   }, [node, refreshes]);
   const discovery = data?.node === node ? data : null;
   return {
-    list: discovery?.list || null, error: discovery?.error || '', legacy: !!discovery?.legacy,
+    list: discovery?.list || agentSnapshots.get(node) || null, error: discovery?.error || '', legacy: !!discovery?.legacy,
     loading: !discovery,
     refresh: () => { setData(null); setRefreshes((n) => n + 1); },
-    update: (list: Agents) => setData({ node, list, error: '', legacy: false }),
+    update: (list: Agents) => {
+      agentSnapshots.set(node, list);
+      setData({ node, list, error: '', legacy: false });
+    },
   };
 }
 
@@ -112,14 +120,14 @@ export function AgentSettings({ host }: { host: string }) {
   const discovery = useAgents('');
   const [choice, setChoice] = useState('');
   const [busy, run] = useAction();
-  const value = choice || discovery.list?.default || '';
+  const value = discovery.legacy ? '' : choice || discovery.list?.default || '';
   const save = () => run(async () => {
     const list = await api('/agents', { method: 'PUT', body: { default: value } });
     discovery.update(list);
     setChoice('');
   });
   const machine = host === 'This Mac' ? 'this Mac' : 'this machine';
-  const agents = discovery.list?.agents || [];
+  const agents = discovery.legacy ? [] : discovery.list?.agents || [];
   return (
     <Fragment>
       <section class="set-sub" aria-labelledby="pref-agent-default-title">
@@ -129,11 +137,11 @@ export function AgentSettings({ host }: { host: string }) {
             <label for="settings-agent">Default agent</label>
             <select id="settings-agent" class="field" value={value}
               disabled={busy || !discovery.list || discovery.legacy} onChange={(e: any) => setChoice(e.currentTarget.value)}>
-              {!discovery.list && <option value="">{discovery.loading ? 'Checking agents…' : 'Agents unavailable'}</option>}
-              {discovery.list && !agents.some(a => a.id === value) && <option value={value}>{agentName(value)}</option>}
+              {(!discovery.list || discovery.legacy) && <option value="">{discovery.loading ? 'Checking agents…' : 'Agents unavailable'}</option>}
+              {discovery.list && !discovery.legacy && !agents.some(a => a.id === value) && <option value={value}>{agentName(value)}</option>}
               {agents.map(a => <option key={a.id} value={a.id} disabled={!a.installed}>{optionLabel(a)}</option>)}
             </select>
-            <button class="btn" disabled={busy || discovery.legacy || value === discovery.list?.default || !agentReady(selectedAgent(discovery.list, value))}
+            <button class="btn" disabled={busy || discovery.loading || discovery.legacy || value === discovery.list?.default || !agentReady(selectedAgent(discovery.list, value))}
               onClick={save}>Save default</button>
           </div>
           <div class="small muted">Choose another agent in New Work to override the default. Existing conversations keep their agent.</div>
@@ -142,15 +150,16 @@ export function AgentSettings({ host }: { host: string }) {
       <section class="set-sub" aria-labelledby="pref-agent-availability-title">
         <div class="pref-agent-heading">
           <h4 id="pref-agent-availability-title" class="pref-section-title">Agent availability</h4>
-          {discovery.loading && <span class="spin" aria-hidden="true" />}
+          {discovery.loading && <span class="small muted" role="status">Checking…{discovery.list ? ' Showing the last check.' : ''}</span>}
           <button type="button" class="btn quiet" disabled={busy || discovery.loading} onClick={discovery.refresh}>Refresh</button>
         </div>
         <div class="pref-agent-card" aria-busy={discovery.loading}>
           {agents.length > 0 && <ul class="pref-agent-list">{agents.map(agent =>
             <AgentAvailability key={agent.id} agent={agent} isDefault={agent.id === discovery.list?.default} machine={machine} />)}</ul>}
-          {discovery.error && <p class="pref-agent-message c-danger" role="status">{discovery.error}</p>}
+          {discovery.error && <p class="pref-agent-message c-danger" role="status">{discovery.error}{discovery.list ? ' Showing the last check.' : ''}</p>}
           {discovery.legacy && <p class="pref-agent-message muted" role="status">Update Lasagna on this machine to choose other agents.</p>}
-          {!agents.length && !discovery.error && <p class="pref-agent-message muted" role="status">{discovery.loading ? 'Checking installed agents…' : 'No agents found.'}</p>}
+          {!agents.length && !discovery.loading && !discovery.error && !discovery.legacy &&
+            <p class="pref-agent-message muted" role="status">No agents found.</p>}
         </div>
       </section>
     </Fragment>

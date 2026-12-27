@@ -309,6 +309,7 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
 .bubble-row > div { max-width: 80%; min-width: 0; }
 .bubble { background: var(--raised); border-radius: 16px; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
 .bubble-row > div > .bubble { width: fit-content; max-width: 100%; margin-left: auto; }
+.native-echo-status { display: flex; align-items: center; justify-content: flex-end; gap: 4px; text-align: right; overflow-wrap: anywhere; }
 .imgs { display: flex; gap: 6px; justify-content: flex-end; margin-bottom: 6px; }
 .imgs span { width: 64px; height: 48px; border-radius: 8px; background: var(--raised); border: 1px solid var(--border); display: grid; place-items: center; color: var(--muted); }
 

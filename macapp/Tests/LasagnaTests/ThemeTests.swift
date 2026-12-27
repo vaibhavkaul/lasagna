@@ -22,11 +22,16 @@ final class ThemeTests: XCTestCase {
         let a = ThemeFixture.info
         XCTAssertEqual(a.mode, "system")
         XCTAssertEqual(a.themes?.map(\.name).first, "Lasagna")
-        XCTAssertEqual(a.themes?.count, 13)
+        XCTAssertEqual(a.themes?.count, 14)
         let win95 = try XCTUnwrap(a.themes?.first { $0.id == "win95" })
         XCTAssertEqual(win95.bevel, true)
         XCTAssertEqual(win95.light.colors["title_bg"], "#000080")
         XCTAssertEqual(win95.dark.ansi?.count, 16)
+        let nyc = try XCTUnwrap(a.themes?.first { $0.id == "nyc" })
+        XCTAssertEqual(nyc.name, "NyC")
+        XCTAssertEqual(nyc.light.colors["canvas"], "#fcfbf7")
+        XCTAssertEqual(nyc.dark.colors["sel_bg"], "#ffdd14")
+        XCTAssertEqual(nyc.dark.ansi?.count, 16)
     }
 
     @MainActor

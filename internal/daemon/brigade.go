@@ -12,20 +12,19 @@ import (
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/helpers"
+	"github.com/vaibhavkaul/lasagna/internal/release"
 )
 
-// brigade updates. brigade is a CLI each person installs themselves, and
-// its releases change the models on offer. The daemon looks up brigade's
+// Brigade's releases change the models on offer. The daemon looks up its
 // newest release once a day (and when Settings > Models' Check again is
 // pressed), keeps the answer in brigade-latest.json, and GET /helpers
 // shows it on the brigade tool. POST /helpers/brigade/update runs the
-// update when brigade came from mise or cargo; otherwise it only says
-// what to run.
+// update when brigade came from mise or cargo. New installs can also use a release binary.
 
 // brigadeCheckEvery is how often the daemon looks up brigade's releases.
 const brigadeCheckEvery = 24 * time.Hour
 
-// brigadeUpdateTimeout bounds an update: cargo builds brigade from source.
+// brigadeUpdateTimeout bounds an install or update, including cargo builds.
 const brigadeUpdateTimeout = 15 * time.Minute
 
 // brigadeCache is brigade-latest.json: brigade's releases, newest first,
@@ -137,6 +136,45 @@ func (c *rosterCache) forget() {
 	c.mu.Unlock()
 }
 
+// InstallBrigade installs Brigade on this machine if it is missing.
+func (s *Server) InstallBrigade(ctx context.Context) api.HelperUpdate {
+	st := s.brigade()
+	if !st.updating.TryLock() {
+		return api.HelperUpdate{Error: "a brigade install or update is already in progress", Helpers: s.HelpersStatus()}
+	}
+	defer st.updating.Unlock()
+	f := helperFinder()
+	if f.BrigadePath() != "" {
+		h := s.HelpersStatus()
+		return api.HelperUpdate{Version: findTool(h.Tools, helpers.Brigade).Version, Helpers: h}
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), brigadeUpdateTimeout)
+	defer cancel()
+	command, out, ran, err := f.InstallBrigade(ctx)
+	if ran {
+		s.rosterCache().forget()
+	}
+	res := api.HelperUpdate{Ran: ran, Command: command, Helpers: s.HelpersStatus()}
+	brigade := findTool(res.Helpers.Tools, helpers.Brigade)
+	res.Version = brigade.Version
+	_, validVersion := release.Parse(res.Version)
+	switch {
+	case err != nil:
+		res.Error = err.Error()
+		if command != "" {
+			res.Error = res.Command + ": " + res.Error
+		}
+	case !brigade.Installed:
+		res.Error = "the install finished, but brigade could not be found on PATH"
+	case !validVersion:
+		res.Error = "the install finished, but brigade --version did not report a version"
+	}
+	if res.Error != "" {
+		res.Output = helpers.Tail(out, 20)
+	}
+	return res
+}
+
 // UpdateBrigade updates brigade to its newest release when it came from
 // mise or cargo, then reads its roster again so new models show without a
 // restart. For any other install it runs nothing and returns the command
@@ -144,7 +182,7 @@ func (c *rosterCache) forget() {
 func (s *Server) UpdateBrigade(ctx context.Context) api.HelperUpdate {
 	st := s.brigade()
 	if !st.updating.TryLock() {
-		return api.HelperUpdate{Error: "brigade is already being updated", Helpers: s.HelpersStatus()}
+		return api.HelperUpdate{Error: "a brigade install or update is already in progress", Helpers: s.HelpersStatus()}
 	}
 	defer st.updating.Unlock()
 	f := helperFinder()
@@ -191,8 +229,7 @@ func findTool(tools []api.HelperTool, name string) api.HelperTool {
 	return api.HelperTool{Name: name}
 }
 
-// brigadeRoutes are POST /helpers/brigade/check (Check again) and POST
-// /helpers/brigade/update.
+// brigadeRoutes registers endpoints to check, install and update Brigade.
 func (s *Server) brigadeRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("POST /helpers/brigade/check", guard(func(w http.ResponseWriter, _ *http.Request) {
 		_ = s.CheckBrigade()
@@ -200,5 +237,8 @@ func (s *Server) brigadeRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) 
 	}))
 	mux.HandleFunc("POST /helpers/brigade/update", guard(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.UpdateBrigade(r.Context()))
+	}))
+	mux.HandleFunc("POST /helpers/brigade/install", guard(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.InstallBrigade(r.Context()))
 	}))
 }

@@ -3,7 +3,7 @@
 // right; on a phone, a works list and then a work's chat. Served by the
 // daemon, bundled by cmd/webbuild into internal/web/dist.
 import { h, render, Fragment } from 'preact';
-import { useState, useEffect, useRef, useMemo, useCallback } from 'preact/hooks';
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'preact/hooks';
 import { Terminal } from '@xterm/xterm';
 import {
   ls, setSignedOut, HttpError, api, enc, safeHref, wpath, wsURL, isPhone, usePhone, isWide, when, ago, took, since, useNow, plural, useAction,
@@ -21,7 +21,7 @@ import {
   PairTabs, PairTab, PairChatCard, MentionList, PairPicker, PairFace, mentionsFor, pairBlocker, pairPeople, startPair, endPair,
   askPair, unreadFor, type Pairing,
 } from './pairing';
-import { viewportFrame, mentionQuery, mentionRoute, mergePairItem, markdown, firstName, hasProfile, prStacks, nativeEchoAfter, reconcileNativeEchoes, type NativeEcho } from './logic';
+import { viewportFrame, mentionQuery, mentionRoute, mergePairItem, markdown, firstName, hasProfile, prStacks, isNativeSlashCommand, nativeEchoAfter, reconcileNativeEchoes, resolveNativeOutbox, type NativeEcho, type NativeOutboxStatus } from './logic';
 import { AgentPicker, useAgents } from './agents';
 import { activityLabel, agentName, agentReady, awaitsCodexConversation, belongsToNativeChat, compactAgentName, hasNativeChat, isClaude, selectedAgent, showTerminal } from './agent-selection';
 
@@ -893,7 +893,6 @@ const ChatItem = memo(function ChatItem({ it, now, bx, w, tms, onReply }: { it: 
           {it.images > 0 && <div class="imgs">{Array.from({ length: it.images }).map((_, i) => <span key={i}>▧</span>)}</div>}
           {it.text && <div class="bubble">{it.text}</div>}
           {it.truncated && <div class="faint small" style="text-align:right">{CUT_SHORT}</div>}
-          {it.pendingStatus && <div class="faint small" style="text-align:right" role="status">{it.pendingStatus}</div>}
         </div></div>
       );
     case 'assistant': return <AssistantItem it={it} w={w} tms={tms} />;
@@ -920,9 +919,59 @@ const ChatItem = memo(function ChatItem({ it, now, bx, w, tms, onReply }: { it: 
   return null;
 });
 
-function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onRetry, onDiff, onTerminal, tms, onReply, pending = [] }: {
+async function nativeOutbox(work: string, id: string, method?: 'DELETE'): Promise<NativeOutboxStatus> {
+  try {
+    return await api(wpath(work) + '/outbox/' + enc(id), { method });
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 404) return { state: 'unknown' };
+    throw e;
+  }
+}
+
+function NativeOutboxPoll({ work, id, onStatus }: {
+  work: string; id: string; onStatus: (status: NativeOutboxStatus) => void;
+}) {
+  const update = useRef(onStatus);
+  update.current = onStatus;
+  useEffect(() => {
+    let stopped = false;
+    let timer = setTimeout(poll, 2000);
+    async function poll() {
+      try {
+        const status = await nativeOutbox(work, id);
+        if (stopped) return;
+        if (status.state !== 'queued') {
+          update.current(status);
+          return;
+        }
+      } catch {
+        // A temporary connection failure leaves the daemon's queue intact.
+      }
+      if (!stopped) timer = setTimeout(poll, 2000);
+    }
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [work, id]);
+  return null;
+}
+
+function NativePendingBubble({ echo, onCancel }: { echo: NativeEcho; onCancel?: () => Promise<void> }) {
+  const [busy, run] = useAction();
+  return <div class="bubble-row"><div>
+    <div class="bubble">{echo.text}</div>
+    <div class="native-echo-status">
+      <span class={echo.notice ? 'small c-danger' : 'small muted'} role="status">
+        {echo.notice || (echo.queued ? 'Queued' : echo.expiresAt ? 'Sent' : 'Sending…')}
+      </span>
+      {echo.queued && <button class="btn quiet" aria-label="Cancel queued message" disabled={!onCancel || busy}
+        onClick={() => onCancel && run(onCancel)}>Cancel</button>}
+    </div>
+  </div></div>;
+}
+
+function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onRetry, onDiff, onTerminal, tms, onReply, pending = [], onCancelPending }: {
   w: Work; thread?: Thread; boxAct: any; since?: number; onOlder: (cursor: string) => void;
   onRetry?: () => void; onDiff: () => void; onTerminal: () => void; tms: any[] | null; onReply: (text: string) => void; pending?: NativeEcho[];
+  onCancelPending?: (echo: NativeEcho) => Promise<void>;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const bottom = useRef(true);
@@ -1024,8 +1073,8 @@ function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onRetry, onDi
             {changes[it.id] && Use.showsChanges(use, w) && <ChangesCard files={changes[it.id]} folder={w.folder} onDiff={onDiff} ro={!!w.offline} />}
           </Fragment>
         ))}
-        {pending.map((echo) => <ChatItem key={'native-echo:' + echo.id}
-          it={{ kind: 'user', text: echo.text, pendingStatus: echo.expiresAt ? 'Sent' : 'Sending…' }} now={0} bx={bx} />)}
+        {pending.map((echo) => <NativePendingBubble key={echo.id} echo={echo}
+          onCancel={onCancelPending ? () => onCancelPending(echo) : undefined} />)}
         {isWorking && thread?.loaded && !w.offline && <WorkingLine at={lastUser?.at ? Date.parse(lastUser.at) : lastActive ? lastActive * 1000 : 0} now={now} act={bx.act} />}
       </div>
       {unseen && <button class="btn" style="position:sticky;bottom:10px;left:50%;transform:translateX(-50%);box-shadow:var(--shadow)"
@@ -1311,7 +1360,8 @@ function QueuedCard({ w, onStart }: { w: Work; onStart: () => void }) {
 
 // Claude Code's own commands, for a daemon too old to list them (the
 // daemon's list, internal/commands/builtins.go, is the one kept current).
-const BUILTINS: any[] = ([
+type SlashCommand = { name: string; description?: string; source?: string; interactive?: boolean };
+const BUILTINS: SlashCommand[] = ([
   ['add-dir', 'Add a working directory', false], ['agents', 'Manage subagents', true],
   ['clear', 'Clear the conversation and start fresh', false], ['compact', 'Summarise the conversation to free up context', false],
   ['config', 'Open settings', true], ['context', "Show what's using the context window", true],
@@ -1328,10 +1378,10 @@ const BUILTINS: any[] = ([
   ['todos', 'Show the to-do list', true], ['usage', 'Show plan usage and limits', true],
 ] as [string, string, boolean][]).map(([name, description, interactive]) => ({ name, description, source: 'built-in', interactive }));
 
-function slashMatches(q: string, cmds: any[]) {
+function slashMatches(q: string, cmds: SlashCommand[]) {
   const s = q.toLowerCase();
   if (!s) return cmds.slice().sort((a, b) => a.name.localeCompare(b.name));
-  const tier = (c: any) => {
+  const tier = (c: SlashCommand) => {
     const n = c.name.toLowerCase();
     if (n.startsWith(s)) return 0;
     if (n.includes(':') && (n.split(':').pop() || '').startsWith(s)) return 1;
@@ -1339,8 +1389,41 @@ function slashMatches(q: string, cmds: any[]) {
     if (s.length >= 3 && (c.description || '').toLowerCase().includes(s)) return 3;
     return -1;
   };
-  return cmds.map((c) => [c, tier(c)] as [any, number]).filter(([, t]) => t >= 0)
+  return cmds.map((c) => [c, tier(c)] as const).filter(([, t]) => t >= 0)
     .sort((a, b) => a[1] - b[1] || a[0].name.length - b[0].name.length || a[0].name.localeCompare(b[0].name)).map(([c]) => c);
+}
+
+function useSlashMenu(q: string | undefined, cmds: SlashCommand[], choose: (command: SlashCommand) => void, close: () => void) {
+  const [pick, setPick] = useState(0);
+  const found = q === undefined ? [] : slashMatches(q, cmds).slice(0, 40);
+  const matches = found.length === 1 && found[0].name === q ? [] : found;
+  const selected = Math.min(pick, matches.length - 1);
+  useEffect(() => setPick(0), [q]);
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (!matches.length) return false;
+    switch (e.key) {
+      case 'ArrowDown': e.preventDefault(); setPick((selected + 1) % matches.length); return true;
+      case 'ArrowUp': e.preventDefault(); setPick((selected - 1 + matches.length) % matches.length); return true;
+      case 'Tab':
+      case 'Enter':
+        if (e.key === 'Enter' && e.shiftKey) return false;
+        e.preventDefault(); choose(matches[selected]); return true;
+      case 'Escape': e.preventDefault(); close(); return true;
+      default: return false;
+    }
+  };
+  const menu = matches.length > 0 && (
+    <div class="pop slash" role="listbox" aria-label="Commands">
+      {matches.map((c, i) => (
+        <button key={c.name} class={i === selected ? 'on' : ''} role="option" aria-selected={i === selected}
+          onMouseDown={(e: MouseEvent) => e.preventDefault()} onClick={() => choose(c)}>
+          <span class="name">/{c.name}</span><span class="desc">{c.description}</span>
+          {c.interactive && <span class="term" title="Opens its own screen: the terminal shows after sending it">▣ terminal</span>}<span class="src">{c.source}</span>
+        </button>
+      ))}
+    </div>
+  );
+  return { menu, onKeyDown };
 }
 
 // A chip under the composer that opens a menu (the model or the mode).
@@ -1425,7 +1508,7 @@ async function attachToDraft(w: Work, draft: string, file: File, index: number) 
 
 function NativeComposer({ w, session, live, chatReady, last, onTerminal, onSend, onSendFinished }: {
   w: Work; session: string; live: boolean; chatReady: boolean; last?: string; onTerminal: () => void;
-  onSend: (text: string) => number; onSendFinished: (id: number, sent: boolean) => void;
+  onSend: (text: string) => number; onSendFinished: (id: number, sent: boolean, queued?: string) => void;
 }) {
   const draftKey = 'native-draft.' + JSON.stringify([w.id, session]);
   const [text, setText] = useState(() => ls.get(draftKey));
@@ -1433,14 +1516,34 @@ function NativeComposer({ w, session, live, chatReady, last, onTerminal, onSend,
   const [busy, run] = useAction();
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [cmds, setCmds] = useState<SlashCommand[]>([]);
+  const [closedFor, setClosedFor] = useState<string | null>(null);
   const ta = useRef<HTMLTextAreaElement>(null);
+  const mounted = useRef(false);
   const tap = useMemo(() => tapFocus(() => ta.current), []);
   const canSend = live && !!session && chatReady && !busy && !!text.trim();
   const canAttach = live && !!session && !busy;
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  useEffect(() => {
+    if (!live || !session) return;
+    let active = true;
+    api(wpath(w.id) + '/commands').then((list) => {
+      if (active) setCmds(Array.isArray(list) ? list : []);
+    }).catch(() => { if (active) setCmds([]); });
+    return () => { active = false; };
+  }, [w.id, session, live]);
   const saveDraft = (value: string) => {
     setText(value);
     if (value) ls.set(draftKey, value); else ls.del(draftKey);
   };
+  const q = !live || !session || busy || closedFor === text ? undefined : /^\/([^\s]*)$/.exec(text.trimStart())?.[1];
+  const slash = useSlashMenu(q, cmds, (command) => {
+    saveDraft('/' + command.name + ' ');
+    setTimeout(() => ta.current?.focus({ preventScroll: true }));
+  }, () => setClosedFor(text));
   const upload = (files: File[]) => {
     const attachments = attachable(files);
     if (!canAttach || !attachments.length) return;
@@ -1464,14 +1567,19 @@ function NativeComposer({ w, session, live, chatReady, last, onTerminal, onSend,
     run(async () => {
       setError('');
       setSending(true);
-      const echo = onSend(text);
+      const command = isNativeSlashCommand(text);
+      const echo = command ? undefined : onSend(text);
       try {
-        await api(wpath(w.id) + '/send', { method: 'POST', body: { native_chat: true, agent_session_id: session, text, enter: true } });
-        onSendFinished(echo, true);
+        const response = await api(wpath(w.id) + '/send', {
+          method: 'POST', body: { native_chat: true, queue_if_busy: !command, agent_session_id: session, text, enter: true },
+        });
+        const terminal = response?.terminal === true;
+        if (echo !== undefined) onSendFinished(echo, !terminal, response?.queued);
         if (ls.get(draftKey) === text) ls.del(draftKey);
         setText((current) => current === text ? '' : current);
+        if (terminal && mounted.current) onTerminal();
       } catch (e) {
-        onSendFinished(echo, false);
+        if (echo !== undefined) onSendFinished(echo, false);
         setError(e instanceof Error ? e.message : 'Could not send this message.');
       } finally {
         setSending(false);
@@ -1484,18 +1592,20 @@ function NativeComposer({ w, session, live, chatReady, last, onTerminal, onSend,
       e.preventDefault();
       upload(Array.from(e.dataTransfer?.files || []));
     }}>
+      {slash.menu}
       <label for="composer" class="sr">Message to {agentName(w.agent)}</label>
       <textarea id="composer" ref={ta} rows={2} value={sending ? '' : text} disabled={!session} readOnly={sending || uploading}
         placeholder={session ? 'Message ' + agentName(w.agent) : 'Finish setup in Terminal'} enterkeyhint={isPhone() ? 'enter' : 'send'}
         {...tap}
-        onInput={(e: Event) => saveDraft((e.currentTarget as HTMLTextAreaElement).value)}
+        onInput={(e: Event) => { setClosedFor(null); saveDraft((e.currentTarget as HTMLTextAreaElement).value); }}
         onPaste={(e: ClipboardEvent) => {
           const files = Array.from(e.clipboardData?.files || []);
           if (files.length || uploading || sending) e.preventDefault();
           if (files.length) upload(files);
         }}
-        onKeyDown={(e: any) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !isPhone() && !composing(e)) {
+        onKeyDown={(e: KeyboardEvent) => {
+          if (composing(e) || slash.onKeyDown(e)) return;
+          if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !isPhone()) {
             e.preventDefault();
             if (!e.repeat) send();
           }
@@ -1530,8 +1640,7 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
   const [focus, setFocus] = useState(false);
   const [busy, run] = useAction();
   const [uploading, setUploading] = useState(false);
-  const [cmds, setCmds] = useState<any[]>(BUILTINS);
-  const [pick, setPick] = useState(0);
+  const [cmds, setCmds] = useState<SlashCommand[]>(BUILTINS);
   const [st, setSt] = useState<{ model?: string; mode?: string }>({});
   const [pop, setPop] = useState<'' | 'model' | 'mode'>('');
   const [switching, setSwitching] = useState(false);
@@ -1562,10 +1671,10 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
   useEffect(() => { if (!w.offline && !switching) loadState(); }, [w.id, w.status]);
 
   const q = disabled || closedFor === text ? undefined : /^\/([^\s]*)$/.exec(text)?.[1];
-  const found = q !== undefined ? slashMatches(q, cmds).slice(0, 40) : [];
-  // Typed in full already: nothing left to complete.
-  const matches = found.length === 1 && found[0].name === q ? [] : found;
-  useEffect(() => setPick(0), [q]);
+  const slash = useSlashMenu(q, cmds, (command) => {
+    setText('/' + command.name + ' ');
+    setTimeout(() => ta.current?.focus());
+  }, () => setClosedFor(text));
   // The @ list: teammates to ask, the pair first. Only this machine's
   // works can ask them.
   const mq = disabled || closedFor === text ? null : mentionQuery(text);
@@ -1639,7 +1748,6 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
     setSwitching(false);
     loadState();
   };
-  const choose = (c: any) => { setText('/' + c.name + ' '); setTimeout(() => ta.current?.focus()); };
   const statusLine = w.offline ? 'Offline' : working(w) ? 'Claude is working' : w.status === 'needs_input' ? 'Claude is waiting on you'
     : w.status === 'ended' ? 'Agent ended' : w.status === 'queued' ? 'Queued' : 'Claude is ready';
   const statusColor = w.offline || w.status === 'ended' ? 'var(--faint)' : working(w) ? 'var(--primary)' : w.status === 'needs_input' ? 'var(--warning)' : 'var(--success)';
@@ -1648,16 +1756,7 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
   return (
     <div class={'surface composer' + (focus ? ' focus' : '')} style={disabled ? 'opacity:.7' : ''}
       onDragOver={(e: any) => e.preventDefault()} onDrop={(e: any) => { e.preventDefault(); upload([...(e.dataTransfer?.files || [])]); }}>
-      {matches.length > 0 && (
-        <div class="pop slash" role="listbox" aria-label="Commands">
-          {matches.map((c, i) => (
-            <button key={c.name} class={i === pick ? 'on' : ''} role="option" aria-selected={i === pick} onMouseDown={(e: any) => { e.preventDefault(); choose(c); }}>
-              <span class="name">/{c.name}</span><span class="desc">{c.description}</span>
-              {c.interactive && <span class="term" title="Opens its own screen: the terminal shows after sending it">▣ terminal</span>}<span class="src">{c.source}</span>
-            </button>
-          ))}
-        </div>
-      )}
+      {slash.menu}
       {people.length > 0 && <MentionList people={people} pair={w.pair?.login} pick={Math.min(mPick, people.length - 1)} onPick={mention} />}
       <label for="composer" class="sr">Message to the agent</label>
       <textarea id="composer" ref={ta} rows={2} value={text} placeholder={placeholder} disabled={disabled} enterkeyhint={isPhone() ? 'enter' : 'send'}
@@ -1666,13 +1765,7 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
         onInput={(e: any) => { setText(e.target.value); grow(); }}
         onPaste={(e: any) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); upload(f as File[]); } }}
         onKeyDown={(e: any) => {
-          if (composing(e)) return;
-          if (matches.length) {
-            if (e.key === 'ArrowDown') { e.preventDefault(); setPick((pick + 1) % matches.length); return; }
-            if (e.key === 'ArrowUp') { e.preventDefault(); setPick((pick - 1 + matches.length) % matches.length); return; }
-            if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) { e.preventDefault(); choose(matches[pick]); return; }
-            if (e.key === 'Escape') { e.preventDefault(); setClosedFor(text); return; }
-          }
+          if (composing(e) || slash.onKeyDown(e)) return;
           if (people.length) {
             const at = Math.min(mPick, people.length - 1);
             if (e.key === 'ArrowDown') { e.preventDefault(); setMPick((at + 1) % people.length); return; }
@@ -3162,17 +3255,35 @@ function Main({ onLogout }: { onLogout: () => void }) {
     });
     return id;
   };
-  const finishNativeEcho = (workId: string, session: string, id: number, sent: boolean) => {
-    const expiresAt = Date.now() + 120_000;
+  const updateNativeEcho = (workId: string, session: string, id: number, update: (echo: NativeEcho) => NativeEcho | null) => {
     setNativeEchoes((current) => {
       const entry = current[workId];
-      if (entry?.session !== session || !entry.items.some((echo) => echo.id === id)) return current;
+      if (entry?.session !== session) return current;
+      const echo = entry.items.find((item) => item.id === id);
+      if (!echo) return current;
+      const changed = update(echo);
+      if (changed === echo) return current;
       const next = { ...current };
-      const items = sent ? entry.items.map((echo) => echo.id === id ? { ...echo, expiresAt } : echo) :
-        entry.items.filter((echo) => echo.id !== id);
+      const items = entry.items.flatMap((item) => item === echo ? changed ? [changed] : [] : [item]);
       if (items.length) next[workId] = { ...entry, items }; else delete next[workId];
       return next;
     });
+  };
+  const finishNativeEcho = (workId: string, session: string, id: number, sent: boolean, queued?: string) => {
+    const expiresAt = Date.now() + 120_000;
+    updateNativeEcho(workId, session, id, (echo) => {
+      if (!sent) return null;
+      return queued ? { ...echo, queued } : { ...echo, expiresAt };
+    });
+  };
+  const updateOutbox = (workId: string, session: string, id: number, queued: string, status: NativeOutboxStatus) => {
+    const expiresAt = Date.now() + 120_000;
+    updateNativeEcho(workId, session, id, (echo) => resolveNativeOutbox(echo, queued, status, expiresAt));
+  };
+  const cancelNativeEcho = async (workId: string, session: string, echo: NativeEcho) => {
+    if (!echo.queued) return;
+    const status = await nativeOutbox(workId, echo.queued, 'DELETE');
+    updateOutbox(workId, session, echo.id, echo.queued, status);
   };
   const waiting = works.filter((x) => waits(x) && !x.offline).length;
   useEffect(() => { document.title = waiting ? `(${waiting}) Lasagna` : 'Lasagna'; }, [waiting]);
@@ -3379,12 +3490,13 @@ function Main({ onLogout }: { onLogout: () => void }) {
               <Fragment>
                 <ChatView key={JSON.stringify([w.id, nativeSession])} w={w} thread={thread} pending={pending} boxAct={boxAct} since={activity[w.id]} onOlder={(c: string) => loadOlder(w.id, c, nativeSession)}
                   onRetry={nativeSession && live ? () => loadChat(w.id, nativeSession) : undefined}
+                  onCancelPending={nativeSession && live ? (echo) => cancelNativeEcho(w.id, nativeSession, echo) : undefined}
                   onDiff={() => setSheet({ kind: 'diff', w })} onTerminal={() => setTerm(true)} tms={tms}
                   onReply={(text: string) => window.dispatchEvent(new CustomEvent('lasagna:compose', { detail: { id: w.id, text } }))} />
                 <div class="foot">{nativeSession !== undefined ? (
                   <NativeComposer key={JSON.stringify([w.id, nativeSession])} w={w} session={nativeSession} live={live} chatReady={!!thread?.loaded && !thread.error} last={thread?.items?.[thread.items.length - 1]?.id}
                     onTerminal={() => setTerm(true)} onSend={(text) => showNativeEcho(w.id, nativeSession, text)}
-                    onSendFinished={(id, sent) => finishNativeEcho(w.id, nativeSession, id, sent)} />
+                    onSendFinished={(id, sent, queued) => finishNativeEcho(w.id, nativeSession, id, sent, queued)} />
                 ) : (
                   <Fragment>
                     {prompt && (prompt.kind === 'plan'
@@ -3437,6 +3549,12 @@ function Main({ onLogout }: { onLogout: () => void }) {
       </PlanSheet>}
       {switcher && <Switcher works={works} onPick={(id: string) => { setSwitcher(false); pick(id); }} onClose={() => setSwitcher(false)} />}
       <Welcome />
+      {live && works.flatMap((work) => {
+        const entry = reconciledEchoes[work.id];
+        if (!entry || work.offline) return [];
+        return entry.items.map(({ id, queued }) => queued && <NativeOutboxPoll key={id} work={work.id} id={queued}
+          onStatus={(status) => updateOutbox(work.id, entry.session, id, queued, status)} />);
+      })}
       <Toast />
     </div>
   );

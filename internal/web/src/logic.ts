@@ -29,7 +29,26 @@ export function viewportFrame(v: Viewport): { height: number; shift: number; key
 
 type ChatPosition = { offset: number; index: number };
 type NativeChatItem = { id: string; kind: string; text?: string; truncated?: boolean };
-export type NativeEcho = { id: number; text: string; after?: ChatPosition; expiresAt?: number };
+export type NativeEcho = {
+  id: number; text: string; after?: ChatPosition; expiresAt?: number; queued?: string; notice?: string;
+};
+
+export type NativeOutboxStatus = {
+  state: 'queued' | 'sent' | 'failed' | 'cancelled' | 'unknown'; error?: string;
+};
+
+export const isNativeSlashCommand = (text: string) => /^\/[a-zA-Z][a-zA-Z0-9_:-]*(?:\s|$)/.test(text.trim());
+
+export function resolveNativeOutbox(echo: NativeEcho, queued: string, status: NativeOutboxStatus, expiresAt: number): NativeEcho | null {
+  if (echo.queued !== queued) return echo;
+  switch (status.state) {
+    case 'sent': return { ...echo, queued: undefined, expiresAt };
+    case 'cancelled': return null;
+    case 'failed': return { ...echo, queued: undefined, notice: status.error || 'Queued message failed to send' };
+    case 'unknown': return { ...echo, queued: undefined, notice: 'Queued message status unknown' };
+    default: return echo;
+  }
+}
 
 // Native transcript IDs end in a byte offset and an index within that line.
 // Unlike a list index, this position doesn't move when earlier pages load.
@@ -56,9 +75,17 @@ export function reconcileNativeEchoes(pending: NativeEcho[], items: NativeChatIt
     return position ? [{ ...it, position, normalized: echoText(it.text) }] : [];
   }).sort((a, b) => compareChatPositions(a.position, b.position));
   let matched: ChatPosition | undefined;
+  const unconfirmed = new Set<string>();
   const remaining = pending.flatMap((echo) => {
+    if (echo.notice) return [echo];
     const after = matched && (!echo.after || compareChatPositions(matched, echo.after) > 0) ? matched : echo.after;
     const normalized = echoText(echo.text);
+    // A transcript entry can arrive before the send or outbox response.
+    // Wait for confirmation before spending it on an identical pending send.
+    if (!echo.expiresAt || unconfirmed.has(normalized)) {
+      unconfirmed.add(normalized);
+      return [after === echo.after ? echo : { ...echo, after }];
+    }
     const found = users.find((it) => {
       if (after && compareChatPositions(it.position, after) <= 0) return false;
       return it.normalized === normalized || (!!it.truncated && !!it.normalized && normalized.startsWith(it.normalized));

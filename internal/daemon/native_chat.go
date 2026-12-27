@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -185,34 +187,67 @@ func (s *Server) nativePage(w api.Work, after string, limit int) (api.ChatPage, 
 	return page, nil
 }
 
+var nativeSlash = regexp.MustCompile(`^/[a-zA-Z][a-zA-Z0-9_:-]*(\s|$)`)
+
+func isNativeCommand(text string) bool { return nativeSlash.MatchString(strings.TrimSpace(text)) }
+
 // Don't send text to an approval, login, or a draft already in the terminal.
 // Native TUIs get just one submit, never the Claude paste retry sequence.
-func (s *Server) nativeSend(w api.Work, req Send) error {
+func (s *Server) nativeSend(w api.Work, req Send) (string, error) {
 	a, ok := nativeAdapters[w.Agent]
 	if !ok || !req.Enter || strings.TrimSpace(req.Text) == "" {
-		return badRequest("a native chat message needs a supported agent and text")
+		return "", badRequest("a native chat message needs a supported agent and text")
 	}
 	if strings.IndexFunc(req.Text, func(r rune) bool { return r < 32 && r != '\n' && r != '\t' || r == 127 }) >= 0 {
-		return badRequest("unsupported control character in message")
+		return "", badRequest("unsupported control character in message")
 	}
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	current, err := s.Store.Get(w.ID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if current.Status != api.StatusRunning || current.Agent != w.Agent || current.AgentSessionID != w.AgentSessionID ||
 		(req.AgentSessionID != nil && *req.AgentSessionID != current.AgentSessionID) {
-		return conflict("The conversation changed. Open Terminal to check it before sending.")
+		return "", conflict("The conversation changed. Open Terminal to check it before sending.")
 	}
 	pane, err := s.agentPane(w)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if _, err := s.nativePrompt(pane, a); err != nil {
-		return err
+	command := isNativeCommand(req.Text)
+	if command && strings.Contains(strings.TrimSpace(req.Text), "\n") {
+		return "", badRequest("Send a slash command on one line.")
 	}
-	if err := s.paste(pane, req.Text, false); err != nil {
+	waiting, err := s.Store.NativeWaiting(w.ID)
+	if err != nil {
+		return "", err
+	}
+	// Commands affect the live terminal and must never run later.
+	if command {
+		if waiting {
+			return "", conflict("Finish or cancel queued messages before running a command.")
+		}
+		if _, err := s.nativePrompt(pane, a); err != nil {
+			return "", conflict("Run this command when the agent is idle, or use Terminal.")
+		}
+		return "", s.submitNative(pane, strings.TrimSpace(req.Text))
+	}
+	if !waiting && s.messageReady(pane, w.Agent) {
+		return "", s.submitNative(pane, req.Text)
+	}
+	if !req.QueueIfBusy || req.AgentSessionID == nil || w.AgentSessionID == "" || !strings.HasPrefix(pane, "%") {
+		return "", conflict("Open Terminal to finish setup, answer a prompt, or clear the input before sending.")
+	}
+	id := randomHex(16)
+	if err := s.Store.QueueNative(w, id, pane, req.Text); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+func (s *Server) submitNative(pane, text string) error {
+	if err := s.paste(pane, text, false); err != nil {
 		return err
 	}
 	time.Sleep(125 * time.Millisecond)
@@ -222,12 +257,31 @@ func (s *Server) nativeSend(w api.Work, req Send) error {
 	return nil
 }
 
-// nativePrompt is the common guard for chat messages and model switches.
-// Keep styling so the Muse adapter can distinguish hints from typed text.
+// Capture cursor and contents in one tmux command, preserving ANSI for Muse.
+func (s *Server) composerScreen(pane string) (string, int, bool) {
+	capture, err := s.Tmux.Run("-u", "display-message", "-p", "-t", pane, "#{cursor_x} #{pane_in_mode} #{cursor_y}", ";", "capture-pane", "-p", "-e", "-t", pane)
+	cursor, screen, ok := strings.Cut(capture, "\n")
+	y, positioned := strings.CutPrefix(cursor, "2 0 ")
+	row, parseErr := strconv.Atoi(y)
+	return screen, row, err == nil && ok && positioned && parseErr == nil
+}
+
+func (s *Server) messageReady(pane, agent string) bool {
+	screen, row, ok := s.composerScreen(pane)
+	if !ok {
+		return false
+	}
+	if agent == "codex" {
+		return codex.MessageReady(chat.Strip(screen), row)
+	}
+	a, ok := nativeAdapters[agent]
+	return ok && a.ready(screen)
+}
+
+// Slash commands and model switches require the idle prompt.
 func (s *Server) nativePrompt(pane string, a nativeAdapter) (string, error) {
-	capture, err := s.Tmux.Run("display-message", "-p", "-t", pane, "#{cursor_x} #{pane_in_mode}", ";", "capture-pane", "-p", "-e", "-t", pane)
-	cursor, screen, _ := strings.Cut(capture, "\n")
-	if err != nil || cursor != "2 0" || !a.ready(screen) {
+	screen, _, ok := s.composerScreen(pane)
+	if !ok || !a.ready(screen) {
 		return "", conflict("Open Terminal to finish setup, answer a prompt, or clear the input before sending.")
 	}
 	return chat.Strip(screen), nil

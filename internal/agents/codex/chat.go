@@ -227,9 +227,23 @@ func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
 	return []api.ChatItem{item}, nil
 }
 
+// A running Codex TUI accepts ordinary follow-ups via Enter, queuing them
+// at its next tool boundary. Never use this exception for model commands.
+var workingLine = regexp.MustCompile(`^• Working \([0-9hms ]+ • esc to interrupt\)$`)
+
 // ChatReady recognizes the idle Codex composer in a plain tmux capture. An
 // unknown prompt layout, a draft or a modal keeps native sending disabled.
 func ChatReady(screen string) bool {
+	return composerReady(screen, false)
+}
+
+// MessageReady requires the cursor on the empty composer itself.
+func MessageReady(screen string, cursorY int) bool {
+	lines := strings.Split(screen, "\n")
+	return cursorY >= 0 && cursorY < len(lines) && strings.TrimSpace(lines[cursorY]) == "› Ask Codex to do anything" && composerReady(screen, true)
+}
+
+func composerReady(screen string, followUp bool) bool {
 	lines := strings.Split(strings.TrimRight(screen, "\r\n \t"), "\n")
 	if len(lines) < 4 {
 		return false
@@ -247,6 +261,9 @@ func ChatReady(screen string) bool {
 		return false
 	}
 	for _, line := range lines[:bottom-2] {
+		if followUp && workingLine.MatchString(strings.TrimSpace(line)) {
+			continue
+		}
 		line = strings.ToLower(strings.TrimSpace(line))
 		if strings.Contains(line, "esc to interrupt") ||
 			strings.HasPrefix(line, "do you trust ") ||

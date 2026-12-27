@@ -437,6 +437,8 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("GET /works/{id}/approvals", s.approvalsHandler)
 	mux.HandleFunc("POST /approvals/{id}", s.decideHandler)
 	mux.HandleFunc("POST /works/{id}/send", s.sendHandler)
+	mux.HandleFunc("GET /works/{id}/outbox/{message}", s.nativeOutboxHandler)
+	mux.HandleFunc("DELETE /works/{id}/outbox/{message}", s.nativeOutboxHandler)
 	mux.HandleFunc("POST /works/{id}/keys", s.keysHandler)
 	mux.HandleFunc("GET /works/{id}/models", s.nativeModelsHandler)
 	mux.HandleFunc("POST /works/{id}/models", s.nativeModelsHandler)

@@ -7,6 +7,9 @@ import XCTest
 private final class StubDaemon: URLProtocol {
     nonisolated(unsafe) static var status = 204
     nonisolated(unsafe) static var onSend: ((URLRequest) -> Void)?
+    nonisolated(unsafe) static var sendBody: String?
+    nonisolated(unsafe) static var commandsBody: String?
+    nonisolated(unsafe) static var onOutbox: ((URLRequest) -> (Int, String))?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -27,11 +30,20 @@ private final class StubDaemon: URLProtocol {
     }
 
     override func startLoading() {
-        if request.url?.path.hasSuffix("/send") == true { Self.onSend?(request) }
-        let code = Self.status
+        let response: (Int, String?)
+        if request.url?.path.contains("/outbox/") == true, let outbox = Self.onOutbox {
+            response = outbox(request)
+        } else if request.url?.path.hasSuffix("/commands") == true, let commands = Self.commandsBody {
+            response = (200, commands)
+        } else {
+            if request.url?.path.hasSuffix("/send") == true { Self.onSend?(request) }
+            let status = Self.status
+            response = (status, Self.sendBody ?? (status >= 300 ? "this work has no running agent" : nil))
+        }
+        let (code, body) = response
         let resp = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
-        if code >= 300 { client?.urlProtocol(self, didLoad: Data("this work has no running agent".utf8)) }
+        if let body { client?.urlProtocol(self, didLoad: Data(body.utf8)) }
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
@@ -115,6 +127,7 @@ final class PendingSendTests: XCTestCase {
             XCTAssertEqual(body?["native_chat"] as? Bool, true)
             XCTAssertEqual(body?["enter"] as? Bool, true)
             XCTAssertEqual(body?["agent_session_id"] as? String, "session-1")
+            XCTAssertEqual(body?["queue_if_busy"] as? Bool, true)
             XCTAssertNil(body?["deliver"])
             XCTAssertEqual(body?["text"] as? String, "Run the test")
         }
@@ -135,6 +148,127 @@ final class PendingSendTests: XCTestCase {
             ChatItem(id: "session-1:4:0", kind: ChatKind.user, text: "Run the  test")
         ]))
         XCTAssertTrue(s.slot(work.id).outbox.isEmpty)
+    }
+
+    func testQueuedNativeSendCanBeCancelledWithoutReplacingNextDraft() throws {
+        let work = Work(id: "queue", summary: "Queue", status: Status.running, agent: "codex",
+                        agentSessionId: "first", nativeChat: true)
+        let s = store(status: 202, work: work)
+        let suite = "lasagna-cancel-send-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        s.drafts = Drafts(defaults: defaults)
+        StubDaemon.sendBody = #"{"queued":"ab12"}"#
+        StubDaemon.onOutbox = { request in
+            XCTAssertTrue(request.url?.path.hasSuffix("/works/queue/outbox/ab12") == true)
+            return request.httpMethod == "DELETE"
+                ? (200, #"{"state":"cancelled"}"#) : (200, #"{"state":"queued"}"#)
+        }
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            StubDaemon.sendBody = nil
+            StubDaemon.onOutbox = nil
+        }
+
+        s.sendNative("Queued first", to: work)
+        let slot = s.slot(work.id)
+        wait("queued") { slot.outbox.first?.nativeQueue == .queued("ab12") }
+        XCTAssertEqual(s.drafts.text(work.id), "")
+        XCTAssertEqual(slot.nativeSend, .sent(draft: "Queued first"))
+        let message = try XCTUnwrap(slot.outbox.first?.id)
+
+        s.drafts.set(work.id, "My next message")
+        s.cancelNativeSend(message, to: work.id)
+        wait("cancelled") { slot.outbox.isEmpty }
+        XCTAssertEqual(s.drafts.text(work.id), "My next message")
+    }
+
+    func testQueuedNativeSendWithMissingStatusHasNoRetry() throws {
+        let work = Work(id: "missing", summary: "Unknown status", status: Status.running, agent: "muse",
+                        agentSessionId: "first", nativeChat: true)
+        let s = store(status: 202, work: work)
+        let suite = "lasagna-missing-send-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        s.drafts = Drafts(defaults: defaults)
+        StubDaemon.sendBody = #"{"queued":"ab12"}"#
+        StubDaemon.onOutbox = { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            return (404, "no such queued message")
+        }
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            StubDaemon.sendBody = nil
+            StubDaemon.onOutbox = nil
+            StubDaemon.onSend = nil
+        }
+
+        s.sendNative("Check the test", to: work)
+        let slot = s.slot(work.id)
+        wait("unknown delivery") { slot.outbox.first?.nativeQueue == .unknown }
+        let message = try XCTUnwrap(slot.outbox.first?.id)
+        StubDaemon.onSend = { _ in XCTFail("Unknown native delivery must not resend") }
+        s.retrySend(message, to: work.id)
+        XCTAssertEqual(slot.outbox.first?.nativeQueue, .unknown)
+        s.receive(Event(type: .chat, id: work.id, items: [
+            ChatItem(id: "first:1:0", kind: ChatKind.user, text: "Check the test")
+        ]))
+        XCTAssertTrue(slot.outbox.isEmpty)
+    }
+
+    func testNativeSlashMenuUsesOnlyDaemonCommands() {
+        let work = Work(id: "menu", summary: "Native commands", status: Status.running, agent: "codex", nativeChat: true)
+        let s = store(status: 204, work: work)
+        StubDaemon.commandsBody = #"[{"name":"statusline","description":"Edit the status line","interactive":true}]"#
+        defer { StubDaemon.commandsBody = nil }
+
+        XCTAssertTrue(s.slashCommands(for: work).isEmpty)
+        s.loadCommands(work.id)
+        wait("loaded native slash commands") { s.slashCommands(for: work).map(\.name) == ["statusline"] }
+    }
+
+    func testNativeTerminalCommandKeepsFailedDraftAndOnlySwitchesWhileVisible() throws {
+        let work = Work(id: "command-\(UUID())", summary: "Native command", status: Status.running, agent: "codex",
+                        agentSessionId: "first", nativeChat: true)
+        let other = Work(id: "other", summary: "Another work", status: Status.idle)
+        let s = store(status: 409, work: work)
+        s.receive(Event(type: .created, work: other))
+        let suite = "lasagna-terminal-command-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        s.drafts = Drafts(defaults: defaults)
+        StubDaemon.onSend = { request in
+            let body = (try? JSONSerialization.jsonObject(with: StubDaemon.body(request))) as? [String: Any]
+            XCTAssertEqual(body?["text"] as? String, "/model")
+            XCTAssertEqual(body?["native_chat"] as? Bool, true)
+            XCTAssertNotEqual(body?["queue_if_busy"] as? Bool, true)
+        }
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            StubDaemon.sendBody = nil
+            StubDaemon.onSend = nil
+        }
+
+        let slot = s.slot(work.id)
+        s.selectedID = work.id
+        s.sendNative("/model", to: work)
+        wait("command rejected") { slot.nativeSend == .failed("this work has no running agent") }
+        XCTAssertEqual(s.drafts.text(work.id), "/model")
+        XCTAssertFalse(s.main.showsTerminal(for: work))
+
+        StubDaemon.status = 200
+        StubDaemon.sendBody = #"{"terminal":true}"#
+        s.sendNative("/model", to: work)
+        s.selectedID = other.id
+        wait("command accepted after switching") { slot.nativeSend == .sent(draft: "/model") }
+        XCTAssertEqual(s.drafts.text(work.id), "")
+        XCTAssertTrue(slot.outbox.isEmpty)
+        XCTAssertFalse(s.main.showsTerminal(for: work))
+
+        s.popouts = [work.id]
+        let popout = WorkPane(popout: work.id, modes: WorkDisplayModes())
+        s.popoutPanes[work.id] = popout
+        s.sendNative("/model", to: work)
+        wait("visible pop-out shows the command") { popout.showsTerminal(for: work) }
+        XCTAssertFalse(s.main.showsTerminal(for: work))
+        XCTAssertTrue(slot.outbox.isEmpty)
     }
 
     func testNativeEchoBeforeAcknowledgementAndReplay() throws {

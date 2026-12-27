@@ -34,6 +34,12 @@
 - Type in the composer to talk to the agent. Return sends, Shift-Return adds a line, a pasted or dropped screenshot is attached, and Esc interrupts.
 - Permission prompts and questions show up as cards: **Allow once**, **Always allow**, **Decline**, or pick an answer. The app checks the prompt is still on the agent's screen first, so an old card can never type into the chat.
 
+### Codex and Muse follow-ups
+
+Chat sends follow-ups to a ready composer. Codex can accept a message during a turn and hold it for the next tool call. If the terminal has a draft or is waiting for setup or approval, Lasagna holds the message for that conversation. **Queued** messages can be cancelled until Lasagna hands them to the agent. Resolve interactive prompts in Terminal. If delivery is unconfirmed, check Terminal before sending again.
+
+Type `/` to see common commands for the current agent. Send a command when the agent is idle. Terminal opens for the result or menu. Commands never wait in the message queue.
+
 ### Claude commands, models and modes
 
 <p align="center">
@@ -47,7 +53,7 @@
 
 When Claude leads a work, with [brigade](https://github.com/sddamico/brigade) set up it can hand tasks to other models in their own CLIs: sol in Codex, neon in Antigravity and the rest of brigade's roster. Ask for a second opinion, a review or some research in parallel, and the reply comes back into the chat as its own card, with the model it ran on.
 
-- **Settings → Agents → Helper Models** shows Brigade setup and each provider’s models. The selection guides Claude through its work instructions. It does not enforce a permission boundary.
+- **Settings → Agents → Helper Models** shows Brigade setup and each provider’s models. **Install Brigade** uses mise when available. Otherwise Lasagna verifies the GitHub release archive against its published SHA-256 digest and installs the binary in `~/.local/bin`. The selection guides Claude through its work instructions. It does not enforce a permission boundary.
 - New work has a **Helpers** switch to turn them off for one work.
 - Lasagna gives Claude the brigade tools directly. You can leave your existing Claude plugins in place.
 
@@ -154,7 +160,7 @@ Links printed by `lasagna web` or copied from Connections can include your daemo
   </tr>
 </table>
 
-Lasagna has thirteen built-in themes: Lasagna (its own look, the default), Solarized, Dracula, Gruvbox, Monokai, Terminal, MS-DOS, C64, Windows 95, Windows 3.1, Workers Unite, Comrade and High contrast. Each has a light and a dark side, and colours the terminals too. Pick one in the Mac app or web UI under Settings > Appearance, or from the command line:
+Lasagna has fourteen built-in themes: Lasagna (its own look, the default), Solarized, Dracula, Gruvbox, Monokai, Terminal, MS-DOS, C64, Windows 95, Windows 3.1, Workers Unite, Comrade, NyC and High contrast. Each has a light and a dark side, and colours the terminals too. Pick one in the Mac app or web UI under Settings > Appearance, or from the command line:
 
 ```sh
 lasagna theme list            # the themes, with the one in use marked

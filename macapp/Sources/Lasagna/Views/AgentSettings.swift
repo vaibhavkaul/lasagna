@@ -2,11 +2,13 @@ import SwiftUI
 
 struct AgentSettings: View {
     @Environment(AppStore.self) private var store
-    @State private var list: AgentList?
-    @State private var error: String?
-    @State private var busy = false
 
     var body: some View {
+        let status = store.agentSettings
+        let list = status.agents
+        let busy = status.agentsBusy
+        let error = status.agentError
+        let checkStatus = error == nil || busy ? "Checking…" : "Unable to check"
         SettingsForm(.agents) {
             Section {
                 if let list {
@@ -20,6 +22,8 @@ struct AgentSettings: View {
                         }
                     }
                     .disabled(busy)
+                } else {
+                    LabeledContent("Default agent") { Text(checkStatus).foregroundStyle(.secondary) }
                 }
             } header: {
                 Text("New work on this Mac")
@@ -32,7 +36,7 @@ struct AgentSettings: View {
                         AgentAvailabilityRow(agent: agent, isDefault: agent.id == list.defaultAgent)
                     }
                 } else if error == nil {
-                    Text(list == nil || busy ? "Checking installed agents…" : "No agents found.")
+                    Text(list == nil ? checkStatus : "No agents found.")
                         .foregroundStyle(.secondary)
                 }
                 if let error { ErrorText(error) }
@@ -41,7 +45,7 @@ struct AgentSettings: View {
                     Text("Agent availability")
                     Spacer(minLength: 0)
                     if busy { ProgressView().controlSize(.small) }
-                    Button("Refresh") { Task { await refresh() } }
+                    Button("Refresh") { Task { await status.refreshAgents(store.client) } }
                         .buttonStyle(.borderless)
                         .disabled(busy)
                         .fixedSize()
@@ -49,33 +53,11 @@ struct AgentSettings: View {
             }
             ModelsSettings()
         }
-        .task { await refresh() }
-    }
-
-    private func refresh() async {
-        guard !busy else { return }
-        busy = true
-        error = nil
-        defer { busy = false }
-        do {
-            list = try await store.client.agents()
-        } catch {
-            self.error = error.localizedDescription
-        }
+        .onAppear { Task { await status.refresh(store.client) } }
     }
 
     private func setDefault(_ id: String) {
-        guard !busy else { return }
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do {
-                list = try await store.client.setDefaultAgent(id)
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
+        Task { await store.agentSettings.setDefaultAgent(id, client: store.client) }
     }
 }
 

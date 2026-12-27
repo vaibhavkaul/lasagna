@@ -47,6 +47,11 @@ enum SlashMenu {
     /// any arguments.
     static func complete(_ command: SlashCommand) -> String { "/\(command.name) " }
 
+    static func isCommand(_ message: String) -> Bool {
+        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.range(of: #"^/[a-zA-Z][a-zA-Z0-9_:-]*(?:\s|$)"#, options: .regularExpression) != nil
+    }
+
     /// Whether a message about to be sent runs a command that opens its own
     /// screen in Claude's terminal, so the app should show the terminal.
     static func opensTerminal(_ message: String, commands: [SlashCommand]) -> Bool {
