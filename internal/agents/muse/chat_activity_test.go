@@ -254,3 +254,28 @@ func TestMuseBackgroundTaskLifecycle(t *testing.T) {
 		}
 	}
 }
+
+func TestMusePresentedVersion(t *testing.T) {
+	text, _ := json.Marshal(`{"id":"abc","revision":7,"title":"private"}`)
+	payload := `{"kind":"tool_batch_effect","record":{"kind":"terminal","effect_id":"p","call_id":"input","tool_name":"mcp__lasagna__artifact_present","outcome":{"kind":"completed","task_completion":{"kind":"complete","value":{"content":[{"type":"text","text":` + string(text) + `}]}}}}}`
+	items, _ := muse.ChatRecord([]byte(activityRecord("tool_batch.effect.terminal", payload)))
+	if len(items) != 1 || len(items[0].Calls) != 1 {
+		t.Fatalf("items = %+v", items)
+	}
+	got := items[0].Calls[0].PresentedVersion
+	if got == nil || *got != (api.ChatArtifact{ID: "abc", Revision: 7}) {
+		t.Fatalf("version = %+v", got)
+	}
+}
+
+func TestMuseArtifactVersionOnSeparateTaskStream(t *testing.T) {
+	const data = `{"kind":"task","task_id":"present-task","event":{"kind":"output","final_result":true,"chunk":"{\"id\":\"abc\",\"revision\":2}"}}`
+	items := muse.ChatLine([]byte(activityRecord("runtime.session", data)))
+	if len(items) != 1 || len(items[0].Calls) != 1 {
+		t.Fatalf("missing task result: %+v", items)
+	}
+	call := items[0].Calls[0]
+	if call.ID != "task:present-task" || call.PresentedVersion == nil || call.PresentedVersion.Revision != 2 {
+		t.Fatalf("wrong reference: %+v", call)
+	}
+}

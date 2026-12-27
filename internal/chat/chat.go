@@ -352,6 +352,9 @@ func (p *Parser) result(b block, kept json.RawMessage, at time.Time) {
 	}
 	c := &ref.e.item.Calls[ref.n]
 	c.OK, c.Running = !b.IsError, false
+	if c.OK {
+		c.PresentedVersion = claudeArtifactPresentedVersion(c.Tool, b.Content)
+	}
 	if c.Helper != nil || p.waits[b.ToolUseID] != "" {
 		p.helperResult(ref, b, at)
 	}

@@ -75,7 +75,7 @@ struct WorkArea: View {
                 Divider()
                 if let file = pane.selectedArtifact {
                     ArtifactViewer(work: work, file: file) { pane.openArtifacts(for: work.id) }
-                        .id(file.id)
+                        .id(file)
                 } else {
                     ArtifactList(work: work) { pane.openArtifacts(for: work.id, file: $0) }
                 }
@@ -95,6 +95,8 @@ struct ArtifactList: View {
     @State private var index: ArtifactIndex?
     @State private var failed = false
     @State private var refresh = 0
+    @State private var cachedFiles: [ChatArtifact] = []
+    @State private var cachedScope: ArtifactPreviewCache.Scope?
 
     /// Older daemons and offline works still have the files in loaded turns.
     static func files(in items: [ChatItem]) -> [ChatArtifact] {
@@ -110,13 +112,24 @@ struct ArtifactList: View {
         var revision: Int
     }
 
+    private struct CacheRequest: Equatable {
+        var offline: Bool
+        var refresh: Int
+        var scope: ArtifactPreviewCache.Scope?
+    }
+
     var body: some View {
         let thread = store.thread(work.id)
         let request = Request(offline: work.isOffline, refresh: refresh, revision: thread.revision)
-        let files = index?.artifacts ?? Self.files(in: thread.items)
+        let scope = ArtifactPreviewCache.Scope(work: work, store: store)
+        let cacheRequest = CacheRequest(offline: work.isOffline, refresh: refresh, scope: scope)
+        let fallback = work.isOffline || failed
+        let cached = fallback && scope == cachedScope ? cachedFiles : []
+        let indexed = index?.artifacts ?? Self.files(in: thread.items)
+        let files = cached + indexed.filter { file in !cached.contains { $0.id == file.id } }
         VStack(spacing: 0) {
             HStack {
-                Label(work.node ?? "This Mac", systemImage: work.isRemote ? "server.rack" : "laptopcomputer")
+                Label(work.node.nonEmpty ?? "This Mac", systemImage: work.isRemote ? "server.rack" : "laptopcomputer")
                     .lineLimit(1)
                 Spacer()
                 if index?.truncated == true { Text("Recent files only") }
@@ -126,8 +139,12 @@ struct ArtifactList: View {
             .font(Theme.meta)
             .foregroundStyle(Palette.muted)
             .padding(Theme.medium)
-            if work.isOffline || failed {
-                Text(work.isOffline ? "Machine offline. Reconnect to open files." :
+            if work.canControlPreview {
+                DesktopTrialLink(work: work)
+                    .padding(.horizontal, Theme.medium)
+            }
+            if fallback {
+                Text(work.isOffline ? offlineNote(hasCache: !cached.isEmpty) :
                         "Couldn’t refresh artifacts. Showing previously loaded files.")
                     .font(Theme.meta)
                     .foregroundStyle(Palette.warning)
@@ -141,7 +158,7 @@ struct ArtifactList: View {
                                 ArtifactLink(file: file, url: url)
                                     .environment(\.openURL, store.chatOpenURL(work.id))
                             } else {
-                                fileRow(file)
+                                fileRow(file, cached: cached.contains { $0.id == file.id })
                             }
                         }
                     }
@@ -169,10 +186,25 @@ struct ArtifactList: View {
                 if !Task.isCancelled { failed = true }
             }
         }
+        .task(id: cacheRequest) {
+            guard let scope = cacheRequest.scope else { return }
+            let files = await ArtifactPreviewCache.shared.versions(in: scope)
+            guard !Task.isCancelled else { return }
+            cachedFiles = files
+            cachedScope = scope
+        }
     }
 
-    private func fileRow(_ file: ChatArtifact) -> some View {
-        Button { open(file) } label: {
+    private func offlineNote(hasCache: Bool) -> String {
+        hasCache ? "Machine offline. Cached previews are available." : "Machine offline. Previews will resume when it reconnects."
+    }
+
+    private func fileRow(_ file: ChatArtifact, cached: Bool) -> some View {
+        Button {
+            // The live index reports the current file's size. History supplies
+            // the exact metadata when a saved version is selected.
+            open(cached || file.savedOnly == true ? file : file.liveFile)
+        } label: {
             HStack(spacing: Theme.medium) {
                 Image(systemName: ArtifactKind(file).symbol)
                     .foregroundStyle(Palette.primary)
@@ -181,6 +213,11 @@ struct ArtifactList: View {
                     Text(file.displayName).font(Theme.title).lineLimit(1).truncationMode(.middle)
                     Text(ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file))
                         .font(Theme.meta).foregroundStyle(Palette.muted)
+                    if cached || file.revision != nil {
+                        Text(versionNote(file, cached: cached))
+                            .font(Theme.meta).foregroundStyle(Palette.muted)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer()
                 Image(systemName: "chevron.right").foregroundStyle(Palette.muted)
@@ -191,5 +228,12 @@ struct ArtifactList: View {
         }
         .buttonStyle(.plain)
         .help(file.name)
+    }
+
+    private func versionNote(_ file: ChatArtifact, cached: Bool) -> String {
+        let version = cached ? "Cached version" : "Saved version"
+        let title = file.revision.map { "\(version) \($0)" } ?? version
+        guard let date = file.savedDate else { return title }
+        return title + " · " + date.formatted(date: .abbreviated, time: .shortened)
     }
 }

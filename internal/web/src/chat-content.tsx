@@ -3,7 +3,7 @@ import { useState } from 'preact/hooks';
 import { enc, wpath } from './common';
 import { isLoopbackURL, localChatLinks, remoteLoopbackHint } from './logic';
 
-export type ChatArtifact = { id: string; title?: string; url?: string; name: string; content_type: string; size: number };
+export type ChatArtifact = { id: string; revision?: number; title?: string; url?: string; name: string; content_type: string; size: number };
 export type WorkAttachment = { n: number; name: string; path: string; size: number };
 export type AttachmentWork = { id: string; folder?: string; node?: string; offline?: boolean; attachments?: WorkAttachment[] };
 
@@ -104,13 +104,15 @@ export function ChatArtifacts({ work, artifacts }: { work?: string; artifacts?: 
           </div>
         </li>;
       }
-      const href = wpath(work) + '/artifacts/' + enc(artifact.id);
+      const revision = artifact.revision;
+      const saved = revision !== undefined && Number.isSafeInteger(revision) && revision > 0;
+      const href = wpath(work) + '/artifacts/' + enc(artifact.id) + (saved ? '/versions/' + revision : '');
       const image = imageFormats.has(artifact.content_type);
-      return <li key={artifact.id} class="surface">
+      return <li key={href} class="surface">
         {image && <img src={href} alt={artifact.name} loading="lazy" decoding="async" />}
         <div class="artifact-file">
           <a href={href} download={artifact.name} aria-label={'Download ' + artifact.name}>{artifact.title || artifact.name}</a>
-          <span class="muted small">{size(artifact.size)}</span>
+          <span class="muted small">{saved && `Version ${revision} · `}{size(artifact.size)}</span>
         </div>
       </li>;
     })}

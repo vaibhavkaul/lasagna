@@ -224,3 +224,21 @@ func TestCodexAsyncInquiryStaysOffChatWire(t *testing.T) {
 		t.Fatal("inquiry copied to general Chat wire")
 	}
 }
+
+func TestCodexPresentedVersion(t *testing.T) {
+	text, _ := json.Marshal(`{"id":"abc","revision":7,"title":"private"}`)
+	result := `{"content":[{"type":"text","text":` + string(text) + `}]}`
+	for _, payload := range []string{
+		`{"type":"item_completed","item":{"type":"McpToolCall","id":"p","server":"lasagna","tool":"artifact_present","status":"completed","result":` + result + `}}`,
+		`{"type":"mcp_tool_call_end","call_id":"p","invocation":{"server":"lasagna","tool":"artifact_present"},"result":{"Ok":` + result + `}}`,
+	} {
+		items := ChatLine([]byte(`{"type":"event_msg","payload":` + payload + `}`))
+		if len(items) != 1 || len(items[0].Calls) != 1 {
+			t.Fatalf("items = %+v", items)
+		}
+		got := items[0].Calls[0].PresentedVersion
+		if got == nil || *got != (api.ChatArtifact{ID: "abc", Revision: 7}) {
+			t.Fatalf("version = %+v", got)
+		}
+	}
+}

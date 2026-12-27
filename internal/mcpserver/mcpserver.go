@@ -38,6 +38,7 @@ type Backend interface {
 	BoxLook(id string, req api.BoxLook) (api.BoxLooked, error)
 	AskTeammate(id string, req api.AskPair) (api.PairItem, error)
 	AgentMove(id string, req api.AgentMove) (api.AgentMoved, error)
+	ControlStep(id string, req api.ControlAction) (api.ControlObservation, error)
 }
 
 // View is what work_get returns: the work with paths made absolute, its
@@ -213,6 +214,7 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 	// Claude Code runs them without asking, even in plan mode, where it
 	// otherwise asks before every other tool however it's allowed.
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
+	addPreviewControl(s, backend, workID)
 
 	mcp.AddTool(s, &mcp.Tool{Name: "work_get", Annotations: readOnly,
 		Description: "This piece of work: its summary, linked tickets (with Jira status), the repos it touches (worktree path, branch, PRs with CI and review state), its docs (artifacts, wiki pages and other links), the screenshots attached to it, and the work dir's repos."},
@@ -431,10 +433,11 @@ func Run(ctx context.Context) error {
 	if workID == "" || socket == "" {
 		return errors.New("lasagna mcp runs inside a work: LASAGNA_WORK and LASAGNA_HOOK_SOCKET are not set")
 	}
-	c := client.Socket(socket)
-	if id := os.Getenv("MUSE_SESSION_ID"); id != "" && os.Getenv("LASAGNA_LAUNCH_ID") != "" {
+	launch := os.Getenv("LASAGNA_LAUNCH_ID")
+	c := client.Socket(socket).WithAgentLaunch(launch)
+	if id := os.Getenv("MUSE_SESSION_ID"); id != "" && launch != "" {
 		report, cancel := context.WithTimeout(ctx, time.Second)
-		_ = c.WithContext(report).Hook(api.Hook{Work: workID, LaunchID: os.Getenv("LASAGNA_LAUNCH_ID"), Event: "agent-muse", Payload: map[string]any{"session_id": id}})
+		_ = c.WithContext(report).Hook(api.Hook{Work: workID, LaunchID: launch, Event: "agent-muse", Payload: map[string]any{"session_id": id}})
 		cancel()
 	}
 	return New(func(ctx context.Context) Backend { return c.WithContext(ctx) }, workID).Run(ctx, &mcp.StdioTransport{})

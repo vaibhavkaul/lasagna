@@ -44,6 +44,24 @@ final class ChatAttachmentTests: XCTestCase {
         }
     }
 
+    func testBackgroundControlsAreCompactAndKeepTheirReplyIdentity() {
+        let jobs = "2 background terminals running"
+        var panel = NativeInteraction(state: "done", seen: "turn", actions: [
+            .init(key: "jobs", label: "View background terminals"),
+            .init(key: "stop-jobs", label: "Stop all background terminals")
+        ], background: jobs, status: "Context · 72% used · Warnings available")
+        XCTAssertEqual(panel.compactBackground, jobs)
+        XCTAssertEqual(panel.reply(action: "jobs")?.seen, "turn")
+        XCTAssertEqual(panel.reply(action: "stop-jobs")?.action, "stop-jobs")
+        panel.kind = "permission"
+        XCTAssertNil(panel.compactBackground)
+        panel.kind = nil
+        panel.actions = [.init(key: "select-task", label: "Select task")]
+        XCTAssertEqual(panel.compactBackground, jobs)
+        panel.actions = [.init(key: "approve", label: "Approve")]
+        XCTAssertNil(panel.compactBackground)
+    }
+
     func testPassiveStatusIsCompactButPromptsKeepTheirControls() {
         let status = "Context · 39% used · Warnings available"
         XCTAssertEqual(NativeInteraction(state: "done", status: status).statusOnly, status)

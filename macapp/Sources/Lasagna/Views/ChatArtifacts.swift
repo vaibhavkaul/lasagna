@@ -87,7 +87,8 @@ private struct ChatArtifactView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(name)
-                Text(ByteCountFormatter.string(fromByteCount: Int64(artifact.size), countStyle: .file))
+                Text(artifact.revision.map { "Version \($0)" }
+                     ?? ByteCountFormatter.string(fromByteCount: Int64(artifact.size), countStyle: .file))
                     .font(Theme.meta)
                     .foregroundStyle(Palette.muted)
                 Spacer(minLength: 0)

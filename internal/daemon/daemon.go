@@ -39,6 +39,7 @@ import (
 
 // Server is one node's daemon.
 type Server struct {
+	control   controlBroker
 	guardSeen sync.Map // work ID -> launch key of the last observed native repository guard
 	activity  sync.Map // work ID -> display-only terminal activity
 	Tmux      tmux.Tmux
@@ -142,7 +143,7 @@ type Server struct {
 }
 
 // Handler returns the daemon's HTTP routes behind the bearer token.
-func (s *Server) Handler() http.Handler { return s.checkHost(s.routes(s.auth)) }
+func (s *Server) Handler() http.Handler { return s.checkHost(s.routes(s.auth, false)) }
 
 // checkHost answers only requests addressed to this machine by a name it
 // knows: loopback (127.0.0.1, localhost, ::1), the address the request
@@ -186,11 +187,22 @@ func (s *Server) knownHost(r *http.Request) bool {
 // LocalHandler is the same routes without the token, for the unix socket in
 // the state dir: only this user can reach it.
 func (s *Server) LocalHandler() http.Handler {
-	return s.routes(func(h http.HandlerFunc) http.HandlerFunc { return h })
+	return s.routes(func(h http.HandlerFunc) http.HandlerFunc { return h }, true)
 }
 
-func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Handler {
+func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc, socket bool) http.Handler {
 	mux := http.NewServeMux()
+	// A work's MCP can request a step over the local user socket. Only
+	// the Mac app on this host may service it. Neither surface is relayed.
+	if socket {
+		mux.HandleFunc("POST /works/{id}/control/step", s.controlStepHandler)
+	} else {
+		mux.HandleFunc("POST /works/{id}/control/open", s.macControl(s.controlOpenHandler))
+		mux.HandleFunc("POST /works/{id}/artifacts/{artifact}/capture", s.macControl(s.previewCaptureHandler))
+		mux.HandleFunc("POST /works/{id}/control/poll", s.macControl(s.controlPollHandler))
+		mux.HandleFunc("POST /works/{id}/control/result", s.macControl(s.controlResultHandler))
+		mux.HandleFunc("POST /works/{id}/control/close", s.macControl(s.controlCloseHandler))
+	}
 	s.webRoutes(mux, guard)
 	s.workflowRoutes(mux, guard)
 	s.teammateRoutes(mux, guard)
@@ -247,6 +259,11 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /works/{id}/artifacts", guard(s.remoteOr(answerPassive, s.artifactListHandler)))
 	mux.HandleFunc("GET /works/{id}/artifacts/{artifact}", guard(s.remoteOr(answerArtifact, s.artifactFileHandler)))
 	mux.HandleFunc("GET /works/{id}/artifacts/{artifact}/static", guard(s.remoteOr(answerArtifact, s.artifactFileHandler)))
+	mux.HandleFunc("GET /works/{id}/artifacts/{artifact}/versions", guard(s.remoteOr(answerPassive, s.artifactVersionsHandler)))
+	mux.HandleFunc("POST /works/{id}/artifacts/{artifact}/versions", guard(s.remoteOr(answerPassive, s.saveArtifactVersionHandler)))
+	mux.HandleFunc("GET /works/{id}/artifacts/{artifact}/versions/{revision}", guard(s.remoteOr(answerArtifact, s.artifactVersionHandler)))
+	mux.HandleFunc("GET /works/{id}/artifacts/{artifact}/versions/{revision}/static", guard(s.remoteOr(answerArtifact, s.artifactVersionHandler)))
+	mux.HandleFunc("DELETE /works/{id}/artifacts/{artifact}/versions/{revision}", guard(s.remoteOr(answerPassive, s.deleteArtifactVersionHandler)))
 	mux.HandleFunc("POST /works/{id}/links", guard(s.remoteOr(answerWork, s.addLinkHandler)))
 	mux.HandleFunc("POST /works/{id}/linked-prs", guard(s.remoteOr(answerWork, s.linkPRHandler)))
 	mux.HandleFunc("DELETE /works/{id}/linked-prs", guard(s.remoteOr(answerWork, s.unlinkPRHandler)))
@@ -304,6 +321,19 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("POST /remote", guard(s.joinMainHandler))
 	mux.HandleFunc("DELETE /remote", guard(s.leaveMainHandler))
 	return mux
+}
+
+func (s *Server) macControl(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !net.ParseIP(host).IsLoopback() || !bearer || token == "" || !s.hasToken(r) || isRemote(r.PathValue("id")) {
+			http.Error(w, "control requires the local Mac app", http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	}
 }
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
@@ -1529,6 +1559,7 @@ func (s *Server) serverOptions() {
 // Delete ends a work's session and forgets it. Its folder and worktrees
 // stay unless remove, which also deletes each branch git calls merged.
 func (s *Server) Delete(id string, remove bool) error {
+	s.control.revoke(id)
 	if remove {
 		// Removing a work's worktrees and folder is completing it.
 		_, _, err := s.Complete(id, false)
@@ -1958,6 +1989,11 @@ func (s *Server) broadcastLocked(ev api.Event) {
 		// than show (or add back) its record.
 		debugf("event %s for completed work %s sent as removed", ev.Type, ev.Work.ID)
 		ev = api.Event{Type: "removed", ID: ev.Work.ID}
+	}
+	if ev.Type == "removed" {
+		s.control.revoke(ev.ID)
+	} else if ev.Type == "updated" && ev.Work != nil && (ev.Work.Status == api.StatusEnded || ev.Work.Status == api.StatusQueued) {
+		s.control.revoke(ev.Work.ID)
 	}
 	subs := s.subs
 	if chatEvent(ev.Type) {

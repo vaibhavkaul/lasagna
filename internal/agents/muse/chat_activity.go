@@ -228,12 +228,15 @@ func museTaskOutput(item api.ChatItem, id, chunk string, final bool) api.ChatIte
 			call.Detail = chat.ActivitySection("Output", chat.ActivityText(shell.Output))
 		}
 	case final:
+		// Muse can send the result on a task stream separate from its
+		// named tool. The daemon checks the joined call before using this.
+		call.PresentedVersion = chat.ArtifactVersionText(chunk)
 		result, links := chat.ActivityResultText(chunk)
 		call.Detail, call.Links = chat.ActivitySection("Result", result), links
 	default:
 		return api.ChatItem{}
 	}
-	if call.Running && !call.Background && call.Summary == "" && call.Detail == "" && len(call.Links) == 0 {
+	if call.Running && !call.Background && call.Summary == "" && call.Detail == "" && len(call.Links) == 0 && call.PresentedVersion == nil {
 		return api.ChatItem{}
 	}
 	item.Kind = api.ChatTools
@@ -289,6 +292,9 @@ func museResult(call *api.ChatCall, raw json.RawMessage, output string, exitCode
 		call.OK = false
 		call.Summary = "Tool failed"
 	}
+	if call.Tool == chat.ArtifactPresentationTool && call.OK {
+		call.PresentedVersion = chat.ArtifactPresentedVersion(call.Tool, raw)
+	}
 	for _, code := range append(exitCodes, value.ExitCode) {
 		if code != nil {
 			call.ExitCode = code
@@ -310,7 +316,7 @@ func museResult(call *api.ChatCall, raw json.RawMessage, output string, exitCode
 		call.Added, call.Removed = max(value.Added, 0), max(value.Removed, 0)
 		call.Detail = chat.ActivitySection("Changes", chat.ActivityDiff(value.Diff))
 	}
-	if mcpName.MatchString(call.Tool) || call.Tool == "" {
+	if call.Tool != chat.ArtifactPresentationTool && (mcpName.MatchString(call.Tool) || call.Tool == "") {
 		detail, links := chat.ActivityMCPResult(raw)
 		call.Detail = chat.MergeActivityDetail(call.Detail, chat.ActivitySection("Result", detail))
 		call.Links = links

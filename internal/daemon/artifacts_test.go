@@ -194,6 +194,24 @@ func TestGeneratedArtifactThroughJoinedMachine(t *testing.T) {
 	if status != http.StatusOK || !bytes.Contains(body, []byte("Test report")) || bytes.Contains(body, []byte("alert")) || header.Get("Content-Type") != "application/octet-stream" {
 		t.Fatalf("joined static preview %d %s", status, body)
 	}
+	status, body = mutateArtifactVersion(t, c.Base, c.Token, "mini:w1", artifact.ID, "", http.MethodPost)
+	var saved api.ChatArtifact
+	if status != http.StatusOK || json.Unmarshal(body, &saved) != nil || saved.Revision != 1 || saved.ID != artifact.ID {
+		t.Fatalf("joined save %d %s", status, body)
+	}
+	if err := os.Remove(filepath.Join(folder, "report.html")); err != nil {
+		t.Fatal(err)
+	}
+	status, header, body = fetchArtifact(t, c.Base, c.Token, "mini:w1", artifact.ID, "/versions/1")
+	assertArtifact(t, status, header, body, html, "report.html", "application/octet-stream", "attachment")
+	status, _, body = fetchArtifact(t, c.Base, c.Token, "mini:w1", artifact.ID, "/versions/1/static")
+	if status != http.StatusOK || !bytes.Contains(body, []byte("Test report")) || bytes.Contains(body, []byte("alert")) {
+		t.Fatalf("joined saved static preview %d %s", status, body)
+	}
+	status, body = mutateArtifactVersion(t, c.Base, c.Token, "mini:w1", artifact.ID, "/1", http.MethodDelete)
+	if status != http.StatusNoContent {
+		t.Fatalf("joined delete %d %s", status, body)
+	}
 }
 
 func TestPresentArtifactAndStaticPreview(t *testing.T) {

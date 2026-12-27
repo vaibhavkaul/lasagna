@@ -585,12 +585,17 @@ type PresentArtifact struct {
 
 // ChatArtifact identifies an offered file or a link. Links have no file bytes.
 type ChatArtifact struct {
-	Title       string `json:"title,omitempty"`
-	URL         string `json:"url,omitempty"`
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	ContentType string `json:"content_type"`
-	Size        int64  `json:"size"`
+	Title         string `json:"title,omitempty"`
+	URL           string `json:"url,omitempty"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	ContentType   string `json:"content_type"`
+	Size          int64  `json:"size"`
+	Revision      int    `json:"revision,omitempty"`
+	SavedAt       string `json:"saved_at,omitempty"`
+	SavedOnly     bool   `json:"saved_only,omitempty"`
+	SourceSession string `json:"source_session,omitempty"`
+	SaveError     string `json:"save_error,omitempty"`
 }
 
 // MarshalJSON writes a question's multi and answered even when false.
@@ -610,7 +615,8 @@ func (c ChatItem) MarshalJSON() ([]byte, error) {
 // line, and whether it succeeded. Running is set while its result hasn't
 // come.
 type ChatCall struct {
-	Presentation *PresentArtifact `json:"-"`
+	Presentation     *PresentArtifact `json:"-"`
+	PresentedVersion *ChatArtifact    `json:"-"`
 	// ArtifactPath is the saved path from a structured generation result.
 	// The daemon resolves it against the work before offering a download.
 	ArtifactPath string         `json:"-"`

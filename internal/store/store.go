@@ -120,7 +120,7 @@ CREATE TABLE IF NOT EXISTS work_build_box (
 	box_id   TEXT NOT NULL,
 	box_name TEXT NOT NULL DEFAULT '',
 	fallback TEXT NOT NULL DEFAULT ''
-);`
+);` + artifactVersionsSchema
 
 // Open opens (and if needed creates) the database at path.
 func Open(path string) (*Store, error) {

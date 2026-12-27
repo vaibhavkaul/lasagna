@@ -467,6 +467,10 @@ struct ArtifactIndex: Decodable {
     var truncated: Bool
 }
 
+struct ArtifactHistory: Decodable {
+    var versions: [ChatArtifact]
+}
+
 struct ChatArtifact: Codable, Hashable, Identifiable {
     static let maxBytes = 20 * 1024 * 1024
     private static let previewTypes: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp"]
@@ -478,6 +482,19 @@ struct ChatArtifact: Codable, Hashable, Identifiable {
 
     var title: String?
     var url: String?
+    var revision: Int?
+    var savedAt: String?
+    var savedOnly: Bool?
+    var sourceSession: String?
+
+    var savedDate: Date? { ChatItem.parse(savedAt) }
+
+    var liveFile: Self {
+        var file = self
+        file.revision = nil
+        file.savedAt = nil
+        return file
+    }
 
     var displayName: String { title.nonEmpty ?? name }
 
@@ -498,7 +515,7 @@ struct ChatArtifact: Codable, Hashable, Identifiable {
 
     var canFetch: Bool {
         url == nil && id.utf8.count == 32 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
-            && (0...Self.maxBytes).contains(size)
+            && (0...Self.maxBytes).contains(size) && revision.map { $0 > 0 } != false
     }
 
     var canPreview: Bool { canFetch && Self.previewTypes.contains(contentType) }
@@ -589,6 +606,16 @@ struct NativeInteraction: Decodable, Equatable {
     var interruptReply: Reply? {
         guard state == "working" else { return nil }
         return reply(action: Self.interruptAction)
+    }
+
+    /// Keep task controls close to the composer. Actual prompts and the
+    /// selected Muse task still need their title, body and response area.
+    var compactBackground: String? {
+        guard kind.nonEmpty == nil, title.nonEmpty == nil, body.nonEmpty == nil,
+              input.nonEmpty == nil, promptActions.allSatisfy({
+                  ["jobs", "stop-jobs", "select-task"].contains($0.key)
+              }) else { return nil }
+        return background.nonEmpty
     }
 
     var statusOnly: String? {

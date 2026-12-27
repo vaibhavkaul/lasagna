@@ -151,7 +151,7 @@ enum ArtifactPreviewData {
     }
 }
 
-private struct ArtifactPreviewProblem: View {
+struct ArtifactPreviewProblem: View {
     let detail: String
 
     var body: some View {

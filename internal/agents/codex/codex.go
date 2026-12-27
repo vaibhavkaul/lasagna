@@ -88,8 +88,8 @@ func prepare(ctx context.Context, launch agents.LaunchContext, args []string) (a
 		path, _ := json.Marshal(mcp.Executable)
 		mcpArgs, _ := json.Marshal(mcp.Args)
 		override := fmt.Sprintf(
-			`mcp_servers.lasagna={command=%s,args=%s,env_vars=[%q,%q]}`,
-			path, mcpArgs, agents.WorkEnv, agents.HookSocketEnv,
+			`mcp_servers.lasagna={command=%s,args=%s,env_vars=[%q,%q,%q]}`,
+			path, mcpArgs, agents.WorkEnv, agents.HookSocketEnv, agents.LaunchEnv,
 		)
 		args = append(args, "-c", override)
 	}

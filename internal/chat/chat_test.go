@@ -333,3 +333,17 @@ func TestPastedContentIsTheUsersTurn(t *testing.T) {
 		t.Fatalf("items = %+v", items)
 	}
 }
+
+func TestClaudePresentedVersion(t *testing.T) {
+	content, _ := json.Marshal(`{"id":"abc","revision":7,"title":"private"}`)
+	transcript := `{"type":"assistant","uuid":"a","message":{"role":"assistant","content":[{"type":"tool_use","id":"p","name":"mcp__lasagna__artifact_present","input":{"path":"brief.html"}}]}}
+{"type":"user","uuid":"u","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"p","content":` + string(content) + `}]}}`
+	items := chat.Parse(strings.NewReader(transcript))
+	if len(items) != 1 || len(items[0].Calls) != 1 {
+		t.Fatalf("items = %+v", items)
+	}
+	got := items[0].Calls[0].PresentedVersion
+	if got == nil || *got != (api.ChatArtifact{ID: "abc", Revision: 7}) {
+		t.Fatalf("version = %+v", got)
+	}
+}

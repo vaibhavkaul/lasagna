@@ -269,7 +269,7 @@ func (l *nativeLog) record(item api.ChatItem) int {
 			if !start.Running && call.Running && !reopening {
 				// Muse can publish the task's final output just after
 				// the batch has already settled the corresponding call.
-				if call.ID != start.ActivityAlias || (call.Detail == "" && call.Summary == "" && len(call.Links) == 0) {
+				if call.ID != start.ActivityAlias || (call.Detail == "" && call.Summary == "" && len(call.Links) == 0 && call.PresentedVersion == nil) {
 					return -1
 				}
 				call.Running = false
@@ -297,6 +297,9 @@ func (l *nativeLog) record(item api.ChatItem) int {
 			item.At, call.At = first.At, start.At
 			if call.Tool == "" || (call.Tool == "Bash" && (start.Tool == "Read" || start.Tool == "Grep" || start.Tool == "Glob")) {
 				call.Tool = start.Tool
+			}
+			if call.Tool == start.Tool && call.PresentedVersion == nil {
+				call.PresentedVersion = start.PresentedVersion
 			}
 			if call.Tool == start.Tool && call.Presentation == nil {
 				call.Presentation = start.Presentation
@@ -422,7 +425,7 @@ func (s *Server) readNative(w api.Work, l *chatLog) error {
 	if l.native.replaced || (!initial && len(changed) > 200) {
 		page := chat.Page(l.native.items, "", freshTail)
 		s.emit(api.Event{
-			Type: "chat", ID: w.ID, Items: chatArtifacts(w, page.Items), NativeTurn: status,
+			Type: "chat", ID: w.ID, Items: s.chatArtifacts(w, page.Items), NativeTurn: status,
 			NativeReset: &api.NativeReset{Session: w.AgentSessionID, Cursor: page.Cursor},
 		})
 		l.native.replaced = false
@@ -435,10 +438,10 @@ func (s *Server) readNative(w api.Work, l *chatLog) error {
 			changed = changed[len(changed)-freshTail:]
 		}
 		for len(changed) > freshTail {
-			s.emit(api.Event{Type: "chat", ID: w.ID, Items: chatArtifacts(w, changed[:freshTail]), NativeTurn: status})
+			s.emit(api.Event{Type: "chat", ID: w.ID, Items: s.chatArtifacts(w, changed[:freshTail]), NativeTurn: status})
 			changed = changed[freshTail:]
 		}
-		s.emit(api.Event{Type: "chat", ID: w.ID, Items: chatArtifacts(w, changed), NativeTurn: status})
+		s.emit(api.Event{Type: "chat", ID: w.ID, Items: s.chatArtifacts(w, changed), NativeTurn: status})
 	}
 	return nil
 }
@@ -454,7 +457,7 @@ func (s *Server) nativePage(w api.Work, after string, limit int) (api.ChatPage, 
 		return api.ChatPage{}, conflict("Could not read this conversation. Open Terminal to continue.")
 	}
 	page := chat.Page(l.native.items, after, limit)
-	page.Items = chatArtifacts(w, page.Items)
+	page.Items = s.chatArtifacts(w, page.Items)
 	if l.native.turn.Session != "" {
 		page.NativeTurn = new(l.native.turn)
 	}

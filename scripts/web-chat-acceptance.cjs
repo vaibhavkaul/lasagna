@@ -47,7 +47,7 @@ async function check(browser, agent, width) {
     let fail = true;
     let push;
     const screenshot = { id: 'fixture-screenshot', name: 'Screenshot.png', content_type: 'image/png', size: 68 };
-    const report = { id: 'fixture-report', name: 'Report.pdf', content_type: 'application/pdf', size: 1200 };
+    const report = { id: 'fixture-report', revision: 2, name: 'Report.pdf', content_type: 'application/pdf', size: 1200 };
     const vector = { id: 'fixture-vector', name: 'Untrusted.svg', content_type: 'image/svg+xml', size: 42 };
     const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2WUkAAAAASUVORK5CYII=', 'base64');
     await page.route('**/*', async route => {
@@ -109,7 +109,7 @@ async function check(browser, agent, width) {
       if (pathname === '/works/fixture/artifacts/' + screenshot.id) {
         return route.fulfill({ body: pngBytes, contentType: 'image/png' });
       }
-      if (pathname === '/works/fixture/artifacts/' + report.id) {
+      if (pathname === '/works/fixture/artifacts/' + report.id + '/versions/2') {
         return route.fulfill({ body: '%PDF fixture', contentType: 'application/pdf',
           headers: { 'Content-Disposition': 'attachment; filename="Report.pdf"' } });
       }
@@ -464,6 +464,7 @@ async function check(browser, agent, width) {
       assert.equal(await page.getByRole('link', { name: 'http://127.0.0.1:5173/ui' }).getAttribute('href'), 'http://127.0.0.1:5173/ui');
       const file = page.getByRole('link', { name: 'Download Report.pdf' });
       assert.equal(await file.getAttribute('download'), 'Report.pdf');
+      assert.equal(await file.getAttribute('href'), '/works/fixture/artifacts/fixture-report/versions/2');
       const downloading = page.waitForEvent('download');
       await file.click();
       assert.equal((await downloading).suggestedFilename(), 'Report.pdf');

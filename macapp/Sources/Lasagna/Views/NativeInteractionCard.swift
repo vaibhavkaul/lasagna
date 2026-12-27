@@ -15,7 +15,9 @@ struct NativeInteractionCard: View {
         let snapshot = monitor.snapshot
         VStack(alignment: .leading, spacing: 8) {
             if let snapshot, snapshot.hasContent {
-                if let status = snapshot.statusOnly {
+                if let background = snapshot.compactBackground {
+                    backgroundRows(snapshot, background: background)
+                } else if let status = snapshot.statusOnly {
                     HStack(spacing: 6) {
                         Text(status)
                             .font(Theme.meta)
@@ -60,6 +62,47 @@ struct NativeInteractionCard: View {
             if let new, textSeen != new { text = "" }
         }
         .onChange(of: monitor.replyVersion) { text = "" }
+    }
+
+    private func backgroundRows(_ snapshot: NativeInteraction, background: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                if let status = snapshot.status.nonEmpty {
+                    Text(status).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                if monitor.submitting { ProgressView().controlSize(.small) }
+                terminalButton.fixedSize()
+            }
+            let label = Label(background, systemImage: "terminal")
+                .foregroundStyle(Palette.text2).textSelection(.enabled)
+            let buttons = HStack(spacing: 6) {
+                ForEach(snapshot.promptActions) { action in
+                    Button(action.key == "stop-jobs" ? "Stop all" : "View") {
+                        send(snapshot.reply(action: action.key))
+                    }
+                    .buttonStyle(LasagnaButton(kind: action.key == "stop-jobs" ? .quiet : .secondary))
+                    .accessibilityLabel(action.label)
+                    .help(action.label)
+                    .disabled(monitor.submitting || snapshot.seen.nonEmpty == nil)
+                }
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    label.fixedSize()
+                    Spacer(minLength: 0)
+                    buttons.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    label.fixedSize(horizontal: false, vertical: true)
+                    buttons
+                }
+            }
+        }
+        .font(Theme.meta)
+        .foregroundStyle(Palette.muted)
+        .padding(.horizontal, 6)
     }
 
     private func card(_ snapshot: NativeInteraction) -> some View {

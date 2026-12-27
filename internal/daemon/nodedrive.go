@@ -181,7 +181,7 @@ func (s *Server) forward(w http.ResponseWriter, ctx context.Context, n api.Node,
 			return
 		}
 		query, _ := url.ParseQuery(req.Query)
-		serveArtifact(w, res.FileName, out, query.Get("download") == "1")
+		serveArtifact(w, res.FileName, out, query.Get("download") == "1" || strings.HasSuffix(req.Path, "/static"))
 		return
 	}
 	if n, ok := attachmentNumber(req); ok && res.Status < 300 {
@@ -189,7 +189,7 @@ func (s *Server) forward(w http.ResponseWriter, ctx context.Context, n api.Node,
 		serveAttachment(w, res.Status, "attachment-"+n+ext, out)
 		return
 	}
-	if strings.HasSuffix(req.Path, "/interaction") || strings.HasSuffix(req.Path, "/artifacts") {
+	if strings.HasSuffix(req.Path, "/interaction") || strings.HasSuffix(req.Path, "/artifacts") || strings.Contains(req.Path, "/artifacts/") {
 		w.Header().Set("Cache-Control", "no-store")
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -454,6 +454,11 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("GET /works/{id}/artifacts", s.artifactListHandler)
 	mux.HandleFunc("GET /works/{id}/artifacts/{artifact}", s.artifactFileHandler)
 	mux.HandleFunc("GET /works/{id}/artifacts/{artifact}/static", s.artifactFileHandler)
+	mux.HandleFunc("GET /works/{id}/artifacts/{artifact}/versions", s.artifactVersionsHandler)
+	mux.HandleFunc("POST /works/{id}/artifacts/{artifact}/versions", s.saveArtifactVersionHandler)
+	mux.HandleFunc("GET /works/{id}/artifacts/{artifact}/versions/{revision}", s.artifactVersionHandler)
+	mux.HandleFunc("GET /works/{id}/artifacts/{artifact}/versions/{revision}/static", s.artifactVersionHandler)
+	mux.HandleFunc("DELETE /works/{id}/artifacts/{artifact}/versions/{revision}", s.deleteArtifactVersionHandler)
 	mux.HandleFunc("POST /works/{id}/links", s.addLinkHandler)
 	mux.HandleFunc("DELETE /works/{id}/links/{n}", s.deleteLinkHandler)
 	mux.HandleFunc("PATCH /works/{id}/links/{n}", s.renameLinkHandler)

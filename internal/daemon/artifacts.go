@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -158,6 +159,18 @@ func (s artifactScope) candidates(path string, visit func(artifactFile) bool) bo
 	return false
 }
 
+func (s artifactScope) file(path, id string) artifactFile {
+	var file artifactFile
+	s.candidates(path, func(candidate artifactFile) bool {
+		if candidate.id != id {
+			return false
+		}
+		file = candidate
+		return true
+	})
+	return file
+}
+
 // openArtifact opens each component relative to its already-open directory.
 // A link or directory swap cannot redirect the read outside the work.
 func openArtifact(path string) (*os.File, int64, error) {
@@ -264,8 +277,15 @@ func (s artifactScope) list(markdown, resultPath string) []api.ChatArtifact {
 	return artifacts
 }
 
-func chatArtifacts(w api.Work, items []api.ChatItem) []api.ChatItem {
+func (s *Server) chatArtifacts(w api.Work, items []api.ChatItem) []api.ChatItem {
 	scope := newArtifactScope(w)
+	// A presentation's MCP response identifies the exact revision for
+	// this turn. Trust only the work's stored metadata, never transcript
+	// fields for the path, type or size. Load the bounded list at most once.
+	versions := sync.OnceValue(func() []store.ArtifactVersion {
+		vs, _ := s.Store.WorkArtifactVersions(w.ID)
+		return vs
+	})
 	var enriched []api.ChatItem
 	for i, item := range items {
 		if item.Kind == api.ChatAssistant && strings.Contains(item.Markdown, "](") {
@@ -276,7 +296,16 @@ func chatArtifacts(w api.Work, items []api.ChatItem) []api.ChatItem {
 			// Surface successful presentations beside the tool group, even
 			// when the group is collapsed or the reply has not arrived yet.
 			if in := call.Presentation; in != nil && call.OK && !call.Running && len(item.Artifacts) < maxChatArtifacts {
-				if meta, _, err := scope.presentation(*in); err == nil {
+				if ref := call.PresentedVersion; ref != nil && in.URL == "" {
+					if scope.file(strings.TrimSpace(in.Path), ref.ID).id != "" {
+						for _, v := range versions() {
+							if v.ID == ref.ID && v.Revision == ref.Revision {
+								item.Artifacts = append(item.Artifacts, savedArtifact(v))
+								break
+							}
+						}
+					}
+				} else if meta, _, err := scope.presentation(*in); err == nil {
 					item.Artifacts = append(item.Artifacts, meta)
 				}
 			}
@@ -337,10 +366,36 @@ type artifactIndex struct {
 	Truncated bool               `json:"truncated"`
 }
 
-func (s artifactScope) index(items []api.ChatItem, presented []store.PresentedArtifact) artifactIndex {
+func (s artifactScope) index(items []api.ChatItem, presented []store.PresentedArtifact, saved []store.ArtifactVersion) artifactIndex {
 	result := artifactIndex{Artifacts: []api.ChatArtifact{}}
 	// Bound both successful results and file lookups (including broken links).
 	readable := make(map[string]bool)
+	latest := make(map[string]store.ArtifactVersion, len(saved))
+	for _, version := range saved {
+		latest[version.ID] = version
+	}
+	offer := func(path, id, title string) {
+		var meta api.ChatArtifact
+		version, saved := latest[id]
+		if file := s.file(path, id); file.id != "" {
+			var ok bool
+			meta, _, ok = file.read(false)
+			readable[id] = ok
+		}
+		if meta.ID == "" {
+			if !saved {
+				return
+			}
+			meta = savedArtifact(version)
+			meta.SavedOnly = true
+		}
+		meta.Title = title
+		if saved {
+			setArtifactVersion(&meta, version)
+			delete(latest, id)
+		}
+		result.Artifacts = append(result.Artifacts, meta)
+	}
 	for _, entry := range presented {
 		if entry.URL != "" {
 			if meta, ok := artifactURL(s.workID, entry.URL, entry.Title); ok && meta.ID == entry.ID {
@@ -348,18 +403,12 @@ func (s artifactScope) index(items []api.ChatItem, presented []store.PresentedAr
 			}
 			continue
 		}
-		s.candidates(entry.Path, func(file artifactFile) bool {
-			if file.id != entry.ID {
-				return false
-			}
-			meta, _, ok := file.read(false)
-			readable[file.id] = ok
-			if ok {
-				meta.Title = entry.Title
-				result.Artifacts = append(result.Artifacts, meta)
-			}
-			return true
-		})
+		offer(entry.Path, entry.ID, entry.Title)
+	}
+	for _, version := range saved {
+		if _, pending := latest[version.ID]; pending {
+			offer(version.Path, version.ID, version.Title)
+		}
 	}
 	visitArtifactPaths(items, func(path string) bool {
 		s.candidates(path, func(file artifactFile) bool {
@@ -373,7 +422,7 @@ func (s artifactScope) index(items []api.ChatItem, presented []store.PresentedAr
 			meta, _, ok := file.read(false)
 			readable[file.id] = ok
 			if ok {
-				if len(result.Artifacts) == 100 {
+				if len(result.Artifacts) >= 100 {
 					result.Truncated = true
 				} else {
 					result.Artifacts = append(result.Artifacts, meta)
@@ -398,12 +447,17 @@ func (s *Server) artifactListHandler(w http.ResponseWriter, r *http.Request) {
 		reply(w, 0, nil, err)
 		return
 	}
+	saved, err := s.Store.LatestArtifactVersions(work.ID)
+	if err != nil {
+		reply(w, 0, nil, err)
+		return
+	}
 	items, err := s.artifactChat(work)
-	if err != nil && len(presented) == 0 {
+	if err != nil && len(presented) == 0 && len(saved) == 0 {
 		http.NotFound(w, r)
 		return
 	}
-	reply(w, http.StatusOK, newArtifactScope(work).index(items, presented), nil)
+	reply(w, http.StatusOK, newArtifactScope(work).index(items, presented, saved), nil)
 }
 
 func (s *Server) artifactFileHandler(w http.ResponseWriter, r *http.Request) {
@@ -418,35 +472,10 @@ func (s *Server) artifactFileHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scope := newArtifactScope(work)
-	presented, err := s.Store.PresentedArtifacts(work.ID)
+	file, _, err := s.liveArtifact(work, scope, id)
 	if err != nil {
 		reply(w, 0, nil, err)
 		return
-	}
-	var file artifactFile
-	lookup := func(path string) bool {
-		return scope.candidates(path, func(candidate artifactFile) bool {
-			if candidate.id != id {
-				return false
-			}
-			file = candidate
-			return true
-		})
-	}
-	for _, entry := range presented {
-		if entry.ID == id && entry.Path != "" && lookup(entry.Path) {
-			break
-		}
-	}
-	if file.id == "" {
-		items, err := s.artifactChat(work)
-		if err == nil {
-			visitArtifactPaths(items, lookup)
-		}
-		if file.id == "" {
-			http.NotFound(w, r)
-			return
-		}
 	}
 	meta, data, ok := file.read(true)
 	if !ok {
@@ -456,8 +485,7 @@ func (s *Server) artifactFileHandler(w http.ResponseWriter, r *http.Request) {
 	// A separate route makes an old daemon fail closed. Even the sanitized
 	// document is only served as a download on the authenticated origin.
 	if strings.HasSuffix(r.URL.Path, "/static") {
-		ext := strings.ToLower(filepath.Ext(file.name))
-		if file.imageOnly || (ext != ".html" && ext != ".htm") || len(data) > maxArtifactHTMLInput || !utf8.Valid(data) {
+		if !file.isHTML() || len(data) > maxArtifactHTMLInput || !utf8.Valid(data) {
 			http.Error(w, "Static preview unavailable", http.StatusUnsupportedMediaType)
 			return
 		}
@@ -470,6 +498,43 @@ func (s *Server) artifactFileHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	serveArtifact(w, meta.Name, data, r.URL.Query().Get("download") == "1")
+}
+
+// liveArtifact locates an authorized file. Every returned path still has to
+// pass the descriptor-based read before serving or saving bytes.
+func (s *Server) liveArtifact(work api.Work, scope artifactScope, id string) (artifactFile, string, error) {
+	presented, err := s.Store.PresentedArtifacts(work.ID)
+	if err != nil {
+		return artifactFile{}, "", err
+	}
+	for _, entry := range presented {
+		if entry.ID == id && entry.Path != "" {
+			if file := scope.file(entry.Path, id); file.id != "" {
+				return file, entry.Title, nil
+			}
+		}
+	}
+	versions, err := s.Store.ArtifactVersions(work.ID, id)
+	if err != nil {
+		return artifactFile{}, "", err
+	}
+	if len(versions) > 0 {
+		latest := versions[0]
+		if file := scope.file(latest.Path, id); file.id != "" {
+			return file, latest.Title, nil
+		}
+	}
+	var file artifactFile
+	if items, err := s.artifactChat(work); err == nil {
+		visitArtifactPaths(items, func(path string) bool {
+			file = scope.file(path, id)
+			return file.id != ""
+		})
+	}
+	if file.id == "" {
+		return file, "", errArtifactSource
+	}
+	return file, "", nil
 }
 
 func (s *Server) artifactChat(w api.Work) ([]api.ChatItem, error) {
@@ -490,7 +555,7 @@ func (s *Server) artifactChat(w api.Work) ([]api.ChatItem, error) {
 	}
 	changed, all, fresh, err := s.readChat(w)
 	if err == nil && len(changed) > 0 && !fresh {
-		s.emit(api.Event{Type: "chat", ID: w.ID, Items: chatArtifacts(w, s.markRoutes(w.ID, changed))})
+		s.emit(api.Event{Type: "chat", ID: w.ID, Items: s.chatArtifacts(w, s.markRoutes(w.ID, changed))})
 	}
 	return all, err
 }

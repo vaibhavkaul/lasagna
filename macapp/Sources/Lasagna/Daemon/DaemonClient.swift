@@ -360,7 +360,7 @@ final class DaemonClient: @unchecked Sendable {
     func chatArtifact(_ artifact: ChatArtifact, workID: String, download: Bool) async throws -> Data {
         guard artifact.canFetch, download || artifact.canPreview else { throw URLError(.unsupportedURL) }
         let query = download ? [URLQueryItem(name: "download", value: "1")] : []
-        let req = request("GET", work(workID) + "/artifacts/" + artifact.id, query: query)
+        let req = request("GET", artifactPath(artifact, workID: workID), query: query)
         let response = try await sendResponse(req)
         guard response.status == 200, response.data.count <= ChatArtifact.maxBytes,
               download || (response.data.count == artifact.size && response.mimeType == artifact.contentType) else { throw URLError(.cannotDecodeContentData) }
@@ -371,17 +371,49 @@ final class DaemonClient: @unchecked Sendable {
         try await get(work(workID) + "/artifacts")
     }
 
-    // A preview reads the current file, which may have changed size since
-    // the message was sent. Only the dedicated static route feeds WebKit.
+    private func artifactPath(_ file: ChatArtifact, workID: String) -> String {
+        let path = work(workID) + "/artifacts/" + file.id
+        return file.revision.map { path + "/versions/\($0)" } ?? path
+    }
+
+    func artifactVersions(_ file: ChatArtifact, workID: String) async throws -> [ChatArtifact] {
+        guard file.canFetch else { throw URLError(.unsupportedURL) }
+        let path = artifactPath(file.liveFile, workID: workID) + "/versions"
+        let history: ArtifactHistory = try await get(path)
+        var seen = Set<Int>()
+        return history.versions.filter {
+            guard $0.id == file.id, $0.canFetch, let revision = $0.revision else { return false }
+            return seen.insert(revision).inserted
+        }.sorted { ($0.revision ?? 0) > ($1.revision ?? 0) }
+    }
+
+    func saveArtifactVersion(_ file: ChatArtifact, workID: String) async throws -> ChatArtifact {
+        guard file.canFetch, file.savedOnly != true else { throw URLError(.unsupportedURL) }
+        let path = artifactPath(file.liveFile, workID: workID) + "/versions"
+        let version = try JSON.decoder.decode(ChatArtifact.self, from: await send(request("POST", path)))
+        guard version.id == file.id, version.canFetch, version.revision != nil else {
+            throw URLError(.cannotDecodeContentData)
+        }
+        return version
+    }
+
+    func deleteArtifactVersion(_ file: ChatArtifact, workID: String) async throws {
+        guard file.canFetch, file.revision != nil else { throw URLError(.unsupportedURL) }
+        _ = try await send(request("DELETE", artifactPath(file, workID: workID)))
+    }
+
+    // Live files can change size. Saved originals must still match their metadata.
+    // Only the dedicated static route feeds the passive HTML preview.
     func artifactPreview(_ file: ChatArtifact, workID: String, html: Bool) async throws -> Data {
         guard file.canFetch, !html || ArtifactKind(file) == .html else { throw URLError(.unsupportedURL) }
-        let path = work(workID) + "/artifacts/" + file.id + (html ? "/static" : "")
+        let path = artifactPath(file, workID: workID) + (html ? "/static" : "")
         var req = request("GET", path)
         req.cachePolicy = .reloadIgnoringLocalCacheData
         let response = try await sendResponse(req)
         guard response.status == 200,
               response.mimeType == (file.canPreview ? file.contentType : "application/octet-stream"),
-              response.data.count <= (html ? 12 * 1024 * 1024 : ChatArtifact.maxBytes)
+              response.data.count <= (html ? 12 * 1024 * 1024 : ChatArtifact.maxBytes),
+              html || file.revision == nil || response.data.count == file.size
         else { throw URLError(.cannotDecodeContentData) }
         return response.data
     }

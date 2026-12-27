@@ -400,6 +400,12 @@ func mcpActivity(running bool, payload json.RawMessage) (api.ChatCall, int64) {
 		rawResult = result.Success
 	}
 	if len(result.Error) == 0 {
+		if call.OK {
+			call.PresentedVersion = chat.ArtifactPresentedVersion(tool, rawResult)
+		}
+		if tool == chat.ArtifactPresentationTool {
+			return call, event.Duration.milliseconds()
+		}
 		detail, links := chat.ActivityMCPResult(rawResult)
 		label := "Result"
 		if !call.OK {

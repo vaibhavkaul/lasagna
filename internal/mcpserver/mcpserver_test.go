@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -19,6 +20,8 @@ type fake struct {
 	spun          []api.CreateWork
 	looks         []api.BoxLook
 	presentations []artifactCall
+	control       []api.ControlAction
+	controlWork   string
 	// pair is the login pairing on the work; asked the questions put to
 	// them.
 	pair  string
@@ -34,6 +37,15 @@ func (f *fake) AddRepo(string, string) (api.Work, error) { return f.w, nil }
 
 func (f *fake) AgentMove(string, api.AgentMove) (api.AgentMoved, error) {
 	return api.AgentMoved{}, nil
+}
+
+func (f *fake) ControlStep(id string, action api.ControlAction) (api.ControlObservation, error) {
+	f.controlWork = id
+	f.control = append(f.control, action)
+	return api.ControlObservation{
+		ControlView: api.ControlView{Message: "Observed preview", Width: 100, Height: 100},
+		Screenshot:  []byte("image payload"),
+	}, nil
 }
 
 func (f *fake) AskTeammate(_ string, req api.AskPair) (api.PairItem, error) {
@@ -132,7 +144,7 @@ func TestTools(t *testing.T) {
 		names = append(names, tl.Name)
 	}
 	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || strings.Contains(got, "ticket_create") || strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") ||
-		!strings.Contains(got, "artifact_present") || len(names) != 17 {
+		!strings.Contains(got, "artifact_present") || !strings.Contains(got, "preview_control") || len(names) != 18 {
 		t.Fatalf("tools = %s", got)
 	}
 	// The link tools tell the agent to link what it touches without being asked.
@@ -237,7 +249,7 @@ func TestTools(t *testing.T) {
 	// plan mode doesn't ask for them; ones that act elsewhere aren't. The
 	// box tools pass the agent's arguments through; a refusal is a tool
 	// error.
-	writes := map[string]bool{"work_create": true, "work_move": true, "repo_add": true, "artifact_present": true}
+	writes := map[string]bool{"work_create": true, "work_move": true, "repo_add": true, "artifact_present": true, "preview_control": true}
 	for _, tl := range tools.Tools {
 		ro := tl.Annotations != nil && tl.Annotations.ReadOnlyHint
 		if ro == writes[tl.Name] {
@@ -257,6 +269,42 @@ func TestTools(t *testing.T) {
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "box_read", Arguments: map[string]any{"path": "../secrets"}})
 	if err != nil || !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "outside") {
 		t.Fatalf("escape = %+v %v", res, err)
+	}
+}
+
+func TestPreviewControlImageResult(t *testing.T) {
+	f := &fake{}
+	ctx := t.Context()
+	st, ct := mcp.NewInMemoryTransports()
+	s, err := New(func(context.Context) Backend { return f }, "work-with-preview").Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "preview_control", Arguments: map[string]any{"action": "observe"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError || len(res.Content) != 2 {
+		t.Fatalf("preview_control result = %+v", res)
+	}
+	if f.controlWork != "work-with-preview" || len(f.control) != 1 || f.control[0].Action != "observe" {
+		t.Fatalf("backend calls = %q %+v", f.controlWork, f.control)
+	}
+	if view := res.Content[0].(*mcp.TextContent).Text; strings.Contains(view, "screenshot") || !strings.Contains(view, "Observed preview") {
+		t.Fatalf("preview_control text = %s", view)
+	}
+	if img, ok := res.Content[1].(*mcp.ImageContent); !ok || img.MIMEType != "image/png" || !bytes.Equal(img.Data, []byte("image payload")) {
+		t.Fatal("preview_control didn't return image content")
+	}
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil || bytes.Contains(raw, []byte("screenshot")) {
+		t.Fatalf("preview_control structured content = %s, %v", raw, err)
 	}
 }
 
