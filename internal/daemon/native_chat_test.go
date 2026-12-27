@@ -11,8 +11,8 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/api"
 )
 
-// The native chat does not choose a transcript by recency. Only a hook
-// from this launch can bind it, and a new session must drop the old tail.
+// The native chat does not choose a transcript by recency. Without a live
+// writer only a matching hook can bind it. New sessions drop the old tail.
 func TestNativeChatLifecycle(t *testing.T) {
 	c, _, s := startServer(t)
 	stubLeads(t, s.StateDir)

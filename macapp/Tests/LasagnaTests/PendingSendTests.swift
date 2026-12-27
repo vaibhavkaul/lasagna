@@ -170,6 +170,27 @@ final class PendingSendTests: XCTestCase {
         XCTAssertNil(slot.nativeSend)
     }
 
+    func testUnlinkedCodexConversationPreservesFirstSendWithoutWorkingLine() {
+        var work = Work(id: "unlinked", summary: "First Codex conversation", status: Status.running,
+                        agent: "codex", activity: "active", nativeChat: true)
+        let s = store(status: 204, work: work)
+        let slot = s.slot(work.id)
+        slot.enqueueNative(OutgoingMessage(text: "Run the test"))
+
+        XCTAssertTrue(work.isWaitingForCodexConversation)
+        XCTAssertTrue(slot.nativeChatReady)
+        XCTAssertFalse(slot.thread.showsWorking(for: work))
+
+        work.agentSessionId = "first"
+        s.receive(Event(type: .updated, work: work))
+        XCTAssertFalse(work.isWaitingForCodexConversation)
+        XCTAssertFalse(slot.thread.loaded)
+        XCTAssertEqual(slot.outbox.map(\.text), ["Run the test"])
+
+        s.mutate { $0.chats[work.id] = ChatThread(loaded: true, nativeSource: work.nativeChatSource) }
+        XCTAssertTrue(slot.thread.showsWorking(for: work))
+    }
+
     func testNativeWorkingLineFollowsSessionIncludingEmptyUpdates() throws {
         let work = Work(id: "native", summary: "Activity", status: Status.running, agent: "codex",
                         agentSessionId: "current", activity: "quiet", nativeChat: true)

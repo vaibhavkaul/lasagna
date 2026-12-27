@@ -23,7 +23,7 @@ import {
 } from './pairing';
 import { viewportFrame, mentionQuery, mentionRoute, mergePairItem, markdown, firstName, hasProfile, prStacks, nativeEchoAfter, reconcileNativeEchoes, type NativeEcho } from './logic';
 import { AgentPicker, useAgents } from './agents';
-import { activityLabel, agentName, agentReady, belongsToNativeChat, compactAgentName, hasNativeChat, isClaude, selectedAgent, showTerminal } from './agent-selection';
+import { activityLabel, agentName, agentReady, awaitsCodexConversation, belongsToNativeChat, compactAgentName, hasNativeChat, isClaude, selectedAgent, showTerminal } from './agent-selection';
 
 type Work = any;
 type Item = any;
@@ -927,7 +927,8 @@ function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onRetry, onDi
   const box = useRef<HTMLDivElement>(null);
   const bottom = useRef(true);
   const [unseen, setUnseen] = useState(false);
-  const isWorking = thread?.nativeTurn?.working ?? (working(w) || (hasNativeChat(w) && w.activity === 'active'));
+  const awaitingCodex = awaitsCodexConversation(w);
+  const isWorking = !awaitingCodex && (thread?.nativeTurn?.working ?? (working(w) || (hasNativeChat(w) && w.activity === 'active')));
   const runningCall = (thread?.items || []).some(ticking);
   const use = Use.useUse();
   const boxName = w.build_box ? boxTitle(w.build_box) : undefined;
@@ -1004,6 +1005,11 @@ function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onRetry, onDi
             <b>Can't read this chat</b>{thread.error}
             {onRetry && <button class="btn" onClick={onRetry}>Retry</button>}
             <button class="btn" onClick={onTerminal}>Show the terminal</button>
+          </div>
+        ) : awaitingCodex ? (
+          <div class="empty" style="padding-top:80px">
+            <b role="status">Connecting Chat to Codex…</b>
+            <button class="btn" onClick={onTerminal}>Open Terminal</button>
           </div>
         ) : !thread?.loaded && !items.length ? (
           <div class="empty" style="padding-top:80px"><span class="spin" />Loading the conversation…</div>
@@ -1505,7 +1511,7 @@ function NativeComposer({ w, session, live, chatReady, last, onTerminal, onSend,
             }} />
         </label>
         <NativeModelMenu id={w.id} session={session} live={live} last={last} busy={busy} run={run} onTerminal={onTerminal} />
-        {(!session || error) && <button class="btn quiet" onClick={onTerminal}>Open Terminal</button>}
+        {!awaitsCodexConversation(w) && (!session || error) && <button class="btn quiet" onClick={onTerminal}>Open Terminal</button>}
         <span class="grow" />
         {uploading && <span class="small muted attaching" role="status"><span class="spin" /> Attaching…</span>}
         <button class="send" onClick={send} onMouseDown={(e: MouseEvent) => { if (document.activeElement === ta.current) e.preventDefault(); }}

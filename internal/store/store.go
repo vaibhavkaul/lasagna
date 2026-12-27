@@ -1160,7 +1160,8 @@ func (s *Store) BeginAgentLaunch(id, launch string) error {
 // cannot overwrite a binding. Claude's /clear starts a new native session.
 func (s *Store) RecordLead(id, agent, launch, session string, clear bool) (bool, error) {
 	res, err := s.db.Exec(`UPDATE works SET agent_session_id=?, agent_previous_session_id=NULL WHERE id=? AND agent=? AND agent_launch_id=?
- AND status NOT IN ('completed','ended','queued') AND (agent_session_id IS NULL OR ?)`, session, id, agent, launch, clear)
+ AND status NOT IN ('completed','ended','queued') AND (agent_session_id IS NULL OR ?)
+ AND (agent_previous_session_id IS NULL OR agent_previous_session_id != ?)`, session, id, agent, launch, clear, session)
 	if err != nil {
 		return false, err
 	}

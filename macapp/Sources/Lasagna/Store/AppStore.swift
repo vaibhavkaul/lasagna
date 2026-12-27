@@ -126,7 +126,7 @@ struct ChatThread: Equatable {
     }
 
     func showsWorking(for work: Work) -> Bool {
-        guard loaded, !work.isOffline else { return false }
+        guard loaded, !work.isOffline, !work.isWaitingForCodexConversation else { return false }
         guard work.nativeChatSource != nil else { return work.isWorking }
         return nativeTurn?.working ?? (work.activity == "active")
     }

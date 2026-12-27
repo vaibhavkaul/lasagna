@@ -13,9 +13,10 @@ const names: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', m
 export const agentName = (id?: string) => names[id || 'claude'] || id;
 export const isClaude = (w: { agent?: string }) => !w.agent || w.agent === 'claude';
 export const compactAgentName = (id?: string, fallback = agentName(id)) => isClaude({ agent: id }) ? 'Claude' : id === 'agy' ? 'AGY' : fallback;
-type ChatWork = { agent?: string; status?: string; native_chat?: boolean };
+type ChatWork = { agent?: string; status?: string; native_chat?: boolean; agent_session_id?: string };
 
 export const hasNativeChat = (w: ChatWork) => w.native_chat === true && w.status === 'running' && (w.agent === 'codex' || w.agent === 'muse');
+export const awaitsCodexConversation = (w: ChatWork) => w.agent === 'codex' && hasNativeChat(w) && !w.agent_session_id;
 export const showTerminal = (w: ChatWork, requested: boolean) => requested || (!isClaude(w) && !hasNativeChat(w));
 
 // Native item IDs start with the exact session ID, followed by their offset.

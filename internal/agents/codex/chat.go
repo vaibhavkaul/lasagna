@@ -120,25 +120,39 @@ func TranscriptPath(home, id string) (string, error) {
 	return found, nil
 }
 
-func verifyRolloutID(path, id string) error {
+type rolloutHeader struct {
+	Type    string `json:"type"`
+	Payload struct {
+		ID         string `json:"id"`
+		SessionID  string `json:"session_id"`
+		Source     any    `json:"source"` // CLI string or structured subagent provenance
+		Originator string `json:"originator"`
+		CWD        string `json:"cwd"`
+		Parent     string `json:"parent_thread_id"`
+	} `json:"payload"`
+}
+
+func readHeader(path string) (rolloutHeader, error) {
+	var head rolloutHeader
 	file, err := os.Open(path)
 	if err != nil {
-		return err
+		return head, err
 	}
 	defer file.Close()
 	line, err := bufio.NewReader(io.LimitReader(file, 8<<20)).ReadBytes('\n')
 	if err != nil {
-		return fmt.Errorf("read Codex session metadata: %w", err)
-	}
-	var head struct {
-		Type    string `json:"type"`
-		Payload struct {
-			ID        string `json:"id"`
-			SessionID string `json:"session_id"`
-		} `json:"payload"`
+		return head, fmt.Errorf("read Codex session metadata: %w", err)
 	}
 	if err := json.Unmarshal(line, &head); err != nil {
-		return fmt.Errorf("decode Codex session metadata: %w", err)
+		return head, fmt.Errorf("decode Codex session metadata: %w", err)
+	}
+	return head, nil
+}
+
+func verifyRolloutID(path, id string) error {
+	head, err := readHeader(path)
+	if err != nil {
+		return err
 	}
 	if head.Type != "session_meta" || (head.Payload.ID == "" && head.Payload.SessionID == "") ||
 		(head.Payload.ID != "" && !strings.EqualFold(head.Payload.ID, id)) ||

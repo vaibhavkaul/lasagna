@@ -73,6 +73,9 @@ struct Work: Codable, Identifiable, Hashable {
         guard nativeChat == true, status == Status.running, ["codex", "muse"].contains(agentID) else { return nil }
         return NativeChatSource(agent: agentID, node: node, session: agentSessionId.nonEmpty)
     }
+    var isWaitingForCodexConversation: Bool {
+        agentID == "codex" && nativeChatSource != nil && !hasSavedConversation
+    }
     var supportsChat: Bool { hasClaudeControls || nativeChatSource != nil }
     func showsTerminal(requested: Bool) -> Bool { !supportsChat || requested }
     var activityLabel: String? {

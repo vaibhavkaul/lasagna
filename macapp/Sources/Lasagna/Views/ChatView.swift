@@ -387,6 +387,7 @@ struct ChatView: View {
         let loaded = thread.loaded
         let error = thread.error
         let working = thread.showsWorking(for: work)
+        let waitingForConversation = work.isWaitingForCodexConversation
         let empty = thread.items.isEmpty && store.slot(work.id).outbox.isEmpty && !working
         let last = thread.items.last
         let turnStart = working ? StoreState.turnStart(thread.items) : nil
@@ -432,6 +433,11 @@ struct ChatView: View {
                                 terminalButton
                             }
                             .frame(maxWidth: .infinity)
+                        } else if waitingForConversation {
+                            if !empty {
+                                waitingForCodexNote
+                                    .frame(maxWidth: .infinity)
+                            }
                         } else if !loaded {
                             VStack(spacing: 10) {
                                 ProgressView().controlSize(.small)
@@ -461,7 +467,9 @@ struct ChatView: View {
                 .scrollIndicators(.automatic)
                 .defaultScrollAnchor(.bottom)
                 .overlay {
-                    if loaded && error == nil && empty {
+                    if error == nil && empty && waitingForConversation {
+                        waitingForCodexNote
+                    } else if loaded && error == nil && empty {
                         VStack(spacing: 12) {
                             EmptyNote(symbol: "bubble.left.and.bubble.right", title: "Nothing said yet",
                                       detail: work.hasClaudeControls ? "The agent's conversation shows here as it goes."
@@ -507,6 +515,14 @@ struct ChatView: View {
                     .padding(.bottom, 10)
                 }
             }
+        }
+    }
+
+    private var waitingForCodexNote: some View {
+        VStack(spacing: 12) {
+            EmptyNote(symbol: "bubble.left.and.bubble.right", title: "Connecting Chat to Codex…",
+                      detail: "You can use Terminal while Lasagna looks for the conversation.")
+            terminalButton
         }
     }
 

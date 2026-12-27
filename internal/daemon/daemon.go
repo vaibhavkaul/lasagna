@@ -357,15 +357,38 @@ func crossSite(r *http.Request) string {
 }
 
 // Reap marks works whose session is gone as ended, once.
-func (s *Server) Reap() { s.reap() }
+func (s *Server) Reap() { s.watchPanes(nil) }
+
+func (s *Server) watchPanes(retry map[string]time.Time) {
+	// Check file ownership outside resumeMu. A missing hook or slow
+	// process lookup must not hold up other work starting or resuming.
+	now := time.Now()
+	for pane, at := range retry {
+		if !now.Before(at) {
+			delete(retry, pane)
+		}
+	}
+	for _, candidate := range s.reap() {
+		if retry != nil {
+			// A pane can sit at sign-in indefinitely. Bound the cost of
+			// checking its open files while still trying new panes at once.
+			if _, wait := retry[candidate.pane]; wait {
+				continue
+			}
+			retry[candidate.pane] = now.Add(6 * time.Second)
+		}
+		s.recoverCodex(candidate)
+	}
+}
 
 // Watch marks works whose tmux session has gone as ended, and runs until
 // ctx ends.
 func (s *Server) Watch(ctx context.Context) {
 	t := time.NewTicker(2 * time.Second)
 	defer t.Stop()
+	retry := make(map[string]time.Time)
 	for {
-		s.reap()
+		s.watchPanes(retry)
 		s.watchStarts(time.Now())
 		select {
 		case <-ctx.Done():
@@ -1437,7 +1460,7 @@ func (s *Server) Delete(id string, remove bool) error {
 }
 
 // reap marks works whose session is gone as ended.
-func (s *Server) reap() {
+func (s *Server) reap() (unlinked []codexPane) {
 	s.resumeMu.Lock()
 	defer s.resumeMu.Unlock()
 	works, err := s.Store.List()
@@ -1480,6 +1503,9 @@ func (s *Server) reap() {
 			s.activity.Delete(w.ID)
 			_ = s.endAgent(w)
 		} else if terminalAgent(w.Agent) && w.Status == api.StatusRunning {
+			if w.Agent == "codex" && w.AgentSessionID == "" && known && panes[agent] {
+				unlinked = append(unlinked, codexPane{w, agent})
+			}
 			// The transcript is bound to the agent session and can advance
 			// even when tmux has no pane or activity metadata for it.
 			if hasNativeChat(w.Agent) {
@@ -1497,6 +1523,7 @@ func (s *Server) reap() {
 			}
 		}
 	}
+	return unlinked
 }
 
 func (s *Server) listHandler(w http.ResponseWriter, r *http.Request) {

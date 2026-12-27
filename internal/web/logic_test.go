@@ -43,7 +43,7 @@ func runChecks(t *testing.T, name, checks string) {
 
 func TestAgentSelection(t *testing.T) {
 	runChecks(t, "agent_selection_check.ts", `
-import { activityLabel, agentName, agentReady, agentStatus, belongsToNativeChat, compactAgentName, isClaude, selectedAgent, showTerminal, type Agent } from './agent-selection';
+import { activityLabel, agentName, agentReady, agentStatus, awaitsCodexConversation, belongsToNativeChat, compactAgentName, isClaude, selectedAgent, showTerminal, type Agent } from './agent-selection';
 const eq = (got: unknown, want: unknown) => {
   if (got !== want) throw new Error(String(got) + ' != ' + String(want));
 };
@@ -83,6 +83,12 @@ eq(showTerminal({ agent: 'codex', status: 'running', native_chat: true }, false)
 eq(showTerminal({ agent: 'muse', status: 'running', native_chat: true }, true), true);
 eq(showTerminal({ agent: 'muse', status: 'ended', native_chat: true }, false), true);
 eq(showTerminal({ agent: 'agy', status: 'running', native_chat: true }, false), true);
+const unboundCodex = { agent: 'codex', status: 'running', native_chat: true };
+eq(awaitsCodexConversation(unboundCodex), true);
+eq(awaitsCodexConversation({ ...unboundCodex, agent_session_id: 'thread-1' }), false);
+eq(awaitsCodexConversation({ ...unboundCodex, status: 'ended' }), false);
+eq(awaitsCodexConversation({ ...unboundCodex, native_chat: false }), false);
+eq(awaitsCodexConversation({ ...unboundCodex, agent: 'muse' }), false);
 eq(belongsToNativeChat('thread-1:12:0', 'thread-1'), true);
 eq(belongsToNativeChat('thread-12:12:0', 'thread-1'), false);
 eq(belongsToNativeChat('thread-1:12:0', 'thread-2'), false);
