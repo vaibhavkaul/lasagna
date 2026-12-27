@@ -1218,6 +1218,8 @@ function HelperSettings() {
     setPhase(null);
   }, true);
   const changeBrigade = (operation: 'install' | 'update') => request(async () => {
+    // A successful install changes the default provider. Keep the result visible.
+    choose('brigade');
     setPhase({ kind: 'running', operation });
     try {
       const r: any = await api('/helpers/brigade/' + operation, { method: 'POST' });
@@ -1246,7 +1248,10 @@ function HelperSettings() {
     save(hh.enabled, set.size === (hh.roster || []).length ? [] : [...set].sort());
   };
   const g = gs.find((x) => x.id === chosen);
-  const main = !hh ? null : chosen === 'brigade' ? <BrigadeDetail t={brigade} check={checkBrigade} change={changeBrigade} phase={phase} busy={busy || checking} />
+  const main = !hh ? (chosen === 'brigade' && checking && <div>
+    <b style="font-size:17px">Brigade</b>
+    <div class="small muted">{GUIDES.brigade.what}</div>
+  </div>) : chosen === 'brigade' ? <BrigadeDetail t={brigade} check={checkBrigade} change={changeBrigade} phase={phase} busy={busy || checking} />
     : g ? <ProviderDetail g={g} hh={hh} enabled={hh.enabled && brigade?.installed && !busy && !checking && !hh.error}
       check={load} busy={busy || checking} toggle={toggle} /> : null;
   return (
