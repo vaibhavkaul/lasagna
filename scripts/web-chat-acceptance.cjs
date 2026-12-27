@@ -56,7 +56,7 @@ async function check(browser, agent, width) {
       if (pathname === '/works/fixture/attachments') {
         uploads.push(searchParams.get('name'));
         return fail ? route.fulfill({ status: 413, body: 'Fixture attachment failed' })
-          : route.fulfill({ json: { path: 'attachments/1-test-image.png' } });
+          : route.fulfill({ json: { path: uploads.at(-1) === 'spec.pdf' ? 'attachments/2-spec.pdf' : 'attachments/1-test-image.png' } });
       }
       if (pathname === '/works/fixture/send') {
         const send = route.request().postDataJSON();
@@ -160,7 +160,7 @@ async function check(browser, agent, width) {
 
     await page.goto('http://lasagna.test/#work=fixture');
     const composer = page.locator('#composer');
-    const attachment = page.getByLabel('Attach an image', { exact: true });
+    const attachment = page.getByLabel('Attach an image or PDF', { exact: true });
     const panel = page.getByRole('region', { name: 'Agent interaction' });
     const button = name => panel.getByRole('button', { name, exact: true });
     if (agent === 'codex') {
@@ -170,11 +170,10 @@ async function check(browser, agent, width) {
       assert.deepEqual(actions.at(-1), { seen: 'setup', action: 'continue' });
     }
     await composer.fill('Retain this draft');
-    assert.equal(await attachment.getAttribute('accept'), 'image/png,image/jpeg,image/gif,image/webp');
+    assert.equal(await attachment.getAttribute('accept'), 'image/png,image/jpeg,image/gif,image/webp,application/pdf');
 
-    const pdf = { name: 'example.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF') };
-    await attachment.setInputFiles(pdf);
-    await page.getByText('Only PNG, JPEG, GIF and WebP images can be attached.', { exact: true }).waitFor();
+    await attachment.setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') });
+    await page.getByText('Attach a PNG, JPEG, GIF, WebP or PDF file.', { exact: true }).waitFor();
     assert.deepEqual(uploads, []);
 
     const png = { name: 'test image.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgo=', 'base64') };
@@ -188,6 +187,9 @@ async function check(browser, agent, width) {
     await page.waitForFunction(() => document.querySelector('#composer').value.endsWith('attachments/1-test-image.png '));
     assert.equal(await composer.inputValue(), 'Retain this draft /fixture/Example work/attachments/1-test-image.png ');
     assert.deepEqual(uploads, ['test image.png', 'test image.png']);
+    await attachment.setInputFiles({ name: 'spec.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7') });
+    await page.waitForFunction(() => document.querySelector('#composer').value.endsWith('attachments/2-spec.pdf '));
+    assert.equal(uploads.at(-1), 'spec.pdf');
     if (work.native_chat) {
       await composer.evaluate(el => {
         const files = new DataTransfer();

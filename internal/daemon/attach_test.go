@@ -164,3 +164,32 @@ func TestAttachmentNamesPathsAndTicketURLs(t *testing.T) {
 		t.Fatalf("an attachment outside the folder answered %d", res.StatusCode)
 	}
 }
+
+func TestPDFAttachmentRoundTrip(t *testing.T) {
+	c, _ := start(t)
+	w, err := c.Create(api.CreateWork{Summary: "documents", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.AttachImage(w.ID, "spec.pdf", []byte("<html>fake PDF</html>")); err == nil {
+		t.Fatal("accepted a non-PDF by filename")
+	}
+	pdf := []byte("%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n")
+	a, err := c.AttachImage(w.ID, "spec.pdf", pdf)
+	if err != nil || a.Path != "attachments/1-spec.pdf" {
+		t.Fatal(a, err)
+	}
+	req, _ := http.NewRequest("GET", c.Base+"/works/"+w.ID+"/attachments/1", nil)
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var got bytes.Buffer
+	if _, err := got.ReadFrom(res.Body); err != nil || res.StatusCode != 200 || !bytes.Equal(got.Bytes(), pdf) ||
+		!strings.HasPrefix(res.Header.Get("Content-Disposition"), "attachment;") ||
+		res.Header.Get("Content-Type") != "application/octet-stream" || res.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal("expected the unchanged PDF as a download", res.Status, res.Header, err)
+	}
+}

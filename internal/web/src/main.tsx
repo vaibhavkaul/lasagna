@@ -1616,13 +1616,13 @@ function NativeModelMenu({ id, session, live, last, busy, run, onTerminal, onInt
   );
 }
 
-const attachmentTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const attachmentTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf'];
 const attachmentAccept = attachmentTypes.join(',');
 
 function attachable(files: File[]) {
   const images = files.filter((file) => attachmentTypes.includes(file.type) ||
-    (!file.type && /\.(png|jpe?g|gif|webp)$/i.test(file.name)));
-  if (images.length < files.length) showToast('Only PNG, JPEG, GIF and WebP images can be attached.');
+    (!file.type && /\.(png|jpe?g|gif|webp|pdf)$/i.test(file.name)));
+  if (images.length < files.length) showToast('Attach a PNG, JPEG, GIF, WebP or PDF file.');
   return images;
 }
 
@@ -1713,7 +1713,7 @@ function NativeComposer({ w, session, live, chatReady, offlineQueue, last, onTer
             saveDraft(appendAttachment(w, draft.current, result.path));
           } catch (e) {
             failures.push(file);
-            message = e instanceof Error ? e.message : 'Could not attach the image.';
+            message = e instanceof Error ? e.message : 'Could not attach the file.';
           }
         }
       } finally {
@@ -1797,8 +1797,8 @@ function NativeComposer({ w, session, live, chatReady, offlineQueue, last, onTer
         <button type="button" class="btn quiet" disabled={!canAttach} onClick={() => upload(failedUploads.files)}>Retry attachment</button>
       </div>}
       <div class="bar">
-        <label class="icon attach-trigger" title="Attach an image" style={canAttach ? '' : 'opacity:.5'}>⌁
-          <input type="file" accept={attachmentAccept} multiple class="sr" aria-label="Attach an image"
+        <label class="icon attach-trigger" title="Attach an image or PDF" style={canAttach ? '' : 'opacity:.5'}>⌁
+          <input type="file" accept={attachmentAccept} multiple class="sr" aria-label="Attach an image or PDF"
             disabled={!canAttach} onChange={(e: Event) => {
               const input = e.currentTarget as HTMLInputElement;
               upload(Array.from(input.files || []));
@@ -1972,8 +1972,8 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
           if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !isPhone()) { e.preventDefault(); send(); }
         }} />
       <div class="bar">
-        <label class="icon" title="Attach an image (or paste or drop one)" style={disabled ? 'opacity:.5' : ''}>⌁
-          <input type="file" accept={attachmentAccept} multiple class="sr" aria-label="Attach an image"
+        <label class="icon" title="Attach an image or PDF (or paste or drop one)" style={disabled ? 'opacity:.5' : ''}>⌁
+          <input type="file" accept={attachmentAccept} multiple class="sr" aria-label="Attach an image or PDF"
             disabled={disabled} onChange={(e: any) => { upload([...e.target.files]); e.target.value = ''; }} /></label>
         <ChipMenu label={<Fragment><span aria-hidden="true">◇</span><span class="model-label">{modelName(st.model)}</span></Fragment>} disabled={disabled} open={pop === 'model'}
           title={st.model ? `Model: ${st.model}. Choosing one sends /model.` : 'The model shows once the agent has answered.'}
@@ -2722,7 +2722,7 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
   }, [node, claude]);
   const brigade = (helpers?.tools || []).find((t: any) => t.name === 'brigade');
   const add = (list: FileList | File[] | null) => {
-    const imgs = [...(list || [])].filter((f) => f.type.startsWith('image/'));
+    const imgs = attachable([...(list || [])]);
     if (imgs.length) setFiles((cur) => [...cur, ...imgs]);
   };
   const keys = [...new Set((summary.match(/\b[A-Z][A-Z0-9]+-\d+\b/g) || []))];

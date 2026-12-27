@@ -2,9 +2,9 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// Files attached to a message or a new work, however they come (picked,
-/// dropped or pasted): images the daemon accepts, read off the main thread.
+/// dropped or pasted): supported images and PDFs, read off the main thread.
 enum Attachments {
-    static let types: [UTType] = [.png, .jpeg, .gif, .webP]
+    static let types: [UTType] = [.png, .jpeg, .gif, .webP, .pdf]
     static let maxBytes = 20 * 1024 * 1024
 
     struct Batch {

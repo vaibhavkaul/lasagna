@@ -69,7 +69,7 @@ struct Composer: View {
         if work.status == Status.ended { return "The agent ended. Resume it from the ⋯ menu." }
         if work.status == Status.queued { return "Queued: press Start above to begin" }
         if work.hasClaudeControls, let p = work.pair, !work.isRemote { return "Ask anything. @\(p.firstName) to ask \(Teammate.profile(p.firstName))." }
-        return "Ask anything. Paste or drop an image to attach it."
+        return "Ask anything. Paste or drop an image or PDF."
     }
 
     var body: some View {
@@ -209,7 +209,7 @@ struct Composer: View {
                     }
             }
             HStack(spacing: 8) {
-                IconButton(symbol: "paperclip", help: "Attach an image") { pickFiles() }
+                IconButton(symbol: "paperclip", help: "Attach an image or PDF") { pickFiles() }
                     .disabled(!canAttach)
                 if work.hasClaudeControls {
                     ModelChip(work: work, disabled: disabled)
@@ -485,7 +485,7 @@ struct Composer: View {
         }
     }
 
-    /// Choose images to attach, as pasting or dropping would.
+    /// Choose images or PDFs to attach, as pasting or dropping would.
     private func pickFiles() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true

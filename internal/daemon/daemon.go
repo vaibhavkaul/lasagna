@@ -923,7 +923,7 @@ func (s *Server) CreateWork(req api.CreateWork) (api.Work, error) {
 	return s.Store.Get(w.ID)
 }
 
-// AddAttachment saves an image in the work's folder and lists it in its
+// AddAttachment saves an image or PDF in the work's folder and lists it in its
 // CLAUDE.md. A running agent is told about it once it is idle; a held one
 // finds it in its first prompt.
 func (s *Server) AddAttachment(id, name string, data []byte) (api.Attachment, error) {
