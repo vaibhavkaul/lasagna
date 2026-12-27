@@ -279,6 +279,9 @@ func (s *Server) workPreview(ctx context.Context, req previewRPC) (previewRespon
 	if err != nil || w.Session == "" || w.Status == api.StatusCompleted {
 		return previewResponse{}, errPreviewGone
 	}
+	if _, err := exec.LookPath("lsof"); err != nil {
+		return previewResponse{}, errors.New("install lsof on the machine running this work to verify development previews")
+	}
 	pids := s.sessionPIDs(w.Session)
 	if len(pids) == 0 {
 		return previewResponse{}, errPreviewGone

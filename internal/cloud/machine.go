@@ -132,7 +132,7 @@ LASAGNA_SECURITY
 )`
 
 func machineSteps(lasagna, claude string, selected []string, gitCrypt bool) []Step {
-	steps := []Step{{What: "installing tmux, gh and socat", Script: `$SUDO apt-get install -y -qq tmux git curl socat >/dev/null
+	steps := []Step{{What: "installing tmux, gh, socat and lsof", Script: `$SUDO apt-get install -y -qq tmux git curl socat lsof >/dev/null
 if ! command -v gh >/dev/null 2>&1; then
   $SUDO apt-get install -y -qq gh >/dev/null 2>&1 || {
     curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | $SUDO dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg status=none

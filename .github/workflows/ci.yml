@@ -22,8 +22,8 @@ jobs:
 
       # The daemon tests start real tmux servers, and the worktree tests use
       # git-crypt.
-      - name: Install tmux and git-crypt
-        run: sudo apt-get update && sudo apt-get install -y tmux git-crypt
+      - name: Install tmux, lsof and git-crypt
+        run: sudo apt-get update && sudo apt-get install -y tmux lsof git-crypt
 
       - name: Vet
         run: go vet ./...

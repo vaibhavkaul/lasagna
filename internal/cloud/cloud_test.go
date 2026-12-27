@@ -422,6 +422,22 @@ func TestBootstrapQuotesSkippedNames(t *testing.T) {
 
 // A release installs with install.sh as tagged for it, never main's; a
 // test build installs nothing (the daemon uploads it).
+func TestMachineInstallsPreviewDependency(t *testing.T) {
+	for _, agent := range []string{"codex", "muse"} {
+		found := false
+		for _, step := range MachineSteps("dev", "", agent) {
+			for _, line := range strings.Split(step.Script, "\n") {
+				if strings.Contains(line, "apt-get install") && strings.Contains(line, " lsof ") {
+					found = true
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s machine missing lsof for development server discovery and previews", agent)
+		}
+	}
+}
+
 func TestMachineStepsPinInstallScript(t *testing.T) {
 	all := func(v string) string {
 		var b strings.Builder
