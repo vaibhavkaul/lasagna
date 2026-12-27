@@ -8,7 +8,7 @@ Use **live** for an observed interaction with a real CLI and provider, **fixture
 
 ## Local verification on the 0.8.3 branch
 
-Live tests used Codex CLI 0.180.0 and Muse Code 1.5.5 in separate Lasagna works on macOS. A private daemon, tmux socket, code root and test database kept these checks away from existing work. The provider sessions were real. GitHub clone and PR fetch used an offline Git fixture with the same URL form as a real PR. Claude live testing is deferred. Remote acceptance has not started.
+Live tests used Codex CLI 0.180.0 and Muse Code 1.5.5 in separate Lasagna works on macOS. A private daemon, tmux socket, code root and test database kept these checks away from existing work. The provider sessions were real. GitHub clone and PR fetch used an offline Git fixture with the same URL form as a real PR. Claude live testing is deferred.
 
 | Checks | Codex | Muse |
 | --- | --- | --- |
@@ -25,13 +25,32 @@ Live tests used Codex CLI 0.180.0 and Muse Code 1.5.5 in separate Lasagna works 
 
 The browser numbers are single measurements on localhost. The Mac checks ran the app's Swift client and store against the private daemon in a test harness. Full visual interaction with the installed Mac window and a physical phone is still open.
 
+### Terminal appearance and folder trust
+
+**Live, macOS, 0.8.3-rc.3**. Launched Codex and Muse in separate disposable works with NyC light, received replies, then resumed the same conversations with NyC dark. Verified the launch arguments, terminal environment and Chat history. Muse uses its terminal background override. Codex uses a matching Base16 Ocean syntax palette. The app supplies the terminal palette. Running processes keep their startup settings until resumed. A separate offline Muse check compared rendered colors in both modes. Claude and experimental Antigravity have launch and resume fixtures only.
+
+**Live, AWS Linux**. New Codex and Muse sessions inherited the Mac's dark setting. Both trusted their own managed work folder without a folder prompt. Codex separately requested hook review. Skipping that review allowed Chat recovery but left the hooks inactive. No global hook, sandbox or command approval bypass is part of folder trust.
+
+### Remote verification on the 0.8.3 branch
+
+Four disposable works ran on one user-provided Linux machine with Codex 0.180.0, Muse 1.5.5 and GitHub CLI 2.46.0. Initial checks used rc.2. Restart and follow-up checks used rc.3. Both daemons ran the same build after the update.
+
+| Scope | Observed on both agents |
+| --- | --- |
+| F02–03 | **Live**. Verified sign-in, first prompt and response, correct session, shell success and failure, Lasagna MCP, a named child, and paginated history without duplicates. The Mac Swift store loaded local and remote histories together. |
+| F04 | **Live**. Uploaded a small PNG with spaces in its name to each work and verified preview bytes and remote file checksums. |
+| F05–06 | **Live, partial**. Opened `/model`, queued two follow-ups, verified order after reloading, cancelled the first and observed the second once after closing the picker. The Mac and remote restarts preserved all five original pane processes. A queued Muse message survived the remote restart and received one reply. |
+| F07 | **Live**. Attached an actual GitHub PR URL in separate worktrees at the expected commit. Checked the PR-only file and the shared checkout. Standalone folders used the remote code root. Completed all four works without discard. The shared checkout stayed clean on main. |
+
+Linux Muse rotated to a gray 256-color prompt hint that Lasagna mistook for a draft. Reproduced the blocked slash command twice on rc.2. On rc.3 the same session accepted `/model` and drained the waiting message. Draft protection still applies to actual input.
+
 ### Fixtures and gaps
 
 - **A01–06, A09–10**. Discovery and picker fixtures cover missing installs and the experimental, Terminal-only Antigravity label. Expired credentials, first-run onboarding and helper delegation still need live coverage.
 - **B06–12, C01–12**. Fixtures cover replay, stale starts, partial records and transcript replacement. Each tool card uses public metadata. Raw arguments, raw command output, private reasoning, arbitrary hook errors and child transcripts are excluded. Safe output excerpts, longer child histories, parallel failures, downloadable artifacts, context limits and background controls need more work.
-- **D01–16**. Draft recovery, a missing receipt, queue cancellation, replay and session replacement have fixtures. Trust, permissions and interactive questions still need native controls and stale-answer checks. The slash list is curated. Test IME, large attachments and real offline recovery separately.
+- **D01–16**. Draft recovery, a missing receipt, queue cancellation, replay and session replacement have fixtures. Trust, permissions and interactive questions still need native controls and stale-answer checks. The slash list is curated. Browser fixtures include synthetic IME, multiline paste, queue replay and draft recovery at phone and desktop widths. Test a real IME, large attachments and offline recovery separately.
 - **E01–12**. Fixtures cover origin mismatch, ambiguous PRs, folder overrides, missing roots, collisions, symlinks and completion on case-insensitive volumes. The hook recognizes direct GitHub clones and some shared-checkout writes. It cannot contain arbitrary scripts or replace a filesystem sandbox. Older sessions need a fresh launch to load new hooks. Check explicit work area changes, exports and all entry points before sign-off.
-- **F01–08**. Repeat on a user-provided machine after local acceptance. A Linux build is only a compilation check.
+- **F01–08**. Remote testing covered the cases above on one Linux machine. Sleep and wake, version skew, full interactive approval handling, physical phone use, and repeated latency and isolation measurements remain open.
 
 ## A. Agent selection and startup
 
@@ -110,7 +129,7 @@ The browser numbers are single measurements on localhost. The Mac checks ran the
 - [ ] E11 Verify completion, reopen, discard and failed cleanup without losing saved files.
 - [ ] E12 Inspect automatic exports, generated previews and attachment handling for surprise paths.
 
-## F. Remote acceptance, pending a user-provided machine
+## F. Remote acceptance
 
 - [ ] F01 Repeat A–E on the remote host with each supported agent.
 - [ ] F02 Check remote CLI versions, credentials, agent choice, login and trust prompts.
