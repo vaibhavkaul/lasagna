@@ -370,43 +370,12 @@ struct RunningSection: View {
         let target = server?.url ?? forward.remote.absoluteString
         let label = forward.listener.label(named: server)
         return VStack(alignment: .leading, spacing: 4) {
-            Button { store.openWorkLink(target, for: work) } label: {
-                HStack(spacing: 6) {
-                    StatusDot(color: forward.local == nil ? Palette.faint : Palette.success, size: 7)
-                    Text(label.title).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 0)
-                    Text("Remote \(String(forward.remote.port ?? 0))")
-                        .font(.ui(size: 11)).foregroundStyle(Palette.muted).fixedSize()
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Open a private preview from \(work.node ?? "the other machine")")
-            if !label.detail.isEmpty {
-                Text(label.detail)
-                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
-                    .lineLimit(2).truncationMode(.middle)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(label.detail)
-            }
+            serviceHeading(label.title, target: target, up: forward.local != nil,
+                           status: "Remote \(forward.remote.port ?? 0)")
+            serviceDetail(label.detail)
             if let local = forward.local {
-                HStack(spacing: 4) {
-                    Button { store.open(local.absoluteString) } label: {
-                        Text(local.absoluteString.dropLast()).font(.ui(size: 12))
-                            .lineLimit(1).minimumScaleFactor(0.8)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Open the local address in your browser")
-                    Spacer(minLength: 0)
-                    Button { Pasteboard.copy(String(local.absoluteString.dropLast())) } label: {
-                        Image(systemName: "doc.on.doc").frame(width: 22, height: 20)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Copy local URL")
-                    .help("Copy local URL")
-                }
-                .foregroundStyle(Palette.accent)
-                .help("Any app on this Mac can use this address, including for writes.")
+                addressRow(String(local.absoluteString.dropLast()))
+                    .help("Any app on this Mac can use this address, including for writes.")
             } else {
                 Text(forward.retrying ? "Reconnecting…" : "Connecting…")
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted)
@@ -430,7 +399,67 @@ struct RunningSection: View {
         }
     }
 
-    private func row(_ s: WorkServer) -> some View {
+    private func serviceHeading(_ title: String, target: String, up: Bool, status: String) -> some View {
+        Button { store.openWorkLink(target, for: work) } label: {
+            HStack(spacing: 6) {
+                StatusDot(color: up ? Palette.success : Palette.faint, size: 7)
+                Text(title).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                Text(status).font(.ui(size: 11)).foregroundStyle(Palette.muted).fixedSize()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(work.isRemote ? "Open a private preview from \(work.node ?? "the other machine")" : target)
+    }
+
+    @ViewBuilder private func serviceDetail(_ detail: String) -> some View {
+        if !detail.isEmpty {
+            Text(detail)
+                .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                .lineLimit(2).truncationMode(.middle)
+                .fixedSize(horizontal: false, vertical: true)
+                .help(detail)
+        }
+    }
+
+    private func addressRow(_ address: String) -> some View {
+        HStack(spacing: 4) {
+            Button { store.open(address) } label: {
+                Text(address).font(.ui(size: 12))
+                    .lineLimit(1).truncationMode(.middle).minimumScaleFactor(0.8)
+            }
+            .buttonStyle(.plain)
+            .help("Open in your browser")
+            Spacer(minLength: 0)
+            Button { Pasteboard.copy(address) } label: {
+                Image(systemName: "doc.on.doc").frame(width: 22, height: 20)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Copy URL")
+            .help("Copy URL")
+        }
+        .foregroundStyle(Palette.accent)
+    }
+
+    @ViewBuilder private func row(_ s: WorkServer) -> some View {
+        if !work.isRemote, let url = SafeURL.web(s.url), SafeURL.isLocalAddress(url), let port = url.port {
+            let label = s.label
+            VStack(alignment: .leading, spacing: 4) {
+                serviceHeading(label.title, target: s.url, up: s.up, status: s.up ? "Local \(port)" : "Not running")
+                serviceDetail(label.detail)
+                addressRow(s.url)
+            }
+            .contextMenu {
+                Button("Copy URL") { Pasteboard.copy(s.url) }
+                removeButton(s)
+            }
+        } else {
+            ordinaryLink(s)
+        }
+    }
+
+    private func ordinaryLink(_ s: WorkServer) -> some View {
         Button { store.openWorkLink(s.url, for: work) } label: {
             HStack(spacing: 7) {
                 StatusDot(color: s.up ? Palette.success : Palette.faint, size: 7).frame(width: 12)

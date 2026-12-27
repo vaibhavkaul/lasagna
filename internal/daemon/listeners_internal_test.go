@@ -1,8 +1,11 @@
 package daemon
 
 import (
+	"os"
 	"reflect"
 	"testing"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
 )
 
 func TestParseWorkListeners(t *testing.T) {
@@ -24,5 +27,30 @@ func TestListenerFolders(t *testing.T) {
 	want := map[int]string{41: "orders-v2", 45: "Checkout App"}
 	if got := listenerFolders(data, "/Users/dev"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("listener folders = %v, want %v", got, want)
+	}
+}
+
+func TestLocalListenerDetails(t *testing.T) {
+	data := []byte("p123\ncnode\nn127.0.0.1:5172\np124\ncpython\nn*:5173\n")
+	listeners := parseLsof(data)
+	if len(listeners) != 2 || listeners[0].PID != 123 || listeners[1].PID != 124 {
+		t.Fatalf("missing listener ownership: %+v", listeners)
+	}
+	for i := range listeners {
+		listeners[i].PID = os.Getpid()
+	}
+	registered := []api.WorkServer{
+		{Name: "Orders API", URL: "http://127.0.0.1:5172/orders"},
+		{Name: "Docs", URL: "https://example.org:5172"},
+	}
+	plain := mergeServers(registered, listeners, false)
+	if len(plain) != 3 || plain[0].Command != "" || plain[2].Folder != "" {
+		t.Fatalf("plain server listing: %+v", plain)
+	}
+	servers := mergeServers(registered, listeners, true)
+	if len(servers) != 3 || servers[0].Name != "Orders API" || servers[0].URL != "http://127.0.0.1:5172/orders" ||
+		servers[0].Command != "node" || servers[1].Command != "" || servers[1].Folder != "" ||
+		servers[2].Command != "python" || !servers[2].Detected || servers[2].URL != "http://localhost:5173" {
+		t.Fatalf("detailed server listing: %+v", servers)
 	}
 }

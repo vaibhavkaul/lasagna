@@ -23,6 +23,7 @@ import (
 
 // Listen is a TCP port a process listens on, and the process's command.
 type Listen struct {
+	PID     int
 	Port    int
 	Command string
 }
@@ -67,6 +68,10 @@ func (s *Server) RemoveServer(id, key string) ([]api.WorkServer, error) {
 // then ports its processes listen on that none of those covers, each
 // with whether it answers now.
 func (s *Server) Servers(id string) ([]api.WorkServer, error) {
+	return s.servers(id, false)
+}
+
+func (s *Server) servers(id string, details bool) ([]api.WorkServer, error) {
 	w, err := s.Store.Get(id)
 	if err != nil {
 		return nil, err
@@ -83,19 +88,8 @@ func (s *Server) Servers(id string) ([]api.WorkServer, error) {
 		if find == nil {
 			find = lsofPorts
 		}
-		covered := map[int]bool{}
-		for _, v := range out {
-			if p := localPort(v.URL); p > 0 {
-				covered[p] = true
-			}
-		}
-		for _, l := range find(s.sessionPIDs(w.Session)) {
-			if covered[l.Port] {
-				continue
-			}
-			covered[l.Port] = true
-			out = append(out, api.WorkServer{Name: l.Command, URL: "http://localhost:" + strconv.Itoa(l.Port), Detected: true})
-		}
+		listeners := find(s.sessionPIDs(w.Session))
+		out = mergeServers(out, listeners, details)
 	}
 	var wg sync.WaitGroup
 	for i := range out {
@@ -107,6 +101,43 @@ func (s *Server) Servers(id string) ([]api.WorkServer, error) {
 	}
 	wg.Wait()
 	return out, nil
+}
+
+// Match registered local URLs by port, keeping their names and paths.
+// A public URL that happens to use the same port is a separate service.
+func mergeServers(out []api.WorkServer, listeners []Listen, details bool) []api.WorkServer {
+	covered := map[int]bool{}
+	for _, v := range out {
+		if p := localPort(v.URL); p > 0 {
+			covered[p] = true
+		}
+	}
+	byPort := map[int]int{}
+	var metadata []workListener
+	for _, l := range listeners {
+		if details && l.PID > 0 {
+			byPort[l.Port] = len(metadata)
+			metadata = append(metadata, workListener{PID: l.PID, Name: l.Command})
+		}
+		if !covered[l.Port] {
+			covered[l.Port] = true
+			out = append(out, api.WorkServer{Name: l.Command, URL: "http://localhost:" + strconv.Itoa(l.Port), Detected: true})
+		}
+	}
+	if len(metadata) > 0 {
+		describeListeners(metadata)
+		for i, server := range out {
+			if j, ok := byPort[localPort(server.URL)]; ok {
+				l := metadata[j]
+				out[i].Command = l.Command
+				if l.Command == "" {
+					out[i].Command = l.Name
+				}
+				out[i].Folder = l.Folder
+			}
+		}
+	}
+	return out
 }
 
 // localPort is the port of an address on this machine, else 0.
@@ -200,7 +231,7 @@ func (s *Server) sessionPIDs(session string) []int {
 // lsofPorts asks lsof which TCP ports the processes listen on. Without
 // lsof it finds none.
 func lsofPorts(pids []int) []Listen {
-	return parseLsof(lsofTCP(pids, "-Fcn"))
+	return parseLsof(lsofTCP(pids, "-Fpcn"))
 }
 
 // lsofTCP limits the listing to the supplied processes and TCP listeners.
@@ -338,17 +369,20 @@ func (s *Server) listenersHandler(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, list, nil)
 }
 
-// parseLsof reads lsof -F c,n output: a process's command, then the
+// parseLsof reads lsof -F p,c,n output: a process's command, then the
 // addresses it listens on.
 func parseLsof(out []byte) []Listen {
 	var found []Listen
 	seen := map[int]bool{}
-	command := ""
+	pid, command := 0, ""
 	for _, line := range strings.Split(string(out), "\n") {
 		if line == "" {
 			continue
 		}
 		switch line[0] {
+		case 'p':
+			pid, _ = strconv.Atoi(line[1:])
+			command = ""
 		case 'c':
 			command = line[1:]
 		case 'n':
@@ -361,7 +395,7 @@ func parseLsof(out []byte) []Listen {
 				continue
 			}
 			seen[p] = true
-			found = append(found, Listen{Port: p, Command: command})
+			found = append(found, Listen{PID: pid, Port: p, Command: command})
 		}
 	}
 	sort.Slice(found, func(i, j int) bool { return found[i].Port < found[j].Port })
@@ -369,7 +403,7 @@ func parseLsof(out []byte) []Listen {
 }
 
 func (s *Server) serversHandler(w http.ResponseWriter, r *http.Request) {
-	list, err := s.Servers(r.PathValue("id"))
+	list, err := s.servers(r.PathValue("id"), r.URL.Query().Get("details") == "1")
 	reply(w, http.StatusOK, list, err)
 }
 

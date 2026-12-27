@@ -242,11 +242,17 @@ final class DaemonClient: @unchecked Sendable {
         try await call("PATCH", work(id) + "/links/\(n)", ["title": title])
     }
 
-    func servers(_ id: String) async throws -> [WorkServer] { (try await get(work(id) + "/servers") as [WorkServer]?) ?? [] }
+    func servers(_ id: String) async throws -> [WorkServer] {
+        let query = id.contains(":") ? [] : [URLQueryItem(name: "details", value: "1")]
+        return (try await get(work(id) + "/servers", query: query) as [WorkServer]?) ?? []
+    }
 
     func removeServer(_ id: String, key: String) async throws -> [WorkServer] {
-        let q = key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+?"))) ?? key
-        return try JSON.decoder.decode([WorkServer].self, from: try await send(request("DELETE", work(id) + "/servers?key=" + q)))
+        let req = request("DELETE", work(id) + "/servers", query: [URLQueryItem(name: "key", value: key)])
+        let remaining = try JSON.decoder.decode([WorkServer].self, from: try await send(req))
+        guard !id.contains(":") else { return remaining }
+        // A detected service may remain after its registered name is removed.
+        return (try? await servers(id)) ?? remaining
     }
 
     func deleteLink(_ id: String, n: Int) async throws -> Work {

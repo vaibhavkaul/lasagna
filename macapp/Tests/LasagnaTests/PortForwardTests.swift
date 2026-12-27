@@ -35,6 +35,18 @@ final class PortForwardTests: XCTestCase {
         XCTAssertEqual(old.label(named: named).detail, "node")
     }
 
+    func testLocalServiceLabelsPreserveOriginalURLs() throws {
+        let data = Data(#"[{"name":"Orders API","url":"http://127.0.0.1:5172/v2/","up":true,"folder":"orders-v2","command":"node server.js"},{"name":"node","url":"http://localhost:5173","up":true,"detected":true,"folder":"checkout-ui","command":"vite"},{"name":"Old API","url":"http://localhost:5000","up":false}]"#.utf8)
+        let list = try JSONDecoder().decode([WorkServer].self, from: data)
+        XCTAssertEqual(list[0].label.title, "Orders API")
+        XCTAssertEqual(list[0].label.detail, "node server.js · orders-v2")
+        XCTAssertEqual(list[0].url, "http://127.0.0.1:5172/v2/")
+        XCTAssertEqual(list[1].label.title, "checkout-ui")
+        XCTAssertEqual(list[1].label.detail, "vite")
+        XCTAssertEqual(list[2].label.title, "Old API")
+        XCTAssertTrue(list[2].label.detail.isEmpty)
+    }
+
     @MainActor func testOnlyOnlineRemoteWorksAreWatched() {
         var work = Work(id: "w", summary: "work", status: Status.running)
         XCTAssertFalse(PortForwards.eligible(work))

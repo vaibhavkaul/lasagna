@@ -35,13 +35,7 @@ struct PortListener: Decodable, Equatable {
 
     /// An inferred process name from /servers must not hide a project name.
     func label(named server: WorkServer?) -> (title: String, detail: String) {
-        let explicit = server?.detected == true ? nil : server?.name
-        let process = command ?? name
-        let title = explicit ?? folder ?? process
-        var details: [String] = []
-        if !process.isEmpty && process != title { details.append(process) }
-        if let folder, folder != title, folder != process { details.append(folder) }
-        return (title, details.joined(separator: " · "))
+        serviceLabel(server: server, process: command ?? name, folder: folder)
     }
 
     var target: URL? {
@@ -49,4 +43,19 @@ struct PortListener: Decodable, Equatable {
               url == "http://127.0.0.1:\(port)" || url == "http://[::1]:\(port)" else { return nil }
         return target
     }
+}
+
+extension WorkServer {
+    var label: (title: String, detail: String) {
+        serviceLabel(server: self, process: command ?? name, folder: folder)
+    }
+}
+
+private func serviceLabel(server: WorkServer?, process: String, folder: String?) -> (title: String, detail: String) {
+    let explicit = server?.detected == true ? nil : server?.name
+    let title = explicit ?? folder ?? process
+    var details: [String] = []
+    if !process.isEmpty && process != title { details.append(process) }
+    if let folder, folder != title, folder != process { details.append(folder) }
+    return (title, details.joined(separator: " · "))
 }

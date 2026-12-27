@@ -991,6 +991,8 @@ struct OutputFile: Codable, Hashable {
 /// Something a work runs at a web address: named by its agent, or found
 /// listening in its processes.
 struct WorkServer: Codable, Hashable {
+    var command: String?
+    var folder: String?
     var name: String
     var url: String
     var up: Bool

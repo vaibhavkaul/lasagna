@@ -364,8 +364,11 @@ const (
 // named by the agent (server_add), or found listening in the work's
 // processes. GET /works/{id}/servers lists them.
 type WorkServer struct {
-	Name string `json:"name"`
-	URL  string `json:"url"`
+	// Optional display details from a work-owned listener, never the raw argv.
+	Command string `json:"command,omitempty"`
+	Folder  string `json:"folder,omitempty"`
+	Name    string `json:"name"`
+	URL     string `json:"url"`
 	// Up is whether something answers at its address now.
 	Up bool `json:"up"`
 	// Detected marks one found listening, not named by the agent; it goes
