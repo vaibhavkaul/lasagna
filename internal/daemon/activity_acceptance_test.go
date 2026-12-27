@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/chat"
 )
 
 func TestNativeTranscriptLongPartialAndRotated(t *testing.T) {
@@ -290,7 +291,7 @@ func TestNativeCodexYieldedShellKeepsItsRow(t *testing.T) {
 	var log nativeLog
 	record := func(line, id string) {
 		t.Helper()
-		items, _ := nativeAdapters["codex"].line([]byte(line))
+		items, _ := nativeAdapters["codex"].line([]byte(line), &chat.ContextUsage{})
 		if len(items) != 1 {
 			t.Fatalf("decoded %d items for %s", len(items), id)
 		}

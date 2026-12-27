@@ -27,7 +27,7 @@ func chatActivity(kind, at string, payload json.RawMessage) []api.ChatItem {
 		call = webActivity(kind == "web_search_begin", payload)
 	case "image_generation_begin", "image_generation_end":
 		call = artifactActivity(kind == "image_generation_begin", payload)
-	case "context_compacted", "token_count", "warning", "plan_update":
+	case "context_compacted", "warning", "plan_update":
 		return chatSessionActivity(kind, at, payload)
 	default:
 		return nil
@@ -583,19 +583,6 @@ func chatSessionActivity(kind, at string, payload json.RawMessage) []api.ChatIte
 		item.Text = "Review mode enabled"
 	case "ExitedReviewMode":
 		item.Text = "Review mode ended"
-	case "token_count":
-		var event struct {
-			Info struct {
-				Limit int64 `json:"model_context_window"`
-				Last  struct {
-					Used int64 `json:"input_tokens"`
-				} `json:"last_token_usage"`
-			} `json:"info"`
-		}
-		if json.Unmarshal(payload, &event) != nil || event.Info.Limit <= 0 || event.Info.Limit > 1_000_000_000 || event.Info.Last.Used < event.Info.Limit*4/5 {
-			return nil
-		}
-		item.Text = "Context usage: " + strconv.FormatInt(event.Info.Last.Used, 10) + " of " + strconv.FormatInt(event.Info.Limit, 10) + " tokens"
 	case "Plan", "plan_update":
 		var event struct {
 			Text string `json:"text"`
