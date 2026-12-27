@@ -67,7 +67,7 @@ export function nativeEchoAfter(items: NativeChatItem[]): ChatPosition | undefin
   }, undefined);
 }
 
-export function reconcileNativeEchoes(pending: NativeEcho[], items: NativeChatItem[]): NativeEcho[] {
+export function reconcileNativeEchoes(pending: NativeEcho[], items: NativeChatItem[], displayOnly = false): NativeEcho[] {
   if (!pending.length) return pending;
   const users = items.flatMap((it) => {
     if (it.kind !== 'user' || !it.text) return [];
@@ -82,7 +82,9 @@ export function reconcileNativeEchoes(pending: NativeEcho[], items: NativeChatIt
     const normalized = echoText(echo.text);
     // A transcript entry can arrive before the send or outbox response.
     // Wait for confirmation before spending it on an identical pending send.
-    if (!echo.expiresAt || unconfirmed.has(normalized)) {
+    // For display, hide an echo already visible in the transcript while
+    // retaining its receipt in state until the response arrives.
+    if ((!echo.expiresAt && (!displayOnly || echo.queued)) || unconfirmed.has(normalized)) {
       unconfirmed.add(normalized);
       return [after === echo.after ? echo : { ...echo, after }];
     }

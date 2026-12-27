@@ -124,6 +124,9 @@ eq(reconcileNativeEchoes(remaining, [user('session:102:0', 'repeat me'), repeate
 
 eq(reconcileNativeEchoes([{ ...first, after: undefined }], [repeated]), []);
 eq(reconcileNativeEchoes([first], [{ ...repeated, text: 'repeat m', truncated: true }]), []);
+const sending: NativeEcho = { ...first, expiresAt: undefined };
+eq(reconcileNativeEchoes([sending], [repeated]), [sending]);
+eq(reconcileNativeEchoes([sending], [repeated], true), []);
 const queued: NativeEcho = { ...first, expiresAt: undefined, queued: 'abc123' };
 eq(reconcileNativeEchoes([queued, second], [repeated]), [queued, second]);
 const sent = resolveNativeOutbox(queued, 'abc123', { state: 'sent' }, 120000)!;

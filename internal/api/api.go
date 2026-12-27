@@ -907,12 +907,20 @@ type DiffHunk struct {
 	Lines    []string `json:"lines"`
 }
 
+// QueuedMessage is an unsent native follow-up and its cancellation receipt.
+type QueuedMessage struct {
+	ID      string `json:"id"`
+	Session string `json:"session"`
+	Text    string `json:"text"`
+}
+
 // ChatPage is GET /works/{id}/chat: items oldest first, and the cursor that
 // pages further back (empty when there is nothing older).
 type ChatPage struct {
-	Items      []ChatItem  `json:"items"`
-	Cursor     string      `json:"cursor"`
-	NativeTurn *NativeTurn `json:"native_turn,omitempty"`
+	Outbox     []QueuedMessage `json:"outbox,omitempty"`
+	Items      []ChatItem      `json:"items"`
+	Cursor     string          `json:"cursor"`
+	NativeTurn *NativeTurn     `json:"native_turn,omitempty"`
 }
 
 // NativeTurn is the turn status for one native chat session.

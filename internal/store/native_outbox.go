@@ -84,3 +84,24 @@ func (s *Store) NativeMessageStatus(work, id string) (NativeStatus, error) {
 	}
 	return st, err
 }
+
+// NativePending restores cancellation receipts when a client reopens Chat.
+// Never expose a pending message from a different launch or conversation.
+func (s *Store) NativePending(w api.Work) ([]api.QueuedMessage, error) {
+	rows, err := s.db.Query(`SELECT q.id,q.session,q.body FROM native_outbox q
+ JOIN works w ON w.id=q.work_id AND w.agent_launch_id=q.launch AND w.agent_session_id=q.session
+ WHERE q.work_id=? AND q.session=? AND q.state='queued' AND w.status='running' ORDER BY q.rowid`, w.ID, w.AgentSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var messages []api.QueuedMessage
+	for rows.Next() {
+		var m api.QueuedMessage
+		if err := rows.Scan(&m.ID, &m.Session, &m.Text); err != nil {
+			return nil, err
+		}
+		messages = append(messages, m)
+	}
+	return messages, rows.Err()
+}

@@ -479,6 +479,15 @@ final class WorkSlot {
         nativeSend = .sending
     }
 
+    func restoreNative(_ queued: ChatPage.QueuedMessage) -> UUID? {
+        guard queued.session == work?.nativeChatSource?.session,
+              !outbox.contains(where: { $0.nativeQueue == .queued(queued.id) || $0.nativeQueue == .cancelling(queued.id) }) else { return nil }
+        if outbox.isEmpty { nativeCursor = thread.items.last?.id }
+        let message = OutgoingMessage(text: queued.text, nativeQueue: .queued(queued.id))
+        outbox.append(message)
+        return message.id
+    }
+
     func setThread(_ chat: ChatThread) {
         thread = chat
         // Settle only new, accepted rows, even across a reconnect. Replayed
@@ -1441,6 +1450,14 @@ final class AppStore {
             thread.merge(page.items, turn: page.nativeTurn)
             thread.merge(live.items, turn: live.nativeTurn)
             updateThread(id, thread)
+            if let queued = page.outbox {
+                let s = slot(id)
+                for entry in queued {
+                    if let message = s.restoreNative(entry) {
+                        watchNativeQueue(message, workID: id, slot: s)
+                    }
+                }
+            }
         } catch {
             guard var thread = core.chats[id], thread.token == request.token else { return }
             thread.loading = false

@@ -278,7 +278,12 @@ func (s *Server) chatHandler(w http.ResponseWriter, r *http.Request) {
 		limit = min(n, 1000)
 	}
 	if hasNativeChat(wk.Agent) {
-		page, err := s.nativePage(wk, r.URL.Query().Get("after"), limit)
+		after := r.URL.Query().Get("after")
+		page, err := s.nativePage(wk, after, limit)
+		if err == nil && after == "" && wk.AgentSessionID != "" {
+			w.Header().Set("Cache-Control", "no-store")
+			page.Outbox, err = s.Store.NativePending(wk)
+		}
 		reply(w, http.StatusOK, page, err)
 		return
 	}

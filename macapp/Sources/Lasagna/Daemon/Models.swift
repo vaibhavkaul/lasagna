@@ -551,6 +551,12 @@ struct NativeTurn: Codable, Equatable {
 }
 
 struct ChatPage: Codable {
+    struct QueuedMessage: Codable {
+        var id: String
+        var session: String
+        var text: String
+    }
+    var outbox: [QueuedMessage]?
     var items: [ChatItem]
     var cursor: String
     var nativeTurn: NativeTurn?

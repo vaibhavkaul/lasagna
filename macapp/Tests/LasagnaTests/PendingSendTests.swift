@@ -90,6 +90,20 @@ final class PendingSendTests: XCTestCase {
 
     /// A send that fails says so on the bubble; retry sends it again, and
     /// discard drops it.
+    func testReopenedChatRestoresOnlyCurrentQueueOnce() {
+        let work = Work(id: "test", summary: "Reopen", status: Status.running, agent: "codex",
+                        agentSessionId: "current", nativeChat: true)
+        let s = store(status: 200, work: work)
+        let slot = s.slot(work.id)
+        let message = ChatPage.QueuedMessage(id: "123", session: "current", text: "Check the build")
+        XCTAssertNil(slot.restoreNative(.init(id: "456", session: "old", text: "Different thread")))
+        XCTAssertNotNil(slot.restoreNative(message))
+        XCTAssertNil(slot.restoreNative(message))
+        XCTAssertEqual(slot.outbox.map(\.text), ["Check the build"])
+        XCTAssertEqual(slot.outbox.first?.nativeQueue, .queued("123"))
+        XCTAssertNil(slot.nativeRequest)
+    }
+
     func testFailedSendOffersRetry() {
         let s = store(status: 409)
         s.send("Run the billing tests", to: "a")

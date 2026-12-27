@@ -13,6 +13,8 @@ import (
 
 func TestNativeOutbox(t *testing.T) {
 	c, _, s := startServer(t)
+	t.Setenv("CODEX_HOME", t.TempDir())
+	const session = "01234567-89ab-4def-8000-000000000006"
 	const script = `#!/bin/sh
 stty -echo
 rule=──────────────────────────────────────────────
@@ -31,13 +33,13 @@ done
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Store.SetAgentSessionID(w.ID, "original"); err != nil {
+	if err := s.Store.SetAgentSessionID(w.ID, session); err != nil {
 		t.Fatal(err)
 	}
 	url := "/works/" + w.ID
 	send := func(text string, status int) string {
 		t.Helper()
-		body := fmt.Sprintf(`{"native_chat":true,"queue_if_busy":true,"agent_session_id":"original","enter":true,"text":%q}`, text)
+		body := fmt.Sprintf(`{"native_chat":true,"queue_if_busy":true,"agent_session_id":%q,"enter":true,"text":%q}`, session, text)
 		return string(leadRequest(t, c, "POST", url+"/send", body, status))
 	}
 	enqueue := func(text string) string {
@@ -60,6 +62,13 @@ done
 	cancel := enqueue("withdraw")
 	last := enqueue("/Users/test/file.png")
 	check("DELETE", cancel, "cancelled")
+	var page api.ChatPage
+	if err := json.Unmarshal(leadRequest(t, c, "GET", url+"/chat", "", 200), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Outbox) != 2 || page.Outbox[0].Text != "first" || page.Outbox[0].Session != session || !strings.HasSuffix(first, page.Outbox[0].ID) || !strings.HasSuffix(last, page.Outbox[1].ID) {
+		t.Fatalf("reopened chat: %+v", page.Outbox)
+	}
 	s.Reap()
 	check("GET", first, "queued")
 	if _, err := os.Stat(filepath.Join(w.Folder, "received")); !os.IsNotExist(err) {

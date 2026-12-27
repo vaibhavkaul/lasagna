@@ -203,7 +203,8 @@ function Login({ onDone }: { onDone: () => void }) {
 // ---- live state ----------------------------------------------------------
 
 type NativeTurn = { session: string; working: boolean };
-type Thread = { items: Item[]; cursor: string; loaded: boolean; error?: string; session?: string; nativeTurn?: NativeTurn };
+type QueueReceipt = { id: string; session: string; text: string };
+type Thread = { outbox?: QueueReceipt[]; items: Item[]; cursor: string; loaded: boolean; error?: string; session?: string; nativeTurn?: NativeTurn };
 
 // The works, each work's chat and dialog, kept live from /events?chat=1.
 function useLive(enabled: boolean) {
@@ -358,7 +359,7 @@ function useLive(enabled: boolean) {
           if (!belongsToNativeChat(cursor, session)) cursor = '';
         }
         const nativeTurn = session ? c[id].nativeTurn || (page.native_turn?.session === session ? page.native_turn : undefined) : undefined;
-        return { ...c, [id]: { items, cursor, loaded: true, session, nativeTurn } };
+        return { ...c, [id]: { items, cursor, loaded: true, session, nativeTurn, outbox: page.outbox } };
       });
     } catch (e: any) {
       setChats((c) => {
@@ -3206,6 +3207,24 @@ function Main({ onLogout }: { onLogout: () => void }) {
   const thread = w && chats[w.id]?.session === nativeSession ? chats[w.id] : undefined;
   const nextEcho = useRef(0);
   const [nativeEchoes, setNativeEchoes] = useState<Record<string, { session: string; items: NativeEcho[] }>>({});
+  // The initial page includes unsent messages persisted by the daemon.
+  // Consume each snapshot once, so switching works cannot revive a cancellation.
+  const restored = useRef(new WeakSet<QueueReceipt[]>());
+  useEffect(() => {
+    const queue = thread?.outbox;
+    if (!thread || !queue?.length || !w || !nativeSession || restored.current.has(queue)) return;
+    restored.current.add(queue);
+    const after = nativeEchoAfter(thread.items);
+    const receipts = queue.filter((m) => m.session === nativeSession)
+      .map((m) => ({ id: ++nextEcho.current, text: m.text, queued: m.id, after }));
+    setNativeEchoes((current) => {
+      const entry = current[w.id];
+      const items = entry?.session === nativeSession ? entry.items : [];
+      const missing = receipts.filter((m) => !items.some((e) => e.queued === m.queued));
+      if (!missing.length) return current;
+      return { ...current, [w.id]: { session: nativeSession, items: [...missing, ...items] } };
+    });
+  }, [thread?.outbox, w?.id, nativeSession]);
   const reconciledEchoes = useMemo(() => {
     let next = nativeEchoes;
     for (const [id, entry] of Object.entries(nativeEchoes)) {
@@ -3244,7 +3263,9 @@ function Main({ onLogout }: { onLogout: () => void }) {
     }, Math.max(0, nextExpiry - Date.now()));
     return () => clearTimeout(timer);
   }, [nativeEchoes]);
-  const pending = w && nativeSession && reconciledEchoes[w.id]?.session === nativeSession ? reconciledEchoes[w.id].items : undefined;
+  const activeEchoes = w && nativeSession && reconciledEchoes[w.id]?.session === nativeSession ? reconciledEchoes[w.id].items : undefined;
+  const pending = activeEchoes?.some((e) => !e.expiresAt && !e.queued && !e.notice)
+    ? reconcileNativeEchoes(activeEchoes, thread?.items || [], true) : activeEchoes;
   const showNativeEcho = (workId: string, session: string, text: string) => {
     const id = ++nextEcho.current;
     const echo = { id, text, after: nativeEchoAfter(thread?.items || []) };
