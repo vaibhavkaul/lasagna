@@ -341,6 +341,16 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
 .call .tool { font-weight: 500; color: var(--text2); flex: none; }
 .call .sum { font-family: var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .call .mk { width: 12px; flex: none; font-weight: 700; font-size: 10px; }
+.call-details { margin: 4px 0 2px 20px; font-size: 12px; }
+.call-details summary { width: fit-content; color: var(--muted); cursor: pointer; }
+.call-details[open] summary { margin-bottom: 5px; }
+.call-path, .call-links { overflow-wrap: anywhere; }
+.call-links { padding-left: 18px; margin: 5px 0 0; font-size: 12px; }
+.call-detail-text, .interaction-body {
+  max-width: 100%; margin: 0; border-radius: 8px; padding: 8px 10px; background: var(--raised);
+  color: var(--text2); white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--mono);
+}
+.call-detail-text { max-height: min(280px, 40vh); overflow: auto; overscroll-behavior: contain; }
 .counts { font-size: 12px; font-weight: 500; white-space: nowrap; flex: none; }
 .running { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); min-width: 0; flex: 0 1 auto; overflow: hidden; }
 .running .lead { color: var(--text2); white-space: nowrap; flex: none; }
@@ -351,13 +361,36 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
 .pill-cli { font-size: 10px; font-weight: 600; color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); padding: 1px 6px; border-radius: 8px; flex: none; }
 .agent { border: 1px solid var(--border); border-radius: 10px; background: var(--card); padding: 10px; }
 .agent .ah { display: flex; align-items: center; gap: 6px; font-size: 12px; width: 100%; border: 0; background: none; padding: 0; cursor: pointer; color: inherit; text-align: left; min-width: 0; }
-.agent .ah b { font-weight: 600; color: var(--text2); flex: none; }
+.agent .ah b { font-weight: 600; color: var(--text2); flex-shrink: 0; max-width: 38%; }
 .agent .calls.sub { border-left: 2px solid color-mix(in srgb, var(--node) 35%, transparent); margin: 8px 0 0 5px; padding: 0 0 0 12px; }
 .agent.helper .calls.sub { border-left-color: color-mix(in srgb, var(--primary) 35%, transparent); }
-.note { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--faint); }
+.note { display: flex; align-items: baseline; gap: 6px; font-size: 12px; color: var(--muted); }
+.note-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .question-i { padding: 14px; }
 .working { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
 .working .spin { margin-right: 2px; }
+.interaction { display: grid; gap: 8px; min-width: 0; padding: 0 8px; }
+.interaction.surface {
+  padding: 10px 12px; max-height: min(340px, calc(var(--app-h) * .40)); overflow: auto;
+  overscroll-behavior: contain; align-content: start;
+}
+.interaction-state { display: flex; align-items: baseline; gap: 5px 10px; flex-wrap: wrap; font-size: 12px; overflow-wrap: anywhere; }
+.interaction-state-label { font-weight: 600; color: var(--muted); flex: none; }
+.interaction-state[data-state="waiting"] .interaction-state-label { color: var(--warning); }
+.interaction-state[data-state="failed"] .interaction-state-label { color: var(--danger); }
+.interaction-state[data-state="done"] .interaction-state-label { color: var(--success); }
+.interaction-title { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+.interaction-background { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text2); }
+.interaction-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.interaction-actions .btn { min-height: 32px; height: auto; max-width: 100%; padding: 5px 10px; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.interaction-actions .btn[aria-pressed="true"] { color: var(--primary); border-color: var(--primary); }
+.interaction-actions .btn[aria-pressed="true"]::before { content: "✓"; }
+.interaction-reply { display: flex; flex-wrap: wrap; align-items: end; gap: 6px; }
+.interaction-reply .field { flex: 1 1 140px; }
+@media (pointer: coarse) {
+  .interaction-actions .btn, .interaction-reply .btn { min-height: 44px; }
+  .interaction-reply .field { min-height: 44px; font-size: 16px; }
+}
 
 .changes { display: flex; align-items: center; gap: 10px; padding: 10px 14px; font-size: 13px; }
 .changes b { font-weight: 600; }

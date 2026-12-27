@@ -30,6 +30,8 @@ func Native(agent string) []api.Command {
 		add("warnings", "Show warnings")
 		add("presets", "Browse saved prompts and commands")
 		add("config", "Inspect configuration")
+		add("ps", "Show background terminals")
+		add("stop", "Stop background terminals")
 		add("pwd", "Show the working directory")
 	} else {
 		add("help", "Show Muse commands and shortcuts")

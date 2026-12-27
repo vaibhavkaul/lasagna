@@ -20,6 +20,49 @@ enum Fixtures {
 }
 
 final class DecodingTests: XCTestCase {
+    func testNativeToolDetailsAndLinks() throws {
+        let json = #"{"tool":"WebSearch","summary":"SwiftUI","ok":true,"detail":"Public result","links":["https://example.com/result","https://example.com/result","file:///tmp/test","https://alice:secret@example.com"]}"#
+        let call = try JSON.decoder.decode(ChatCall.self, from: Data(json.utf8))
+        XCTAssertEqual(call.detail, "Public result")
+        XCTAssertEqual(call.webLinks.map(\.absoluteString), ["https://example.com/result"])
+    }
+
+    func testNativeBackgroundCommandOutcomes() throws {
+        let json = #"{"tool":"Bash","summary":"Exit status unavailable","ok":false,"background":true}"#
+        var call = try JSON.decoder.decode(ChatCall.self, from: Data(json.utf8))
+        XCTAssertEqual(call.background, true)
+        XCTAssertNil(call.exitCode)
+        XCTAssertEqual(call.outcome, .exitStatusUnavailable)
+        call.running = false
+        XCTAssertEqual(call.outcome, .exitStatusUnavailable)
+        call.running = true
+        XCTAssertEqual(call.outcome, .running)
+        call.running = false
+        call.exitCode = 1
+        XCTAssertEqual(call.outcome, .failed)
+        call.exitCode = nil
+        call.background = false
+        XCTAssertEqual(call.outcome, .failed)
+
+        let success = #"{"tool":"Bash","summary":"printf ready","ok":true,"exit_code":0}"#
+        call = try JSON.decoder.decode(ChatCall.self, from: Data(success.utf8))
+        XCTAssertNil(call.background)
+        XCTAssertEqual(call.exitCode, 0)
+        XCTAssertEqual(call.outcome, .succeeded)
+    }
+
+    func testNativePromptRepliesUseTheDisplayedTokenAndActions() throws {
+        let json = #"{"state":"waiting","kind":"question","body":"Pick one","seen":"screen-1","actions":[{"key":"1","label":"First","selected":true}],"input":"Something else"}"#
+        var prompt = try JSON.decoder.decode(NativeInteraction.self, from: Data(json.utf8))
+        XCTAssertEqual(prompt.actions?.first?.selected, true)
+        XCTAssertEqual(prompt.reply(action: "1"), .init(seen: "screen-1", action: "1"))
+        XCTAssertEqual(prompt.reply(action: "text", text: "  An answer  "), .init(seen: "screen-1", action: "text", text: "An answer"))
+        XCTAssertNil(prompt.reply(action: "2"))
+        XCTAssertNil(prompt.reply(action: "text", text: "   "))
+        prompt.seen = nil
+        XCTAssertNil(prompt.reply(action: "1"))
+    }
+
     func testChatGoldens() throws {
         let files = try Fixtures.files(Fixtures.testdata, suffix: ".golden.json")
         XCTAssertGreaterThanOrEqual(files.count, 4)

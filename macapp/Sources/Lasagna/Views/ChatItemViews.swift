@@ -287,8 +287,9 @@ struct ToolGroup: View {
         let _ = RenderCount.hit("ToolGroup")
         let calls = item.calls ?? []
         let live = calls.last { $0.isRunning }
-        let isOpen = open ?? (live != nil)
-        let liveAgents = calls.filter { c in c.agent.map { SubagentGroup.isRunning(c, $0) } ?? false }
+        let showsDetails = native && calls.count == 1 && calls.first.map(ChatCallDetails.hasDetails) == true
+        let isOpen = open ?? (live != nil || showsDetails)
+        let agents = calls.filter { c in c.agent.map { native || SubagentGroup.isRunning(c, $0) } ?? false }
         let helpers = calls.filter { $0.helper != nil }
         VStack(alignment: .leading, spacing: 0) {
             Button {
@@ -302,7 +303,7 @@ struct ToolGroup: View {
                         }
                     } else {
                         let hasDuration = !native || (item.tookMs ?? 0) > 0
-                        let failed = native && calls.contains { !$0.ok }
+                        let failed = native && calls.contains { $0.outcome == .failed }
                         if failed {
                             Text("Failed").foregroundStyle(Palette.danger).layoutPriority(1)
                         }
@@ -352,12 +353,10 @@ struct ToolGroup: View {
                     Truncated(item: item)
                 }
                 .padding(.bottom, 10)
-            } else if !liveAgents.isEmpty || !helpers.isEmpty {
-                // Running subagents, and helper runs with their replies, show
-                // while the group is closed too.
+            } else if !agents.isEmpty || !helpers.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(liveAgents.enumerated()), id: \.offset) { _, c in
-                        SubagentGroup(call: c, agent: c.agent!, open: true)
+                    ForEach(Array(agents.enumerated()), id: \.offset) { _, c in
+                        SubagentGroup(call: c, agent: c.agent!)
                     }
                     ForEach(Array(helpers.enumerated()), id: \.offset) { _, c in
                         HelperRunGroup(call: c, helper: c.helper!)

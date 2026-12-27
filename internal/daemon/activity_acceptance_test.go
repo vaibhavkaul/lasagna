@@ -214,3 +214,110 @@ func TestNativeParallelFailureAndChildCancellation(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeActivityBackgroundEnrichment(t *testing.T) {
+	var log nativeLog
+	const at = "2026-12-27T01:52:22.748328Z"
+	start := api.ChatItem{ID: "first", Kind: api.ChatTools, At: at, Calls: []api.ChatCall{{
+		ID: "effect:job", ActivityAlias: "task:job", Tool: "Bash", At: at, Running: true, Detail: "Command\nprintf ready",
+		Links: []string{"https://example.org/start"},
+	}}}
+	if pos := log.record(start); pos != 0 {
+		t.Fatalf("start position = %d", pos)
+	}
+	background := api.ChatItem{ID: "second", Kind: api.ChatTools, Calls: []api.ChatCall{{
+		ID: "task:job", Running: true, Background: true,
+	}}}
+	if pos := log.record(background); pos != 0 || !log.items[0].Calls[0].Background || log.items[0].ID != start.ID {
+		t.Fatal("background update did not fold into the existing row")
+	}
+	result := api.ChatItem{ID: "third", Kind: api.ChatTools, At: "2026-12-27T01:52:23.748328Z", Calls: []api.ChatCall{{
+		ID: "effect:job", OK: true, Summary: "Exit code 0", Detail: "Output\nready",
+		Links: []string{"https://example.org/done", "https://example.org/start"},
+	}}}
+	if pos := log.record(result); pos != 0 {
+		t.Fatalf("completion position = %d", pos)
+	}
+	got := log.items[0]
+	call := got.Calls[0]
+	if got.TookMS != 1000 || got.ID != start.ID || !call.Background || call.Running || !call.OK ||
+		call.Detail != "Command\nprintf ready\n\nOutput\nready" || len(call.Links) != 2 || start.Calls[0].Background {
+		t.Fatalf("folded row = %+v", got)
+	}
+	if log.record(result) != -1 || log.record(background) != -1 || len(log.items) != 1 {
+		t.Fatal("replayed activity changed the completed row")
+	}
+}
+
+func TestNativeMuseSplitActivityRecords(t *testing.T) {
+	const tracker = `{"schema_version":1,"record_type":"event","durability":"durable","stream":{"kind":"session"},"payload_schema_version":1,"payload_type":`
+	event := func(kind, payload string) string { return tracker + `"` + kind + `","payload":` + payload + "}\n" }
+	input := event("runtime.session", `{"kind":"run","event":{"kind":"assistant_tool_calls_committed","tool_calls":[{"call_id":"call-1","name":"bash","args":"{\"command\":\"printf ready\"}"}]}}`)
+	start := event("tool_batch.effect.started", `{"kind":"tool_batch_effect","record":{"kind":"started","effect_id":"effect-1","task_id":"task-1","call_id":"call-1","tool_name":"bash"}}`)
+	terminal := event("tool_batch.effect.terminal", `{"kind":"tool_batch_effect","record":{"kind":"terminal","effect_id":"effect-1","task_id":"task-1","call_id":"call-1","outcome":{"kind":"completed","task_completion":{"kind":"terminal","terminal":{"kind":"completed"}}}}}`)
+	result := event("runtime.session", `{"kind":"task","task_id":"task-1","event":{"kind":"output","final_result":true,"chunk":"{\"command\":\"printf ready\",\"terminal_status\":\"completed\",\"exit_code\":0,\"output\":\"ready\\nTOKEN=hidden\"}"}}`)
+
+	path := filepath.Join(t.TempDir(), "muse.jsonl")
+	adapter := nativeAdapters["muse"]
+	adapter.path = func(string, string) (string, error) { return path, nil }
+	var log nativeLog
+	if err := os.WriteFile(path, []byte(input+start), 0600); err != nil {
+		t.Fatal(err)
+	}
+	items, err := log.read(adapter, "muse-session")
+	if err != nil || len(items) != 1 || items[0].Calls[0].Detail != "Command\nprintf ready" || !items[0].Calls[0].Running {
+		t.Fatalf("split tool arguments did not populate one running row: %v, %v", items, err)
+	}
+	id := items[0].ID
+
+	if err := os.WriteFile(path, []byte(input+start+terminal+result), 0600); err != nil {
+		t.Fatal(err)
+	}
+	items, err = log.read(adapter, "muse-session")
+	if err != nil || len(items) != 1 || len(log.items) != 1 || items[0].ID != id {
+		t.Fatalf("late output did not update the same row once: %v, %v", items, err)
+	}
+	call := items[0].Calls[0]
+	if !call.OK || call.Running || call.Summary != "Exit code 0" || call.Detail != "Command\nprintf ready\n\nOutput\nready" {
+		t.Fatalf("late result = %+v", call)
+	}
+}
+
+func TestNativeCodexYieldedShellKeepsItsRow(t *testing.T) {
+	const runningOutput = `{"type":"response_item","payload":{"type":"custom_tool_call_output","output":[{"type":"input_text","text":"{\"chunk_id\":\"abc123\",\"wall_time_seconds\":0.4,\"session_id\":9234,\"original_token_count\":0,\"output\":\"do not publish from this envelope\"}"}]}}`
+	const initial = `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"first","command":["sleep","15"],"status":"completed","source":"unified_exec_startup","process_id":"9234","exit_code":0}}}`
+	const finish = `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"poll","status":"completed","source":"unified_exec_interaction","process_id":"9234","exit_code":0,"aggregated_output":"done"}}}`
+	var log nativeLog
+	record := func(line, id string) {
+		t.Helper()
+		items, _ := nativeAdapters["codex"].line([]byte(line))
+		if len(items) != 1 {
+			t.Fatalf("decoded %d items for %s", len(items), id)
+		}
+		items[0].ID = id
+		if pos := log.record(items[0]); pos != 0 {
+			t.Fatalf("record %s at %d", id, pos)
+		}
+	}
+	record(initial, "start")
+	if call := log.items[0].Calls[0]; call.Background || call.Running || call.ExitCode == nil || *call.ExitCode != 0 {
+		t.Fatalf("quick terminal-shaped event = %+v", call)
+	}
+	record(runningOutput, "yield")
+	if call := log.items[0].Calls[0]; !call.Background || !call.Running || call.OK || call.ExitCode != nil || strings.Contains(call.Detail, "envelope") {
+		t.Fatalf("yielded tool = %+v", call)
+	}
+	if updated := log.settleBackground(); len(updated) != 1 || updated[0] != 0 {
+		t.Fatalf("completed turn changes = %v", updated)
+	}
+	if call := log.items[0].Calls[0]; call.Running || call.OK || call.ExitCode != nil || call.Summary != exitStatusUnavailable {
+		t.Fatalf("unobserved exit = %+v", call)
+	}
+	record(finish, "finish")
+	item := log.items[0]
+	call := item.Calls[0]
+	if len(log.items) != 1 || item.ID != "start" || !call.Background || call.Running || !call.OK ||
+		call.ExitCode == nil || *call.ExitCode != 0 || call.Detail != "Command\nsleep 15\n\nOutput\ndone" {
+		t.Fatalf("settled background tool = %+v", item)
+	}
+}

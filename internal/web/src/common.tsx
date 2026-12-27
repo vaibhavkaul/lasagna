@@ -18,9 +18,9 @@ export class HttpError extends Error {
   constructor(status: number, msg: string, json?: any) { super(msg); this.status = status; this.json = json; }
 }
 
-export async function api(path: string, opts: { method?: string; body?: any; raw?: Blob } = {}): Promise<any> {
+export async function api(path: string, opts: { method?: string; body?: any; raw?: Blob; signal?: AbortSignal } = {}): Promise<any> {
   const method = opts.method || 'GET';
-  const init: RequestInit = { method, credentials: 'same-origin', headers: {} };
+  const init: RequestInit = { method, credentials: 'same-origin', headers: {}, signal: opts.signal };
   // The daemon takes a change from a signed-in browser only with a JSON
   // (or, for an upload, image) Content-Type, even when there is no body.
   if (opts.raw !== undefined) {

@@ -16,7 +16,7 @@
 
 **Chat and Terminal** share one agent process. Press ⌘T to switch views. Each sidebar row shows its lead agent. Group works into areas or pin the ones you check most often.
 
-**Codex and Muse.** Chat shows formatted replies from the saved conversation. The menu under the composer shows the model and lists choices from the local CLI catalog. Switching uses the agent’s own `/model` command. Codex applies the new model’s default reasoning effort. If a model needs confirmation, Lasagna opens Terminal. Use Terminal for sign-in, hook review, approvals and any draft already waiting there. If the prompt is busy or unrecognized, Chat keeps your unsent draft.
+**Codex and Muse.** Chat shows formatted replies from the saved conversation. The menu under the composer shows the model and lists choices from the local CLI catalog. Switching uses the agent’s own `/model` command. Codex applies the new model’s default reasoning effort. Chat shows supported model and effort pickers. Use Terminal for sign-in, hook review, existing terminal drafts and any prompts Chat cannot display in full.
 
 **Activity.** Active means the terminal recently produced output. Quiet means the terminal is open with no recent output. An agent can be quiet while it waits for input. Ended means the agent process exited. Antigravity is experimental and uses Terminal only.
 
@@ -38,9 +38,13 @@
 
 ### Codex and Muse follow-ups
 
-Chat sends follow-ups to a ready composer. Codex can accept a message during a turn and hold it for the next tool call. If the terminal has a draft or is waiting for setup or approval, Lasagna holds the message for that conversation. **Queued** messages can be cancelled until Lasagna hands them to the agent. Resolve interactive prompts in Terminal. If delivery is unconfirmed, check Terminal before sending again.
+Chat sends follow-ups to a ready composer. Codex can accept a message during a turn and hold it for the next tool call. If the terminal has a draft or is waiting for setup or approval, Lasagna holds the message for that conversation. **Queued** messages can be cancelled until Lasagna hands them to the agent. If delivery is unconfirmed, check Terminal before sending again.
 
-Type `/` to see common commands for the current agent. Send a command when the agent is idle. Terminal opens for the result or menu. Commands never wait in the message queue.
+Type `/` to see common commands for the current agent. Send a command when the agent is idle. Supported results and menus appear above the composer. Commands never wait in the message queue.
+
+When a question or approval appears, select a row and confirm the highlighted answer. A question may have a note field or a separate review step. If the prompt changes, review the new choices before answering. For permissions, check the command and whether the selected option applies once or changes future approvals. A partially hidden request needs review in Terminal.
+
+Expand a tool to see the available command, exit code, output excerpt, file changes or links. The session log determines which details are available. For Codex background jobs, **View background terminals** lists current jobs and **Stop all background terminals** stops every background terminal in that work. When Muse shows a single running task, **Select task** opens its stop control. A command can finish after the agent replies. **Exit status unavailable** means the log has no final result yet.
 
 ### Claude commands, models and modes
 

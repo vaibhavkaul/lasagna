@@ -48,10 +48,10 @@ func TestMuseActivitiesInRetainedFrame(t *testing.T) {
 	got, working := muse.ChatRecord(line)
 	want := []api.ChatItem{
 		{Kind: api.ChatTools, At: at, Calls: []api.ChatCall{{ID: "user-shell:" + id, At: at, Tool: "Bash", Summary: "Terminal command", Running: true}}},
-		{Kind: api.ChatTools, At: at, Calls: []api.ChatCall{{ID: "effect:effect-1", At: at, Tool: "Bash", Running: true}}},
-		{Kind: api.ChatTools, At: at, Calls: []api.ChatCall{{ID: "effect:effect-1", At: at, Summary: "Tool failed"}}},
-		{Kind: api.ChatTools, At: at, TookMS: 93, Calls: []api.ChatCall{{ID: "user-shell:" + id, At: at, Tool: "Bash", Summary: "Terminal command failed · exit code 7"}}},
-		{Kind: api.ChatTools, At: at, Calls: []api.ChatCall{{ID: "effect:effect-2", At: at, OK: true}}},
+		{Kind: api.ChatTools, At: at, Calls: []api.ChatCall{{ID: "effect:effect-1", ActivityAlias: "task:task-1", ActivityInputID: "input:call-1", At: at, Tool: "Bash", Running: true}}},
+		{Kind: api.ChatTools, At: at, Calls: []api.ChatCall{{ID: "effect:effect-1", ActivityAlias: "task:task-1", ActivityInputID: "input:call-1", At: at, Summary: "Tool failed"}}},
+		{Kind: api.ChatTools, At: at, TookMS: 93, Calls: []api.ChatCall{{ID: "user-shell:" + id, At: at, Tool: "Bash", Summary: "Terminal command failed · exit code 7", ExitCode: new(7)}}},
+		{Kind: api.ChatTools, At: at, Calls: []api.ChatCall{{ID: "effect:effect-2", ActivityAlias: "task:task-2", ActivityInputID: "input:call-2", At: at, OK: true}}},
 	}
 	wire, err := json.Marshal(got)
 	if err != nil || strings.Contains(string(wire), "SECRET_VALUE") {
@@ -131,5 +131,97 @@ func TestMuseInterrupted(t *testing.T) {
 	items, working := muse.ChatRecord([]byte(activityRecord("runtime.session", `{"kind":"run","event":{"kind":"terminal","terminal":"cancelled","reason":"private detail"}}`)))
 	if len(items) != 1 || items[0].Kind != api.ChatNote || items[0].Text != "Turn interrupted" || working == nil || *working {
 		t.Fatalf("%+v %v", items, working)
+	}
+}
+
+func TestMusePublicActivityDetails(t *testing.T) {
+	const shellID = "00000000-0000-4000-8000-000000000003"
+	for _, tc := range []struct {
+		kind, payload, detail, link string
+		version                     int
+		background                  bool
+	}{
+		{
+			kind:    "user_shell.command",
+			payload: `{"kind":"user_shell_command","record":{"command_id":"` + shellID + `","command_text":"printf ready","background":true}}`,
+			detail:  "Command\nprintf ready", background: true,
+		},
+		{
+			kind:    "user_shell.result",
+			payload: `{"kind":"user_shell_result","record":{"command_id":"` + shellID + `","terminal_state":"completed","exit_code":0,"visible_output":"ready\nAuthorization: Bearer do-not-copy"}}`,
+			detail:  "Output\nready",
+		},
+		{
+			kind:    "tool_batch.effect.started",
+			payload: `{"kind":"tool_batch_effect","record":{"kind":"started","effect_id":"effect","tool_name":"mcp__local__find","arguments":{"query":"needle","password":"hidden"}}}`,
+			detail:  "Parameters\nquery: needle",
+		},
+		{
+			kind:    "tool_batch.effect.terminal",
+			payload: `{"kind":"tool_batch_effect","record":{"kind":"terminal","effect_id":"effect","outcome":{"kind":"completed","task_completion":{"kind":"complete","value":{"content":[{"type":"text","text":"Found one match"},{"type":"resource_link","uri":"https://example.org/result"}]}}}}}`,
+			detail:  "Result\nFound one match", link: "https://example.org/result",
+		},
+		{
+			kind: "subagent.control.spawn_accepted", version: 4,
+			payload: `{"kind":"subagent_control","record":{"kind":"spawn_accepted","subagent_id":"` + shellID + `","role":"reviewer","model":"test-model","objective":"Review the sample files"}}`,
+			detail:  "Task\nReview the sample files",
+		},
+		{
+			kind: "subagent.control.result_ready", version: 2,
+			payload: `{"kind":"subagent_control","record":{"kind":"result_ready","subagent_id":"` + shellID + `","result_report_outcome":"reported","result":{"summary":"No findings"}}}`,
+			detail:  "Final summary\nNo findings",
+		},
+	} {
+		items := muse.ChatLine([]byte(activityRecordVersion(tc.kind, tc.payload, max(tc.version, 1))))
+		if len(items) != 1 || len(items[0].Calls) != 1 {
+			t.Fatalf("missing tool activity for %s", tc.kind)
+		}
+		call := items[0].Calls[0]
+		if call.Detail != tc.detail || call.Background != tc.background || (tc.link != "" && (len(call.Links) != 1 || call.Links[0] != tc.link)) {
+			t.Fatalf("%s detail = %q, links = %v, background = %t", tc.kind, call.Detail, call.Links, call.Background)
+		}
+	}
+}
+
+func TestMuseBackgroundTaskLifecycle(t *testing.T) {
+	for _, tc := range []struct {
+		event                   string
+		running, background, ok bool
+		summary                 string
+	}{
+		{
+			event:   `{"kind":"output","final_result":true,"chunk":"{\"command\":\"sleep 75\",\"execution_state\":\"background_running\",\"session_id\":123,\"model_guidance\":\"internal-only\"}"}`,
+			running: true, background: true,
+		},
+		{
+			event:   `{"kind":"output","chunk":"{\"command\":\"sleep 75\",\"terminal_status\":\"cancelled\",\"terminal_reason\":\"internal-only\"}"}`,
+			summary: "Command stopped",
+		},
+		{
+			event:      `{"kind":"cancelled","reason":"internal-only"}`,
+			background: true, summary: "Command stopped",
+		},
+		{
+			event: `{"kind":"output","chunk":"{\"command\":\"sleep 75\",\"terminal_status\":\"completed\",\"exit_code\":0}"}`,
+			ok:    true, summary: "Exit code 0",
+		},
+	} {
+		payload := `{"kind":"task","task_id":"sleep-task","event":` + tc.event + "}"
+		items := muse.ChatLine([]byte(activityRecord("runtime.session", payload)))
+		if len(items) != 1 || len(items[0].Calls) != 1 {
+			t.Fatalf("missing task update for %s", tc.event)
+		}
+		call := items[0].Calls[0]
+		if call.ID != "task:sleep-task" || call.Running != tc.running || call.Background != tc.background ||
+			call.OK != tc.ok || call.Summary != tc.summary {
+			t.Fatalf("task update = %+v", call)
+		}
+		if tc.ok && (call.ExitCode == nil || *call.ExitCode != 0) {
+			t.Fatalf("completion exit = %v", call.ExitCode)
+		}
+		wire, err := json.Marshal(items)
+		if err != nil || strings.Contains(string(wire), "internal-only") || strings.Contains(string(wire), "session_id") {
+			t.Fatal("private task fields escaped into the transcript")
+		}
 	}
 }

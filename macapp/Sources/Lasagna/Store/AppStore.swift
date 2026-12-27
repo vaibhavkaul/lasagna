@@ -111,13 +111,31 @@ struct ChatThread: Equatable {
         return true
     }
 
-    /// Native tools use one row for both lifecycle events. A terminal
-    /// result wins regardless of which source delivered the running row.
+    /// Native tools keep their row through foreground execution, a possible
+    /// background continuation, and the final result. Compare those stages
+    /// before considering which source delivered the update.
     private func nativeToolTransition(from current: ChatItem, to incoming: ChatItem) -> Bool? {
         guard nativeSource != nil, current.kind == ChatKind.tools, incoming.kind == ChatKind.tools,
-              let before = current.calls, before.count == 1, let after = incoming.calls, after.count == 1,
-              before[0].isRunning != after[0].isRunning else { return nil }
-        return before[0].isRunning
+              let calls = current.calls, calls.count == 1,
+              let updates = incoming.calls, updates.count == 1 else { return nil }
+        let before = calls[0], after = updates[0]
+        if (before.background == true) != (after.background == true) { return after.background == true }
+        if before.isRunning != after.isRunning { return before.isRunning }
+        guard !after.isRunning else { return nil }
+        if (before.exitCode != nil) != (after.exitCode != nil) { return after.exitCode != nil }
+
+        // The daemon can append excerpts or links to an already stopped call.
+        let oldDetail = before.detail ?? "", newDetail = after.detail ?? ""
+        if oldDetail != newDetail {
+            if newDetail.hasPrefix(oldDetail) { return true }
+            if oldDetail.hasPrefix(newDetail) { return false }
+        }
+        let oldLinks = before.links ?? [], newLinks = after.links ?? []
+        if oldLinks != newLinks {
+            if newLinks.starts(with: oldLinks) { return true }
+            if oldLinks.starts(with: newLinks) { return false }
+        }
+        return nil
     }
 
     func accepts(_ itemID: String) -> Bool {
@@ -149,8 +167,8 @@ struct ChatThread: Equatable {
         return nativeTurn?.working ?? (work.activity == "active")
     }
 
-    /// Puts new older rows in front. An overlapping result can also
-    /// finish an already visible tool without moving the row.
+    /// Puts new older rows in front. An overlapping page can also advance
+    /// an already visible tool without moving the row.
     mutating func prepend(_ page: ChatPage) {
         ensureIndex()
         var older: [ChatItem] = []
@@ -478,6 +496,7 @@ final class WorkSlot {
     var work: Work? {
         didSet {
             guard let old = oldValue?.nativeChatSource, old != work?.nativeChatSource else { return }
+            nativeInteraction = NativeInteractionMonitor()
             // An unbound first turn can acquire its session during the send.
             if let new = work?.nativeChatSource, old.agent == new.agent, old.node == new.node, old.session == nil { return }
             outbox.removeAll()
@@ -492,6 +511,7 @@ final class WorkSlot {
     var nativeRequest: UUID?
     @ObservationIgnored private var nativeCursor: String?
     var nativeChatReady = false
+    var nativeInteraction = NativeInteractionMonitor()
     var nativeReplyID: String?
     var prompt: Prompt?
     var box: BoxActivity?
@@ -1532,8 +1552,7 @@ final class AppStore {
         }
     }
 
-    /// Keeps the draft until the guarded send is acknowledged. Terminal
-    /// prompts are handled in the terminal without resubmitting the draft.
+    /// Keeps the draft until the guarded send is acknowledged.
     func sendNative(_ draft: String, to work: Work) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard work.nativeChatSource != nil, !text.isEmpty else { return }
@@ -1556,9 +1575,7 @@ final class AppStore {
                     await markDelivered(message.id, in: s)
                 case .terminal:
                     s.outbox.removeAll { $0.id == message.id }
-                    if let current = s.work, popouts.contains(id) || (selectedID == id && mainPage == .work) {
-                        pane(for: id).setTerminal(true, for: current)
-                    }
+                    s.nativeInteraction.commandSent()
                 case .queued(let queueID):
                     guard let i = s.outbox.firstIndex(where: { $0.id == message.id }) else { return }
                     s.outbox[i].nativeQueue = .queued(queueID)

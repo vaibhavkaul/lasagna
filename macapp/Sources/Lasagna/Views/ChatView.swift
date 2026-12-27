@@ -47,6 +47,10 @@ struct WorkView: View {
                 VStack(spacing: 10) {
                     if work.hasClaudeControls {
                         ClaudePromptArea(work: work)
+                    } else if work.nativeChatSource != nil, !work.isOffline {
+                        let monitor = store.slot(work.id).nativeInteraction
+                        NativeInteractionCard(work: work, monitor: monitor)
+                            .id(ObjectIdentifier(monitor))
                     }
                     ForEach(work.approvals ?? []) { a in
                         ApprovalCard(approval: a)
@@ -370,7 +374,7 @@ struct ChatView: View {
     /// Rows shown at first, and added each time the top is reached: the
     /// daemon's page size.
     static let window = 200
-    private static let terminalHint = "Open Terminal for sign-in, workspace trust, or interactive prompts."
+    private static let terminalHint = "Open Terminal to check sign-in, workspace trust, or the agent’s screen."
 
     var body: some View {
         let _ = RenderCount.hit("ChatView")
@@ -386,8 +390,11 @@ struct ChatView: View {
         let older = thread.cursor != nil
         let loaded = thread.loaded
         let error = thread.error
-        let working = thread.showsWorking(for: work)
-        let waitingForConversation = work.isWaitingForCodexConversation
+        let interaction = work.nativeChatSource == nil ? nil : store.slot(work.id).nativeInteraction.snapshot
+        let working = interaction.map { $0.state == "working" } ?? thread.showsWorking(for: work)
+        let hasInteraction = interaction?.hasContent == true
+        let waitingForConversation = work.nativeChatSource != nil && !work.hasSavedConversation
+            && !hasInteraction && (interaction == nil || interaction?.state == "connecting")
         let empty = thread.items.isEmpty && store.slot(work.id).outbox.isEmpty && !working
         let last = thread.items.last
         let turnStart = working ? StoreState.turnStart(thread.items) : nil
@@ -435,10 +442,10 @@ struct ChatView: View {
                             .frame(maxWidth: .infinity)
                         } else if waitingForConversation {
                             if !empty {
-                                waitingForCodexNote
+                                waitingForConversationNote
                                     .frame(maxWidth: .infinity)
                             }
-                        } else if !loaded {
+                        } else if !loaded && !hasInteraction {
                             VStack(spacing: 10) {
                                 ProgressView().controlSize(.small)
                                 Text("Loading the conversation…").font(Theme.meta).foregroundStyle(Palette.muted)
@@ -468,8 +475,8 @@ struct ChatView: View {
                 .defaultScrollAnchor(.bottom)
                 .overlay {
                     if error == nil && empty && waitingForConversation {
-                        waitingForCodexNote
-                    } else if loaded && error == nil && empty {
+                        waitingForConversationNote
+                    } else if loaded && error == nil && empty && !hasInteraction {
                         VStack(spacing: 12) {
                             EmptyNote(symbol: "bubble.left.and.bubble.right", title: "Nothing said yet",
                                       detail: work.hasClaudeControls ? "The agent's conversation shows here as it goes."
@@ -518,10 +525,11 @@ struct ChatView: View {
         }
     }
 
-    private var waitingForCodexNote: some View {
+    private var waitingForConversationNote: some View {
         VStack(spacing: 12) {
-            EmptyNote(symbol: "bubble.left.and.bubble.right", title: "Connecting Chat to Codex…",
-                      detail: "If Chat stays here, open Terminal to check for a Codex hook review or sign-in prompt.")
+            EmptyNote(symbol: "bubble.left.and.bubble.right",
+                      title: "Connecting Chat to \(AgentChoice.name(for: work.agentID))…",
+                      detail: Self.terminalHint)
             terminalButton
         }
     }

@@ -229,6 +229,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /works/{id}/models", guard(s.remoteOr(answerRaw, s.nativeModelsHandler)))
 	mux.HandleFunc("POST /works/{id}/models", guard(s.remoteOr(answerRaw, s.nativeModelsHandler)))
 	mux.HandleFunc("GET /works/{id}/chat", guard(s.remoteOr(answerChat, s.chatHandler)))
+	mux.HandleFunc("GET /works/{id}/interaction", guard(s.remoteOr(answerRaw, s.interactionHandler)))
+	mux.HandleFunc("POST /works/{id}/interaction", guard(s.remoteOr(answerRaw, s.interactionHandler)))
 	mux.HandleFunc("GET /works/{id}/prompt", guard(s.remoteOr(answerRaw, s.promptHandler)))
 	mux.HandleFunc("GET /works/{id}/mode", guard(s.remoteOr(answerRaw, s.modeHandler)))
 	mux.HandleFunc("GET /works/{id}/diff", guard(s.remoteOr(answerRaw, s.diffHandler)))

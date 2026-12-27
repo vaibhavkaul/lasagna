@@ -266,6 +266,16 @@ eq(mergeChatItems([reply], [first, start, done, start], session, true), live);
 // Either source can have the result when the initial page meets live events.
 eq(mergeChatItems(mergeChatItems([], [first, start, reply], session), [done], session), live);
 eq(mergeChatItems(mergeChatItems([], [first, done, reply], session), [start], session), live);
+const returned = { ...done, calls: [{ id: 'exec:1', tool: 'Bash', ok: true, exit_code: 0 }] };
+const background = { ...returned, calls: [{ id: 'exec:1', tool: 'Bash', running: true, background: true, ok: false }] };
+const otherJob = { ...background, calls: [{ ...background.calls[0], id: 'exec:2' }] };
+const settled = { ...background, calls: [{ ...background.calls[0], running: false, summary: 'Exit status unavailable' }] };
+eq(mergeChatItems([returned], [background], session), [background]);
+eq(mergeChatItems([returned], [background], session, true), [returned]);
+eq(mergeChatItems([returned], [otherJob], session), [returned]);
+eq(mergeChatItems([background], [returned], session), [background]);
+eq(mergeChatItems([background], [settled], session), [settled]);
+eq(mergeChatItems([settled], [background], session), [settled]);
 // Ordinary tool groups and non-tool rows still take live replacements.
 const claude = { ...start, id: 'group' };
 const growing = { ...claude, calls: [{ ok: true, running: false }, { ok: false, running: true }] };

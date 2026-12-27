@@ -6,6 +6,27 @@ Run each check on a throwaway project with a local Lasagna daemon first. Compare
 
 Use **live** for an observed interaction with a real CLI and provider, **fixture** for a deterministic replay or simulated dependency, **code** for inspection, **gap** for a missing behavior, **blocked** for an unavailable prerequisite and **open** for everything else. Mark a check complete only after all relevant release targets pass. A Terminal handoff keeps work accessible but does not count as Rich Text parity.
 
+## Priority Chat checks on PR #81
+
+This follow-up covers 12 priority items. Live here means a request through the local Lasagna daemon against signed-in Codex 0.180.0 or Muse 1.5.5. Client fixture tests, simulated node requests and live provider runs are separate checks. The earlier Linux run below used rc.3 and predates the new controls.
+
+| Check | Evidence | Limits |
+| --- | --- | --- |
+| B12 · Status | Live questions, approvals, active tools, background work, completion and cancellation. Mac and browser fixtures cover waiting and outdated prompts. | The terminal can be active while Chat waits for a choice. An interrupted turn is identified in history. |
+| D09 · Command output | Live Codex status tabs, warnings, working folder and background list. Live Muse status and usage. Replayed full-pane redraws. | Only recognized output is shown. Commands that switch threads are rejected in Chat. |
+| D10 · Pickers | Live model, effort and permissions menus, selection and cancellation. Tested switching Codex out of Plan mode. | Menu layouts depend on CLI versions. Unrecognized menus need Terminal. |
+| D11 · Questions | Live two-part Codex question, typed notes on both CLIs, Muse review and submission. Replayed stale selection and question transitions. | Wrapped or changed fields that cannot be verified require a check in Terminal. |
+| D12 · Approvals | Live one-time approval and denial of a harmless print command on both CLIs. HTTP fixtures verify separate navigation and confirmation, replay rejection, changed commands and pane replacement locally and via a simulated node. | Redacted or incomplete commands need review in Terminal. No blanket trust or approval changes. |
+| C02 · Commands | Live command, output, zero exit and interrupted process. Browser and Swift fixtures cover late results, nonzero exits and unavailable outcomes. | Bounded excerpts. Some agents emit output only at completion. |
+| C03 · Files | Live new text file and read on each agent. Replayed file changes, diff counts and rejected edits. | Excerpts cover supported text files and changed lines. File reads show the path when available. |
+| C05 · MCP | Live Lasagna tool call on each agent. Muse argument, task and completion records joined into a single row. Fixtures cover filtering, resource links and failure. | Only selected fields and limited excerpts are displayed. |
+| C06 · Web and artifacts | Fixtures cover search queries, external links, resource references and generated image file labels. | No live image generation in this pass. A local filename is not a download link. |
+| C07 · Subagents | Live child on both agents. Muse supplied the task and final summary. Codex supplied name, model and lifecycle. Fixtures cover richer event variants. | The live Codex completion event lacked a child summary. No private child transcript is read. |
+| C09 · Background work | Live Codex job list and stop-all, followed by an empty list and exit 143. Live Muse task selection, return to Chat, stop and cancellation in the task list. Replay covers a missing exit and later correction. | Muse selection and stop require a recognized single-task footer. Multiple jobs or alternate layouts may need Terminal. |
+| C10 · Plans and context | Live Muse plan updates, Codex Plan mode, warnings and session status. Replayed compaction and context events. | Threshold and compaction events depend on what the CLI records. |
+
+The Swift app built locally. Focused Swift fixtures and headless browser tests exercised prompt changes, details, background handoff and late results. A physical phone, installed native UI, live Claude, and a live remote run of these new controls are outside this pass. The checkboxes below track full release sign-off across targets.
+
 ## Local verification on the 0.8.3 branch
 
 Live tests used Codex CLI 0.180.0 and Muse Code 1.5.5 in separate Lasagna works on macOS. A private daemon, tmux socket, code root and test database kept these checks away from existing work. The provider sessions were real. GitHub clone and PR fetch used an offline Git fixture with the same URL form as a real PR. Claude live testing is deferred.
@@ -18,7 +39,7 @@ Live tests used Codex CLI 0.180.0 and Muse Code 1.5.5 in separate Lasagna works 
 | C01–05 | **Live**. Success and failure with exit codes, a file addition, reads and MCP calls. Some events are available only at completion. | **Live**. Skill, reads, shell success, failure, cancellation and MCP calls. Batch completions omit tool names and must join to starts by ID. |
 | C07–08 | **Live**. One child started and finished. The two records used different item IDs and one thread ID. | **Live**. Child spawn and result used payload versions 4 and 2. One named child card survived restart. |
 | D03–05, D13 | **Live**. Accepted a follow-up during a command. An existing terminal draft kept the next message queued. Cancelled it without touching the draft. | **Live**. Queued a follow-up during a command and delivered it once on return to idle. Preserved another draft through cancellation. |
-| D08–10 | **Live, partial**. `/model` opened the picker. Refused another slash command while it was open. | **Live, partial**. Same picker and busy guard. Interactive selection still needs Terminal. |
+| D08–10 | **Live, partial**. `/model` opened the picker. Refused another slash command while it was open. | **Live, partial**. Same picker and busy guard. See the follow-up above for Chat selection. |
 | D14 | **Live, partial**. Escape in Terminal cleared Working. A background command later reported its own completion. | **Live, partial**. Escape cancelled the command and cleared Working. |
 | E01–05 | **Live with local Git**. Attached a PR by URL, read the PR-only marker in an isolated branch and created a separate standalone folder below the code root. | **Live with local Git**. Cloned the missing repo via `repo_add`, read the same marker, and created a different standalone folder below the code root. |
 | E10 | **Live**. The reviewed project hook denied an invalid-option GitHub clone probe before Git ran. Without hook trust it did not run. | **Live**. The first probe reached Git. After passing work ID and socket explicitly, the hook denied the probe. |
@@ -47,8 +68,8 @@ Linux Muse rotated to a gray 256-color prompt hint that Lasagna mistook for a dr
 ### Fixtures and gaps
 
 - **A01–06, A09–10**. Discovery and picker fixtures cover missing installs and the experimental, Terminal-only Antigravity label. Expired credentials, first-run onboarding and helper delegation still need live coverage.
-- **B06–12, C01–12**. Fixtures cover replay, stale starts, partial records and transcript replacement. Each tool card uses public metadata. Raw arguments, raw command output, private reasoning, arbitrary hook errors and child transcripts are excluded. Safe output excerpts, longer child histories, parallel failures, downloadable artifacts, context limits and background controls need more work.
-- **D01–16**. Draft recovery, a missing receipt, queue cancellation, replay and session replacement have fixtures. Trust, permissions and interactive questions still need native controls and stale-answer checks. The slash list is curated. Browser fixtures include synthetic IME, multiline paste, queue replay and draft recovery at phone and desktop widths. Test a real IME, large attachments and offline recovery separately.
+- **B06–12, C01–12**. Fixtures cover replay, stale starts, partial records and transcript replacement. Tool cards use selected metadata and filtered excerpts. Longer child histories, concurrent failures and downloadable artifacts still need broader coverage.
+- **D01–16**. Draft recovery, a missing receipt, queue cancellation, replay and session replacement have fixtures. Supported permissions and questions have native controls and stale-answer checks. Initial trust and unrecognized prompts still require Terminal. The slash list is curated. Browser fixtures include synthetic IME, multiline paste, queue replay and draft recovery at phone and desktop widths. Test a real IME, large attachments and offline recovery separately.
 - **E01–12**. Fixtures cover origin mismatch, ambiguous PRs, folder overrides, missing roots, collisions, symlinks and completion on case-insensitive volumes. The hook recognizes direct GitHub clones and some shared-checkout writes. It cannot contain arbitrary scripts or replace a filesystem sandbox. Older sessions need a fresh launch to load new hooks. Check explicit work area changes, exports and all entry points before sign-off.
 - **F01–08**. Remote testing covered the cases above on one Linux machine. Sleep and wake, version skew, full interactive approval handling, physical phone use, and repeated latency and isolation measurements remain open.
 

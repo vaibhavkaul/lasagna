@@ -180,6 +180,36 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(terminalFirst.items, [done])
     }
 
+    func testNativeBackgroundJobAdvancesAcrossEventsAndPages() {
+        let source = Work.NativeChatSource(agent: "codex", node: nil, session: "current")
+        let id = "current:2:0"
+        func shell(_ call: ChatCall) -> ChatItem {
+            ChatItem(id: id, kind: ChatKind.tools, calls: [call])
+        }
+        let foreground = shell(ChatCall(tool: "Bash", summary: "make", ok: true, exitCode: 0))
+        let background = shell(ChatCall(tool: "Bash", summary: "make", ok: false, running: true, background: true))
+        let unavailable = shell(ChatCall(tool: "Bash", summary: "Exit status unavailable", ok: false, background: true))
+        let exited = shell(ChatCall(tool: "Bash", summary: "Exit code 0", ok: true, exitCode: 0, background: true))
+        let withOutput = shell(ChatCall(tool: "Bash", summary: "Exit code 0", ok: true, detail: "Output\nReady",
+                                        exitCode: 0, background: true))
+        let withLink = shell(ChatCall(tool: "Bash", summary: "Exit code 0", ok: true, detail: "Output\nReady",
+                                      links: ["https://example.com/result"], exitCode: 0, background: true))
+        let reply = ChatItem(id: "current:3:0", kind: ChatKind.assistant)
+
+        for (earlier, later) in [(foreground, background), (background, unavailable), (unavailable, exited),
+                                 (exited, withOutput), (withOutput, withLink), (foreground, withLink)] {
+            var streamed = ChatThread(items: [earlier, reply], loaded: true, nativeSource: source)
+            XCTAssertTrue(streamed.merge([later]))
+            XCTAssertFalse(streamed.merge([earlier]))
+            XCTAssertEqual(streamed.items, [later, reply])
+
+            var paged = ChatThread(items: [earlier, reply], loaded: true, nativeSource: source)
+            paged.prepend(ChatPage(items: [later], cursor: ""))
+            paged.prepend(ChatPage(items: [earlier], cursor: ""))
+            XCTAssertEqual(paged.items, streamed.items)
+        }
+    }
+
     func testNativeResetDropsMissingRowsAndAcceptsReusedIDs() {
         let source = Work.NativeChatSource(agent: "codex", node: nil, session: "s")
         var state = StoreState()

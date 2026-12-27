@@ -168,6 +168,9 @@ func (s *Server) forward(w http.ResponseWriter, ctx context.Context, n api.Node,
 		serveAttachment(w, res.Status, "attachment-"+n+ext, out)
 		return
 	}
+	if strings.HasSuffix(req.Path, "/interaction") {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if res.Status < 300 {
 		w.Header().Set("Content-Type", "application/json")
@@ -444,6 +447,8 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("GET /works/{id}/models", s.nativeModelsHandler)
 	mux.HandleFunc("POST /works/{id}/models", s.nativeModelsHandler)
 	mux.HandleFunc("GET /works/{id}/chat", s.chatHandler)
+	mux.HandleFunc("GET /works/{id}/interaction", s.interactionHandler)
+	mux.HandleFunc("POST /works/{id}/interaction", s.interactionHandler)
 	mux.HandleFunc("GET /works/{id}/prompt", s.promptHandler)
 	mux.HandleFunc("GET /works/{id}/mode", s.modeHandler)
 	mux.HandleFunc("GET /works/{id}/diff", s.diffHandler)

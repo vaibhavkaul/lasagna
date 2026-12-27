@@ -124,6 +124,8 @@ func TestChatReady(t *testing.T) {
 		want   bool
 	}{
 		{"idle", idle, true},
+		{"plan with warnings", strings.Replace(idle, "? for shortcuts", "? for shortcuts     Plan mode (⇧tab to cycle) · ⚠ 1 warning · f2 to view", 1), true},
+		{"plan narrow", strings.Replace(idle, "? for shortcuts", "? for shortcuts     Plan mode · ⚠ 2 warnings · f2 to view", 1), true},
 		{"idle with warning counter", strings.Replace(idle, "? for shortcuts\n", "? for shortcuts     ⚠ 1 warning · f2 to view\n", 1), true},
 		{"idle short footer", strings.Replace(idle, "  probe-model default · /private/tmp/work\n  ← for agents · ? for shortcuts", "  ? for shortcuts", 1), true},
 		{"draft", strings.Replace(idle, "Ask Codex to do anything", "Call the user", 1), false},

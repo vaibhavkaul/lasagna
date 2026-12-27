@@ -31,12 +31,24 @@ export function viewportFrame(v: Viewport): { height: number; shift: number; key
 
 type ChatPosition = { offset: number; index: number };
 type NativeChatItem = { id: string; kind: string; text?: string; truncated?: boolean };
-type ChatRow = { id: string; kind: string; calls?: { running?: boolean }[] };
+type ChatRow = {
+  id: string;
+  kind: string;
+  calls?: { id?: string; tool?: string; running?: boolean; background?: boolean }[];
+};
 
-function nativeToolTransition(current: ChatRow, incoming: ChatRow): boolean | undefined {
+function nativeToolTransition(current: ChatRow, incoming: ChatRow, live = false): boolean | undefined {
   if (current.kind !== 'tools' || incoming.kind !== 'tools' || current.calls?.length !== 1 || incoming.calls?.length !== 1) return;
-  const running = !!current.calls[0].running;
-  if (running !== !!incoming.calls[0].running) return running;
+  const [before] = current.calls;
+  const [after] = incoming.calls;
+  if (before.background && !after.background) return false;
+  if (before.running && !after.running) return true;
+  if (!before.running && after.running) {
+    // Codex can report a shell call returning before it identifies the
+    // call's still-running background process.
+    return live && !before.background && after.background === true &&
+      before.tool === 'Bash' && after.tool === before.tool && !!before.id && before.id === after.id;
+  }
 }
 
 // Keep the first position assigned to an ID. Live items replace existing
@@ -51,7 +63,7 @@ export function mergeChatItems<T extends ChatRow>(current: T[], incoming: T[], s
     if (session !== undefined && !belongsToNativeChat(item.id, session)) continue;
     const index = positions ? positions.get(item.id) ?? -1 : current.findIndex((it) => it.id === item.id);
     if (index >= 0) {
-      const transition = session === undefined ? undefined : nativeToolTransition(items[index], item);
+      const transition = session === undefined ? undefined : nativeToolTransition(items[index], item, !prepend);
       if (transition === false || (prepend && transition !== true) || items[index] === item) continue;
       if (items === current) items = current.slice();
       items[index] = item;

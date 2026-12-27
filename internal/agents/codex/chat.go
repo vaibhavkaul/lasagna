@@ -19,7 +19,7 @@ import (
 )
 
 var sessionID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-var composerFooter = regexp.MustCompile(`^(← for agents · )?\? for shortcuts( {2,}⚠ [0-9]+ warnings? · f2 to view)?$`)
+var composerFooter = regexp.MustCompile(`^(← for agents · )?\? for shortcuts(?: {2,}(?:Plan mode(?: \(⇧tab to cycle\))?(?: · ⚠ [0-9]+ warnings? · f2 to view)?|⚠ [0-9]+ warnings? · f2 to view))?$`)
 
 func codexStateDir(home string) string {
 	if dir := os.Getenv("CODEX_HOME"); dir != "" {
@@ -179,13 +179,20 @@ func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
 		Timestamp string          `json:"timestamp"`
 		Payload   json.RawMessage `json:"payload"`
 	}
-	if json.Unmarshal(line, &record) != nil || record.Type != "event_msg" {
+	if json.Unmarshal(line, &record) != nil {
+		return nil, nil
+	}
+	if record.Type == "response_item" {
+		return backgroundActivity(record.Timestamp, record.Payload), nil
+	}
+	if record.Type != "event_msg" {
 		return nil, nil
 	}
 	var event struct {
 		Type          string          `json:"type"`
 		Message       string          `json:"message"`
 		Phase         string          `json:"phase"`
+		Mode          string          `json:"collaboration_mode_kind"`
 		Item          json.RawMessage `json:"item"`
 		StartedAtMS   int64           `json:"started_at_ms"`
 		CompletedAtMS int64           `json:"completed_at_ms"`
@@ -197,6 +204,10 @@ func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
 	item := api.ChatItem{At: record.Timestamp}
 	switch event.Type {
 	case "task_started":
+		if event.Mode == "plan" {
+			item.Kind, item.Text = api.ChatNote, "Plan mode"
+			return []api.ChatItem{item}, new(true)
+		}
 		return nil, new(true)
 	case "turn_aborted":
 		item.Kind, item.Text = api.ChatNote, "Turn interrupted"
@@ -211,9 +222,11 @@ func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
 		}
 	case "item_started", "item_completed":
 		var completed struct {
-			Type    string `json:"type"`
-			Phase   string `json:"phase"`
-			Content []struct {
+			Type      string              `json:"type"`
+			Phase     string              `json:"phase"`
+			Delivery  string              `json:"delivery"`
+			Questions []api.NativeInquiry `json:"questions"`
+			Content   []struct {
 				Type string `json:"type"`
 				Text string `json:"text"`
 			} `json:"content"`
@@ -246,12 +259,15 @@ func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
 		case "AgentMessage":
 			if publicMessagePhase(completed.Phase) {
 				item.Kind, item.Markdown = api.ChatAssistant, text.String()
+				if completed.Delivery == "async" {
+					item.Inquiries = completed.Questions
+				}
 			}
 		}
 	default:
 		return chatActivity(event.Type, record.Timestamp, record.Payload), nil
 	}
-	if strings.TrimSpace(item.Text) == "" && strings.TrimSpace(item.Markdown) == "" {
+	if strings.TrimSpace(item.Text) == "" && strings.TrimSpace(item.Markdown) == "" && len(item.Inquiries) == 0 {
 		return nil, nil
 	}
 	return []api.ChatItem{item}, nil

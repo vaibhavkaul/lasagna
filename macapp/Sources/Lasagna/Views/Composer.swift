@@ -341,6 +341,13 @@ struct Composer: View {
         if work.isOffline { return "Offline" }
         if !work.hasClaudeControls {
             if nativeSend == .sending { return "Sending…" }
+            if let interaction = store.slot(work.id).nativeInteraction.snapshot,
+               let label = NativeInteractionCard.label(for: interaction.state) {
+                if interaction.state == "working", store.thread(work.id).items.last?.calls?.contains(where: \.isRunning) == true {
+                    return "Running tools"
+                }
+                return label
+            }
             if let turn = store.thread(work.id).nativeTurn { return turn.working ? "Active" : "Quiet" }
             return work.activityLabel ?? AgentChoice.name(for: work.agentID)
         }
@@ -355,6 +362,9 @@ struct Composer: View {
 
     private var agentColor: Color {
         if work.isOffline || work.status == Status.ended { return Palette.faint }
+        if !work.hasClaudeControls, let state = store.slot(work.id).nativeInteraction.snapshot?.state {
+            return NativeInteractionCard.color(for: state)
+        }
         switch work.status {
         case Status.working, Status.starting: return Palette.primary
         case Status.needsInput: return Palette.warning

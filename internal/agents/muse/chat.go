@@ -154,29 +154,62 @@ func (r logRecord) chatEvent() (api.ChatItem, *bool) {
 	case r.PayloadVersion == 4 && r.PayloadType == "subagent.control.spawn_accepted",
 		r.PayloadVersion == 2 && r.PayloadType == "subagent.control.result_ready":
 		return r.subagentActivity(item), nil
-	case r.PayloadVersion == 1 && r.PayloadType == "runtime.session":
+	case r.PayloadVersion == 1 && (r.PayloadType == "runtime.session" || r.PayloadType == "runtime.session.task"):
+	case r.PayloadVersion == 1:
+		return r.sessionActivity(item), nil
 	default:
 		return api.ChatItem{}, nil
 	}
 	var payload struct {
-		Kind  string `json:"kind"`
-		Event struct {
-			Kind     string `json:"kind"`
-			Terminal string `json:"terminal"`
-			Prompt   string `json:"prompt"`
-			Text     string `json:"text"`
-			Phase    string `json:"phase"`
+		Kind   string `json:"kind"`
+		TaskID string `json:"task_id"`
+		Event  struct {
+			Kind        string           `json:"kind"`
+			TaskID      string           `json:"task_id"`
+			Terminal    string           `json:"terminal"`
+			Prompt      string           `json:"prompt"`
+			Text        string           `json:"text"`
+			Phase       string           `json:"phase"`
+			Mode        string           `json:"mode"`
+			Items       []museTodo       `json:"items"`
+			Inputs      []museInputEvent `json:"tool_calls"`
+			Chunk       string           `json:"chunk"`
+			FinalResult bool             `json:"final_result"`
 		} `json:"event"`
 	}
-	if json.Unmarshal(r.Payload, &payload) != nil || payload.Kind != "run" {
+	if json.Unmarshal(r.Payload, &payload) != nil {
 		return api.ChatItem{}, nil
 	}
 	event := payload.Event
+	if payload.Kind == "task" {
+		id := firstMuseText(event.TaskID, payload.TaskID)
+		switch event.Kind {
+		case "output":
+			return museTaskOutput(item, id, event.Chunk, event.FinalResult), nil
+		case "completed", "cancelled", "failed", "timed_out":
+			return museTaskTerminal(item, id, event.Kind), nil
+		}
+	}
+	if payload.Kind == "task_backgrounded" || (payload.Kind == "task" || payload.Kind == "run") && event.Kind == "task_backgrounded" {
+		id := firstMuseText(event.TaskID, payload.TaskID)
+		if effectID.MatchString(id) {
+			item.Kind = api.ChatTools
+			item.Calls = []api.ChatCall{{ID: "task:" + id, At: item.At, Running: true, Background: true}}
+			return item, nil
+		}
+	}
+	if payload.Kind != "run" {
+		return api.ChatItem{}, nil
+	}
 	var working *bool
 	switch event.Kind {
 	case "started":
 		working = new(true)
 		if strings.TrimSpace(event.Prompt) == "" {
+			if event.Mode == "plan" {
+				item.Kind, item.Text = api.ChatNote, "Plan mode"
+				return item, working
+			}
 			return api.ChatItem{}, working
 		}
 		item.Kind, item.Text = api.ChatUser, event.Prompt
@@ -193,6 +226,12 @@ func (r logRecord) chatEvent() (api.ChatItem, *bool) {
 			return api.ChatItem{}, nil
 		}
 		item.Kind, item.Markdown = api.ChatAssistant, event.Text
+	case "todo_snapshot_updated":
+		if plan := musePlan(event.Items); plan != "" {
+			item.Kind, item.Text = api.ChatNote, plan
+		}
+	case "assistant_tool_calls_committed":
+		return museInputs(item, event.Inputs), nil
 	default:
 		return api.ChatItem{}, nil
 	}
@@ -205,20 +244,24 @@ func (r logRecord) userShell(item api.ChatItem) api.ChatItem {
 	var payload struct {
 		Kind   string `json:"kind"`
 		Record struct {
-			ID       string `json:"command_id"`
-			Status   string `json:"terminal_state"`
-			ExitCode *int   `json:"exit_code"`
-			TookMS   int64  `json:"duration_ms"`
+			ID         string          `json:"command_id"`
+			Status     string          `json:"terminal_state"`
+			ExitCode   *int            `json:"exit_code"`
+			TookMS     int64           `json:"duration_ms"`
+			Command    json.RawMessage `json:"command_text"`
+			Output     string          `json:"visible_output"`
+			Background bool            `json:"background"`
 		} `json:"record"`
 	}
 	if json.Unmarshal(r.Payload, &payload) != nil || !sessionID.MatchString(payload.Record.ID) {
 		return api.ChatItem{}
 	}
 	event := payload.Record
-	call := api.ChatCall{ID: "user-shell:" + event.ID, Tool: "Bash", At: item.At}
+	call := api.ChatCall{ID: "user-shell:" + event.ID, Tool: "Bash", At: item.At, Background: event.Background}
 	switch {
 	case r.PayloadType == "user_shell.command" && payload.Kind == "user_shell_command":
 		call.Summary, call.Running = "Terminal command", true
+		call.Detail = chat.ActivitySection("Command", chat.ActivityCommand(event.Command))
 	case r.PayloadType == "user_shell.result" && payload.Kind == "user_shell_result":
 		switch event.Status {
 		case "completed":
@@ -235,9 +278,11 @@ func (r logRecord) userShell(item api.ChatItem) api.ChatItem {
 			return api.ChatItem{}
 		}
 		if event.ExitCode != nil {
+			call.ExitCode = event.ExitCode
 			call.Summary += " · exit code " + strconv.Itoa(*event.ExitCode)
 		}
 		item.TookMS = max(event.TookMS, 0)
+		call.Detail = chat.ActivitySection("Output", chat.ActivityText(event.Output))
 	default:
 		return api.ChatItem{}
 	}
@@ -248,6 +293,7 @@ func (r logRecord) userShell(item api.ChatItem) api.ChatItem {
 // ChatReady recognizes the bottom of an idle Muse pane from plain tmux
 // capture-pane output. An unrecognized layout leaves input in the terminal.
 func ChatReady(screen string) bool {
+	screen = withoutTaskDock(screen, screen)
 	lines := strings.Split(strings.TrimRight(screen, " \t\r\n"), "\n")
 	if len(lines) < 4 {
 		return false
@@ -280,7 +326,9 @@ var sgr = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 // ChatReadyANSI also verifies the text of a rotating composer hint is painted
 // in Muse's placeholder foreground. The daemon still checks cursor position.
 func ChatReadyANSI(screen string) bool {
-	if !ChatReady(chat.Strip(screen)) {
+	plain := chat.Strip(screen)
+	screen = withoutTaskDock(screen, plain)
+	if !ChatReady(plain) {
 		return false
 	}
 	lines := strings.Split(screen, "\n")
@@ -320,7 +368,8 @@ func emptyComposer(prompt string) bool {
 
 func builtInHint(text string) bool {
 	switch text {
-	case "/goal pins a session objective with a progress bar",
+	case "Ask to monitor a running build or log and get pinged on changes",
+		"/goal pins a session objective with a progress bar",
 		"/fork branches the conversation from the latest point",
 		"/side asks a quick question without touching this thread",
 		"/resume reopens a past session (--last for the latest)",

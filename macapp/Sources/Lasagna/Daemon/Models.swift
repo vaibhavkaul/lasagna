@@ -393,6 +393,10 @@ struct ChatItem: Codable, Hashable, Identifiable {
 }
 
 struct ChatCall: Codable, Hashable {
+    enum Outcome: Equatable {
+        case running, succeeded, failed, exitStatusUnavailable
+    }
+
     var tool: String
     var summary: String
     var ok: Bool
@@ -414,8 +418,26 @@ struct ChatCall: Codable, Hashable {
     var box: String?
     /// Why a heavy command ran on this Mac instead of the work's box.
     var local: String?
+    /// Public tool details and web destinations prepared by the daemon.
+    var detail: String?
+    var links: [String]?
+    var exitCode: Int?
+    var background: Bool?
 
     var isRunning: Bool { running ?? false }
+    var outcome: Outcome {
+        if isRunning { return .running }
+        if ok { return .succeeded }
+        if background == true && exitCode == nil && summary == "Exit status unavailable" {
+            return .exitStatusUnavailable
+        }
+        return .failed
+    }
+
+    var webLinks: [URL] {
+        var seen: Set<URL> = []
+        return (links ?? []).compactMap(SafeURL.web).filter { $0.user == nil && $0.password == nil && seen.insert($0).inserted }
+    }
 
     /// The build box this call ran on: the daemon's mark, or a command
     /// that still reads `lasagna box exec` (an older daemon).
@@ -452,6 +474,48 @@ struct ChatAgent: Codable, Hashable {
     var more: Int?
     var tookMs: Int64?
     var running: Bool?
+}
+
+struct NativeInteraction: Decodable, Equatable {
+    struct Action: Decodable, Equatable, Identifiable {
+        var key: String
+        var label: String
+        var selected: Bool?
+        var id: String { key }
+    }
+
+    struct Reply: Encodable, Equatable {
+        var seen: String
+        var action: String
+        var text: String? = nil
+    }
+
+    var state: String
+    var kind: String?
+    var title: String?
+    var body: String?
+    var seen: String?
+    var actions: [Action]?
+    var input: String?
+    var background: String?
+    var status: String?
+
+    var hasContent: Bool {
+        kind.nonEmpty != nil || title.nonEmpty != nil || body.nonEmpty != nil
+            || status.nonEmpty != nil || background.nonEmpty != nil || input.nonEmpty != nil || actions?.isEmpty == false
+    }
+
+    func reply(action: String, text: String? = nil) -> Reply? {
+        guard let seen = seen.nonEmpty else { return nil }
+        if let text {
+            let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard action == "text", input.nonEmpty != nil, !answer.isEmpty, answer.utf8.count <= 4096,
+                  answer.unicodeScalars.allSatisfy({ $0.properties.generalCategory != .control }) else { return nil }
+            return Reply(seen: seen, action: action, text: answer)
+        }
+        guard actions?.contains(where: { $0.key == action }) == true else { return nil }
+        return Reply(seen: seen, action: action)
+    }
 }
 
 /// GET /works/{id}/mode: the model the agent last answered with, and

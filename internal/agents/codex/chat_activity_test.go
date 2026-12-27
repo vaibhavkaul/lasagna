@@ -25,18 +25,18 @@ func TestChatActivity(t *testing.T) {
 			name:    "failed read",
 			payload: `{"type":"exec_command_end","call_id":"cmd1","parsed_cmd":[{"type":"read","path":"/private/example/note.txt"}],"exit_code":3,"status":"failed","duration":{"secs":1,"nanos":24000000},"stdout":"SECRET_VALUE"}`,
 			took:    1024,
-			want:    api.ChatCall{ID: "exec:cmd1", Tool: "Read", Path: "note.txt", Summary: "note.txt · Exit code 3"},
+			want:    api.ChatCall{ID: "exec:cmd1", Tool: "Read", Path: "note.txt", Summary: "note.txt · Exit code 3", ExitCode: new(3)},
 		},
 		{
 			name:    "completed command item",
 			payload: `{"type":"item_completed","started_at_ms":12000,"completed_at_ms":12024,"item":{"type":"CommandExecution","id":"cmd3","status":"completed","exit_code":0,"command":["SECRET_VALUE"],"aggregated_output":"SECRET_VALUE","parsed_cmd":[{"type":"unknown","cmd":"SECRET_VALUE"}],"duration":{"secs":0,"nanos":15000}}}`,
 			took:    24,
-			want:    api.ChatCall{ID: "exec:cmd3", Tool: "Bash", Summary: "Exit code 0", OK: true},
+			want:    api.ChatCall{ID: "exec:cmd3", Tool: "Bash", Summary: "Exit code 0", OK: true, ExitCode: new(0)},
 		},
 		{
 			name:    "successful search",
 			payload: `{"type":"exec_command_end","call_id":"cmd2","parsed_cmd":[{"type":"search","path":"docs","query":"SECRET_VALUE"}],"exit_code":0,"status":"completed"}`,
-			want:    api.ChatCall{ID: "exec:cmd2", Tool: "Grep", Path: "docs", Summary: "docs · Exit code 0", OK: true},
+			want:    api.ChatCall{ID: "exec:cmd2", Tool: "Grep", Path: "docs", Summary: "docs · Exit code 0", OK: true, ExitCode: new(0)},
 		},
 		{
 			name:    "successful patch",
@@ -95,6 +95,11 @@ func TestChatActivity(t *testing.T) {
 			payload: `{"type":"item_completed","item":{"type":"SubAgentActivity","kind":"completed","id":"activity2","agent_thread_id":"thread1","agent_path":"/root/sum","message":"SECRET_VALUE"}}`,
 			want:    api.ChatCall{ID: "agent:thread1", Tool: "Agent", Summary: "sum", OK: true, Agent: &api.ChatAgent{Type: "sum", Calls: []api.ChatCall{}}},
 		},
+		{
+			name:    "generated image",
+			payload: `{"type":"item_completed","item":{"type":"ImageGeneration","id":"image-1","status":"completed","saved_path":"/private/work/diagram.png","result":"SECRET_VALUE"}}`,
+			want:    api.ChatCall{ID: "artifact:image-1", Tool: "Image generation", Path: "diagram.png", Summary: "diagram.png", OK: true},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			line := `{"type":"event_msg","timestamp":"` + at + `","payload":` + tc.payload + `}`
@@ -131,5 +136,65 @@ func TestChatInterrupted(t *testing.T) {
 	items, working := ChatRecord([]byte(`{"type":"event_msg","payload":{"type":"turn_aborted","reason":"private detail"}}`))
 	if len(items) != 1 || items[0].Kind != api.ChatNote || items[0].Text != "Turn interrupted" || working == nil || *working {
 		t.Fatalf("%+v %v", items, working)
+	}
+}
+
+func TestCodexActivityDetailsAndNotes(t *testing.T) {
+	for _, tc := range []struct {
+		event, detail string
+		link          string
+		background    bool
+	}{
+		{
+			event:  `{"type":"exec_command_end","call_id":"cmd","command":["/bin/zsh","-lc","printf ready"],"exit_code":0,"background":true,"stdout":"ready\nTOKEN=hidden","status":"completed"}`,
+			detail: "Command\nprintf ready\n\nOutput\nready", background: true,
+		},
+		{
+			event:  `{"type":"patch_apply_end","call_id":"edit","success":true,"changes":{"src/example.go":{"type":"update","unified_diff":"--- a/src/example.go\n+++ b/src/example.go\n@@ -1 +1 @@\n-old\n+new"}}}`,
+			detail: "src/example.go\n-old\n+new",
+		},
+		{
+			event:  `{"type":"item_completed","item":{"type":"McpToolCall","id":"mcp","server":"local","tool":"lookup","arguments":{"query":"the item","token":"hidden"},"status":"completed","result":{"content":[{"type":"text","text":"Found the item"},{"type":"resource_link","uri":"https://example.org/artifact"}]}}}`,
+			detail: "Parameters\nquery: the item\n\nResult\nFound the item", link: "https://example.org/artifact",
+		},
+		{
+			event:  `{"type":"item_completed","item":{"type":"WebSearch","id":"web","action":{"type":"search","query":"package docs"},"results":[{"url":"https://example.org/docs","title":"Package Docs"}]}}`,
+			detail: "package docs\n\nPackage Docs", link: "https://example.org/docs",
+		},
+		{
+			event:  `{"type":"item_completed","item":{"type":"SubAgentActivity","id":"item","kind":"completed","agent_thread_id":"child","agent_path":"/root/review","summary":"Review finished"}}`,
+			detail: "Final summary\nReview finished",
+		},
+	} {
+		items := ChatLine([]byte(`{"type":"event_msg","payload":` + tc.event + "}"))
+		if len(items) != 1 || len(items[0].Calls) != 1 {
+			t.Fatalf("missing activity for %s", tc.event)
+		}
+		call := items[0].Calls[0]
+		if call.Detail != tc.detail || call.Background != tc.background || (tc.link != "" && (len(call.Links) != 1 || call.Links[0] != tc.link)) {
+			t.Fatalf("details = %q, links = %v, background = %t", call.Detail, call.Links, call.Background)
+		}
+	}
+	for _, tc := range []struct{ event, note string }{
+		{`{"type":"plan_update","plan":[{"step":"Verify replay","status":"in_progress"}]}`, "Plan updated\nIn progress · Verify replay"},
+		{`{"type":"token_count","info":{"model_context_window":20000,"last_token_usage":{"input_tokens":17000}}}`, "Context usage: 17000 of 20000 tokens"},
+		{`{"type":"context_compacted","summary":"hidden"}`, "Context compacted"},
+		{`{"type":"warning","message":"hidden"}`, "Codex reported a warning. Open Terminal for details."},
+	} {
+		items := ChatLine([]byte(`{"type":"event_msg","payload":` + tc.event + "}"))
+		if len(items) != 1 || items[0].Kind != api.ChatNote || items[0].Text != tc.note {
+			t.Fatalf("note = %+v, want %q", items, tc.note)
+		}
+	}
+}
+
+func TestCodexAsyncInquiryStaysOffChatWire(t *testing.T) {
+	items := ChatLine([]byte(`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","phase":"commentary","delivery":"async","questions":[{"title":"Choose a format","options":["JSON","CSV"]}]}}}`))
+	if len(items) != 1 || len(items[0].Inquiries) != 1 || items[0].Inquiries[0].Title != "Choose a format" {
+		t.Fatalf("inquiry = %+v", items)
+	}
+	wire, err := json.Marshal(items)
+	if err != nil || strings.Contains(string(wire), "Choose a format") {
+		t.Fatal("inquiry copied to general Chat wire")
 	}
 }

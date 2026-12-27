@@ -540,9 +540,10 @@ const (
 // Its id is the uuid of the transcript line it starts at; an item that
 // grows (a group of tool calls) keeps its id, so clients replace it.
 type ChatItem struct {
-	ID   string `json:"id"`
-	Kind string `json:"kind"`
-	At   string `json:"at"`
+	Inquiries []NativeInquiry `json:"-"`
+	ID        string          `json:"id"`
+	Kind      string          `json:"kind"`
+	At        string          `json:"at"`
 	// Text is a user message or a note; Images counts the user's images.
 	Text   string `json:"text,omitempty"`
 	Images int    `json:"images,omitempty"`
@@ -589,10 +590,18 @@ func (c ChatItem) MarshalJSON() ([]byte, error) {
 // line, and whether it succeeded. Running is set while its result hasn't
 // come.
 type ChatCall struct {
-	Tool    string `json:"tool"`
-	Summary string `json:"summary"`
-	OK      bool   `json:"ok"`
-	Running bool   `json:"running,omitempty"`
+	// ActivityAlias joins a runtime task event to its tool call during replay.
+	ActivityAlias string `json:"-"`
+	// ActivityInputID joins separately recorded tool arguments to a call.
+	ActivityInputID string   `json:"-"`
+	Background      bool     `json:"background,omitempty"`
+	ExitCode        *int     `json:"exit_code,omitempty"`
+	Detail          string   `json:"detail,omitempty"`
+	Links           []string `json:"links,omitempty"`
+	Tool            string   `json:"tool"`
+	Summary         string   `json:"summary"`
+	OK              bool     `json:"ok"`
+	Running         bool     `json:"running,omitempty"`
 	// At is when the call was made, so a running call can show how long
 	// it has run.
 	At string `json:"at,omitempty"`

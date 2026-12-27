@@ -10,6 +10,7 @@ private final class StubDaemon: URLProtocol {
     nonisolated(unsafe) static var sendBody: String?
     nonisolated(unsafe) static var commandsBody: String?
     nonisolated(unsafe) static var onOutbox: ((URLRequest) -> (Int, String))?
+    nonisolated(unsafe) static var onInteraction: ((URLRequest) -> (Int, String))?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -33,6 +34,8 @@ private final class StubDaemon: URLProtocol {
         let response: (Int, String?)
         if request.url?.path.contains("/outbox/") == true, let outbox = Self.onOutbox {
             response = outbox(request)
+        } else if request.url?.path.hasSuffix("/interaction") == true, let interaction = Self.onInteraction {
+            response = interaction(request)
         } else if request.url?.path.hasSuffix("/commands") == true, let commands = Self.commandsBody {
             response = (200, commands)
         } else {
@@ -239,7 +242,7 @@ final class PendingSendTests: XCTestCase {
         wait("loaded native slash commands") { s.slashCommands(for: work).map(\.name) == ["statusline"] }
     }
 
-    func testNativeTerminalCommandKeepsFailedDraftAndOnlySwitchesWhileVisible() throws {
+    func testNativeSlashCommandKeepsFailedDraftAndStaysInChat() throws {
         let work = Work(id: "command-\(UUID())", summary: "Native command", status: Status.running, agent: "codex",
                         agentSessionId: "first", nativeChat: true)
         let other = Work(id: "other", summary: "Another work", status: Status.idle)
@@ -280,9 +283,55 @@ final class PendingSendTests: XCTestCase {
         let popout = WorkPane(popout: work.id, modes: WorkDisplayModes())
         s.popoutPanes[work.id] = popout
         s.sendNative("/model", to: work)
-        wait("visible pop-out shows the command") { popout.showsTerminal(for: work) }
+        wait("visible pop-out sends the command") { slot.nativeSend == .sent(draft: "/model") }
+        XCTAssertFalse(popout.showsTerminal(for: work))
         XCTAssertFalse(s.main.showsTerminal(for: work))
         XCTAssertTrue(slot.outbox.isEmpty)
+    }
+
+    func testInteractionRefreshesAfterStaleAnswerAndStopsWithLastView() throws {
+        let work = Work(id: "interaction", summary: "Model picker", status: Status.running,
+                        agent: "codex", nativeChat: true)
+        let s = store(status: 200, work: work)
+        let monitor = s.slot(work.id).nativeInteraction
+        let first = UUID(), second = UUID()
+        var reads = 0
+        let fetch = {
+            reads += 1
+            return try await s.client.interaction(work.id)
+        }
+        StubDaemon.onInteraction = { request in
+            XCTAssertEqual(request.url?.path, "/works/interaction/interaction")
+            if request.httpMethod == "GET" {
+                return (200, #"{"state":"waiting","kind":"picker","seen":"first","actions":[{"key":"1","label":"Balanced"}]}"#)
+            }
+            XCTAssertEqual(request.httpMethod, "POST")
+            let body = (try? JSONSerialization.jsonObject(with: StubDaemon.body(request))) as? [String: String]
+            XCTAssertEqual(body, ["seen": "first", "action": "1"])
+            return (409, "prompt changed")
+        }
+        defer {
+            monitor.stopObserving(first)
+            monitor.stopObserving(second)
+            StubDaemon.onInteraction = nil
+        }
+        monitor.observe(first, fetch: fetch)
+        monitor.observe(second, fetch: fetch)
+        wait("unlinked Codex exposes its picker") { monitor.snapshot?.seen == "first" }
+        XCTAssertEqual(reads, 1, "both views share a poller")
+
+        monitor.stopObserving(first)
+        let reply = try XCTUnwrap(monitor.snapshot?.reply(action: "1"))
+        Task { await monitor.answer(reply, workID: work.id, client: s.client) }
+        wait("refetched after the stale reply") {
+            monitor.error?.contains("prompt changed") == true && reads == 2 && monitor.snapshot?.seen == "first"
+        }
+
+        monitor.stopObserving(second)
+        XCTAssertNil(monitor.snapshot)
+        monitor.commandSent()
+        RunLoop.main.run(until: Date().addingTimeInterval(1.1))
+        XCTAssertEqual(reads, 2, "no polling after the last chat closes")
     }
 
     func testNativeEchoBeforeAcknowledgementAndReplay() throws {

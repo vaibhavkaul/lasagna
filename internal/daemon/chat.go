@@ -24,6 +24,7 @@ import (
 
 // chatLog is how far a work's transcript has been read.
 type chatLog struct {
+	panel  interactionState
 	native *nativeLog
 	mu     sync.Mutex
 	path   string

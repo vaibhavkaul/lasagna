@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -57,7 +59,11 @@ type nativeLog struct {
 	items         []api.ChatItem
 	turn          api.NativeTurn
 	calls         map[string]int // transcript call ID -> stable position
+	inputs        map[string]api.ChatCall
+	background    map[int]bool // yielded Codex commands in the active turn
 }
+
+const exitStatusUnavailable = "Exit status unavailable"
 
 type nativeLogAnchor [256]byte
 
@@ -127,6 +133,8 @@ func (l *nativeLog) read(a nativeAdapter, session string) ([]api.ChatItem, error
 	}
 	if replaced {
 		l.offset, l.items, l.turn, l.calls = 0, nil, api.NativeTurn{}, nil
+		l.inputs = nil
+		l.background = nil
 		l.anchor = nativeLogAnchor{}
 		l.replaced = true
 	}
@@ -137,6 +145,7 @@ func (l *nativeLog) read(a nativeAdapter, session string) ([]api.ChatItem, error
 	before := len(l.items)
 	offset := l.offset
 	var updated []int
+	seen := make(map[int]bool)
 	r := bufio.NewReaderSize(io.NewSectionReader(f, l.offset, st.Size()-l.offset), 64<<10)
 	for {
 		line, err := r.ReadBytes('\n')
@@ -149,12 +158,21 @@ func (l *nativeLog) read(a nativeAdapter, session string) ([]api.ChatItem, error
 		items, working := a.line(line)
 		if working != nil {
 			l.turn = api.NativeTurn{Session: session, Working: *working}
+			if !*working {
+				for _, pos := range l.settleBackground() {
+					if pos < before && !seen[pos] {
+						updated = append(updated, pos)
+						seen[pos] = true
+					}
+				}
+			}
 		}
 		for i, item := range items {
 			item.ID = fmt.Sprintf("%s:%d:%d", session, l.offset, i)
 			pos := l.record(item)
-			if pos >= 0 && pos < before {
+			if pos >= 0 && pos < before && !seen[pos] {
 				updated = append(updated, pos)
+				seen[pos] = true
 			}
 		}
 		l.offset += int64(len(line))
@@ -176,39 +194,138 @@ func (l *nativeLog) read(a nativeAdapter, session string) ([]api.ChatItem, error
 	return append(changed, l.items[before:]...), nil
 }
 
+func (l *nativeLog) settleBackground() []int {
+	var updated []int
+	for pos := range l.background {
+		item := l.items[pos]
+		call := item.Calls[0]
+		call.Running, call.OK, call.ExitCode = false, false, nil
+		call.Summary = exitStatusUnavailable
+		item.Calls = []api.ChatCall{call}
+		l.items[pos] = item
+		updated = append(updated, pos)
+	}
+	l.background = nil
+	sort.Ints(updated)
+	return updated
+}
+
 // record folds a terminal event into its start, including when both arrive
 // in one read. Unpaired completions are common in recent Codex rollouts.
 func (l *nativeLog) record(item api.ChatItem) int {
 	pos := len(l.items)
+	if item.Kind == api.ChatTools && len(item.Calls) != 0 && item.Calls[0].ID == "" && item.Calls[0].ActivityInputID != "" {
+		if l.inputs == nil || len(l.inputs) > 64 {
+			l.inputs = make(map[string]api.ChatCall)
+		}
+		for _, input := range item.Calls {
+			if input.ActivityInputID != "" {
+				l.inputs[input.ActivityInputID] = input
+			}
+		}
+		return -1
+	}
 	if item.Kind == api.ChatTools && len(item.Calls) == 1 && item.Calls[0].ID != "" {
 		call := item.Calls[0]
+		if input, found := l.inputs[call.ActivityInputID]; found {
+			delete(l.inputs, call.ActivityInputID)
+			if call.Tool == "" || call.Tool == input.Tool {
+				call.Tool = input.Tool
+				if call.Path == "" {
+					call.Path = input.Path
+				}
+				if call.Summary == "" {
+					call.Summary = input.Summary
+				}
+				call.Detail = chat.MergeActivityDetail(input.Detail, call.Detail)
+				call.Links = chat.ActivityLinks(append(input.Links, call.Links...)...)
+			}
+		}
 		if l.calls == nil {
 			l.calls = make(map[string]int)
 		}
-		if index, found := l.calls[call.ID]; found {
+		index, found := l.calls[call.ID]
+		if !found && strings.HasPrefix(call.ActivityAlias, "codex-process:") {
+			if alias, ok := l.calls[call.ActivityAlias]; ok {
+				previous := l.items[alias].Calls[0]
+				if previous.Background && (previous.Running || previous.Summary == exitStatusUnavailable) {
+					index, found = alias, true
+				}
+			}
+		}
+		if found {
 			first := l.items[index]
 			start := first.Calls[0]
-			if !start.Running || call.Running {
-				return -1
+			if call.Background && !call.Running && strings.HasPrefix(call.ID, "task:") && !start.Background {
+				return -1 // A task terminal mirror can settle a background call.
+			}
+			reopening := !start.Running && !start.Background && call.Running && call.Background &&
+				start.Tool == "Bash" && call.ID == start.ActivityAlias && strings.HasPrefix(call.ID, "codex-process:")
+			if !start.Running && call.Running && !reopening {
+				// Muse can publish the task's final output just after
+				// the batch has already settled the corresponding call.
+				if call.ID != start.ActivityAlias || (call.Detail == "" && call.Summary == "" && len(call.Links) == 0) {
+					return -1
+				}
+				call.Running = false
 			}
 			pos = index
 			item.ID = first.ID
-			if item.TookMS == 0 {
+			call.ID = start.ID
+			if call.ActivityAlias == "" {
+				call.ActivityAlias = start.ActivityAlias
+			}
+			if call.ActivityInputID == "" {
+				call.ActivityInputID = start.ActivityInputID
+			}
+			finishing := !call.Running && (start.Running || start.Summary == exitStatusUnavailable && call.ExitCode != nil)
+			if finishing && item.TookMS == 0 {
 				a, e1 := time.Parse(time.RFC3339Nano, first.At)
 				b, e2 := time.Parse(time.RFC3339Nano, item.At)
 				if e1 == nil && e2 == nil && b.After(a) {
 					item.TookMS = b.Sub(a).Milliseconds()
 				}
 			}
+			if !finishing {
+				item.TookMS = first.TookMS
+			}
 			item.At, call.At = first.At, start.At
-			if call.Tool == "" {
+			if call.Tool == "" || (call.Tool == "Bash" && (start.Tool == "Read" || start.Tool == "Grep" || start.Tool == "Glob")) {
 				call.Tool = start.Tool
 			}
-			if call.Summary == "" {
+			if !(call.Tool == "Bash" || strings.HasPrefix(call.Tool, "mcp__") || call.Tool == "WebSearch" || call.Tool == "WebFetch") {
+				var details []string
+				for part := range strings.SplitSeq(call.Detail, "\n\n") {
+					if !strings.HasPrefix(part, "Output\n") && !strings.HasPrefix(part, "Result\n") {
+						details = append(details, part)
+					}
+				}
+				call.Detail = chat.MergeActivityDetail(details...)
+			}
+			call.Detail = chat.MergeActivityDetail(start.Detail, call.Detail)
+			call.Links = chat.ActivityLinks(append(append([]string(nil), start.Links...), call.Links...)...)
+			call.Background = start.Background || call.Background
+			if call.ExitCode == nil && !reopening {
+				call.ExitCode = start.ExitCode
+			}
+			if call.Summary == "" && !reopening {
 				call.Summary = start.Summary
+			} else if !reopening && strings.HasPrefix(start.Summary, "Exit code ") && !strings.Contains(call.Summary, start.Summary) {
+				call.Summary += " · " + start.Summary
 			}
 			if call.Path == "" {
 				call.Path = start.Path
+			}
+			if !start.Running && !reopening && !finishing {
+				call.Tool, call.Path = start.Tool, start.Path
+				if start.Summary != "" {
+					if strings.HasPrefix(call.Summary, "Exit code ") && !strings.Contains(start.Summary, call.Summary) {
+						call.Summary = start.Summary + " · " + call.Summary
+					} else {
+						call.Summary = start.Summary
+					}
+				}
+				call.OK, call.Added, call.Removed = start.OK, start.Added, start.Removed
 			}
 			if call.Agent != nil {
 				sub := *call.Agent
@@ -221,12 +338,26 @@ func (l *nativeLog) record(item api.ChatItem) int {
 				sub.TookMS = item.TookMS
 				call.Agent = &sub
 			}
+			if !finishing && reflect.DeepEqual(start, call) {
+				return -1
+			}
 		}
 		if call.Tool == "" {
 			return -1 // An unnamed Muse result without a visible start.
 		}
 		item.Calls = []api.ChatCall{call}
 		l.calls[call.ID] = pos
+		if call.ActivityAlias != "" {
+			l.calls[call.ActivityAlias] = pos
+		}
+		if !call.Running {
+			delete(l.background, pos)
+		} else if call.Background && strings.HasPrefix(call.ActivityAlias, "codex-process:") {
+			if l.background == nil {
+				l.background = make(map[int]bool)
+			}
+			l.background[pos] = true
+		}
 	}
 	item = chat.Capped(item)
 	if pos == len(l.items) {
@@ -347,6 +478,12 @@ func (s *Server) nativeSend(w api.Work, req Send) (string, error) {
 		return "", err
 	}
 	command := isNativeCommand(req.Text)
+	if command {
+		switch strings.ToLower(strings.Fields(req.Text)[0]) {
+		case "/new", "/resume", "/fork", "/clear", "/quit", "/exit":
+			return "", badRequest("Start a new work or resume the conversation in Lasagna to keep Chat linked.")
+		}
+	}
 	if command && strings.Contains(strings.TrimSpace(req.Text), "\n") {
 		return "", badRequest("Send a slash command on one line.")
 	}
@@ -359,11 +496,16 @@ func (s *Server) nativeSend(w api.Work, req Send) (string, error) {
 		if waiting {
 			return "", conflict("Finish or cancel queued messages before running a command.")
 		}
-		if _, err := s.nativePrompt(pane, a); err != nil {
+		screen, err := s.nativePrompt(pane, a)
+		if err != nil {
 			return "", conflict("Run this command when the agent is idle, or use Terminal.")
 		}
-		return "", s.submitNative(pane, strings.TrimSpace(req.Text))
+		return "", s.submitCommand(w, pane, strings.TrimSpace(req.Text), screen)
 	}
+	panel := &s.chatLog(w.ID).panel
+	panel.mu.Lock()
+	panel.command = nil
+	panel.mu.Unlock()
 	if !waiting && s.messageReady(pane, w.Agent) {
 		return "", s.submitNative(pane, req.Text)
 	}

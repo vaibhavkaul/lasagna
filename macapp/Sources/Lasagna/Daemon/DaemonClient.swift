@@ -334,6 +334,16 @@ final class DaemonClient: @unchecked Sendable {
 
     func prompt(_ id: String) async throws -> Prompt { try await get(work(id) + "/prompt") }
 
+    func interaction(_ id: String) async throws -> NativeInteraction {
+        var req = request("GET", work(id) + "/interaction")
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        return try JSON.decoder.decode(NativeInteraction.self, from: await send(req))
+    }
+
+    func answerInteraction(_ id: String, _ reply: NativeInteraction.Reply) async throws -> NativeInteraction {
+        try await call("POST", work(id) + "/interaction", reply)
+    }
+
     func mode(_ id: String) async throws -> AgentState { try await get(work(id) + "/mode") }
 
     func nativeModels(_ id: String) async throws -> NativeModels { try await get(work(id) + "/models") }

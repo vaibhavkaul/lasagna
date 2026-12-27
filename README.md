@@ -45,7 +45,7 @@ Each task, called a *work*, has its own folder and tmux session. Agents keep run
 Your Mac has a default agent, and each task can use a different one. Lasagna shows installed versions and sign-in status when available.
 
 - **Claude Code** supports Chat, Terminal and approval cards. [Brigade](docs/user-guide.md#other-models-brigade) lets Claude delegate reviews and research to other models.
-- **Codex and Muse** support Terminal and rich-text Chat when Lasagna can read the session. Trust prompts and approvals appear in Terminal.
+- **Codex and Muse** support Terminal and rich-text Chat when Lasagna can read the session. Chat handles supported questions, command approvals and model pickers. Terminal remains available for setup and prompts that need a closer look.
 - **Antigravity** is experimental and supports Terminal only.
 
 <img src="docs/images/agent-settings-dark.png" width="100%" alt="Agents settings showing installed versions, Codex as the default, sign-in states and the helper models available through Brigade">
