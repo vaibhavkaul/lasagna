@@ -11,6 +11,7 @@ export type Agents = { default: string; agents: Agent[] };
 
 const names: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', muse: 'Muse', agy: 'Antigravity' };
 export const agentName = (id?: string) => names[id || 'claude'] || id;
+export const agentPickerName = (id: string, name = agentName(id)) => id === 'agy' ? 'Antigravity (experimental, Terminal only)' : name;
 export const isClaude = (w: { agent?: string }) => !w.agent || w.agent === 'claude';
 export const compactAgentName = (id?: string, fallback = agentName(id)) => isClaude({ agent: id }) ? 'Claude' : id === 'agy' ? 'AGY' : fallback;
 type ChatWork = { agent?: string; status?: string; native_chat?: boolean; agent_session_id?: string };

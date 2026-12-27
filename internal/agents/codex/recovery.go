@@ -47,7 +47,10 @@ func leadSession(home, folder string, files []string) string {
 			return ""
 		}
 		m := head.Payload
-		if m.Parent != "" || m.Source != "cli" || m.Originator != "codex-tui" {
+		// The CLI inherits the originator when Lasagna is launched from Codex
+		// Desktop. Source, pane PID, work folder and rollout identity still
+		// have to identify this pane's CLI lead.
+		if m.Parent != "" || m.Source != "cli" || (m.Originator != "codex-tui" && m.Originator != "Codex Desktop") {
 			continue
 		}
 		cwd, err := filepath.EvalSymlinks(m.CWD)

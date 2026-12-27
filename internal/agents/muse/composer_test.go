@@ -1,0 +1,33 @@
+package muse_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/vaibhavkaul/lasagna/internal/agents/muse"
+)
+
+func TestComposerVoiceAndCollapsedOutputWithDimmedHint(t *testing.T) {
+	const hint = "Start a message with ! to run a shell command yourself"
+	const screen = "\x1b[2m── \x1b[0mVoice input (⌥ + v to start) · ctrl+o to expand\x1b[2m ──────\n" +
+		"\x1b[0m❯ \x1b[2m" + hint + "\x1b[0m\n" +
+		"\x1b[2m──────────────────────────────────────────\n" +
+		"\x1b[0m  fixture · high · /tmp/work · Auto-review\n"
+	if !muse.ChatReadyANSI(screen) {
+		t.Fatal("expected the dimmed shell hint to be ready")
+	}
+	for _, check := range []struct {
+		name, screen string
+	}{
+		{"draft matching the hint", strings.Replace(screen, "❯ \x1b[2m", "❯ ", 1)},
+		{"unknown hint", strings.Replace(screen, hint, "fixture draft", 1)},
+		{"confirmation", screen + "Press Enter to confirm\n"},
+		{"working", "Working (esc to interrupt)\n" + screen},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			if muse.ChatReadyANSI(check.screen) {
+				t.Fatal("unsafe composer accepted")
+			}
+		})
+	}
+}

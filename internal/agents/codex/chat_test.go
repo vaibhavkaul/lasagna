@@ -150,6 +150,10 @@ func TestFollowUpWhileWorking(t *testing.T) {
 	const composer = rule + "\n› Ask Codex to do anything\n" + rule + "\n  probe-model default · ~/work · Initial mock\n  ← for agents · ? for shortcuts   ⚠ 1 warning · f2 to view"
 	screen := header + composer
 	background := strings.Replace(screen, "esc to interrupt)", "esc to interrupt) · 1 background terminal running · /ps to view · /stop to close", 1)
+	animated := strings.Replace(background, "• Working", "◦ Working", 1)
+	if !MessageReady(animated, 4) || ChatReady(animated) {
+		t.Fatal("animated working line rejected follow-up or accepted a command")
+	}
 	if !MessageReady(background, 4) || ChatReady(background) {
 		t.Fatal("background terminal should still allow follow-ups only")
 	}

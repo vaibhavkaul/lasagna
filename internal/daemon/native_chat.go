@@ -31,7 +31,7 @@ type nativeAdapter struct {
 var nativeAdapters = map[string]nativeAdapter{
 	"codex": {
 		path: codex.TranscriptPath, line: codex.ChatRecord,
-		ready:  func(raw string) bool { return codex.ChatReady(chat.Strip(raw)) },
+		ready:  codex.ChatReadyANSI,
 		models: codex.Models, command: codex.ModelCommand,
 	},
 	"muse": {
@@ -54,6 +54,7 @@ type nativeLog struct {
 	offset        int64
 	items         []api.ChatItem
 	turn          api.NativeTurn
+	calls         map[string]int // transcript call ID -> stable position
 }
 
 func (l *nativeLog) read(a nativeAdapter, session string) ([]api.ChatItem, error) {
@@ -93,13 +94,14 @@ func (l *nativeLog) read(a nativeAdapter, session string) ([]api.ChatItem, error
 		return nil, errors.New("invalid transcript")
 	}
 	if l.file != nil && (!os.SameFile(st, l.file) || st.Size() < l.offset) {
-		l.offset, l.items, l.turn = 0, nil, api.NativeTurn{}
+		l.offset, l.items, l.turn, l.calls = 0, nil, api.NativeTurn{}, nil
 	}
 	l.file = st
 	if st.Size() == l.offset {
 		return nil, nil
 	}
 	before := len(l.items)
+	var updated []int
 	r := bufio.NewReaderSize(io.NewSectionReader(f, l.offset, st.Size()-l.offset), 64<<10)
 	for {
 		line, err := r.ReadBytes('\n')
@@ -115,11 +117,81 @@ func (l *nativeLog) read(a nativeAdapter, session string) ([]api.ChatItem, error
 		}
 		for i, item := range items {
 			item.ID = fmt.Sprintf("%s:%d:%d", session, l.offset, i)
-			l.items = append(l.items, chat.Capped(item))
+			pos := l.record(item)
+			if pos >= 0 && pos < before {
+				updated = append(updated, pos)
+			}
 		}
 		l.offset += int64(len(line))
 	}
-	return l.items[before:], nil
+	// Events and HTTP pages outlive this lock. Never mutate a previously
+	// published call or expose the backing array that receives completions.
+	changed := make([]api.ChatItem, 0, len(updated)+len(l.items)-before)
+	for _, pos := range updated {
+		changed = append(changed, l.items[pos])
+	}
+	return append(changed, l.items[before:]...), nil
+}
+
+// record folds a terminal event into its start, including when both arrive
+// in one read. Unpaired completions are common in recent Codex rollouts.
+func (l *nativeLog) record(item api.ChatItem) int {
+	pos := len(l.items)
+	if item.Kind == api.ChatTools && len(item.Calls) == 1 && item.Calls[0].ID != "" {
+		call := item.Calls[0]
+		if l.calls == nil {
+			l.calls = make(map[string]int)
+		}
+		if index, found := l.calls[call.ID]; found {
+			first := l.items[index]
+			start := first.Calls[0]
+			if !start.Running || call.Running {
+				return -1
+			}
+			pos = index
+			item.ID = first.ID
+			if item.TookMS == 0 {
+				a, e1 := time.Parse(time.RFC3339Nano, first.At)
+				b, e2 := time.Parse(time.RFC3339Nano, item.At)
+				if e1 == nil && e2 == nil && b.After(a) {
+					item.TookMS = b.Sub(a).Milliseconds()
+				}
+			}
+			item.At, call.At = first.At, start.At
+			if call.Tool == "" {
+				call.Tool = start.Tool
+			}
+			if call.Summary == "" {
+				call.Summary = start.Summary
+			}
+			if call.Path == "" {
+				call.Path = start.Path
+			}
+			if call.Agent != nil {
+				sub := *call.Agent
+				if start.Agent != nil && sub.Type == "" {
+					sub.Type = start.Agent.Type
+				}
+				if start.Agent != nil && sub.Description == "" {
+					sub.Description = start.Agent.Description
+				}
+				sub.TookMS = item.TookMS
+				call.Agent = &sub
+			}
+		}
+		if call.Tool == "" {
+			return -1 // An unnamed Muse result without a visible start.
+		}
+		item.Calls = []api.ChatCall{call}
+		l.calls[call.ID] = pos
+	}
+	item = chat.Capped(item)
+	if pos == len(l.items) {
+		l.items = append(l.items, item)
+	} else {
+		l.items[pos] = item
+	}
+	return pos
 }
 
 // Only tail a transcript after a client has opened Chat. Use the existing
@@ -272,7 +344,7 @@ func (s *Server) messageReady(pane, agent string) bool {
 		return false
 	}
 	if agent == "codex" {
-		return codex.MessageReady(chat.Strip(screen), row)
+		return codex.MessageReadyANSI(screen, row)
 	}
 	a, ok := nativeAdapters[agent]
 	return ok && a.ready(screen)

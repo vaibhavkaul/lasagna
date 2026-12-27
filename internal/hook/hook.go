@@ -32,7 +32,18 @@ func Send(ctx context.Context, socket, workID, event string, stdin io.Reader) er
 // Run is the command. It always exits 0.
 func Run(args []string) {
 	socket, workID := os.Getenv("LASAGNA_HOOK_SOCKET"), os.Getenv("LASAGNA_WORK")
+	// Muse filters environment variables when spawning project hooks.
+	// Only the generated guard can supply the work and Unix socket directly.
+	if len(args) == 3 && args[0] == "native-repo-guard" {
+		workID, socket = args[1], args[2]
+	}
 	if len(args) < 1 || socket == "" || workID == "" {
+		return
+	}
+	if args[0] == "native-repo-guard" {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		Guard(client.Socket(socket).WithContext(ctx), workID, os.Stdin, os.Stdout)
 		return
 	}
 	if args[0] == "guard" {

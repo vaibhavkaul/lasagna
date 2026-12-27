@@ -54,7 +54,7 @@ func useMode(m string) string {
 // The save location follows the code folder in Developer mode unless
 // explicitly overridden. This is separate from the agent's scratch space.
 func defaultUseFolder(cfg setup.Config) string {
-	if code := expandHome(cfg.Workdir); useMode(cfg.Use.Mode) == api.UseDeveloper && filepath.IsAbs(code) {
+	if code := expandHome(cfg.Workdir); useMode(cfg.Use.Mode) == api.UseDeveloper && code != "" {
 		return filepath.Clean(code)
 	}
 	home, _ := os.UserHomeDir()
@@ -73,7 +73,7 @@ func useOf(cfg setup.Config) api.Use {
 			*p, custom = v, true
 		}
 	}
-	folder := u.Folder
+	folder := expandHome(u.Folder)
 	if folder == "" {
 		folder = defaultUseFolder(cfg)
 	}
@@ -134,9 +134,6 @@ func applyUse(cfg *setup.Config, req api.SetUse) error {
 		if f != "" {
 			f = filepath.Clean(f)
 		}
-		if f == defaultUseFolder(*cfg) {
-			f = ""
-		}
 		u.Folder = f
 	}
 	return nil
@@ -178,15 +175,61 @@ func (s *Server) SetUse(req api.SetUse) (api.Use, error) {
 	return u, nil
 }
 
+// newOutputFolder uses the work's configured destination for its first save.
+// A code folder selected in settings must still exist. Users can create a new
+// folder by entering an explicit output override.
+func (s *Server) newOutputFolder(summary string) (string, error) {
+	cfg := s.config()
+	root := useOf(cfg).Folder
+	if cfg.Use.Folder == "" && useMode(cfg.Use.Mode) == api.UseDeveloper && cfg.Workdir != "" {
+		var err error
+		root, err = existingCodeFolder(cfg.Workdir)
+		if err != nil {
+			return "", err
+		}
+	}
+	if !filepath.IsAbs(root) {
+		return "", badRequestf("the output folder %q needs a full path", root)
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return "", err
+	}
+	dir, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	scratch, err := filepath.EvalSymlinks(filepath.Join(s.StateDir, "work"))
+	if err != nil {
+		return "", err
+	}
+	if rel, err := filepath.Rel(scratch, dir); err == nil && filepath.IsLocal(rel) {
+		return "", badRequestf("the output folder %s is inside Lasagna's scratch space; choose another folder in Settings", root)
+	}
+	return plainFolder(root, summary)
+}
+
+// existingCodeFolder validates a configured path at the point of use.
+func existingCodeFolder(setting string) (string, error) {
+	dir := expandHome(setting)
+	if !filepath.IsAbs(dir) {
+		return "", badRequestf("the code folder %q needs a full path", dir)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return "", fmt.Errorf("opening the code folder %s: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return "", badRequestf("the code folder %s is not a directory", dir)
+	}
+	return filepath.Clean(dir), nil
+}
+
 // plainFolder makes a folder named for summary inside root, numbered when
 // the name is taken (new-work, new-work-2).
 func plainFolder(root, summary string) (string, error) {
 	name := work.Slug(summary, 40)
 	if name == "" {
 		name = work.Slug(work.BlankSummary, 40)
-	}
-	if err := os.MkdirAll(root, 0755); err != nil {
-		return "", err
 	}
 	// Reserve a fresh directory even if a repo, symlink or another process
 	// takes this name between requests.
@@ -228,7 +271,7 @@ func (s *Server) OutputFolder(id string, req api.OutputFolder) (api.Work, error)
 			return api.Work{}, err
 		}
 	}
-	dir, err := plainFolder(s.Use().Folder, name)
+	dir, err := s.newOutputFolder(name)
 	if err == nil {
 		err = s.Store.SetOutput(id, dir)
 	}
@@ -239,8 +282,10 @@ func (s *Server) OutputFolder(id string, req api.OutputFolder) (api.Work, error)
 	return s.changed(id)
 }
 
-// lasagnaFiles are the files Lasagna writes into a work's folder.
-var lasagnaFiles = []string{"CLAUDE.md", work.HelpersNote, work.MovedNote, work.ReviewersNote, work.PairNote, noHelpers}
+// lasagnaFiles are the files Lasagna writes into this work's folder.
+func lasagnaFiles(w api.Work) []string {
+	return []string{work.InstructionsFile(w), work.HelpersNote, work.MovedNote, work.ReviewersNote, work.PairNote, noHelpers}
+}
 
 // removeFolder takes a work's folder away. Only folders in Lasagna's own
 // state go whole; any other (a repo-less work's from before output folders,
@@ -253,7 +298,7 @@ func (s *Server) removeFolder(w api.Work) error {
 	if rel, err := filepath.Rel(filepath.Join(s.StateDir, "work"), w.Folder); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
 		return os.RemoveAll(w.Folder)
 	}
-	for _, f := range lasagnaFiles {
+	for _, f := range lasagnaFiles(w) {
 		_ = os.Remove(filepath.Join(w.Folder, f))
 	}
 	_ = os.Remove(w.Folder)
@@ -300,7 +345,7 @@ func (s *Server) userFiles(w api.Work) []userFile {
 		files = append(files, f)
 	}
 	own := map[string]bool{}
-	for _, f := range lasagnaFiles {
+	for _, f := range lasagnaFiles(w) {
 		own[f] = true
 	}
 	for _, r := range w.Repos {
@@ -373,7 +418,7 @@ func (s *Server) keepFiles(w *api.Work, trash []string) (trashErr, err error) {
 			continue
 		}
 		if w.Output == "" {
-			dir, err := plainFolder(s.Use().Folder, w.Summary)
+			dir, err := s.newOutputFolder(w.Summary)
 			if err != nil {
 				return nil, err
 			}
@@ -382,7 +427,13 @@ func (s *Server) keepFiles(w *api.Work, trash []string) (trashErr, err error) {
 			}
 			w.Output = dir
 		}
-		if err := os.Rename(f.path, filepath.Join(w.Output, f.Name)); err != nil {
+		dest := filepath.Join(w.Output, f.Name)
+		if _, err := os.Lstat(dest); err == nil {
+			return nil, fmt.Errorf("keeping %s: a file already exists at %s", f.Name, dest)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("keeping %s: %w", f.Name, err)
+		}
+		if err := os.Rename(f.path, dest); err != nil {
 			return nil, fmt.Errorf("keeping %s: %w", f.Name, err)
 		}
 	}

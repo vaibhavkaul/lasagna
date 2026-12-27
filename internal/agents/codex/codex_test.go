@@ -153,7 +153,7 @@ func TestWriteHooksKeepsExistingHooks(t *testing.T) {
 	  }
 	}`, 0o600)
 	for _, path := range []string{"/my old path/lasagna", "/my new path/lasagna"} {
-		if err := writeHooks(folder, path); err != nil {
+		if err := writeHooks(folder, path, true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -166,7 +166,7 @@ func TestWriteHooksKeepsExistingHooks(t *testing.T) {
 			t.Fatalf("existing configuration %q was lost: %s", want, data)
 		}
 	}
-	if bytes.Contains(data, []byte("old path")) || bytes.Count(data, []byte("new path")) != 2 {
+	if bytes.Contains(data, []byte("old path")) || bytes.Count(data, []byte("new path")) != 3 || bytes.Count(data, []byte("hook native-repo-guard")) != 1 {
 		t.Fatalf("old Lasagna hooks were not replaced: %s", data)
 	}
 }

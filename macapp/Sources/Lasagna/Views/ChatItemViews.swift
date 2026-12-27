@@ -13,7 +13,7 @@ struct ChatItemView: View {
             AssistantMessage(item: item)
                 .overlay(alignment: .topTrailing) { MessageTakeButton(item: item, work: work) }
                 .contextMenu { MessageTakeItems(item: item, work: work) }
-        case ChatKind.tools: ToolGroup(item: item)
+        case ChatKind.tools: ToolGroup(item: item, native: work.agentID == "codex" || work.agentID == "muse")
         case ChatKind.question: QuestionItem(item: item)
         case ChatKind.note: NoteItem(item: item)
         case ChatKind.workflow:
@@ -222,6 +222,7 @@ struct AssistantMessage: View {
 /// and a subagent it started shows its own calls as they come.
 struct ToolGroup: View {
     let item: ChatItem
+    private let native: Bool
     /// nil until the user opens or closes it: open while a call runs.
     @State private var open: Bool?
     @State private var hovering = false
@@ -235,8 +236,9 @@ struct ToolGroup: View {
         return (boxes.count, first)
     }
 
-    init(item: ChatItem, open: Bool? = nil) {
+    init(item: ChatItem, open: Bool? = nil, native: Bool = false) {
         self.item = item
+        self.native = native
         _open = State(initialValue: open)
     }
 
@@ -299,11 +301,22 @@ struct ToolGroup: View {
                             Text("· \(calls.count) steps").foregroundStyle(Palette.faint)
                         }
                     } else {
-                        Text("Worked for \(Formatting.duration(ms: item.tookMs))").layoutPriority(1)
+                        let hasDuration = !native || (item.tookMs ?? 0) > 0
+                        let failed = native && calls.contains { !$0.ok }
+                        if failed {
+                            Text("Failed").foregroundStyle(Palette.danger).layoutPriority(1)
+                        }
+                        if hasDuration {
+                            if failed { Text("·").foregroundStyle(Palette.faint) }
+                            let duration = native && (item.tookMs ?? 0) < 1000 ? "<1s" : Formatting.duration(ms: item.tookMs)
+                            Text("Worked for \(duration)").layoutPriority(1)
+                        }
                         let what = Self.summary(calls)
                         if !what.isEmpty {
-                            Text("·").foregroundStyle(Palette.faint)
+                            if hasDuration || failed { Text("·").foregroundStyle(Palette.faint) }
                             Text(what).lineLimit(1)
+                        } else if !hasDuration && !failed {
+                            Text("Tool completed")
                         }
                         if let n = Self.onBox(calls, boxName) {
                             OnBoxBadge(name: n.box, count: n.count)

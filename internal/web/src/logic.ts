@@ -4,6 +4,8 @@
 // as HTML. Kept free of the DOM and of Preact so logic_test.go can run them
 // in node.
 
+import { belongsToNativeChat } from './agent-selection';
+
 // ---- the visible viewport ----------------------------------------------------
 
 // What the browser says about the part of the page on screen: the visual
@@ -29,6 +31,47 @@ export function viewportFrame(v: Viewport): { height: number; shift: number; key
 
 type ChatPosition = { offset: number; index: number };
 type NativeChatItem = { id: string; kind: string; text?: string; truncated?: boolean };
+type ChatRow = { id: string; kind: string; calls?: { running?: boolean }[] };
+
+function nativeToolTransition(current: ChatRow, incoming: ChatRow): boolean | undefined {
+  if (current.kind !== 'tools' || incoming.kind !== 'tools' || current.calls?.length !== 1 || incoming.calls?.length !== 1) return;
+  const running = !!current.calls[0].running;
+  if (running !== !!incoming.calls[0].running) return running;
+}
+
+// Keep the first position assigned to an ID. Live items replace existing
+// rows, but an old page only replaces a running row with its terminal result.
+export function mergeChatItems<T extends ChatRow>(current: T[], incoming: T[], session?: string, prepend = false): T[] {
+  if (!incoming.length) return current;
+  let items = current;
+  const positions = incoming.length > 1 ? new Map(current.map((it, i) => [it.id, i])) : undefined;
+  const older: T[] = [];
+  const olderPositions = new Map<string, number>();
+  for (const item of incoming) {
+    if (session !== undefined && !belongsToNativeChat(item.id, session)) continue;
+    const index = positions ? positions.get(item.id) ?? -1 : current.findIndex((it) => it.id === item.id);
+    if (index >= 0) {
+      const transition = session === undefined ? undefined : nativeToolTransition(items[index], item);
+      if (transition === false || (prepend && transition !== true) || items[index] === item) continue;
+      if (items === current) items = current.slice();
+      items[index] = item;
+    } else if (prepend) {
+      const old = olderPositions.get(item.id);
+      if (old === undefined) {
+        olderPositions.set(item.id, older.length);
+        older.push(item);
+      } else if (session !== undefined && nativeToolTransition(older[old], item) === true) {
+        older[old] = item;
+      }
+    } else {
+      if (items === current) items = current.slice();
+      positions?.set(item.id, items.length);
+      items.push(item);
+    }
+  }
+  return older.length ? [...older, ...items] : items;
+}
+
 export type NativeEcho = {
   id: number; text: string; after?: ChatPosition; expiresAt?: number; queued?: string; notice?: string;
 };

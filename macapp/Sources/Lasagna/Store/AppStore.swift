@@ -95,7 +95,7 @@ struct ChatThread: Equatable {
         var first = Int.max
         for item in new where accepts(item.id) {
             if let i = index?[item.id] {
-                if stored[i] != item {
+                if stored[i] != item, nativeToolTransition(from: stored[i], to: item) != false {
                     stored[i] = item
                     first = min(first, i)
                 }
@@ -109,6 +109,15 @@ struct ChatThread: Equatable {
         guard first != .max else { return turnChanged }
         edited(from: first)
         return true
+    }
+
+    /// Native tools use one row for both lifecycle events. A terminal
+    /// result wins regardless of which source delivered the running row.
+    private func nativeToolTransition(from current: ChatItem, to incoming: ChatItem) -> Bool? {
+        guard nativeSource != nil, current.kind == ChatKind.tools, incoming.kind == ChatKind.tools,
+              let before = current.calls, before.count == 1, let after = incoming.calls, after.count == 1,
+              before[0].isRunning != after[0].isRunning else { return nil }
+        return before[0].isRunning
     }
 
     func accepts(_ itemID: String) -> Bool {
@@ -131,10 +140,31 @@ struct ChatThread: Equatable {
         return nativeTurn?.working ?? (work.activity == "active")
     }
 
-    /// Puts an older page in front.
+    /// Puts new older rows in front. An overlapping result can also
+    /// finish an already visible tool without moving the row.
     mutating func prepend(_ page: ChatPage) {
-        var known = Set(stored.map(\.id))
-        items = page.items.filter { accepts($0.id) && known.insert($0.id).inserted } + stored
+        ensureIndex()
+        var older: [ChatItem] = []
+        var olderIndex: [String: Int] = [:]
+        var first = Int.max
+        for item in page.items where accepts(item.id) {
+            if let i = index?[item.id] {
+                if nativeToolTransition(from: stored[i], to: item) == true {
+                    stored[i] = item
+                    first = min(first, i)
+                }
+            } else if let i = olderIndex[item.id] {
+                if nativeToolTransition(from: older[i], to: item) == true { older[i] = item }
+            } else {
+                olderIndex[item.id] = older.count
+                older.append(item)
+            }
+        }
+        if !older.isEmpty {
+            items = older + stored
+        } else if first != .max {
+            edited(from: first)
+        }
         cursor = !page.cursor.isEmpty && accepts(page.cursor) ? page.cursor : nil
     }
 }

@@ -139,22 +139,38 @@ func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
 }
 
 func (r logRecord) chatEvent() (api.ChatItem, *bool) {
-	if r.SchemaVersion != 1 || r.RecordType != "event" || r.Durability != "durable" || r.Stream.Kind != "session" || r.PayloadType != "runtime.session" || r.PayloadVersion != 1 {
+	if r.SchemaVersion != 1 || r.RecordType != "event" || r.Durability != "durable" || r.Stream.Kind != "session" {
+		return api.ChatItem{}, nil
+	}
+	item := api.ChatItem{}
+	if r.RecordedAt > 0 {
+		item.At = time.UnixMicro(r.RecordedAt).UTC().Format(time.RFC3339Nano)
+	}
+	switch {
+	case r.PayloadVersion == 1 && (r.PayloadType == "user_shell.command" || r.PayloadType == "user_shell.result"):
+		return r.userShell(item), nil
+	case r.PayloadVersion == 1 && (r.PayloadType == "tool_batch.effect.started" || r.PayloadType == "tool_batch.effect.terminal"):
+		return r.toolEffect(item), nil
+	case r.PayloadVersion == 4 && r.PayloadType == "subagent.control.spawn_accepted",
+		r.PayloadVersion == 2 && r.PayloadType == "subagent.control.result_ready":
+		return r.subagentActivity(item), nil
+	case r.PayloadVersion == 1 && r.PayloadType == "runtime.session":
+	default:
 		return api.ChatItem{}, nil
 	}
 	var payload struct {
 		Kind  string `json:"kind"`
 		Event struct {
-			Kind   string `json:"kind"`
-			Prompt string `json:"prompt"`
-			Text   string `json:"text"`
-			Phase  string `json:"phase"`
+			Kind     string `json:"kind"`
+			Terminal string `json:"terminal"`
+			Prompt   string `json:"prompt"`
+			Text     string `json:"text"`
+			Phase    string `json:"phase"`
 		} `json:"event"`
 	}
 	if json.Unmarshal(r.Payload, &payload) != nil || payload.Kind != "run" {
 		return api.ChatItem{}, nil
 	}
-	item := api.ChatItem{}
 	event := payload.Event
 	var working *bool
 	switch event.Kind {
@@ -165,7 +181,13 @@ func (r logRecord) chatEvent() (api.ChatItem, *bool) {
 		}
 		item.Kind, item.Text = api.ChatUser, event.Prompt
 	case "terminal":
-		return api.ChatItem{}, new(false)
+		switch event.Terminal {
+		case "cancelled":
+			item.Kind, item.Text = api.ChatNote, "Turn interrupted"
+		case "failed":
+			item.Kind, item.Text = api.ChatNote, "Turn failed. Open Terminal for details."
+		}
+		return item, new(false)
 	case "assistant_message_committed":
 		if strings.TrimSpace(event.Text) == "" || (event.Phase != "" && event.Phase != "commentary" && event.Phase != "final_answer") {
 			return api.ChatItem{}, nil
@@ -174,10 +196,53 @@ func (r logRecord) chatEvent() (api.ChatItem, *bool) {
 	default:
 		return api.ChatItem{}, nil
 	}
-	if r.RecordedAt > 0 {
-		item.At = time.UnixMicro(r.RecordedAt).UTC().Format(time.RFC3339Nano)
-	}
 	return item, working
+}
+
+// Muse mirrors the shell's task lifecycle in run records. These dedicated
+// events have enough metadata to identify the action and its result.
+func (r logRecord) userShell(item api.ChatItem) api.ChatItem {
+	var payload struct {
+		Kind   string `json:"kind"`
+		Record struct {
+			ID       string `json:"command_id"`
+			Status   string `json:"terminal_state"`
+			ExitCode *int   `json:"exit_code"`
+			TookMS   int64  `json:"duration_ms"`
+		} `json:"record"`
+	}
+	if json.Unmarshal(r.Payload, &payload) != nil || !sessionID.MatchString(payload.Record.ID) {
+		return api.ChatItem{}
+	}
+	event := payload.Record
+	call := api.ChatCall{ID: "user-shell:" + event.ID, Tool: "Bash", At: item.At}
+	switch {
+	case r.PayloadType == "user_shell.command" && payload.Kind == "user_shell_command":
+		call.Summary, call.Running = "Terminal command", true
+	case r.PayloadType == "user_shell.result" && payload.Kind == "user_shell_result":
+		switch event.Status {
+		case "completed":
+			call.OK, call.Summary = true, "Terminal command"
+		case "failed":
+			call.Summary = "Terminal command failed"
+		case "cancelled":
+			call.Summary = "Terminal command cancelled"
+		case "timed_out":
+			call.Summary = "Terminal command timed out"
+		case "rejected":
+			call.Summary = "Terminal command rejected"
+		default:
+			return api.ChatItem{}
+		}
+		if event.ExitCode != nil {
+			call.Summary += " · exit code " + strconv.Itoa(*event.ExitCode)
+		}
+		item.TookMS = max(event.TookMS, 0)
+	default:
+		return api.ChatItem{}
+	}
+	item.Kind, item.Calls = api.ChatTools, []api.ChatCall{call}
+	return item
 }
 
 // ChatReady recognizes the bottom of an idle Muse pane from plain tmux
@@ -235,7 +300,7 @@ func ChatReadyANSI(screen string) bool {
 			return false
 		}
 		params := strings.TrimSuffix(styled[loc[0]+2:loc[1]], "m")
-		if params != "38;2;103;108;116" && !strings.HasSuffix(params, ";38;2;103;108;116") {
+		if params != "2" && params != "0;2" && params != "38;2;103;108;116" && !strings.HasSuffix(params, ";38;2;103;108;116") {
 			continue
 		}
 		text := styled[loc[1]:]
@@ -261,6 +326,7 @@ func builtInHint(text string) bool {
 		"/resume reopens a past session (--last for the latest)",
 		"Press ? on an empty composer to see keyboard shortcuts",
 		"Press Ctrl+O to expand collapsed tool output",
+		"Start a message with ! to run a shell command yourself",
 		"Ask to 'use a workflow' to fan out parallel agents on big tasks",
 		"Say 'use a workflow' to fan out agents on big tasks":
 		return true
@@ -281,6 +347,7 @@ func composerHeader(line string) bool {
 		return false
 	}
 	_, rest, found := strings.Cut(line, " to start) ")
+	rest = strings.TrimPrefix(rest, "· ctrl+o to expand ")
 	return found && composerRule(rest)
 }
 

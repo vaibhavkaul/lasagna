@@ -43,7 +43,7 @@ func runChecks(t *testing.T, name, checks string) {
 
 func TestAgentSelection(t *testing.T) {
 	runChecks(t, "agent_selection_check.ts", `
-import { activityLabel, agentName, agentReady, agentStatus, awaitsCodexConversation, belongsToNativeChat, compactAgentName, isClaude, selectedAgent, showTerminal, type Agent } from './agent-selection';
+import { activityLabel, agentName, agentPickerName, agentReady, agentStatus, awaitsCodexConversation, belongsToNativeChat, compactAgentName, isClaude, selectedAgent, showTerminal, type Agent } from './agent-selection';
 const eq = (got: unknown, want: unknown) => {
   if (got !== want) throw new Error(String(got) + ' != ' + String(want));
 };
@@ -68,6 +68,9 @@ eq(agentStatus(muse), 'Signed out');
 eq(agentStatus(agy), 'Signed in');
 eq(agentName(), 'Claude Code');
 eq(agentName('agy'), 'Antigravity');
+eq(agentPickerName('agy'), 'Antigravity (experimental, Terminal only)');
+eq(agentPickerName('agy', 'Antigravity (Experimental)'), 'Antigravity (experimental, Terminal only)');
+eq(agentPickerName('codex', 'Codex'), 'Codex');
 eq(compactAgentName(), 'Claude');
 eq(compactAgentName(''), 'Claude');
 eq(compactAgentName('claude'), 'Claude');
@@ -234,6 +237,39 @@ eq(markdown('a \u00007\u0000 b'), '<p>a 7 b</p>', 'markdown NUL');
 
 eq(keepDestination('?work=mini%3Aw-92fa&login=bad', ''), '/?work=mini%3Aw-92fa', 'keeps the work');
 eq(keepDestination('?login=bad', ''), '/', 'nothing to keep');
+console.log('ok');
+`)
+}
+
+func TestNativeChatToolLifecycle(t *testing.T) {
+	runChecks(t, "native_chat_tool_lifecycle_check.ts", `
+import { mergeChatItems } from './logic';
+const eq = (got: unknown, want: unknown) => {
+  if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(JSON.stringify(got) + ' != ' + JSON.stringify(want));
+};
+const session = 'current';
+const first = { id: 'current:1:0', kind: 'user' };
+const reply = { id: 'current:3:0', kind: 'assistant' };
+const start = { id: 'current:2:0', kind: 'tools', calls: [{ running: true, ok: false }] };
+// The API omits running when it is false.
+const done = { ...start, calls: [{ ok: false }], took_ms: 2500 };
+const wrong = { ...done, id: 'previous:2:0' };
+const live = mergeChatItems([first, start, reply], [done], session);
+eq(live, [first, done, reply]);
+if (mergeChatItems(live, [start, wrong], session) !== live) throw new Error('stale event changed a completed row');
+eq(mergeChatItems([], [first, start, reply, done, start], session), live);
+eq(mergeChatItems([], [done, start], session), [done]);
+// An older result may complete a visible tool without moving it to the top.
+eq(mergeChatItems([start, reply], [first, done], session, true), live);
+eq(mergeChatItems([done, reply], [first, start], session, true), live);
+eq(mergeChatItems([reply], [first, start, done, start], session, true), live);
+// Either source can have the result when the initial page meets live events.
+eq(mergeChatItems(mergeChatItems([], [first, start, reply], session), [done], session), live);
+eq(mergeChatItems(mergeChatItems([], [first, done, reply], session), [start], session), live);
+// Ordinary tool groups and non-tool rows still take live replacements.
+const claude = { ...start, id: 'group' };
+const growing = { ...claude, calls: [{ ok: true, running: false }, { ok: false, running: true }] };
+eq(mergeChatItems([claude], [growing]), [growing]);
 console.log('ok');
 `)
 }

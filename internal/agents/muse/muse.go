@@ -73,6 +73,9 @@ func (Driver) Launch(_ context.Context, launch agents.LaunchContext) (agents.Com
 	if err != nil {
 		return agents.Command{}, err
 	}
+	if err := configureRepoGuard(launch); err != nil {
+		return agents.Command{}, fmt.Errorf("configure Muse repository guard: %w", err)
+	}
 	args := []string{"-c", "mcpServers.lasagna=" + config}
 	if launch.TrustedFolder != "" {
 		args = append(args, "--trust-workspace")
@@ -98,6 +101,9 @@ func (Driver) Resume(_ context.Context, launch agents.LaunchContext, conversatio
 	config, err := mcpConfig(launch)
 	if err != nil {
 		return agents.Command{}, err
+	}
+	if err := configureRepoGuard(launch); err != nil {
+		return agents.Command{}, fmt.Errorf("configure Muse repository guard: %w", err)
 	}
 	args := []string{"resume", conversationID, "-c", "mcpServers.lasagna=" + config}
 	if launch.TrustedFolder != "" {

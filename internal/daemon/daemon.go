@@ -1027,23 +1027,75 @@ func (s *Server) SetPinned(id string, pinned bool) (api.Work, error) {
 	return w, err
 }
 
-// AddRepo makes a worktree of one of the repos Lasagna knows inside the
-// work's folder, on the work's branch. On a joined machine, a repo only
-// the main has is cloned here first.
+// AddRepo makes an isolated worktree. A supplied GitHub repo or PR URL
+// identifies its owner even when no checkout has been registered.
 func (s *Server) AddRepo(id, name string) (api.Work, error) {
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return api.Work{}, err
+	}
+	target, err := githubForWork(w, name)
+	if err != nil {
+		return api.Work{}, err
+	}
+	var prepared func(string, string) (string, error)
+	var preparedPath string
+	if target.origin != "" {
+		name = target.name
+		for _, r := range w.Repos {
+			if strings.EqualFold(r.Name, name) {
+				if err := target.verify(r.Path); err != nil {
+					return api.Work{}, err
+				}
+				return w, nil
+			}
+		}
+		if w.Plain {
+			return api.Work{}, badRequest("Use Developer mode to add a GitHub checkout to the configured code folder.")
+		}
+		// Cloning can take minutes. Keep the global work lock free for Chat.
+		// No implicit mise trust or copying credentials from another machine.
+		ref, _, err := s.repoForWithTools(name, target.origin, false)
+		if err != nil {
+			return api.Work{}, err
+		}
+		if err := target.verify(ref.Path); err != nil {
+			return api.Work{}, err
+		}
+		repo, err := worktree.Open(ref.Path)
+		if err != nil {
+			return api.Work{}, err
+		}
+		prepared, err = repo.PrepareGitHub(target.pull)
+		if err != nil {
+			return api.Work{}, err
+		}
+		name, preparedPath = ref.Name, ref.Path
+	}
 	s.changing.Lock()
 	defer s.changing.Unlock()
-	w, err := s.Store.Get(id)
+	w, err = s.Store.Get(id)
 	if err != nil {
 		return api.Work{}, err
 	}
 	for _, r := range w.Repos {
 		if r.Name == name {
+			if err := target.verify(r.Path); err != nil {
+				return api.Work{}, err
+			}
 			return w, nil // already there
 		}
 	}
 	cfg := s.config()
 	ref, ok := cfg.Repo(name)
+	if target.origin != "" {
+		if !ok || ref.Path != preparedPath || w.Status == api.StatusCompleted {
+			return api.Work{}, badRequest("The repository configuration changed. Retry repo_add.")
+		}
+		if err := target.verify(ref.Path); err != nil {
+			return api.Work{}, err
+		}
+	}
 	if !ok && terminalAgent(w.Agent) {
 		if !workdirRepoName(name) {
 			return api.Work{}, badRequestf("invalid repo name %q", name)
@@ -1068,13 +1120,13 @@ func (s *Server) AddRepo(id, name string) (api.Work, error) {
 	}
 	if !ok {
 		if terminalAgent(w.Agent) {
-			return api.Work{}, badRequestf("Lasagna doesn't know a repo called %q. Call work_get to see the shared checkouts available to this work.", name)
+			return api.Work{}, badRequestf("Lasagna doesn't know a repo called %q. Retry repo_add with the full GitHub repo or PR URL, or call work_get for available checkouts.", name)
 		}
 		var names []string
 		for _, r := range cfg.Repos {
 			names = append(names, r.Name)
 		}
-		return api.Work{}, badRequestf("Lasagna doesn't know a repo called %q yet (it knows: %s). Edit a file in its checkout and Lasagna picks it up.", name, strings.Join(names, ", "))
+		return api.Work{}, badRequestf("Lasagna doesn't know a repo called %q yet (it knows: %s). Retry repo_add with the full GitHub repo or PR URL.", name, strings.Join(names, ", "))
 	}
 	repo, err := worktree.Open(ref.Path)
 	if err != nil {
@@ -1083,6 +1135,9 @@ func (s *Server) AddRepo(id, name string) (api.Work, error) {
 	branch := work.Branch(w)
 	path := filepath.Join(w.Folder, name)
 	create := repo.Create
+	if prepared != nil {
+		create = prepared
+	}
 	if cloned {
 		create = repo.CreateLocked // its git-crypt key comes from the main
 	}

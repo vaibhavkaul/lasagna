@@ -74,7 +74,7 @@ func prepare(ctx context.Context, launch agents.LaunchContext, args []string) (a
 		if launch.WorkID == "" || launch.Folder == "" {
 			return agents.Command{}, errors.New("Codex MCP requires a work ID and folder")
 		}
-		if err := writeHooks(launch.Folder, launch.LasagnaExecutable); err != nil {
+		if err := writeHooks(launch.Folder, launch.LasagnaExecutable, launch.TrustedFolder != ""); err != nil {
 			return agents.Command{}, fmt.Errorf("configure Codex hooks: %w", err)
 		}
 		// Codex 0.180.0 marks -c deprecated. This per-launch override keeps

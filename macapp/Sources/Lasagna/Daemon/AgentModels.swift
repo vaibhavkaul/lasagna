@@ -30,7 +30,12 @@ struct AgentChoice: Decodable, Equatable, Identifiable {
     }
 
     var pickerName: String {
-        isExperimental ? "\(settingsName) (experimental)" : settingsName
+        Self.pickerName(for: id, fallback: settingsName)
+    }
+
+    static func pickerName(for id: String, fallback: String? = nil) -> String {
+        let name = fallback ?? name(for: id)
+        return id == "agy" ? "\(name) (experimental, Terminal only)" : name
     }
 
     var shortName: String { Self.shortName(for: id, fallback: name) }

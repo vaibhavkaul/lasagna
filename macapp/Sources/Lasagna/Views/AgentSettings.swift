@@ -14,8 +14,7 @@ struct AgentSettings: View {
                 if let list {
                     Picker("Default agent", selection: Binding(get: { list.defaultAgent }, set: setDefault)) {
                         if list.choice(list.defaultAgent) == nil {
-                            let name = AgentChoice.name(for: list.defaultAgent)
-                            Text(list.defaultAgent == "agy" ? "\(name) (experimental)" : name).tag(list.defaultAgent)
+                            Text(AgentChoice.pickerName(for: list.defaultAgent)).tag(list.defaultAgent)
                         }
                         ForEach(list.agents) { agent in
                             Text(agent.pickerName).tag(agent.id).disabled(!agent.installed)
@@ -181,7 +180,7 @@ struct WorkAgentPicker: View {
                         Button { draft.agent = agent.id } label: {
                             HStack(spacing: 5) {
                                 if selected { Image(systemName: "checkmark").font(.caption.bold()) }
-                                Text(agent.shortName)
+                                Text(agent.isExperimental ? agent.pickerName : agent.shortName)
                             }
                             .quickPill(on: selected)
                         }
@@ -192,7 +191,7 @@ struct WorkAgentPicker: View {
                     }
                     Menu {
                         Picker("Agent", selection: $draft.agent) {
-                            let name = list.choice(list.defaultAgent)?.pickerName ?? AgentChoice.name(for: list.defaultAgent)
+                            let name = list.choice(list.defaultAgent)?.pickerName ?? AgentChoice.pickerName(for: list.defaultAgent)
                             Text("Machine default · \(name)").tag(nil as String?)
                             ForEach(list.agents) { choice in
                                 Text("\(choice.pickerName) · \(choice.status)")
@@ -224,7 +223,7 @@ struct WorkAgentPicker: View {
                 } else if let guidance = draft.selectedAgent?.guidance(on: draft.machineName) {
                     Text(guidance).font(Theme.meta).foregroundStyle(Palette.muted)
                 } else if let choice = draft.selectedAgent, choice.installed, !choice.chat {
-                    Text(choice.isExperimental ? "Antigravity is experimental. Check /mcp if tools are missing." : "Opens in the terminal").font(Theme.meta).foregroundStyle(Palette.muted)
+                    Text(choice.isExperimental ? "Check /mcp if tools are missing." : "Opens in the terminal").font(Theme.meta).foregroundStyle(Palette.muted)
                 }
             }
         } else if draft.loadingAgents {

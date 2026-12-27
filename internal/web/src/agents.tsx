@@ -1,7 +1,7 @@
 import { h, Fragment } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { api, enc, HttpError, useAction } from './common';
-import { agentName, agentReady, agentStatus, compactAgentName, selectedAgent, type Agent, type Agents } from './agent-selection';
+import { agentPickerName, agentReady, agentStatus, compactAgentName, selectedAgent, type Agent, type Agents } from './agent-selection';
 
 const legacy: Agents = { default: 'claude', agents: [{ id: 'claude', name: 'Claude Code', installed: true, sign_in: 'unknown', chat: true }] };
 
@@ -47,14 +47,14 @@ type AgentPickerProps = {
   machine: string;
 };
 
-const choiceName = (agent: Agent) => agent.id === 'agy' ? 'Antigravity (Experimental)' : agent.name;
+const choiceName = (agent: Agent) => agentPickerName(agent.id, agent.name);
 const optionLabel = (agent: Agent) => choiceName(agent) +
   (!agent.installed || agent.sign_in === 'signed_out' ? ' · ' + agentStatus(agent) : '');
 
 function AgentHint({ agent, machine }: { agent: Agent; machine: string }) {
   if (!agent.installed) return <span>Check that <code>{agent.id}</code> is installed on {machine} and available to Lasagna, then refresh.</span>;
   if (agent.sign_in === 'signed_out') return <span>Open <code>{agent.id}</code> in a terminal on {machine}, sign in, then refresh.</span>;
-  return agent.chat ? null : <span>This agent opens in Terminal.</span>;
+  return agent.chat || agent.id === 'agy' ? null : <span>This agent opens in Terminal.</span>;
 }
 
 export function AgentPicker({ discovery, value, onChange, disabled, settings, machine }: AgentPickerProps) {
@@ -68,14 +68,14 @@ export function AgentPicker({ discovery, value, onChange, disabled, settings, ma
       <label class="lbl" for={id}>{label}</label>
       {installed.length > 0 && <div class="chips agent-pills" role="group" aria-label="Installed lead agents">
         {installed.map((a) => <button key={a.id} type="button" class={agent?.id === a.id ? 'on' : ''} aria-pressed={agent?.id === a.id}
-          aria-describedby={id + '-help'} title={choiceName(a) + ' · ' + agentStatus(a)} disabled={disabled} onClick={() => onChange(a.id)}>{compactAgentName(a.id, a.name)}</button>)}
+          aria-describedby={id + '-help'} title={choiceName(a) + ' · ' + agentStatus(a)} disabled={disabled} onClick={() => onChange(a.id)}>{a.id === 'agy' ? choiceName(a) : compactAgentName(a.id, a.name)}</button>)}
       </div>}
       <div class="agent-picker-controls">
         <select id={id} class="field" value={value} aria-describedby={id + '-help'}
           disabled={disabled || !discovery.list || (settings && discovery.legacy)} onChange={(e: any) => onChange(e.currentTarget.value)}>
           {!discovery.list && <option value="">{discovery.loading ? 'Checking agents…' : 'Agents unavailable'}</option>}
-          {discovery.list && !settings && <option value="">Machine default · {defaultAgent ? optionLabel(defaultAgent) : agentName(discovery.list.default)}</option>}
-          {discovery.list && settings && !discovery.list.agents.some((a) => a.id === value) && <option value={value}>{agentName(value)}</option>}
+          {discovery.list && !settings && <option value="">Machine default · {defaultAgent ? optionLabel(defaultAgent) : agentPickerName(discovery.list.default)}</option>}
+          {discovery.list && settings && !discovery.list.agents.some((a) => a.id === value) && <option value={value}>{agentPickerName(value)}</option>}
           {discovery.list?.agents.map((a) => <option key={a.id} value={a.id}>{optionLabel(a)}</option>)}
         </select>
         <button type="button" class="btn" disabled={disabled || discovery.loading} onClick={discovery.refresh}>Refresh</button>
@@ -83,7 +83,7 @@ export function AgentPicker({ discovery, value, onChange, disabled, settings, ma
       <div id={id + '-help'} class="agent-picker-status small muted" role="status">
         {discovery.error || (discovery.legacy ? 'Update Lasagna on this machine to choose other agents.' :
           agent ? <Fragment>
-            <div>{agent.name}{agent.version ? ' · ' + agent.version : ''} · {agentStatus(agent)}</div>
+            <div>{choiceName(agent)}{agent.version ? ' · ' + agent.version : ''} · {agentStatus(agent)}</div>
             <AgentHint agent={agent} machine={machine} />
           </Fragment> : discovery.list ? 'Choose an available agent.' : '')}
       </div>
@@ -138,7 +138,7 @@ export function AgentSettings({ host }: { host: string }) {
             <select id="settings-agent" class="field" value={value}
               disabled={busy || !discovery.list || discovery.legacy} onChange={(e: any) => setChoice(e.currentTarget.value)}>
               {(!discovery.list || discovery.legacy) && <option value="">{discovery.loading ? 'Checking agents…' : 'Agents unavailable'}</option>}
-              {discovery.list && !discovery.legacy && !agents.some(a => a.id === value) && <option value={value}>{agentName(value)}</option>}
+              {discovery.list && !discovery.legacy && !agents.some(a => a.id === value) && <option value={value}>{agentPickerName(value)}</option>}
               {agents.map(a => <option key={a.id} value={a.id} disabled={!a.installed}>{optionLabel(a)}</option>)}
             </select>
             <button class="btn" disabled={busy || discovery.loading || discovery.legacy || value === discovery.list?.default || !agentReady(selectedAgent(discovery.list, value))}

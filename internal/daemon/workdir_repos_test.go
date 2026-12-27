@@ -150,3 +150,95 @@ func TestTerminalAgentDiscoversAndAddsWorkdirRepo(t *testing.T) {
 		t.Fatalf("plain work received shared checkouts: %v, %v", repos, err)
 	}
 }
+
+// Keep the GitHub origin intact while redirecting clone and fetch to a
+// disposable local repository. No external Git protocol is allowed.
+func TestGitHubPRWorktree(t *testing.T) {
+	state := t.TempDir()
+	db, err := store.Open(filepath.Join(state, "work.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	server := &daemon.Server{Store: db, StateDir: state}
+	c := &client.Client{Base: "http://lasagna", HTTP: &http.Client{Transport: repoTestTransport{server.LocalHandler()}}}
+	stubs(t, state)
+	code, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := setup.Save(state, setup.Config{Workdir: code}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	remote := gitRepo(t, t.TempDir(), "quiz")
+	run := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run(remote, "checkout", "-qb", "proposal")
+	if err := os.WriteFile(filepath.Join(remote, "mise.toml"), []byte("# never trust"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run(remote, "add", "mise.toml")
+	run(remote, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qm", "proposal")
+	head := run(remote, "rev-parse", "HEAD")
+	run(remote, "update-ref", "refs/pull/1/head", head)
+	run(remote, "checkout", "-q", "main")
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("REAL_GIT", git)
+	t.Setenv("FAKE_REMOTE", remote)
+	t.Setenv("TRUST_LOG", filepath.Join(state, "trusted"))
+	for name, script := range map[string]string{"codex": "exit 0", "mise": `echo called > "$TRUST_LOG"`, "git": `
+ case " $* " in
+ *" clone "*|*" fetch "*) exec "$REAL_GIT" -c "url.$FAKE_REMOTE.insteadOf=https://github.com/example/quiz.git" "$@" ;;
+ *) exec "$REAL_GIT" "$@" ;;
+ esac`} {
+		if err := os.WriteFile(filepath.Join(state, "bin", name), []byte("#!/bin/sh\n"+script+"\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const link = "https://github.com/example/quiz/pull/1/changes"
+	plain := false
+	for _, input := range []string{link, "quiz"} {
+		w, err := c.Create(api.CreateWork{Summary: "Take over " + link, Agent: "codex", Queue: true, Plain: &plain})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if input == "quiz" {
+			if _, err := c.AddRepo(w.ID, "https://github.com/wrong/quiz"); err == nil {
+				t.Fatal("registered name collision accepted")
+			}
+		}
+		w, err = c.AddRepo(w.ID, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(w.Repos) != 1 || w.Repos[0].Path != filepath.Join(code, "quiz") || w.Repos[0].Worktree != filepath.Join(w.Folder, "quiz") {
+			t.Fatalf("wrong checkout: %+v", w.Repos)
+		}
+		if run(w.Repos[0].Worktree, "rev-parse", "HEAD") != head || run(w.Repos[0].Path, "rev-parse", "HEAD") == head {
+			t.Fatal("PR head not isolated")
+		}
+		if _, err := c.AddRepo(w.ID, "https://github.com/wrong/quiz"); err == nil {
+			t.Fatal("attached name collision accepted")
+		}
+		if again, err := c.AddRepo(w.ID, link); err != nil || len(again.Repos) != 1 {
+			t.Fatalf("repeat: %v", err)
+		}
+	}
+	if _, err := os.Stat(os.Getenv("TRUST_LOG")); !os.IsNotExist(err) {
+		t.Fatal("ran mise on an incoming repository")
+	}
+}

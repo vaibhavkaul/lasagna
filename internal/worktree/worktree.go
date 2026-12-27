@@ -150,11 +150,54 @@ func (r Repo) Create(key, path string) (string, error) {
 // encrypted files stay encrypted until Decrypt. A repo just cloned for a
 // work is made this way, before the user has sent its key.
 func (r Repo) CreateLocked(key, path string) (string, error) {
+	return r.create(key, path, nil)
+}
+
+// PrepareGitHub fetches before the daemon takes its work mutation lock.
+// Pin the commit, so a concurrent fetch cannot change the work's base.
+// A missing PR must never silently fall back to the default branch.
+func (r Repo) PrepareGitHub(pull string) (func(string, string) (string, error), error) {
+	if err := r.Check(); err != nil {
+		return nil, err
+	}
+	var ref string
+	if pull != "" {
+		if !validPull.MatchString(pull) {
+			return nil, fmt.Errorf("invalid pull request number")
+		}
+		ref = "refs/lasagna/pulls/" + pull
+		if _, err := gitWithin(fetchTimeout, r.Root, "-c", "credential.https://github.com.helper=!gh auth git-credential", "fetch", "--no-recurse-submodules", "--no-tags", "origin", "+refs/pull/"+pull+"/head:"+ref); err != nil {
+			return nil, fmt.Errorf("fetching pull request #%s: %w", pull, err)
+		}
+	} else {
+		ref = r.base()
+	}
+	base, err := git(r.Root, "rev-parse", "--verify", ref+"^{commit}")
+	if err != nil {
+		refs, listErr := git(r.Root, "for-each-ref", "--count=1")
+		if pull != "" || listErr != nil || refs != "" {
+			return nil, fmt.Errorf("cannot determine base for %s: %w", r.Name, err)
+		}
+		base = "" // A newly created GitHub repo may have no commits yet.
+	}
+	return func(key, path string) (string, error) {
+		if err := r.Check(); err != nil {
+			return "", err
+		}
+		return r.create(key, path, &base)
+	}, nil
+}
+
+var validPull = regexp.MustCompile(`^[1-9][0-9]{0,9}$`)
+
+func (r Repo) create(key, path string, prepared *string) (string, error) {
 	if !ValidKey.MatchString(key) {
 		return "", fmt.Errorf("invalid key %q", key)
 	}
-	if _, err := os.Stat(path); err == nil {
+	if _, err := os.Lstat(path); err == nil {
 		return "", fmt.Errorf("%s already exists", path)
+	} else if !os.IsNotExist(err) {
+		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", err
@@ -168,8 +211,12 @@ func (r Repo) CreateLocked(key, path string) (string, error) {
 	}
 	if _, err := git(r.Root, "rev-parse", "--verify", "--quiet", "refs/heads/"+key); err == nil {
 		args = append(args, path, key)
-	} else {
+	} else if prepared == nil {
 		args = append(args, "-b", key, path, r.base())
+	} else if *prepared == "" {
+		args = append(args, "--orphan", "-b", key, path)
+	} else {
+		args = append(args, "--no-track", "-b", key, path, *prepared)
 	}
 	if _, err := git(r.Root, args...); err != nil {
 		return "", err

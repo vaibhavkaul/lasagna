@@ -21,7 +21,7 @@ import {
   PairTabs, PairTab, PairChatCard, MentionList, PairPicker, PairFace, mentionsFor, pairBlocker, pairPeople, startPair, endPair,
   askPair, unreadFor, type Pairing,
 } from './pairing';
-import { viewportFrame, mentionQuery, mentionRoute, mergePairItem, markdown, firstName, hasProfile, prStacks, isNativeSlashCommand, nativeEchoAfter, reconcileNativeEchoes, resolveNativeOutbox, type NativeEcho, type NativeOutboxStatus } from './logic';
+import { viewportFrame, mentionQuery, mentionRoute, mergePairItem, mergeChatItems, markdown, firstName, hasProfile, prStacks, isNativeSlashCommand, nativeEchoAfter, reconcileNativeEchoes, resolveNativeOutbox, type NativeEcho, type NativeOutboxStatus } from './logic';
 import { AgentPicker, useAgents } from './agents';
 import { activityLabel, agentName, agentReady, awaitsCodexConversation, belongsToNativeChat, compactAgentName, hasNativeChat, isClaude, selectedAgent, showTerminal } from './agent-selection';
 
@@ -261,15 +261,8 @@ function useLive(enabled: boolean) {
             const t = c[ev.id];
             if (!t) return c;
             const nativeTurn = t.session && ev.native_turn?.session === t.session ? ev.native_turn : t.nativeTurn;
-            if (!ev.items?.length) {
-              return nativeTurn === t.nativeTurn ? c : { ...c, [ev.id]: { ...t, nativeTurn } };
-            }
-            const items = t.items.slice();
-            for (const it of ev.items) {
-              if (t.session !== undefined && !belongsToNativeChat(it.id, t.session)) continue;
-              const i = items.findIndex((x) => x.id === it.id);
-              if (i >= 0) items[i] = it; else items.push(it);
-            }
+            const items = mergeChatItems(t.items, ev.items || [], t.session);
+            if (items === t.items && nativeTurn === t.nativeTurn) return c;
             return { ...c, [ev.id]: { ...t, items, nativeTurn } };
           });
           return;
@@ -353,9 +346,7 @@ function useLive(enabled: boolean) {
         let items: Item[] = page.items || [];
         let cursor = page.cursor || '';
         if (session !== undefined) {
-          items = items.filter((it) => belongsToNativeChat(it.id, session));
-          const known = new Set(items.map((it) => it.id));
-          items = [...items, ...c[id].items.filter((it) => !known.has(it.id))];
+          items = mergeChatItems(mergeChatItems([], items, session), c[id].items, session);
           if (!belongsToNativeChat(cursor, session)) cursor = '';
         }
         const nativeTurn = session ? c[id].nativeTurn || (page.native_turn?.session === session ? page.native_turn : undefined) : undefined;
@@ -374,11 +365,11 @@ function useLive(enabled: boolean) {
     try {
       const page = await api(wpath(id) + '/chat?limit=200&after=' + enc(cursor));
       setChats((c) => {
-        const t = c[id]; if (chatGeneration.current !== generation || !t || t.session !== session) return c;
-        const known = new Set(t.items.map((x) => x.id));
-        const older = (page.items || []).filter((it: Item) => !known.has(it.id) && (session === undefined || belongsToNativeChat(it.id, session)));
+        const t = c[id];
+        if (chatGeneration.current !== generation || !t || t.session !== session || t.cursor !== cursor) return c;
+        const items = mergeChatItems(t.items, page.items || [], session, true);
         const next = session === undefined || belongsToNativeChat(page.cursor, session) ? page.cursor || '' : '';
-        return { ...c, [id]: { ...t, items: [...older, ...t.items], cursor: next } };
+        return { ...c, [id]: { ...t, items, cursor: next } };
       });
     } catch (e) { fail(e); }
   }, []);
@@ -393,8 +384,7 @@ function useLive(enabled: boolean) {
   const mergeChat = useCallback((id: string, add: Item[]) => {
     setChats((c) => {
       const t = c[id]; if (!t) return c;
-      const items = t.items.slice();
-      for (const it of add) { const i = items.findIndex((x) => x.id === it.id); if (i >= 0) items[i] = it; else items.push(it); }
+      const items = mergeChatItems(t.items, add);
       return { ...c, [id]: { ...t, items } };
     });
   }, []);
@@ -788,13 +778,16 @@ function HelperRunGroup({ c, now }: { c: Call; now: number }) {
 // call. While a call runs the group stays open, its line naming the call
 // with a ticking timer; running subagents and helper runs show their own
 // work even when closed.
-function ToolGroup({ it, now, bx }: { it: Item; now: number; bx: BoxCtx }) {
+function ToolGroup({ it, now, bx, native }: { it: Item; now: number; bx: BoxCtx; native: boolean }) {
   // null until the user opens or closes it: open while a call runs.
   const [picked, setOpen] = useState<boolean | null>(null);
   const calls: Call[] = it.calls || [];
   const live = [...calls].reverse().find((c) => c.running);
   const open = picked ?? !!live;
   const what = live ? '' : toolSummary(calls);
+  const hasDuration = !native || it.took_ms > 0;
+  const duration = native && it.took_ms < 1000 ? '<1s' : took(it.took_ms);
+  const failed = native && calls.some((c) => !c.ok);
   const local = calls.find((c) => c.local)?.local;
   const liveAgents = calls.filter((c) => c.agent && agentRunning(c));
   const helpers = calls.filter((c) => c.helper);
@@ -805,8 +798,11 @@ function ToolGroup({ it, now, bx }: { it: Item; now: number; bx: BoxCtx }) {
         {live ? (
           <Fragment><RunningCallRow c={live} now={now} bx={bx} />{calls.length > 1 && <span class="faint nowrap">· {calls.length} steps</span>}</Fragment>
         ) : (
-          <Fragment><span class="nowrap">Worked for {took(it.took_ms)}</span>
-            {what && <Fragment><span class="faint">·</span><span class="ell">{what}</span></Fragment>}
+          <Fragment>
+            {failed && <span class="c-danger nowrap">Failed</span>}
+            {hasDuration && <Fragment>{failed && <span class="faint">·</span>}<span class="nowrap">Worked for {duration}</span></Fragment>}
+            {what && <Fragment>{(hasDuration || failed) && <span class="faint">·</span>}<span class="ell">{what}</span></Fragment>}
+            {!what && !hasDuration && !failed && <span>Tool completed</span>}
             {boxes.length > 0 && <OnBoxBadge name={(boxes.length > 1 ? boxes.length + ' on ' : '') + boxes[0]} />}
             {local && <OnThisMacBadge reason={local} />}</Fragment>
         )}
@@ -883,7 +879,9 @@ function AssistantItem({ it, w, tms }: { it: Item; w?: Work; tms?: any[] | null 
 
 // One item of the chat. Drawn again only when its props change: the chat
 // passes now (the ticking clock) only to an item with a call running.
-const ChatItem = memo(function ChatItem({ it, now, bx, w, tms, onReply }: { it: Item; now: number; bx: BoxCtx; w?: Work; tms?: any[] | null; onReply?: (t: string) => void }) {
+const ChatItem = memo(function ChatItem({ it, now, bx, w, nativeTools = w?.agent === 'codex' || w?.agent === 'muse', tms, onReply }: {
+  it: Item; now: number; bx: BoxCtx; w?: Work; nativeTools?: boolean; tms?: any[] | null; onReply?: (t: string) => void;
+}) {
   switch (it.kind) {
     case 'pair': return w && it.pair ? <PairChatCard it={it} w={w} tms={tms || null} onReply={onReply || (() => {})} /> : null;
     case 'workflow': return <WorkflowCard it={it} workId={w?.id || ''} ro={!!w?.offline} />;
@@ -897,7 +895,7 @@ const ChatItem = memo(function ChatItem({ it, now, bx, w, tms, onReply }: { it: 
         </div></div>
       );
     case 'assistant': return <AssistantItem it={it} w={w} tms={tms} />;
-    case 'tools': return <ToolGroup it={it} now={now} bx={bx} />;
+    case 'tools': return <ToolGroup it={it} now={now} bx={bx} native={nativeTools} />;
     case 'question':
       return (
         <div class="surface question-i">
@@ -2874,7 +2872,7 @@ function CompletedDetail({ w }: { w: Work }) {
           : it.prereview ? [it.prereview.display, it.prereview.on, ...(it.prereview.findings || []).map((f: any) => f.say), it.prereview.error]
           : it.kind === 'question' ? [it.prompt, ...(it.options || [])] : null;
         return record ? <div key={it.id} class="surface completed-record">{record.filter(Boolean).join('\n')}</div>
-          : <ChatItem key={it.id} it={it} now={w.completed} bx={{}} />;
+          : <ChatItem key={it.id} it={it} now={w.completed} bx={{}} nativeTools={w.agent === 'codex' || w.agent === 'muse'} />;
       })}
     </article>
   );

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/chat"
 )
 
 var sessionID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -170,7 +171,7 @@ func ChatLine(line []byte) []api.ChatItem {
 
 // ChatRecord reads the visible items and any explicit turn status from one
 // complete rollout line. The caller assigns item IDs from the line's offset.
-// Public events carry the transcript; response_items also include model
+// Public events carry the transcript. Response items also include model
 // inputs from the harness and repeat the public messages.
 func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
 	var record struct {
@@ -182,15 +183,12 @@ func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
 		return nil, nil
 	}
 	var event struct {
-		Type    string `json:"type"`
-		Message string `json:"message"`
-		Item    struct {
-			Type    string `json:"type"`
-			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"item"`
+		Type          string          `json:"type"`
+		Message       string          `json:"message"`
+		Phase         string          `json:"phase"`
+		Item          json.RawMessage `json:"item"`
+		StartedAtMS   int64           `json:"started_at_ms"`
+		CompletedAtMS int64           `json:"completed_at_ms"`
 	}
 	if json.Unmarshal(record.Payload, &event) != nil {
 		return nil, nil
@@ -200,26 +198,58 @@ func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
 	switch event.Type {
 	case "task_started":
 		return nil, new(true)
-	case "task_complete", "turn_aborted":
+	case "turn_aborted":
+		item.Kind, item.Text = api.ChatNote, "Turn interrupted"
+		return []api.ChatItem{item}, new(false)
+	case "task_complete":
 		return nil, new(false)
 	case "user_message":
 		item.Kind, item.Text = api.ChatUser, event.Message
 	case "agent_message":
-		item.Kind, item.Markdown = api.ChatAssistant, event.Message
-	case "item_completed":
+		if publicMessagePhase(event.Phase) {
+			item.Kind, item.Markdown = api.ChatAssistant, event.Message
+		}
+	case "item_started", "item_completed":
+		var completed struct {
+			Type    string `json:"type"`
+			Phase   string `json:"phase"`
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		}
+		if json.Unmarshal(event.Item, &completed) != nil {
+			return nil, nil
+		}
+		switch completed.Type {
+		case "UserMessage", "AgentMessage":
+			if event.Type != "item_completed" {
+				return nil, nil
+			}
+		default:
+			var tookMS int64
+			if event.StartedAtMS > 0 && event.CompletedAtMS >= event.StartedAtMS {
+				tookMS = event.CompletedAtMS - event.StartedAtMS
+			}
+			return chatItemActivity(completed.Type, event.Type == "item_started", record.Timestamp, tookMS, event.Item), nil
+		}
 		var text strings.Builder
-		for _, part := range event.Item.Content {
-			if event.Item.Type == "UserMessage" && part.Type == "text" ||
-				event.Item.Type == "AgentMessage" && part.Type == "Text" {
+		for _, part := range completed.Content {
+			if completed.Type == "UserMessage" && part.Type == "text" ||
+				completed.Type == "AgentMessage" && part.Type == "Text" {
 				text.WriteString(part.Text)
 			}
 		}
-		switch event.Item.Type {
+		switch completed.Type {
 		case "UserMessage":
 			item.Kind, item.Text = api.ChatUser, text.String()
 		case "AgentMessage":
-			item.Kind, item.Markdown = api.ChatAssistant, text.String()
+			if publicMessagePhase(completed.Phase) {
+				item.Kind, item.Markdown = api.ChatAssistant, text.String()
+			}
 		}
+	default:
+		return chatActivity(event.Type, record.Timestamp, record.Payload), nil
 	}
 	if strings.TrimSpace(item.Text) == "" && strings.TrimSpace(item.Markdown) == "" {
 		return nil, nil
@@ -227,23 +257,37 @@ func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
 	return []api.ChatItem{item}, nil
 }
 
+func publicMessagePhase(phase string) bool {
+	return phase == "" || phase == "commentary" || phase == "partial_answer" || phase == "final_answer"
+}
+
 // A running Codex TUI accepts ordinary follow-ups via Enter, queuing them
 // at its next tool boundary. Never use this exception for model commands.
-var workingLine = regexp.MustCompile(`^• Working \([0-9hms ]+ • esc to interrupt\)(?: · [0-9]+ background terminals? running · /ps to view · /stop to close)?$`)
+var workingLine = regexp.MustCompile(`^[•◦] Working \([0-9hms ]+ • esc to interrupt\)(?: · [0-9]+ background terminals? running · /ps to view · /stop to close)?$`)
+var paintedCodexHint = regexp.MustCompile(`\x1b\[(?:0;)?2mAsk Codex to do anything(?:\x1b\[[0-9;]*m)*[ \t\r]*$`)
 
 // ChatReady recognizes the idle Codex composer in a plain tmux capture. An
 // unknown prompt layout, a draft or a modal keeps native sending disabled.
 func ChatReady(screen string) bool {
-	return composerReady(screen, false)
+	return composerReady(screen, false, -1, "")
 }
 
 // MessageReady requires the cursor on the empty composer itself.
 func MessageReady(screen string, cursorY int) bool {
-	lines := strings.Split(screen, "\n")
-	return cursorY >= 0 && cursorY < len(lines) && strings.TrimSpace(lines[cursorY]) == "› Ask Codex to do anything" && composerReady(screen, true)
+	return cursorY >= 0 && composerReady(screen, true, cursorY, "")
 }
 
-func composerReady(screen string, followUp bool) bool {
+// ChatReadyANSI and MessageReadyANSI use the styled tmux capture to tell a
+// dim placeholder from a draft on the borderless composer.
+func ChatReadyANSI(screen string) bool {
+	return composerReady(chat.Strip(screen), false, -1, screen)
+}
+
+func MessageReadyANSI(screen string, cursorY int) bool {
+	return cursorY >= 0 && composerReady(chat.Strip(screen), true, cursorY, screen)
+}
+
+func composerReady(screen string, followUp bool, cursorY int, raw string) bool {
 	lines := strings.Split(strings.TrimRight(screen, "\r\n \t"), "\n")
 	if len(lines) < 4 {
 		return false
@@ -253,12 +297,22 @@ func composerReady(screen string, followUp bool) bool {
 		return false
 	}
 	bottom := last - 1
-	if strings.Contains(lines[bottom], " · /") || strings.Contains(lines[bottom], " · ~/") {
+	status := strings.Contains(lines[bottom], " · /") || strings.Contains(lines[bottom], " · ~/")
+	if status {
 		bottom--
 	}
-	if bottom < 2 || !composerRule(lines[bottom]) || !composerRule(lines[bottom-2]) ||
-		strings.TrimSpace(lines[bottom-1]) != "› Ask Codex to do anything" {
+	if bottom < 2 || strings.TrimSpace(lines[bottom-1]) != "› Ask Codex to do anything" ||
+		(cursorY >= 0 && cursorY != bottom-1) {
 		return false
+	}
+	if !composerRule(lines[bottom]) || !composerRule(lines[bottom-2]) {
+		// Newer Codex layouts draw spacers in place of the composer rules.
+		if !status || strings.TrimSpace(lines[bottom]) != "" || strings.TrimSpace(lines[bottom-2]) != "" {
+			return false
+		}
+		if raw != "" && !paintedCodexHint.MatchString(strings.Split(raw, "\n")[bottom-1]) {
+			return false
+		}
 	}
 	for _, line := range lines[:bottom-2] {
 		if followUp && workingLine.MatchString(strings.TrimSpace(line)) {

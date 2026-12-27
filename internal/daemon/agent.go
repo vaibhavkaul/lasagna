@@ -155,6 +155,9 @@ func (s *Server) Guard(g api.Guard) (api.GuardDecision, error) {
 		return api.GuardDecision{}, err
 	}
 	cfg := s.config()
+	if terminalAgent(w.Agent) {
+		return nativeRepoGuard(w, cfg, g), nil
+	}
 	switch g.Tool {
 	case "Edit", "Write", "MultiEdit", "NotebookEdit":
 		p, _ := g.Input["file_path"].(string)

@@ -16,21 +16,23 @@ func TestLeadSessionRequiresOneVerifiedCLIWriter(t *testing.T) {
 	work := t.TempDir()
 	root := filepath.Join(home, ".codex", "sessions")
 	const id = "01a2afe3-3a02-7590-b7f2-333eb7bcfe1a"
-	makeFile := func(suffix, cwd, source, parent string) string {
+	makeFile := func(suffix, cwd, source, parent, originator string) string {
 		sid := id[:len(id)-1] + suffix
 		path := putRollout(t, root, "2026/12/25", "2026-12-25T20-07-14", sid, sid)
-		header := fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"cwd":%q,"originator":"codex-tui","source":%s,"parent_thread_id":%q}}`, sid, cwd, source, parent)
+		header := fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"cwd":%q,"originator":%q,"source":%s,"parent_thread_id":%q}}`, sid, cwd, originator, source, parent)
 		if err := os.WriteFile(path, []byte(header+"\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 		return path
 	}
-	main := makeFile("a", work, `"cli"`, "")
-	second := makeFile("b", work, `"cli"`, "")
-	helper := makeFile("c", work, `{"subagent":"guardian"}`, "")
-	child := makeFile("d", work, `"cli"`, id)
-	other := makeFile("e", t.TempDir(), `"cli"`, "")
-	partial := makeFile("f", work, `"cli"`, "")
+	main := makeFile("a", work, `"cli"`, "", "codex-tui")
+	desktopCLI := makeFile("b", work, `"cli"`, "", "Codex Desktop")
+	helper := makeFile("c", work, `{"subagent":"guardian"}`, "", "Codex Desktop")
+	child := makeFile("d", work, `"cli"`, id, "Codex Desktop")
+	other := makeFile("e", t.TempDir(), `"cli"`, "", "Codex Desktop")
+	partial := makeFile("f", work, `"cli"`, "", "codex-tui")
+	desktopApp := makeFile("0", work, `"appServer"`, "", "Codex Desktop")
+	unknownCLI := makeFile("1", work, `"cli"`, "", "other-client")
 	if err := os.Truncate(partial, 10); err != nil {
 		t.Fatal(err)
 	}
@@ -49,10 +51,12 @@ func TestLeadSessionRequiresOneVerifiedCLIWriter(t *testing.T) {
 	}{
 		{"no open files", nil, ""},
 		{"primary plus guardians", []string{helper, main, child}, id},
+		{"desktop CLI plus desktop app", []string{desktopApp, desktopCLI}, id[:len(id)-1] + "b"},
+		{"desktop app and unknown CLI", []string{desktopApp, unknownCLI}, ""},
 		{"duplicate fd", []string{main, main}, id},
 		{"only helpers", []string{helper, child}, ""},
 		{"another work", []string{other}, ""},
-		{"two leads", []string{main, second}, ""},
+		{"two leads", []string{main, desktopCLI}, ""},
 		{"incomplete metadata", []string{main, partial}, ""},
 		{"misnamed file", []string{bad}, ""},
 	} {

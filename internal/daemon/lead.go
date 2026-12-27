@@ -42,7 +42,7 @@ func (d claudeDriver) Launch(_ context.Context, l agents.LaunchContext) (agents.
 	if err != nil {
 		return agents.Command{}, err
 	}
-	dir := s.config().Workdir
+	dir := expandHome(s.config().Workdir)
 	if w.Plain {
 		dir = ""
 	}

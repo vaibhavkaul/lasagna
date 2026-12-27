@@ -26,7 +26,7 @@ type hookGroup struct {
 	Hooks   []commandHook `json:"hooks"`
 }
 
-func writeHooks(folder, executable string) error {
+func writeHooks(folder, executable string, managed bool) error {
 	dir := filepath.Join(folder, ".codex")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		if !errors.Is(err, os.ErrExist) {
@@ -82,7 +82,12 @@ func writeHooks(folder, executable string) error {
 	}
 	startChanged := setHook(hooks, "SessionStart", hookGroup{Matcher: "^(startup|resume)$", Hooks: []commandHook{handler}})
 	promptChanged := setHook(hooks, "UserPromptSubmit", hookGroup{Hooks: []commandHook{handler}})
-	if !startChanged && !promptChanged {
+	guardChanged := false
+	if managed {
+		guard := commandHook{Type: "command", Command: shell.Quote(executable) + " hook native-repo-guard", Timeout: 5, StatusMessage: "Checking Lasagna worktree"}
+		guardChanged = setHook(hooks, "PreToolUse", hookGroup{Matcher: "^(Bash|apply_patch)$", Hooks: []commandHook{guard}})
+	}
+	if !startChanged && !promptChanged && !guardChanged {
 		return nil
 	}
 	doc["hooks"], _ = json.Marshal(hooks)
@@ -98,7 +103,7 @@ func setHook(hooks map[string][]json.RawMessage, event string, group hookGroup) 
 	for i, raw := range hooks[event] {
 		var existing hookGroup
 		if err := json.Unmarshal(raw, &existing); err != nil || len(existing.Hooks) != 1 ||
-			existing.Hooks[0].Type != "command" || existing.Hooks[0].StatusMessage != hookStatus {
+			existing.Hooks[0].Type != "command" || existing.Hooks[0].StatusMessage != group.Hooks[0].StatusMessage {
 			continue
 		}
 		var compact bytes.Buffer

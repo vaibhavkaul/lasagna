@@ -381,7 +381,7 @@ private struct CompletedConversation: View {
         case ChatKind.assistant:
             AssistantMessage(item: item)
         case ChatKind.tools:
-            ToolGroup(item: item)
+            ToolGroup(item: item, native: work.agentID == "codex" || work.agentID == "muse")
         case ChatKind.question:
             record(item.prompt.nonEmpty ?? "Question", details: item.options ?? [])
         case ChatKind.note:

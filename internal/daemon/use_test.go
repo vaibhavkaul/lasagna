@@ -174,3 +174,151 @@ func TestDeveloperOutputFollowsCodeFolder(t *testing.T) {
 	set(api.SetUse{Mode: api.UseDeveloper}, next, false)
 	check()
 }
+
+func TestDeveloperOutputPathChangesAndMissingRoot(t *testing.T) {
+	c, _, srv := startServer(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	code := filepath.Join(home, "My Projects")
+	if err := os.Mkdir(code, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tildeCode := "~/My Projects"
+	set := func(change api.SetUse, folder string, override bool) {
+		t.Helper()
+		got, err := srv.SetUse(change)
+		if err != nil || got.Folder != folder || got.FolderOverride != override {
+			t.Fatalf("use=%+v err=%v want folder=%s override=%v", got, err, folder, override)
+		}
+	}
+	set(api.SetUse{Mode: api.UseDeveloper, CodeFolder: &tildeCode}, code, false)
+	set(api.SetUse{Folder: &tildeCode}, code, true)
+	set(api.SetUse{Mode: api.UseEveryday}, code, true)
+	set(api.SetUse{Mode: api.UseDeveloper}, code, true)
+	reset := ""
+	set(api.SetUse{Folder: &reset}, code, false)
+
+	w, err := c.Create(api.CreateWork{Summary: "Draft summary", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(code); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.OutputFolder(w.ID, api.OutputFolder{}); err == nil || !strings.Contains(err.Error(), code) {
+		t.Fatalf("removed code folder: %v", err)
+	}
+	for _, root := range []string{code, filepath.Join(home, "Documents")} {
+		if _, err := os.Stat(root); !os.IsNotExist(err) {
+			t.Fatalf("unexpected output root %s: %v", root, err)
+		}
+	}
+	override := "~/Explicit Output"
+	set(api.SetUse{Folder: &override}, filepath.Join(home, "Explicit Output"), true)
+	got, err := srv.OutputFolder(w.ID, api.OutputFolder{})
+	if err != nil || got.Output != filepath.Join(home, "Explicit Output", "draft-summary") {
+		t.Fatalf("output=%s err=%v", got.Output, err)
+	}
+}
+
+func TestCompletingNativeWorkKeepsUserFiles(t *testing.T) {
+	c, _, srv := startServer(t)
+	bin := filepath.Join(srv.StateDir, "bin")
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code := t.TempDir()
+	if _, err := srv.SetUse(api.SetUse{Mode: api.UseDeveloper, CodeFolder: &code}); err != nil {
+		t.Fatal(err)
+	}
+	w, err := c.Create(api.CreateWork{Summary: "Draft notes", Agent: "codex", Queue: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(w.Folder, "AGENTS.md")); err != nil ||
+		!strings.Contains(string(data), "configured save location") {
+		t.Fatalf("instructions = %q, %v", data, err)
+	}
+	if err := os.WriteFile(filepath.Join(w.Folder, "notes.md"), []byte("notes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files, err := srv.OutputFiles(w.ID)
+	if err != nil || len(files) != 1 || files[0].Name != "notes.md" {
+		t.Fatalf("output files = %+v, %v", files, err)
+	}
+	done, err := c.Complete(w.ID, false)
+	if err != nil || done.Output != filepath.Join(code, "draft-notes") {
+		t.Fatalf("completed output = %s, %v", done.Output, err)
+	}
+	entries, err := os.ReadDir(done.Output)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "notes.md" {
+		t.Fatalf("completed files = %+v, %v", entries, err)
+	}
+}
+
+func TestOutputFolderRejectsScratchLocation(t *testing.T) {
+	c, _, srv := startServer(t)
+	w, err := c.Create(api.CreateWork{Summary: "Keep these notes", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "scratch alias")
+	if err := os.Symlink(w.Folder, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{w.Folder, alias} {
+		if _, err := srv.SetUse(api.SetUse{Folder: &root}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := srv.OutputFolder(w.ID, api.OutputFolder{}); err == nil || !strings.Contains(err.Error(), "inside Lasagna's scratch space") {
+			t.Fatalf("output under %s: %v", root, err)
+		}
+	}
+}
+
+func TestCompletionDoesNotOverwriteCaseInsensitiveOutput(t *testing.T) {
+	c, _, srv := startServer(t)
+	root := t.TempDir()
+	if _, err := srv.SetUse(api.SetUse{Folder: &root}); err != nil {
+		t.Fatal(err)
+	}
+	w, err := c.Create(api.CreateWork{Summary: "Keep separate notes", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err = srv.OutputFolder(w.ID, api.OutputFolder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := filepath.Join(w.Output, "Notes.md")
+	if err := os.WriteFile(saved, []byte("saved file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(w.Output, "notes.md")); os.IsNotExist(err) {
+		t.Skip("requires a case-insensitive filesystem")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	scratch := filepath.Join(w.Folder, "notes.md")
+	if err := os.WriteFile(scratch, []byte("scratch file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Complete(w.ID, false); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("completion with output collision: %v", err)
+	}
+	for path, want := range map[string]string{saved: "saved file", scratch: "scratch file"} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != want {
+			t.Fatalf("contents of %s = %q, %v", path, data, err)
+		}
+	}
+	if err := os.Rename(scratch, filepath.Join(w.Folder, "other-notes.md")); err != nil {
+		t.Fatal(err)
+	}
+	done, err := c.Complete(w.ID, false)
+	if err != nil || done.Output != w.Output {
+		t.Fatalf("completion after rename: output = %q, err = %v", done.Output, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(done.Output, "other-notes.md")); err != nil || string(data) != "scratch file" {
+		t.Fatalf("new file = %q, %v", data, err)
+	}
+}
