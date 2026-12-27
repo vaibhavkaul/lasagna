@@ -328,7 +328,7 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "artifact_present",
-		Description: "Show a finished file or web address in this work's Artifacts pane. Give exactly one of path or url. For a static site, pass the HTML entry point with relative CSS and raster images. Static file previews disable scripts. Use clean HTTP(S) URLs without query strings or fragments. Localhost requires a listener owned by this work and an explicit HTTP port. Keep secrets out and keep the preview private to the work. Include a Markdown link to the same file or URL in your answer. Use link_add for reference docs."},
+		Description: "Show a finished file or web address in this work's Artifacts pane. Give exactly one of path or url. For a static site, pass the HTML entry point with relative CSS and raster images. Static file previews disable scripts. Use clean HTTP(S) URLs without query strings or fragments. Localhost requires a listener owned by this work and an explicit HTTP port. For a remote app such as Vite, bind only to 127.0.0.1 in this work, present its http://127.0.0.1:PORT/ URL and keep the process running. Do not expose a public port. The private Mac preview supports same-origin GET assets and Vite reloads. Keep secrets out and keep the preview private to the work. Include a Markdown link to the same file or URL in your answer. Use link_add for reference docs."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in artifactIn) (*mcp.CallToolResult, any, error) {
 			if (in.Path != "" && in.URL != "") || (strings.TrimSpace(in.Path) == "" && strings.TrimSpace(in.URL) == "") {
 				return nil, nil, errors.New("give exactly one non-empty path or url")

@@ -73,7 +73,10 @@ struct WorkArea: View {
             .frame(height: Theme.topBar)
             if artifacts {
                 Divider()
-                if let file = pane.selectedArtifact {
+                if let target = pane.liveTarget {
+                    LiveAppPane(work: work, target: target) { pane.openArtifacts(for: work.id) }
+                        .id(target)
+                } else if let file = pane.selectedArtifact {
                     ArtifactViewer(work: work, file: file) { pane.openArtifacts(for: work.id) }
                         .id(file)
                 } else {

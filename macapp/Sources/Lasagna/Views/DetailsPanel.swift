@@ -90,7 +90,7 @@ struct DetailsPanel: View, Equatable {
                 section("Docs") {
                     if (work.links ?? []).isEmpty && (work.attachments ?? []).isEmpty { none }
                     ForEach(work.links ?? [], id: \.n) { l in
-                        Button { store.open(l.url) } label: {
+                        Button { store.openWorkLink(l.url, for: work) } label: {
                             HStack(spacing: 7) {
                                 DocIcon(kind: l.kind, url: l.url)
                                 Text(l.title.nonEmpty ?? l.url).lineLimit(1)
@@ -358,7 +358,7 @@ struct RunningSection: View {
     }
 
     private func row(_ s: WorkServer) -> some View {
-        Button { store.open(s.url) } label: {
+        Button { store.openWorkLink(s.url, for: work) } label: {
             HStack(spacing: 7) {
                 StatusDot(color: s.up ? Palette.success : Palette.faint, size: 7).frame(width: 12)
                 Text(s.name).lineLimit(1).foregroundStyle(s.up ? Palette.text : Palette.muted)
@@ -372,7 +372,7 @@ struct RunningSection: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(work.isRemote ? "Runs on \(work.node ?? "the other machine"): this opens the address here" : s.url)
+        .help(work.isRemote && SafeURL.preview(s.url) != nil ? "Open a private preview from \(work.node ?? "the other machine")" : s.url)
         .contextMenu {
             Button("Copy URL") { Pasteboard.copy(s.url) }
             if s.detected != true {

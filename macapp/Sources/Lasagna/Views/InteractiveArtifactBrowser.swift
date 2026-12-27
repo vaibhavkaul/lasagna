@@ -89,22 +89,8 @@ final class ArtifactBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; connect-src 'none'">
         <meta name="referrer" content="no-referrer">
         """
-    private final class PreviewWebView: WKWebView {
-        override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) { menu.removeAllItems() }
-        override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { [] }
-        override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { false }
-    }
-
     func makeView(_ html: String) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        config.preferences.javaScriptCanOpenWindowsAutomatically = false
-        config.mediaTypesRequiringUserActionForPlayback = .all
-        config.userContentController.addUserScript(WKUserScript(source: """
-            for (const key of ['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel','WebTransport']) {
-              try { Object.defineProperty(window,key,{value:undefined, configurable:false}); } catch {}
-            }
-            """, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        let config = PreviewWebView.isolatedConfiguration()
         let view = PreviewWebView(frame: .zero, configuration: config)
         web = view
         view.navigationDelegate = self
@@ -222,4 +208,23 @@ final class ArtifactBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         return reply('Only plain text fields can be edited.');
         """
+}
+
+final class PreviewWebView: WKWebView {
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) { menu.removeAllItems() }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { [] }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { false }
+
+    static func isolatedConfiguration() -> WKWebViewConfiguration {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        config.mediaTypesRequiringUserActionForPlayback = .all
+        config.userContentController.addUserScript(WKUserScript(source: """
+            for (const key of ['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel','WebTransport']) {
+              try { Object.defineProperty(window,key,{value:undefined, configurable:false}); } catch {}
+            }
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        return config
+    }
 }

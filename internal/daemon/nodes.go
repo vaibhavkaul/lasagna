@@ -66,11 +66,12 @@ type nodeConn struct {
 	version string
 	logins  []string
 	// features are what the node said it can do in its hello.
-	features []string
-	mu       sync.Mutex
-	seq      int
-	pending  map[string]chan api.NodeMsg
-	previews int // loopback previews tied to this connection
+	features  []string
+	mu        sync.Mutex
+	seq       int
+	pending   map[string]chan api.NodeMsg
+	previews  int // loopback previews tied to this connection
+	viteFeeds map[string]viteFeed
 	// streams are the terminal streams open on the node, by stream id.
 	streams map[string]chan api.TermMsg
 	// done closes when the connection ends.
@@ -455,6 +456,8 @@ func (s *Server) nodeEvent(n api.Node, nc *nodeConn, m api.NodeMsg) {
 			}
 			nc.deliver(t, m.Method == "term.end")
 		}
+	case viteHMRConnected, viteHMRReload, viteHMREnd:
+		nc.deliverViteNotice(m)
 	}
 }
 

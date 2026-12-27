@@ -407,6 +407,7 @@ func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
 	}
 	terms := newTerms(pctx, s, c)
 	defer terms.closeAll()
+	vite := nodeViteFeeds{server: s, conn: c, ctx: pctx, active: map[string]context.CancelFunc{}}
 	for {
 		var m api.NodeMsg
 		if err := wsjson.Read(ctx, c, &m); err != nil {
@@ -418,6 +419,10 @@ func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
 		}
 		if m.Type == "res" {
 			s.mainAnswered(m)
+			continue
+		}
+		if m.Type == "event" {
+			vite.handle(m)
 			continue
 		}
 		if m.Type != "req" {

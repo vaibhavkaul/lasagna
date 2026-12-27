@@ -152,6 +152,24 @@ enum SafeURL {
         return ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)
     }
 
+    // Browsers normalize alternate loopback spellings. Never send one of
+    // these to the system browser as a public link from a remote work.
+    static func isLocalAddress(_ url: URL) -> Bool {
+        guard let raw = url.host?.lowercased() else { return false }
+        let host = raw.trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
+        if host == "localhost" || host.hasSuffix(".localhost") { return true }
+        var v4 = in_addr()
+        if inet_aton(host, &v4) == 1 {
+            let ip = UInt32(bigEndian: v4.s_addr)
+            return ip == 0 || ip >> 24 == 127
+        }
+        var v6 = in6_addr()
+        guard inet_pton(AF_INET6, host, &v6) == 1 else { return false }
+        let bytes = withUnsafeBytes(of: v6) { Array($0) }
+        return bytes.prefix(15).allSatisfy { $0 == 0 } && bytes[15] <= 1
+            || bytes.prefix(10).allSatisfy { $0 == 0 } && bytes[10] == 255 && bytes[11] == 255 && bytes[12] == 127
+    }
+
     static func preview(_ link: String) -> URL? {
         guard let url = web(link), url.scheme?.lowercased() == "http", isLoopback(url),
               url.user == nil, url.password == nil, let port = url.port, (1024...65535).contains(port) else { return nil }
@@ -190,6 +208,13 @@ enum SafeURL {
 }
 
 extension AppStore {
+    func openWorkLink(_ link: String, for work: Work) {
+        guard let url = SafeURL.web(link) else { return }
+        if (work.isRemote || work.id.contains(":")) && SafeURL.isLocalAddress(url) {
+            chatOpenURL(work.id)(url)
+        } else { open(link) }
+    }
+
     func chatOpenURL(_ workID: String, files: [ChatArtifact]? = nil, pane: WorkPane? = nil) -> OpenURLAction {
         OpenURLAction { url in
             // Resolve only to an ID the daemon supplied for this exact row.
@@ -199,14 +224,18 @@ extension AppStore {
                 return .handled
             }
             guard let web = SafeURL.web(url.absoluteString), web.user == nil, web.password == nil else { return .discarded }
-            guard SafeURL.isLoopback(web) else { return .systemAction }
+            guard SafeURL.isLocalAddress(web) else { return .systemAction }
             guard let target = SafeURL.preview(web.absoluteString) else { return .discarded }
-            Task {
-                do {
-                    let preview = try await self.client.chatPreview(workID, url: target)
-                    NSWorkspace.shared.open(preview)
-                } catch {
-                    self.error = "Couldn’t open this preview. \(error.localizedDescription)"
+            if workID.contains(":") || self.work(workID)?.isRemote == true {
+                (pane ?? self.pane(for: workID)).openLivePreview(for: workID, target: target)
+            } else {
+                Task {
+                    do {
+                        let preview = try await self.client.chatPreview(workID, url: target)
+                        NSWorkspace.shared.open(preview)
+                    } catch {
+                        self.error = "Couldn’t open this preview. \(error.localizedDescription)"
+                    }
                 }
             }
             return .handled
