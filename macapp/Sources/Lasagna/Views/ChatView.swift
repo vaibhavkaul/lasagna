@@ -386,9 +386,10 @@ struct ChatView: View {
         let older = thread.cursor != nil
         let loaded = thread.loaded
         let error = thread.error
-        let empty = thread.items.isEmpty
+        let working = thread.showsWorking(for: work)
+        let empty = thread.items.isEmpty && store.slot(work.id).outbox.isEmpty && !working
         let last = thread.items.last
-        let turnStart = loaded && work.isWorking ? StoreState.turnStart(thread.items) : nil
+        let turnStart = working ? StoreState.turnStart(thread.items) : nil
         let layout = layout
         ScrollViewReader { proxy in
             ZStack(alignment: .bottom) {
@@ -413,12 +414,8 @@ struct ChatView: View {
                                 .equatable()
                                 .id(item.id)
                         }
-                        if work.hasClaudeControls {
-                            PendingMessages(workID: work.id) {
-                                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
-                            }
-                        }
-                        if loaded && work.isWorking && !work.isOffline {
+                        PendingMessages(workID: work.id)
+                        if working {
                             WorkingFooter(workID: work.id, turnStart: turnStart)
                         }
                         if let box = store.asleepMachine(for: work) {
@@ -428,6 +425,10 @@ struct ChatView: View {
                             VStack(spacing: 12) {
                                 EmptyNote(symbol: "exclamationmark.bubble", title: "Can't read this chat",
                                           detail: work.hasClaudeControls ? e : "\(e)\n\(Self.terminalHint)")
+                                if work.nativeChatSource != nil {
+                                    Button("Retry") { Task { await store.loadChat(work.id) } }
+                                        .buttonStyle(LasagnaButton(kind: .secondary))
+                                }
                                 terminalButton
                             }
                             .frame(maxWidth: .infinity)
@@ -476,6 +477,12 @@ struct ChatView: View {
                 // Fixes where the shown rows start once there are rows, so
                 // rows coming in don't push the oldest shown one out.
                 .onChange(of: pin) { if firstShown == nil { firstShown = pin } }
+                .onChange(of: store.slot(work.id).outbox.count) { old, new in
+                    if new > old { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+                .onChange(of: working) {
+                    if atBottom { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
                 .onChange(of: last) { old, new in
                     guard old != new else { return }
                     if atBottom {

@@ -148,17 +148,24 @@ func verifyRolloutID(path, id string) error {
 	return nil
 }
 
-// ChatLine decodes one complete Codex rollout line. The caller assigns the ID
-// from the line's offset. Public events carry the transcript; response_items
-// also include model inputs from the harness and repeat the public messages.
+// ChatLine returns the visible chat items from one complete Codex rollout line.
 func ChatLine(line []byte) []api.ChatItem {
+	items, _ := ChatRecord(line)
+	return items
+}
+
+// ChatRecord reads the visible items and any explicit turn status from one
+// complete rollout line. The caller assigns item IDs from the line's offset.
+// Public events carry the transcript; response_items also include model
+// inputs from the harness and repeat the public messages.
+func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
 	var record struct {
 		Type      string          `json:"type"`
 		Timestamp string          `json:"timestamp"`
 		Payload   json.RawMessage `json:"payload"`
 	}
 	if json.Unmarshal(line, &record) != nil || record.Type != "event_msg" {
-		return nil
+		return nil, nil
 	}
 	var event struct {
 		Type    string `json:"type"`
@@ -172,11 +179,15 @@ func ChatLine(line []byte) []api.ChatItem {
 		} `json:"item"`
 	}
 	if json.Unmarshal(record.Payload, &event) != nil {
-		return nil
+		return nil, nil
 	}
 
 	item := api.ChatItem{At: record.Timestamp}
 	switch event.Type {
+	case "task_started":
+		return nil, new(true)
+	case "task_complete", "turn_aborted":
+		return nil, new(false)
 	case "user_message":
 		item.Kind, item.Text = api.ChatUser, event.Message
 	case "agent_message":
@@ -197,9 +208,9 @@ func ChatLine(line []byte) []api.ChatItem {
 		}
 	}
 	if strings.TrimSpace(item.Text) == "" && strings.TrimSpace(item.Markdown) == "" {
-		return nil
+		return nil, nil
 	}
-	return []api.ChatItem{item}
+	return []api.ChatItem{item}, nil
 }
 
 // ChatReady recognizes the idle Codex composer in a plain tmux capture. An

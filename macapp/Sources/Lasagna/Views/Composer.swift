@@ -115,7 +115,9 @@ struct Composer: View {
                         .padding(.top, 1)
                         .allowsHitTesting(false)
                 }
-                TextEditor(text: $text)
+                // While the pending bubble is visible keep the original draft
+                // intact so a rejected send puts it straight back in the editor.
+                TextEditor(text: nativeSend == .sending ? .constant("") : $text)
                     .accessibilityLabel("Message")
                     .font(Theme.body)
                     .foregroundStyle(Palette.text)
@@ -339,6 +341,7 @@ struct Composer: View {
         if work.isOffline { return "Offline" }
         if !work.hasClaudeControls {
             if nativeSend == .sending { return "Sending…" }
+            if let turn = store.thread(work.id).nativeTurn { return turn.working ? "Active" : "Quiet" }
             return work.activityLabel ?? AgentChoice.name(for: work.agentID)
         }
         switch work.status {

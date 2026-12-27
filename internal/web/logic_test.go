@@ -96,6 +96,32 @@ console.log('ok');
 `)
 }
 
+func TestNativeChatEchoes(t *testing.T) {
+	runChecks(t, "native_chat_echo_check.ts", `
+import { nativeEchoAfter, reconcileNativeEchoes, type NativeEcho } from './logic';
+const eq = (got: unknown, want: unknown) => {
+  if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(JSON.stringify(got) + ' != ' + JSON.stringify(want));
+};
+const user = (id: string, text: string) => ({ id, kind: 'user', text });
+const historic = user('session:20:0', 'repeat me');
+const anchor = { id: 'session:100:1', kind: 'assistant' };
+const after = nativeEchoAfter([anchor, historic]);
+const first: NativeEcho = { id: 1, text: ' repeat\n me ', after };
+const second: NativeEcho = { ...first, id: 2 };
+const repeated = user('session:100:2', 'repeat me');
+eq(reconcileNativeEchoes([first], [historic, anchor]), [first]);
+eq(reconcileNativeEchoes([first], [anchor, { ...repeated, kind: 'assistant' }]), [first]);
+const remaining = reconcileNativeEchoes([first, second], [historic, anchor, repeated]);
+eq(remaining, [{ ...second, after: { offset: 100, index: 2 } }]);
+eq(reconcileNativeEchoes(remaining, [repeated]), remaining);
+eq(reconcileNativeEchoes(remaining, [user('session:102:0', 'repeat me'), repeated]), []);
+
+eq(reconcileNativeEchoes([{ ...first, after: undefined }], [repeated]), []);
+eq(reconcileNativeEchoes([first], [{ ...repeated, text: 'repeat m', truncated: true }]), []);
+console.log('ok');
+`)
+}
+
 // TestWebLogic runs the web UI's page-free rules in node: the app's height
 // while a phone's keyboard is up, where an @mention goes, how approvals and
 // deliveries read, which pair items Send all takes, and the address kept

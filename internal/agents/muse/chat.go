@@ -88,10 +88,16 @@ type logRecord struct {
 	Payload        json.RawMessage `json:"payload"`
 }
 
-// ChatLine reads one complete physical line from Muse's session log. The same
-// prompt and response also appear in other records, including model input and
-// output traces. Only the session's visible run events are surfaced here.
+// ChatLine returns the visible chat items from one complete Muse log line.
 func ChatLine(line []byte) []api.ChatItem {
+	items, _ := ChatRecord(line)
+	return items
+}
+
+// ChatRecord reads the visible items and the last explicit turn status from
+// one complete physical line. Other records, such as model input and output
+// traces, can repeat the prompt and response.
+func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
 	var entry struct {
 		logRecord
 		RetainedFrame string `json:"retained_frame"`
@@ -101,34 +107,40 @@ func ChatLine(line []byte) []api.ChatItem {
 		} `json:"children"`
 	}
 	if json.Unmarshal(line, &entry) != nil {
-		return nil
+		return nil, nil
 	}
 	if entry.RetainedFrame == "" {
-		if item, ok := entry.chatItem(); ok {
-			return []api.ChatItem{item}
+		item, working := entry.chatEvent()
+		if item.Kind != "" {
+			return []api.ChatItem{item}, working
 		}
-		return nil
+		return nil, working
 	}
 	if entry.FrameVersion != 1 {
-		return nil
+		return nil, nil
 	}
 	// A retained transaction stores its ordered records as JSON strings on
 	// a single line. Apply the same allowlist to each child.
 	var items []api.ChatItem
+	var working *bool
 	for _, child := range entry.Children {
 		var record logRecord
 		if json.Unmarshal([]byte(child.Record), &record) == nil {
-			if item, ok := record.chatItem(); ok {
+			item, status := record.chatEvent()
+			if item.Kind != "" {
 				items = append(items, item)
+			}
+			if status != nil {
+				working = status
 			}
 		}
 	}
-	return items
+	return items, working
 }
 
-func (r logRecord) chatItem() (api.ChatItem, bool) {
+func (r logRecord) chatEvent() (api.ChatItem, *bool) {
 	if r.SchemaVersion != 1 || r.RecordType != "event" || r.Durability != "durable" || r.Stream.Kind != "session" || r.PayloadType != "runtime.session" || r.PayloadVersion != 1 {
-		return api.ChatItem{}, false
+		return api.ChatItem{}, nil
 	}
 	var payload struct {
 		Kind  string `json:"kind"`
@@ -140,28 +152,32 @@ func (r logRecord) chatItem() (api.ChatItem, bool) {
 		} `json:"event"`
 	}
 	if json.Unmarshal(r.Payload, &payload) != nil || payload.Kind != "run" {
-		return api.ChatItem{}, false
+		return api.ChatItem{}, nil
 	}
 	item := api.ChatItem{}
 	event := payload.Event
+	var working *bool
 	switch event.Kind {
 	case "started":
+		working = new(true)
 		if strings.TrimSpace(event.Prompt) == "" {
-			return api.ChatItem{}, false
+			return api.ChatItem{}, working
 		}
 		item.Kind, item.Text = api.ChatUser, event.Prompt
+	case "terminal":
+		return api.ChatItem{}, new(false)
 	case "assistant_message_committed":
 		if strings.TrimSpace(event.Text) == "" || (event.Phase != "" && event.Phase != "commentary" && event.Phase != "final_answer") {
-			return api.ChatItem{}, false
+			return api.ChatItem{}, nil
 		}
 		item.Kind, item.Markdown = api.ChatAssistant, event.Text
 	default:
-		return api.ChatItem{}, false
+		return api.ChatItem{}, nil
 	}
 	if r.RecordedAt > 0 {
 		item.At = time.UnixMicro(r.RecordedAt).UTC().Format(time.RFC3339Nano)
 	}
-	return item, true
+	return item, working
 }
 
 // ChatReady recognizes the bottom of an idle Muse pane from plain tmux
