@@ -6,10 +6,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/vaibhavkaul/lasagna/internal/agents/codex"
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/tmux"
 )
 
 // An interactive Codex can write the main conversation and a guardian
@@ -88,6 +92,7 @@ exec "%s/codex" -test.run=^TestCodexWriterStub$
 			break
 		}
 		if got.AgentSessionID != "" || time.Now().After(deadline) {
+			logCodexRecoveryFixture(t, s.Tmux, root, got, launch, lead)
 			t.Fatalf("recovered %q, want main conversation", got.AgentSessionID)
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -103,9 +108,57 @@ exec "%s/codex" -test.run=^TestCodexWriterStub$
 	}
 }
 
+func logCodexRecoveryFixture(t *testing.T, tm tmux.Tmux, root string, w api.Work, launch, lead string) {
+	t.Helper()
+	t.Logf("work ID=%q session=%q folder=%q agent=%q status=%q launch=%q", w.ID, w.Session, w.Folder, w.Agent, w.Status, launch)
+	version, err := tm.Run("-V")
+	t.Logf("tmux version: %q (%v)", version, err)
+	const paneFormat = "#{session_name}\t#{pane_id}\t#{@lasagna_agent}\t#{LASAGNA_WORK}\t#{LASAGNA_LAUNCH_ID}\t#{pane_current_command}\t#{pane_pid}"
+	rows, err := tm.ListAllPanes(paneFormat)
+	t.Logf("tmux session, pane, agent pane, work, launch, command, PID: %q (%v)", rows, err)
+	for _, row := range strings.Split(rows, "\n") {
+		f := strings.Split(row, "\t")
+		if len(f) != 7 || f[0] != w.Session {
+			continue
+		}
+		pane, err := tm.Run("-u", "display-message", "-p", "-t", f[1], paneFormat)
+		t.Logf("tmux display-message: %q (%v)", pane, err)
+	}
+	home, homeErr := os.UserHomeDir()
+	path, pathErr := codex.TranscriptPath(home, lead)
+	t.Logf("home lookup error=%v, CODEX_HOME matches fixture=%t, transcript=%q (%v)", homeErr, os.Getenv("CODEX_HOME") == root, path, pathErr)
+	if pathErr == nil && strings.HasPrefix(path, root+string(filepath.Separator)) {
+		header, err := os.ReadFile(path)
+		t.Logf("fixture rollout header: %q (%v)", strings.SplitN(string(header), "\n", 2)[0], err)
+	}
+	marker, err := os.ReadFile(filepath.Join(root, "writer.pid"))
+	t.Logf("fixture writer PID: %q (%v)", marker, err)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(marker)))
+	if err != nil || runtime.GOOS != "linux" {
+		return
+	}
+	proc := fmt.Sprintf("/proc/%d", pid)
+	if path, err := os.Readlink(filepath.Join(proc, "exe")); path != filepath.Join(root, "codex") {
+		t.Logf("writer executable did not match fixture (readlink error=%v)", err)
+		return
+	}
+	for _, name := range []string{"stat", "fdinfo/8", "fdinfo/9"} {
+		data, err := os.ReadFile(filepath.Join(proc, name))
+		t.Logf("writer /proc %s: %q (%v)", name, data, err)
+	}
+	for _, name := range []string{"cwd", "fd/8", "fd/9"} {
+		value, err := os.Readlink(filepath.Join(proc, name))
+		t.Logf("writer /proc %s: %q (%v)", name, value, err)
+	}
+	t.Logf("direct LiveSession on fixture writer PID: %q", codex.LiveSession(home, w.Folder, pid))
+}
+
 // Keep the fixture's rollout descriptors open under a process named codex.
 func TestCodexWriterStub(t *testing.T) {
 	if os.Getenv("LASAGNA_TEST_CODEX_STUB") == "1" {
+		if err := os.WriteFile(filepath.Join(os.Getenv("CODEX_HOME"), "writer.pid"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+			t.Fatal(err)
+		}
 		time.Sleep(2 * time.Minute)
 	}
 }
