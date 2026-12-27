@@ -118,7 +118,10 @@ struct Sidebar: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 8)
         }
-        .background(Palette.sidebar)
+        .background {
+            Palette.sidebar
+            if Palette.newsprint { Newsprint().opacity(0.21) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searching = true }
     }
 

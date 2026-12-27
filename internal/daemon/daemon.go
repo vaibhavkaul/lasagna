@@ -39,10 +39,11 @@ import (
 
 // Server is one node's daemon.
 type Server struct {
-	activity sync.Map // work ID -> display-only terminal activity
-	Tmux     tmux.Tmux
-	Token    string
-	Store    *store.Store
+	guardSeen sync.Map // work ID -> launch key of the last observed native repository guard
+	activity  sync.Map // work ID -> display-only terminal activity
+	Tmux      tmux.Tmux
+	Token     string
+	Store     *store.Store
 	// StateDir holds the works, the config and the generated Claude settings.
 	StateDir string
 	// Exe is the lasagna binary Claude's hooks run (`<Exe> hook <event>`).
@@ -229,6 +230,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /works/{id}/models", guard(s.remoteOr(answerRaw, s.nativeModelsHandler)))
 	mux.HandleFunc("POST /works/{id}/models", guard(s.remoteOr(answerRaw, s.nativeModelsHandler)))
 	mux.HandleFunc("GET /works/{id}/chat", guard(s.remoteOr(answerChat, s.chatHandler)))
+	mux.HandleFunc("GET /works/{id}/interaction", guard(s.remoteOr(answerRaw, s.interactionHandler)))
+	mux.HandleFunc("POST /works/{id}/interaction", guard(s.remoteOr(answerRaw, s.interactionHandler)))
 	mux.HandleFunc("GET /works/{id}/prompt", guard(s.remoteOr(answerRaw, s.promptHandler)))
 	mux.HandleFunc("GET /works/{id}/mode", guard(s.remoteOr(answerRaw, s.modeHandler)))
 	mux.HandleFunc("GET /works/{id}/diff", guard(s.remoteOr(answerRaw, s.diffHandler)))
@@ -240,12 +243,14 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("POST /works/{id}/resume", guard(s.remoteOr(answerWork, s.resumeHandler)))
 	mux.HandleFunc("POST /works/{id}/attachments", guard(s.remoteOr(answerRaw, s.attachmentHandler)))
 	mux.HandleFunc("GET /works/{id}/attachments/{n}", guard(s.remoteOr(answerRaw, s.attachmentFileHandler)))
+	mux.HandleFunc("GET /works/{id}/artifacts/{artifact}", guard(s.remoteOr(answerArtifact, s.artifactFileHandler)))
 	mux.HandleFunc("POST /works/{id}/links", guard(s.remoteOr(answerWork, s.addLinkHandler)))
 	mux.HandleFunc("POST /works/{id}/linked-prs", guard(s.remoteOr(answerWork, s.linkPRHandler)))
 	mux.HandleFunc("DELETE /works/{id}/linked-prs", guard(s.remoteOr(answerWork, s.unlinkPRHandler)))
 	mux.HandleFunc("DELETE /works/{id}/links/{n}", guard(s.remoteOr(answerWork, s.deleteLinkHandler)))
 	mux.HandleFunc("PATCH /works/{id}/links/{n}", guard(s.remoteOr(answerWork, s.renameLinkHandler)))
-	mux.HandleFunc("GET /works/{id}/servers", guard(s.remoteOr(answerRaw, s.serversHandler)))
+	mux.HandleFunc("GET /works/{id}/servers", guard(s.remoteOr(answerServers, s.serversHandler)))
+	mux.HandleFunc("POST /works/{id}/preview", guard(s.previewHandler))
 	mux.HandleFunc("POST /works/{id}/servers", guard(s.remoteOr(answerRaw, s.addServerHandler)))
 	mux.HandleFunc("DELETE /works/{id}/servers", guard(s.remoteOr(answerRaw, s.removeServerHandler)))
 	mux.HandleFunc("POST /hooks", guard(s.hookHandler))
@@ -357,15 +362,52 @@ func crossSite(r *http.Request) string {
 }
 
 // Reap marks works whose session is gone as ended, once.
-func (s *Server) Reap() { s.reap() }
+func (s *Server) Reap() { s.watchPanes(nil) }
+
+func (s *Server) watchPanes(retry map[string]time.Time) {
+	// Check file ownership outside resumeMu. A missing hook or slow
+	// process lookup must not hold up other work starting or resuming.
+	now := time.Now()
+	for pane, at := range retry {
+		if !now.Before(at) {
+			delete(retry, pane)
+		}
+	}
+	candidates := s.reap()
+	s.drainNativeOutbox()
+	for _, candidate := range candidates {
+		if retry != nil {
+			// A pane can sit at sign-in indefinitely. Bound the cost of
+			// checking its open files while still trying new panes at once.
+			if _, wait := retry[candidate.pane]; wait {
+				continue
+			}
+			retry[candidate.pane] = now.Add(6 * time.Second)
+		}
+		s.recoverCodex(candidate)
+	}
+}
 
 // Watch marks works whose tmux session has gone as ended, and runs until
 // ctx ends.
 func (s *Server) Watch(ctx context.Context) {
+	go func() {
+		t := time.NewTicker(750 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				s.forwardHeld(ctx)
+			}
+		}
+	}()
 	t := time.NewTicker(2 * time.Second)
 	defer t.Stop()
+	retry := make(map[string]time.Time)
 	for {
-		s.reap()
+		s.watchPanes(retry)
 		s.watchStarts(time.Now())
 		select {
 		case <-ctx.Done():
@@ -396,6 +438,7 @@ func (s *Server) config() setup.Config {
 // are answered no, its pair's timers and its plan rounds stop) and the
 // clients drop it.
 func (s *Server) forgetWork(id string) {
+	s.guardSeen.Delete(id)
 	s.activity.Delete(id)
 	s.dropApprovals(id)
 	s.forgetPair(id)
@@ -633,7 +676,7 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 		s.held[id] = command
 		s.mu.Unlock()
 	default:
-		if err := s.start(w, command, s.firstPrompt(w)); err != nil {
+		if err := s.start(w, command, s.firstPrompt(w), req.TerminalMode); err != nil {
 			return fail(err)
 		}
 	}
@@ -673,6 +716,10 @@ func (s *Server) abandon(w api.Work) {
 // the summary and the images uploaded since. Starting a started work does
 // nothing.
 func (s *Server) Start(id string) (api.Work, error) {
+	return s.startHeld(id, "")
+}
+
+func (s *Server) startHeld(id, mode string) (api.Work, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	s.mu.Lock()
@@ -701,7 +748,7 @@ func (s *Server) Start(id string) (api.Work, error) {
 			return w, err
 		}
 	}
-	if err := s.start(w, command, s.firstPrompt(w)); err != nil {
+	if err := s.start(w, command, s.firstPrompt(w), mode); err != nil {
 		if queued {
 			// Keep it queued, so it can be started again.
 			_ = s.setStatus(id, api.StatusQueued, "")
@@ -721,10 +768,10 @@ func (s *Server) Start(id string) (api.Work, error) {
 // folder with the same settings. It carries on the last conversation there
 // when Claude kept one, and otherwise starts afresh with the first prompt.
 func (s *Server) Resume(id string) (api.Work, error) {
-	return s.resume(id, false)
+	return s.resume(id, false, "")
 }
 
-func (s *Server) resume(id string, fresh bool) (api.Work, error) {
+func (s *Server) resume(id string, fresh bool, mode string) (api.Work, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	s.resumeMu.Lock()
@@ -769,7 +816,7 @@ func (s *Server) resume(id string, fresh bool) (api.Work, error) {
 			return w, err
 		}
 	}
-	if err := s.start(w, command, prompt); err != nil {
+	if err := s.start(w, command, prompt, mode); err != nil {
 		if native && fresh {
 			// Setting up the pane may have failed after tmux opened it.
 			_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
@@ -871,12 +918,12 @@ func (s *Server) CreateWork(req api.CreateWork) (api.Work, error) {
 		}
 	}
 	if start {
-		return s.Start(w.ID)
+		return s.startHeld(w.ID, req.TerminalMode)
 	}
 	return s.Store.Get(w.ID)
 }
 
-// AddAttachment saves an image in the work's folder and lists it in its
+// AddAttachment saves an image or PDF in the work's folder and lists it in its
 // CLAUDE.md. A running agent is told about it once it is idle; a held one
 // finds it in its first prompt.
 func (s *Server) AddAttachment(id, name string, data []byte) (api.Attachment, error) {
@@ -931,11 +978,14 @@ func repoRefs(cfg setup.Config) []work.RepoRef {
 
 // start opens the work's tmux session with the lead agent, its only pane.
 // Claude is given prompt as its first message.
-func (s *Server) start(w api.Work, command, prompt string) error {
-	if !terminalAgent(w.Agent) && isClaude(command) && s.HookSocket != "" {
-		s.watchStart(w.ID, command, prompt)
+func (s *Server) start(w api.Work, command, prompt, mode string) error {
+	if mode != "light" && mode != "dark" && (terminalAgent(w.Agent) || isClaude(command)) {
+		mode = s.terminalMode()
 	}
-	command, env, err := s.leadCommand(w, command, prompt)
+	if !terminalAgent(w.Agent) && isClaude(command) && s.HookSocket != "" {
+		s.watchStart(w.ID, command, prompt, mode)
+	}
+	command, env, err := s.leadCommand(w, command, prompt, mode)
 	if err != nil {
 		return err
 	}
@@ -1002,23 +1052,75 @@ func (s *Server) SetPinned(id string, pinned bool) (api.Work, error) {
 	return w, err
 }
 
-// AddRepo makes a worktree of one of the repos Lasagna knows inside the
-// work's folder, on the work's branch. On a joined machine, a repo only
-// the main has is cloned here first.
+// AddRepo makes an isolated worktree. A supplied GitHub repo or PR URL
+// identifies its owner even when no checkout has been registered.
 func (s *Server) AddRepo(id, name string) (api.Work, error) {
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return api.Work{}, err
+	}
+	target, err := githubForWork(w, name)
+	if err != nil {
+		return api.Work{}, err
+	}
+	var prepared func(string, string) (string, error)
+	var preparedPath string
+	if target.origin != "" {
+		name = target.name
+		for _, r := range w.Repos {
+			if strings.EqualFold(r.Name, name) {
+				if err := target.verify(r.Path); err != nil {
+					return api.Work{}, err
+				}
+				return w, nil
+			}
+		}
+		if w.Plain {
+			return api.Work{}, badRequest("Use Developer mode to add a GitHub checkout to the configured code folder.")
+		}
+		// Cloning can take minutes. Keep the global work lock free for Chat.
+		// No implicit mise trust or copying credentials from another machine.
+		ref, _, err := s.repoForWithTools(name, target.origin, false)
+		if err != nil {
+			return api.Work{}, err
+		}
+		if err := target.verify(ref.Path); err != nil {
+			return api.Work{}, err
+		}
+		repo, err := worktree.Open(ref.Path)
+		if err != nil {
+			return api.Work{}, err
+		}
+		prepared, err = repo.PrepareGitHub(target.pull)
+		if err != nil {
+			return api.Work{}, err
+		}
+		name, preparedPath = ref.Name, ref.Path
+	}
 	s.changing.Lock()
 	defer s.changing.Unlock()
-	w, err := s.Store.Get(id)
+	w, err = s.Store.Get(id)
 	if err != nil {
 		return api.Work{}, err
 	}
 	for _, r := range w.Repos {
 		if r.Name == name {
+			if err := target.verify(r.Path); err != nil {
+				return api.Work{}, err
+			}
 			return w, nil // already there
 		}
 	}
 	cfg := s.config()
 	ref, ok := cfg.Repo(name)
+	if target.origin != "" {
+		if !ok || ref.Path != preparedPath || w.Status == api.StatusCompleted {
+			return api.Work{}, badRequest("The repository configuration changed. Retry repo_add.")
+		}
+		if err := target.verify(ref.Path); err != nil {
+			return api.Work{}, err
+		}
+	}
 	if !ok && terminalAgent(w.Agent) {
 		if !workdirRepoName(name) {
 			return api.Work{}, badRequestf("invalid repo name %q", name)
@@ -1043,13 +1145,13 @@ func (s *Server) AddRepo(id, name string) (api.Work, error) {
 	}
 	if !ok {
 		if terminalAgent(w.Agent) {
-			return api.Work{}, badRequestf("Lasagna doesn't know a repo called %q. Call work_get to see the shared checkouts available to this work.", name)
+			return api.Work{}, badRequestf("Lasagna doesn't know a repo called %q. Retry repo_add with the full GitHub repo or PR URL, or call work_get for available checkouts.", name)
 		}
 		var names []string
 		for _, r := range cfg.Repos {
 			names = append(names, r.Name)
 		}
-		return api.Work{}, badRequestf("Lasagna doesn't know a repo called %q yet (it knows: %s). Edit a file in its checkout and Lasagna picks it up.", name, strings.Join(names, ", "))
+		return api.Work{}, badRequestf("Lasagna doesn't know a repo called %q yet (it knows: %s). Retry repo_add with the full GitHub repo or PR URL.", name, strings.Join(names, ", "))
 	}
 	repo, err := worktree.Open(ref.Path)
 	if err != nil {
@@ -1058,6 +1160,9 @@ func (s *Server) AddRepo(id, name string) (api.Work, error) {
 	branch := work.Branch(w)
 	path := filepath.Join(w.Folder, name)
 	create := repo.Create
+	if prepared != nil {
+		create = prepared
+	}
 	if cloned {
 		create = repo.CreateLocked // its git-crypt key comes from the main
 	}
@@ -1437,7 +1542,7 @@ func (s *Server) Delete(id string, remove bool) error {
 }
 
 // reap marks works whose session is gone as ended.
-func (s *Server) reap() {
+func (s *Server) reap() (unlinked []codexPane) {
 	s.resumeMu.Lock()
 	defer s.resumeMu.Unlock()
 	works, err := s.Store.List()
@@ -1480,6 +1585,9 @@ func (s *Server) reap() {
 			s.activity.Delete(w.ID)
 			_ = s.endAgent(w)
 		} else if terminalAgent(w.Agent) && w.Status == api.StatusRunning {
+			if w.Agent == "codex" && w.AgentSessionID == "" && known && panes[agent] {
+				unlinked = append(unlinked, codexPane{w, agent})
+			}
 			// The transcript is bound to the agent session and can advance
 			// even when tmux has no pane or activity metadata for it.
 			if hasNativeChat(w.Agent) {
@@ -1497,6 +1605,7 @@ func (s *Server) reap() {
 			}
 		}
 	}
+	return unlinked
 }
 
 func (s *Server) listHandler(w http.ResponseWriter, r *http.Request) {
@@ -1610,13 +1719,13 @@ func (s *Server) linkTicketHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) resumeHandler(w http.ResponseWriter, r *http.Request) {
-	wk, err := s.resume(r.PathValue("id"), r.URL.Query().Get("fresh") == "1")
+	wk, err := s.resume(r.PathValue("id"), r.URL.Query().Get("fresh") == "1", r.URL.Query().Get("terminal_mode"))
 	wk.NativeChat = hasNativeChat(wk.Agent)
 	reply(w, http.StatusOK, wk, err)
 }
 
 func (s *Server) startHandler(w http.ResponseWriter, r *http.Request) {
-	wk, err := s.Start(r.PathValue("id"))
+	wk, err := s.startHeld(r.PathValue("id"), r.URL.Query().Get("terminal_mode"))
 	wk.NativeChat = hasNativeChat(wk.Agent)
 	reply(w, http.StatusOK, wk, err)
 }

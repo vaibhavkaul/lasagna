@@ -73,7 +73,7 @@ func view(w api.Work, repos []work.RepoRef) View {
 	v := View{ID: w.ID, Summary: w.Summary, Folder: w.Folder, Tickets: w.Tickets, Repos: w.Repos, Links: w.Links, LinkedPRs: w.LinkedPRs, WorkdirRepos: repos,
 		Note: "Each repo in `repos` is this work's worktree, on its branch: edit and run git there. The `workdir_repos` are the main checkouts: read them freely; the first edit to one makes its worktree here."}
 	if w.Agent != "" && w.Agent != "claude" {
-		v.Note = "The `workdir_repos` are shared checkouts for read-only inspection. Call `repo_add` with the repo name before editing or running Git commands that write, and use the returned worktree. If the tool fails, pause repository edits and report the problem."
+		v.Note = "The `workdir_repos` are shared checkouts for read-only inspection. Call `repo_add` with the full GitHub repo or PR URL when available (even if unlisted), otherwise the local repo name, before editing or running Git commands that write, and use the returned worktree. If the tool fails, pause repository edits and report the problem."
 	}
 	for _, a := range w.Attachments {
 		v.Attachments = append(v.Attachments, AttachmentRef{Name: a.Name, Path: filepath.Join(w.Folder, a.Path)})
@@ -121,7 +121,7 @@ type serverIn struct {
 }
 
 type repoIn struct {
-	Repo string `json:"repo" jsonschema:"the repo's name, such as billing-api"`
+	Repo string `json:"repo" jsonschema:"full GitHub repo or PR URL when provided, otherwise a local repo name"`
 }
 
 type serverOutIn struct {
@@ -257,7 +257,7 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "output_folder", Annotations: readOnly,
-		Description: "The folder to save what the user should keep (docs, notes, drafts) outside a repo. The first call makes it in the user's documents, named for the work; later calls return the same path. Call it before saving any such file."},
+		Description: "The folder to save what the user should keep (docs, notes, drafts) outside a repo. The first call makes it in the user's configured save location, named for the work; later calls return the same path. Call it before saving any such file."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in outputIn) (*mcp.CallToolResult, any, error) {
 			w, err := backend(ctx).OutputFolder(workID, in.Name)
 			if err != nil {
@@ -286,8 +286,8 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 			return result(list)
 		})
 
-	mcp.AddTool(s, &mcp.Tool{Name: "repo_add", Annotations: readOnly,
-		Description: "Give this work a worktree of a repo, by name, when you need one you haven't edited yet. A repo this machine doesn't have is cloned from the main machine's copy into its code folder first."},
+	mcp.AddTool(s, &mcp.Tool{Name: "repo_add",
+		Description: "Provide an isolated worktree. Pass the full GitHub repository or PR URL even if unlisted. Missing repos are cloned into the configured code folder. A new work branch starts at the PR head for PR URLs. Existing work branches are preserved. Local names also work."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in repoIn) (*mcp.CallToolResult, any, error) {
 			w, err := backend(ctx).AddRepo(workID, in.Repo)
 			if err != nil {

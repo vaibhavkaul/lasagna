@@ -124,6 +124,8 @@ func TestChatReady(t *testing.T) {
 		want   bool
 	}{
 		{"idle", idle, true},
+		{"plan with warnings", strings.Replace(idle, "? for shortcuts", "? for shortcuts     Plan mode (⇧tab to cycle) · ⚠ 1 warning · f2 to view", 1), true},
+		{"plan narrow", strings.Replace(idle, "? for shortcuts", "? for shortcuts     Plan mode · ⚠ 2 warnings · f2 to view", 1), true},
 		{"idle with warning counter", strings.Replace(idle, "? for shortcuts\n", "? for shortcuts     ⚠ 1 warning · f2 to view\n", 1), true},
 		{"idle short footer", strings.Replace(idle, "  probe-model default · /private/tmp/work\n  ← for agents · ? for shortcuts", "  ? for shortcuts", 1), true},
 		{"draft", strings.Replace(idle, "Ask Codex to do anything", "Call the user", 1), false},
@@ -141,5 +143,36 @@ func TestChatReady(t *testing.T) {
 				t.Errorf("ChatReady = %t, want %t", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestFollowUpWhileWorking(t *testing.T) {
+	const rule = "─────────────────────────────────────────────────────────────────"
+	const header = "• Working (2m 10s • esc to interrupt)\n  ↳ Tip: Use /vim\n\n"
+	const composer = rule + "\n› Ask Codex to do anything\n" + rule + "\n  probe-model default · ~/work · Initial mock\n  ← for agents · ? for shortcuts   ⚠ 1 warning · f2 to view"
+	screen := header + composer
+	background := strings.Replace(screen, "esc to interrupt)", "esc to interrupt) · 1 background terminal running · /ps to view · /stop to close", 1)
+	animated := strings.Replace(background, "• Working", "◦ Working", 1)
+	if !MessageReady(animated, 4) || ChatReady(animated) {
+		t.Fatal("animated working line rejected follow-up or accepted a command")
+	}
+	if !MessageReady(background, 4) || ChatReady(background) {
+		t.Fatal("background terminal should still allow follow-ups only")
+	}
+	if !MessageReady(screen, 4) || ChatReady(screen) {
+		t.Fatal("expected message-only readiness")
+	}
+	for _, bad := range []string{
+		strings.Replace(screen, "Working", "Reconnecting", 1),
+		strings.Replace(screen, "Ask Codex to do anything", "draft", 1),
+		strings.Replace(screen, "  ↳ Tip: Use /vim", "Would you like to run this command?", 1),
+		screen + "\nEsc to cancel",
+	} {
+		if MessageReady(bad, 4) {
+			t.Fatalf("accepted blocked input %q", bad)
+		}
+	}
+	if MessageReady(screen, 3) || MessageReady(screen, 5) {
+		t.Fatal("accepted misplaced cursor")
 	}
 }

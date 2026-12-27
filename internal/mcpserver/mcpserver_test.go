@@ -179,7 +179,7 @@ func TestTools(t *testing.T) {
 	// plan mode doesn't ask for them; ones that act elsewhere aren't. The
 	// box tools pass the agent's arguments through; a refusal is a tool
 	// error.
-	writes := map[string]bool{"work_create": true, "work_move": true}
+	writes := map[string]bool{"work_create": true, "work_move": true, "repo_add": true}
 	for _, tl := range tools.Tools {
 		ro := tl.Annotations != nil && tl.Annotations.ReadOnlyHint
 		if ro == writes[tl.Name] {

@@ -10,7 +10,7 @@ export type WorkKind = { label: string; prompt: string };
 // code_folder is where your code lives; ask is what the apps ask on
 // opening ('mode' on first run, 'code' for Developer without a code
 // folder); code_suggest is a likely code folder to offer.
-export type Use = { mode: string; show: UseShow; custom: boolean; folder: string; kinds: WorkKind[]; code_folder?: string; ask?: string; code_suggest?: string };
+export type Use = { mode: string; show: UseShow; custom: boolean; folder: string; folder_override?: boolean; kinds: WorkKind[]; code_folder?: string; ask?: string; code_suggest?: string };
 
 let state: Use = {
   mode: 'developer', custom: false, folder: '', kinds: [],

@@ -191,3 +191,25 @@ func TestRemoteMuseCollapsedOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestMuseTaskDockComposer(t *testing.T) {
+	const base = `── Voice input (⌥ + v to start) · ctrl+o to expand ──────────
+❯
+─────────────────────
+main · ↓ to select
+└ ◆ Background test  running                 12s
+  muse-wonder-1.0 · high · /tmp/work · Auto-review`
+	for _, screen := range []string{base, strings.ReplaceAll(base, "◆", "◈"), strings.ReplaceAll(base, "◆", "◇"), strings.ReplaceAll(base, "12s", "1m 02s")} {
+		if name, selected := muse.TaskDock(screen); name != "Background test" || selected || !muse.ChatReadyANSI(screen) {
+			t.Fatal("missed the idle main composer", screen)
+		}
+	}
+	for _, bad := range []string{strings.ReplaceAll(base, "❯", "❯ unsent draft"), strings.ReplaceAll(base, "↓ to select", "Enter to view · x to stop"), strings.ReplaceAll(base, "main ·", "other ·"), "◆ Thinking (3s · esc to interrupt)\n" + base} {
+		if muse.ChatReadyANSI(bad) {
+			t.Fatal("would send to the wrong input", bad)
+		}
+	}
+	if _, selected := muse.TaskDock(strings.ReplaceAll(base, "↓ to select", "Enter to view · x to stop")); !selected {
+		t.Fatal("missed selected task")
+	}
+}

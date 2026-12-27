@@ -22,8 +22,8 @@ jobs:
 
       # The daemon tests start real tmux servers, and the worktree tests use
       # git-crypt.
-      - name: Install tmux and git-crypt
-        run: sudo apt-get update && sudo apt-get install -y tmux git-crypt
+      - name: Install tmux, lsof and git-crypt
+        run: sudo apt-get update && sudo apt-get install -y tmux lsof git-crypt
 
       - name: Vet
         run: go vet ./...
@@ -51,6 +51,13 @@ jobs:
       # the compiler.
       - name: Web type check
         run: npx --yes -p typescript@5 tsc -p internal/web --noEmit
+
+      - name: Browser regression tests
+        run: |
+          npm install --prefix "$RUNNER_TEMP/lasagna-web" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
+          export NODE_PATH="$RUNNER_TEMP/lasagna-web/node_modules"
+          node scripts/web-navigation.cjs
+          node scripts/web-chat-acceptance.cjs
 
       - name: Test
         run: go test ./...

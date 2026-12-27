@@ -80,9 +80,23 @@ final class GhostWorkTests: XCTestCase {
 
     func testDiagnostics() {
         let text = WorkDiagnostics.text(app: [work("a"), work("mini:w-1")], daemon: .success([work("a", Status.working)]),
-                                        connection: "live", now: Date(timeIntervalSince1970: 0))
+                                        connection: .live, now: Date(timeIntervalSince1970: 0))
         XCTAssertTrue(text.contains("Only in the app: mini:w-1"))
         XCTAssertTrue(text.contains("Only in the daemon: none"))
         XCTAssertTrue(text.contains("a app idle, daemon working"))
+    }
+
+    func testDiagnosticsDescribeNativeSessionWithoutPrivateFields() {
+        let work = Work(id: "private", summary: "Confidential task", folder: "/secret/project", status: Status.running,
+                        error: "private failure", node: "private hostname", offline: true, agent: "codex",
+                        agentSessionId: "private session", nativeChat: true, offlineQueueKey: "private queue key")
+        let summary = WorkDiagnostics.text(app: [work], daemon: .failure(DaemonError.http(503, "private daemon error")),
+                                           connection: .down("private connection error"))
+        XCTAssertTrue(summary.contains("codex  remote  offline  launch error  conversation linked  offline queue enabled"))
+        XCTAssertTrue(summary.contains("Daemon GET /works failed (HTTP 503)"))
+        for field in ["Confidential task", "/secret/project", "private failure", "private hostname",
+                      "private session", "private queue key", "private daemon error", "private connection error"] {
+            XCTAssertFalse(summary.contains(field))
+        }
     }
 }

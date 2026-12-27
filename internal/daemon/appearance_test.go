@@ -17,7 +17,7 @@ func TestAppearance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Mode != "system" || a.Theme != "lasagna" || len(a.Themes) != 13 {
+	if a.Mode != "system" || a.Theme != "lasagna" || len(a.Themes) != 14 {
 		t.Fatalf("default appearance: %s %s, %d themes", a.Mode, a.Theme, len(a.Themes))
 	}
 

@@ -43,15 +43,17 @@ func (s *Server) Commands(id string) ([]api.Command, error) {
 	}
 	commandsMu.Unlock()
 
-	if terminalAgent(w.Agent) {
-		return []api.Command{}, nil
-	}
 	home, _ := os.UserHomeDir()
-	var repos []string
-	for _, r := range w.Repos {
-		repos = append(repos, r.Worktree, r.Path)
+	var list []api.Command
+	if terminalAgent(w.Agent) {
+		list = commands.NativeForWork(w.Agent, home, w.Folder)
+	} else {
+		var repos []string
+		for _, r := range w.Repos {
+			repos = append(repos, r.Worktree, r.Path)
+		}
+		list = commands.List(home, w.Folder, repos)
 	}
-	list := commands.List(home, w.Folder, repos)
 
 	commandsMu.Lock()
 	byWork[id] = commandsCached{at: time.Now(), list: list}

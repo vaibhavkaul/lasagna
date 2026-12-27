@@ -2,9 +2,15 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// Files attached to a message or a new work, however they come (picked,
-/// dropped or pasted): images and PDFs only, read off the main thread.
+/// dropped or pasted): supported images and PDFs, read off the main thread.
 enum Attachments {
-    static let types: [UTType] = [.image, .pdf]
+    static let types: [UTType] = [.png, .jpeg, .gif, .webP, .pdf]
+    static let maxBytes = 20 * 1024 * 1024
+
+    struct Batch {
+        var files: [(name: String, data: Data)] = []
+        var errors: [String] = []
+    }
 
     /// What the clipboard holds to attach: files, or an image as PNG.
     enum Pasted {
@@ -17,20 +23,53 @@ enum Attachments {
         return types.contains { type.conforms(to: $0) }
     }
 
-    /// The files it accepts, each read whole; one that can't be read is
-    /// left out.
     static func load(_ urls: [URL]) async -> [(name: String, data: Data)] {
-        let files = urls.filter(accepts)
-        guard !files.isEmpty else { return [] }
-        return await Task.detached {
-            files.compactMap { u in (try? Data(contentsOf: u)).map { (u.lastPathComponent, $0) } }
-        }.value
+        await read(.files(urls)).files
     }
 
     static func load(_ pasted: Pasted) async -> [(name: String, data: Data)] {
-        switch pasted {
-        case .files(let urls): return await load(urls)
-        case .png(let data): return [("screenshot.png", data)]
+        await read(pasted).files
+    }
+
+    static func read(_ pasted: Pasted) async -> Batch {
+        return await Task.detached {
+            var batch = Batch()
+            switch pasted {
+            case .files(let urls):
+                for url in urls where accepts(url) {
+                    let name = url.lastPathComponent
+                    do {
+                        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                        guard values.isRegularFile == true else {
+                            batch.errors.append("Couldn’t read \(name).")
+                            continue
+                        }
+                        if let size = values.fileSize, size > maxBytes {
+                            batch.errors.append("\(name) exceeds 20 MB.")
+                            continue
+                        }
+                        let file = try FileHandle(forReadingFrom: url)
+                        defer { try? file.close() }
+                        let data = try file.read(upToCount: maxBytes + 1) ?? Data()
+                        add(name: name, data: data, to: &batch)
+                    } catch {
+                        batch.errors.append("Couldn’t read \(name).")
+                    }
+                }
+            case .png(let data):
+                add(name: "screenshot.png", data: data, to: &batch)
+            }
+            return batch
+        }.value
+    }
+
+    private static func add(name: String, data: Data, to batch: inout Batch) {
+        if data.isEmpty {
+            batch.errors.append("\(name) is empty.")
+        } else if data.count > maxBytes {
+            batch.errors.append("\(name) exceeds 20 MB.")
+        } else {
+            batch.files.append((name, data))
         }
     }
 

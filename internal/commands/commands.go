@@ -146,7 +146,11 @@ func frontmatter(path string) map[string]string {
 		return out
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
+	return readFrontmatter(bufio.NewScanner(f))
+}
+
+func readFrontmatter(sc *bufio.Scanner) map[string]string {
+	out := map[string]string{}
 	if !sc.Scan() || strings.TrimSpace(sc.Text()) != "---" {
 		return out
 	}

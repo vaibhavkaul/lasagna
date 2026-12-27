@@ -165,13 +165,15 @@ final class AgentSelectionTests: XCTestCase {
         XCTAssertNil(WorkDisplayModes(defaults: defaults).terminal(for: "work"))
     }
 
-    func testAntigravitySettingsNamesItExperimentalOnce() {
+    func testAntigravityPickerNamesItExperimentalAndTerminalOnly() {
         for name in ["Antigravity", "Antigravity (Experimental)"] {
             let agent = AgentChoice(id: "agy", name: name, installed: true, signIn: "unknown", chat: false)
             XCTAssertTrue(agent.isExperimental)
             XCTAssertEqual(agent.settingsName, "Antigravity")
-            XCTAssertEqual(agent.pickerName, "Antigravity (experimental)")
+            XCTAssertEqual(agent.pickerName, "Antigravity (experimental, Terminal only)")
         }
+        XCTAssertEqual(AgentChoice.pickerName(for: "agy"), "Antigravity (experimental, Terminal only)")
+        XCTAssertEqual(AgentChoice.pickerName(for: "codex"), "Codex")
     }
 
     private func list(defaultAgent: String, installed: Set<String>) throws -> AgentList {

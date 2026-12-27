@@ -7,6 +7,11 @@ import XCTest
 private final class StubDaemon: URLProtocol {
     nonisolated(unsafe) static var status = 204
     nonisolated(unsafe) static var onSend: ((URLRequest) -> Void)?
+    nonisolated(unsafe) static var sendBody: String?
+    nonisolated(unsafe) static var commandsBody: String?
+    nonisolated(unsafe) static var onOutbox: ((URLRequest) -> (Int, String))?
+    nonisolated(unsafe) static var onInteraction: ((URLRequest) -> (Int, String))?
+    nonisolated(unsafe) static var onArtifact: ((URLRequest) -> (Int, String, String))?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -27,11 +32,27 @@ private final class StubDaemon: URLProtocol {
     }
 
     override func startLoading() {
-        if request.url?.path.hasSuffix("/send") == true { Self.onSend?(request) }
-        let code = Self.status
-        let resp = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!
+        let response: (Int, String?)
+        var headers: [String: String]?
+        if request.url?.pathComponents.contains("outbox") == true, let outbox = Self.onOutbox {
+            response = outbox(request)
+        } else if request.url?.path.hasSuffix("/interaction") == true, let interaction = Self.onInteraction {
+            response = interaction(request)
+        } else if request.url?.path.hasSuffix("/commands") == true, let commands = Self.commandsBody {
+            response = (200, commands)
+        } else if request.url?.pathComponents.contains("artifacts") == true, let artifact = Self.onArtifact {
+            let (status, body, mime) = artifact(request)
+            response = (status, body)
+            headers = ["Content-Type": mime]
+        } else {
+            if request.url?.path.hasSuffix("/send") == true { Self.onSend?(request) }
+            let status = Self.status
+            response = (status, Self.sendBody ?? (status >= 300 ? "this work has no running agent" : nil))
+        }
+        let (code, body) = response
+        let resp = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: headers)!
         client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
-        if code >= 300 { client?.urlProtocol(self, didLoad: Data("this work has no running agent".utf8)) }
+        if let body { client?.urlProtocol(self, didLoad: Data(body.utf8)) }
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
@@ -78,6 +99,20 @@ final class PendingSendTests: XCTestCase {
 
     /// A send that fails says so on the bubble; retry sends it again, and
     /// discard drops it.
+    func testReopenedChatRestoresOnlyCurrentQueueOnce() {
+        let work = Work(id: "test", summary: "Reopen", status: Status.running, agent: "codex",
+                        agentSessionId: "current", nativeChat: true)
+        let s = store(status: 200, work: work)
+        let slot = s.slot(work.id)
+        let message = ChatPage.QueuedMessage(id: "123", session: "current", text: "Check the build")
+        XCTAssertNil(slot.restoreNative(.init(id: "456", session: "old", text: "Different thread")))
+        XCTAssertNotNil(slot.restoreNative(message))
+        XCTAssertNil(slot.restoreNative(message))
+        XCTAssertEqual(slot.outbox.map(\.text), ["Check the build"])
+        XCTAssertEqual(slot.outbox.first?.nativeQueue, .queued("123"))
+        XCTAssertNil(slot.nativeRequest)
+    }
+
     func testFailedSendOffersRetry() {
         let s = store(status: 409)
         s.send("Run the billing tests", to: "a")
@@ -115,6 +150,7 @@ final class PendingSendTests: XCTestCase {
             XCTAssertEqual(body?["native_chat"] as? Bool, true)
             XCTAssertEqual(body?["enter"] as? Bool, true)
             XCTAssertEqual(body?["agent_session_id"] as? String, "session-1")
+            XCTAssertEqual(body?["queue_if_busy"] as? Bool, true)
             XCTAssertNil(body?["deliver"])
             XCTAssertEqual(body?["text"] as? String, "Run the test")
         }
@@ -135,6 +171,281 @@ final class PendingSendTests: XCTestCase {
             ChatItem(id: "session-1:4:0", kind: ChatKind.user, text: "Run the  test")
         ]))
         XCTAssertTrue(s.slot(work.id).outbox.isEmpty)
+    }
+
+    func testQueuedNativeSendCanBeCancelledWithoutReplacingNextDraft() throws {
+        let work = Work(id: "queue", summary: "Queue", status: Status.running, agent: "codex",
+                        agentSessionId: "first", nativeChat: true)
+        let s = store(status: 202, work: work)
+        let suite = "lasagna-cancel-send-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        s.drafts = Drafts(defaults: defaults)
+        StubDaemon.sendBody = #"{"queued":"ab12"}"#
+        StubDaemon.onOutbox = { request in
+            XCTAssertTrue(request.url?.path.hasSuffix("/works/queue/outbox/ab12") == true)
+            return request.httpMethod == "DELETE"
+                ? (200, #"{"state":"cancelled"}"#) : (200, #"{"state":"queued"}"#)
+        }
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            StubDaemon.sendBody = nil
+            StubDaemon.onOutbox = nil
+        }
+
+        s.sendNative("Queued first", to: work)
+        let slot = s.slot(work.id)
+        wait("queued") { slot.outbox.first?.nativeQueue == .queued("ab12") }
+        XCTAssertEqual(s.drafts.text(work.id), "")
+        XCTAssertEqual(slot.nativeSend, .sent(draft: "Queued first"))
+        let message = try XCTUnwrap(slot.outbox.first?.id)
+
+        s.drafts.set(work.id, "My next message")
+        s.cancelNativeSend(message, to: work.id)
+        wait("cancelled") { slot.outbox.isEmpty }
+        XCTAssertEqual(s.drafts.text(work.id), "My next message")
+    }
+
+    func testQueuedNativeSendWithMissingStatusHasNoRetry() throws {
+        let work = Work(id: "missing", summary: "Unknown status", status: Status.running, agent: "muse",
+                        agentSessionId: "first", nativeChat: true)
+        let s = store(status: 202, work: work)
+        let suite = "lasagna-missing-send-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        s.drafts = Drafts(defaults: defaults)
+        StubDaemon.sendBody = #"{"queued":"ab12"}"#
+        StubDaemon.onOutbox = { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            return (404, "no such queued message")
+        }
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            StubDaemon.sendBody = nil
+            StubDaemon.onOutbox = nil
+            StubDaemon.onSend = nil
+        }
+
+        s.sendNative("Check the test", to: work)
+        let slot = s.slot(work.id)
+        wait("unknown delivery") { slot.outbox.first?.nativeQueue == .unknown }
+        let message = try XCTUnwrap(slot.outbox.first?.id)
+        StubDaemon.onSend = { _ in XCTFail("Unknown native delivery must not resend") }
+        s.retrySend(message, to: work.id)
+        XCTAssertEqual(slot.outbox.first?.nativeQueue, .unknown)
+        s.receive(Event(type: .chat, id: work.id, items: [
+            ChatItem(id: "first:1:0", kind: ChatKind.user, text: "Check the test")
+        ]))
+        XCTAssertTrue(slot.outbox.isEmpty)
+    }
+
+    func testNativeFailureReceiptDistinguishesRejectionFromUncertainDelivery() {
+        XCTAssertTrue(NativeOutboxStatus(state: .failed, error: "The agent pane changed. This message was not sent.").failureAllowsRetry)
+        XCTAssertFalse(NativeOutboxStatus(state: .failed, error: "Delivery unconfirmed. Check Terminal before sending again.").failureAllowsRetry)
+        XCTAssertFalse(NativeOutboxStatus(state: .failed, error: "Offline queue expired. Check Chat before sending again.").failureAllowsRetry)
+        XCTAssertFalse(NativeOutboxStatus(state: .failed, error: nil).failureAllowsRetry)
+    }
+
+    func testNativeSlashMenuUsesOnlyDaemonCommands() {
+        let work = Work(id: "menu", summary: "Native commands", status: Status.running, agent: "codex", nativeChat: true)
+        let s = store(status: 204, work: work)
+        StubDaemon.commandsBody = #"[{"name":"statusline","description":"Edit the status line","interactive":true}]"#
+        defer { StubDaemon.commandsBody = nil }
+
+        XCTAssertTrue(s.slashCommands(for: work).isEmpty)
+        s.loadCommands(work.id)
+        wait("loaded native slash commands") { s.slashCommands(for: work).map(\.name) == ["statusline"] }
+    }
+
+    func testOfflineQueueAcceptsTextBeforeChatLoadsAndRestoresAfterReload() throws {
+        let work = Work(id: "node:w", summary: "Offline work", status: Status.running, node: "node",
+                        offline: true, agent: "muse", agentSessionId: "first", nativeChat: true, offlineQueueKey: "opaque")
+        let s = store(status: 202, work: work)
+        s.drafts = Drafts(defaults: try XCTUnwrap(UserDefaults(suiteName: "lasagna-offline-\(UUID())")))
+        let slot = s.slot(work.id)
+        s.mutate { $0.chats[work.id] = ChatThread(nativeSource: work.nativeChatSource) }
+        XCTAssertFalse(slot.nativeChatReady)
+        s.sendNative("/model", to: work)
+        XCTAssertNil(slot.nativeSend)
+        StubDaemon.sendBody = #"{"queued":"held"}"#
+        StubDaemon.onSend = { request in
+            let body = (try? JSONSerialization.jsonObject(with: StubDaemon.body(request))) as? [String: Any]
+            XCTAssertEqual(body?["text"] as? String, "Check the build")
+            XCTAssertEqual(body?["agent_session_id"] as? String, "first")
+            XCTAssertEqual(body?["queue_if_busy"] as? Bool, true)
+        }
+        StubDaemon.onOutbox = { request in
+            if request.url?.path.hasSuffix("/outbox") == true {
+                return (200, #"{"outbox":[{"id":"held","text":"Check the build","session":"first"}]}"#)
+            }
+            if request.httpMethod == "DELETE" { return (200, #"{"state":"cancelled"}"#) }
+            return (200, #"{"state":"queued"}"#)
+        }
+        defer {
+            StubDaemon.sendBody = nil
+            StubDaemon.onSend = nil
+            StubDaemon.onOutbox = nil
+        }
+
+        s.sendNative("Check the build", to: work)
+        wait("held offline") { slot.outbox.first?.nativeQueue == .queued("held") }
+        XCTAssertEqual(s.drafts.text(work.id), "")
+        slot.outbox.removeAll()
+        Task { await s.loadChat(work.id) }
+        wait("outbox restored without remote chat") { slot.outbox.first?.nativeQueue == .queued("held") }
+        s.cancelNativeSend(try XCTUnwrap(slot.outbox.first?.id), to: work.id)
+        wait("offline cancellation") { slot.outbox.isEmpty }
+
+        var oldDaemon = work
+        oldDaemon.offlineQueueKey = nil
+        XCTAssertFalse(oldDaemon.canQueueOffline("Check the build"))
+    }
+
+    func testStopUsesTheTurnSeenAtConfirmation() throws {
+        let work = Work(id: "stop", summary: "Stop active turn", status: Status.running,
+                        agent: "muse", agentSessionId: "first", nativeChat: true)
+        let s = store(status: 200, work: work)
+        let monitor = s.slot(work.id).nativeInteraction
+        let observer = UUID()
+        let working = #"{"state":"working","seen":"first-turn","actions":[{"key":"interrupt","label":"Stop turn"}]}"#
+        StubDaemon.onInteraction = { request in
+            if request.httpMethod == "GET" { return (200, working) }
+            let body = (try? JSONSerialization.jsonObject(with: StubDaemon.body(request))) as? [String: String]
+            XCTAssertEqual(body, ["seen": "first-turn", "action": "interrupt"])
+            return (200, #"{"state":"done"}"#)
+        }
+        defer {
+            monitor.stopObserving(observer)
+            StubDaemon.onInteraction = nil
+        }
+
+        monitor.observe(observer) { try await s.client.interaction(work.id) }
+        wait("working turn") { monitor.snapshot?.interruptReply != nil }
+        XCTAssertFalse(try XCTUnwrap(monitor.snapshot).hasContent, "Stop belongs in the composer")
+        let stop = try XCTUnwrap(monitor.snapshot?.interruptReply)
+        Task { await monitor.answer(stop, workID: work.id, client: s.client) }
+        wait("stopped turn") { monitor.snapshot?.state == "done" }
+        StubDaemon.onInteraction = { request in
+            XCTAssertEqual(request.httpMethod, "GET", "stale Stop is not resubmitted")
+            return (200, #"{"state":"done"}"#)
+        }
+        Task { await monitor.answer(stop, workID: work.id, client: s.client) }
+        wait("stale confirmation explained") { monitor.error?.contains("active turn changed") == true }
+    }
+
+    func testArtifactPreviewAndDownloadUseAuthenticatedWorkRoute() async throws {
+        let s = store(status: 404)
+        let id = String(repeating: "a", count: 32)
+        let wire = #"{"id":"item","kind":"assistant","artifacts":[{"id":"\#(id)","name":"result.png","content_type":"image/png","size":4}]}"#
+        let item = try JSON.decoder.decode(ChatItem.self, from: Data(wire.utf8))
+        let artifact = try XCTUnwrap(item.artifacts?.first)
+        XCTAssertTrue(artifact.canPreview)
+        StubDaemon.onArtifact = { request in
+            XCTAssertEqual(request.url?.path, "/works/test/artifacts/" + id)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer sample")
+            XCTAssertEqual(request.httpMethod, "GET")
+            return request.url?.query == "download=1" ? (200, "file", "application/octet-stream") : (200, "test", "image/png")
+        }
+        defer { StubDaemon.onArtifact = nil }
+        let preview = try await s.client.chatArtifact(artifact, workID: "test", download: false)
+        XCTAssertEqual(preview, Data("test".utf8))
+        let download = try await s.client.chatArtifact(artifact, workID: "test", download: true)
+        XCTAssertEqual(download, Data("file".utf8))
+        var untrusted = artifact
+        untrusted.contentType = "image/svg+xml"
+        XCTAssertFalse(untrusted.canPreview)
+        untrusted.id = "../" + id
+        XCTAssertFalse(untrusted.canFetch)
+    }
+
+    func testNativeSlashCommandKeepsFailedDraftAndStaysInChat() throws {
+        let work = Work(id: "command-\(UUID())", summary: "Native command", status: Status.running, agent: "codex",
+                        agentSessionId: "first", nativeChat: true)
+        let other = Work(id: "other", summary: "Another work", status: Status.idle)
+        let s = store(status: 409, work: work)
+        s.receive(Event(type: .created, work: other))
+        let suite = "lasagna-terminal-command-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        s.drafts = Drafts(defaults: defaults)
+        StubDaemon.onSend = { request in
+            let body = (try? JSONSerialization.jsonObject(with: StubDaemon.body(request))) as? [String: Any]
+            XCTAssertEqual(body?["text"] as? String, "/model")
+            XCTAssertEqual(body?["native_chat"] as? Bool, true)
+            XCTAssertNotEqual(body?["queue_if_busy"] as? Bool, true)
+        }
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            StubDaemon.sendBody = nil
+            StubDaemon.onSend = nil
+        }
+
+        let slot = s.slot(work.id)
+        s.selectedID = work.id
+        s.sendNative("/model", to: work)
+        wait("command rejected") { slot.nativeSend == .failed("this work has no running agent") }
+        XCTAssertEqual(s.drafts.text(work.id), "/model")
+        XCTAssertFalse(s.main.showsTerminal(for: work))
+
+        StubDaemon.status = 200
+        StubDaemon.sendBody = #"{"terminal":true}"#
+        s.sendNative("/model", to: work)
+        s.selectedID = other.id
+        wait("command accepted after switching") { slot.nativeSend == .sent(draft: "/model") }
+        XCTAssertEqual(s.drafts.text(work.id), "")
+        XCTAssertTrue(slot.outbox.isEmpty)
+        XCTAssertFalse(s.main.showsTerminal(for: work))
+
+        s.popouts = [work.id]
+        let popout = WorkPane(popout: work.id, modes: WorkDisplayModes())
+        s.popoutPanes[work.id] = popout
+        s.sendNative("/model", to: work)
+        wait("visible pop-out sends the command") { slot.nativeSend == .sent(draft: "/model") }
+        XCTAssertFalse(popout.showsTerminal(for: work))
+        XCTAssertFalse(s.main.showsTerminal(for: work))
+        XCTAssertTrue(slot.outbox.isEmpty)
+    }
+
+    func testInteractionRefreshesAfterStaleAnswerAndStopsWithLastView() throws {
+        let work = Work(id: "interaction", summary: "Model picker", status: Status.running,
+                        agent: "codex", nativeChat: true)
+        let s = store(status: 200, work: work)
+        let monitor = s.slot(work.id).nativeInteraction
+        let first = UUID(), second = UUID()
+        var reads = 0
+        let fetch = {
+            reads += 1
+            return try await s.client.interaction(work.id)
+        }
+        StubDaemon.onInteraction = { request in
+            XCTAssertEqual(request.url?.path, "/works/interaction/interaction")
+            if request.httpMethod == "GET" {
+                return (200, #"{"state":"waiting","kind":"picker","seen":"first","actions":[{"key":"1","label":"Balanced"}]}"#)
+            }
+            XCTAssertEqual(request.httpMethod, "POST")
+            let body = (try? JSONSerialization.jsonObject(with: StubDaemon.body(request))) as? [String: String]
+            XCTAssertEqual(body, ["seen": "first", "action": "1"])
+            return (409, "prompt changed")
+        }
+        defer {
+            monitor.stopObserving(first)
+            monitor.stopObserving(second)
+            StubDaemon.onInteraction = nil
+        }
+        monitor.observe(first, fetch: fetch)
+        monitor.observe(second, fetch: fetch)
+        wait("unlinked Codex exposes its picker") { monitor.snapshot?.seen == "first" }
+        XCTAssertEqual(reads, 1, "both views share a poller")
+
+        monitor.stopObserving(first)
+        let reply = try XCTUnwrap(monitor.snapshot?.reply(action: "1"))
+        Task { await monitor.answer(reply, workID: work.id, client: s.client) }
+        wait("refetched after the stale reply") {
+            monitor.error?.contains("prompt changed") == true && reads == 2 && monitor.snapshot?.seen == "first"
+        }
+
+        monitor.stopObserving(second)
+        XCTAssertNil(monitor.snapshot)
+        monitor.commandSent()
+        RunLoop.main.run(until: Date().addingTimeInterval(1.1))
+        XCTAssertEqual(reads, 2, "no polling after the last chat closes")
     }
 
     func testNativeEchoBeforeAcknowledgementAndReplay() throws {
@@ -168,6 +479,27 @@ final class PendingSendTests: XCTestCase {
         s.receive(Event(type: .updated, work: work))
         XCTAssertTrue(slot.outbox.isEmpty)
         XCTAssertNil(slot.nativeSend)
+    }
+
+    func testUnlinkedCodexConversationPreservesFirstSendWithoutWorkingLine() {
+        var work = Work(id: "unlinked", summary: "First Codex conversation", status: Status.running,
+                        agent: "codex", activity: "active", nativeChat: true)
+        let s = store(status: 204, work: work)
+        let slot = s.slot(work.id)
+        slot.enqueueNative(OutgoingMessage(text: "Run the test"))
+
+        XCTAssertTrue(work.isWaitingForCodexConversation)
+        XCTAssertTrue(slot.nativeChatReady)
+        XCTAssertFalse(slot.thread.showsWorking(for: work))
+
+        work.agentSessionId = "first"
+        s.receive(Event(type: .updated, work: work))
+        XCTAssertFalse(work.isWaitingForCodexConversation)
+        XCTAssertFalse(slot.thread.loaded)
+        XCTAssertEqual(slot.outbox.map(\.text), ["Run the test"])
+
+        s.mutate { $0.chats[work.id] = ChatThread(loaded: true, nativeSource: work.nativeChatSource) }
+        XCTAssertTrue(slot.thread.showsWorking(for: work))
     }
 
     func testNativeWorkingLineFollowsSessionIncludingEmptyUpdates() throws {

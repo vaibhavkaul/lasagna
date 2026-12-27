@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -53,11 +54,15 @@ func originOf(path string) string {
 
 // repoFor is the repo name on this machine, cloned from origin into the
 // code folder when this machine doesn't have it yet (cloned says so).
-func (s *Server) repoFor(name, origin string) (repo setup.Repo, cloned bool, err error) {
+func (s *Server) repoFor(name, origin string) (setup.Repo, bool, error) {
+	return s.repoForWithTools(name, origin, true)
+}
+
+func (s *Server) repoForWithTools(name, origin string, setupTools bool) (repo setup.Repo, cloned bool, err error) {
 	if r, ok := s.config().Repo(name); ok {
 		return r, false, nil
 	}
-	if !safeRepo.MatchString(name) {
+	if !safeRepo.MatchString(name) || !workdirRepoName(name) {
 		return setup.Repo{}, false, badRequestf("%q isn't a repo name Lasagna can clone", name)
 	}
 	if origin == "" {
@@ -67,31 +72,63 @@ func (s *Server) repoFor(name, origin string) (repo setup.Repo, cloned bool, err
 	if code == "" {
 		return setup.Repo{}, false, badRequestf("%s needs the %s repo, but it has no code folder to clone it into: set Where your code lives in Your Lasagna on %s first", MachineName(), name, MachineName())
 	}
+	code, err = existingCodeFolder(code)
+	if err != nil {
+		return setup.Repo{}, false, err
+	}
 	dest := filepath.Join(code, name)
-	if st, err := os.Stat(filepath.Join(dest, ".git")); err != nil || !st.IsDir() {
-		if _, err := os.Stat(dest); err == nil {
+	err = os.Mkdir(dest, 0o755)
+	switch {
+	case errors.Is(err, os.ErrExist):
+		if !workdirMainCheckout(dest) || !sameCloneOrigin(originOf(dest), origin) {
 			return setup.Repo{}, false, badRequestf("%s is in the way of cloning %s there", dest, name)
 		}
+	case err != nil:
+		return setup.Repo{}, false, fmt.Errorf("reserving the clone folder %s: %w", dest, err)
+	default:
 		url := origin
+		var args []string
 		if exec.Command("gh", "auth", "status").Run() == nil {
+			if !setupTools && strings.HasPrefix(origin, "https://github.com/") {
+				args = append(args, "-c", "credential.https://github.com.helper=!gh auth git-credential")
+			}
 			url = httpsOrigin(origin)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), cloneTimeout)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "git", "clone", "--quiet", url, dest)
+		args = append(args, "clone", "--quiet", "--", url, dest)
+		cmd := exec.CommandContext(ctx, "git", args...)
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 		if out, err := cmd.CombinedOutput(); err != nil {
-			_ = os.RemoveAll(dest)
+			// Only remove the empty reservation. Git cleans up its own files.
+			_ = os.Remove(dest)
 			return setup.Repo{}, false, badRequestf("cloning %s on %s failed: %s. If it can't reach the repo, sign it in to GitHub (gh auth login)", name, MachineName(), tail(string(out), 3))
 		}
 		cloned = true
 	}
-	installTools(dest)
+	if setupTools {
+		installTools(dest)
+	}
 	err = s.updateConfig(true, func(c *setup.Config) error {
 		repo = learnRepo(c, dest)
 		return nil
 	})
 	return repo, cloned, err
+}
+
+// sameCloneOrigin recognizes the SSH and HTTPS aliases used when cloning.
+func sameCloneOrigin(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	a, b = httpsOrigin(a), httpsOrigin(b)
+	if strings.HasPrefix(a, "https://") && strings.HasPrefix(b, "https://") {
+		a, b = strings.TrimSuffix(a, ".git"), strings.TrimSuffix(b, ".git")
+	}
+	if strings.HasPrefix(a, "https://github.com/") && strings.HasPrefix(b, "https://github.com/") {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 // installTools trusts a repo's mise config and installs the tools it

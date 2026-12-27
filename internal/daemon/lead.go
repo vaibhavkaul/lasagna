@@ -42,11 +42,11 @@ func (d claudeDriver) Launch(_ context.Context, l agents.LaunchContext) (agents.
 	if err != nil {
 		return agents.Command{}, err
 	}
-	dir := s.config().Workdir
+	dir := expandHome(s.config().Workdir)
 	if w.Plain {
 		dir = ""
 	}
-	flags, err := s.claudeFlags(w, dir)
+	flags, err := s.claudeFlags(w, dir, l.TerminalMode)
 	if err != nil {
 		return agents.Command{}, err
 	}
@@ -65,7 +65,7 @@ func (d claudeDriver) Launch(_ context.Context, l agents.LaunchContext) (agents.
 		path = work.ClaudeConfigPath()
 	}
 	if l.TrustedFolder != "" {
-		if err := work.PreTrust(path, w.Folder); err != nil {
+		if err := work.PreTrust(path, l.TrustedFolder); err != nil {
 			return agents.Command{}, fmt.Errorf("pre-trusting %s for Claude: %w", w.Folder, err)
 		}
 	}
@@ -171,7 +171,7 @@ func (s *Server) trustedFolder(w api.Work) string {
 	return canonical
 }
 
-func (s *Server) leadCommand(w api.Work, legacy, prompt string) (string, []string, error) {
+func (s *Server) leadCommand(w api.Work, legacy, prompt, mode string) (string, []string, error) {
 	if !terminalAgent(w.Agent) && !isClaude(legacy) {
 		return legacy, []string{agents.WorkEnv + "=" + w.ID, agents.HookSocketEnv + "=" + s.HookSocket}, nil
 	}
@@ -183,7 +183,12 @@ func (s *Server) leadCommand(w api.Work, legacy, prompt string) (string, []strin
 	if exe == "" {
 		exe, _ = os.Executable()
 	}
-	l := agents.LaunchContext{TrustedFolder: s.trustedFolder(w), WorkID: w.ID, Folder: w.Folder, Prompt: prompt, LasagnaExecutable: exe, HookSocket: s.HookSocket, LaunchID: rand.Text()}
+	l := agents.LaunchContext{TerminalMode: mode, TrustedFolder: s.trustedFolder(w), WorkID: w.ID, Folder: w.Folder, Prompt: prompt, LasagnaExecutable: exe, HookSocket: s.HookSocket, LaunchID: rand.Text()}
+	// Use the same physical path for agent configuration and trust even
+	// when the state directory itself is reached through a symlink.
+	if l.TrustedFolder != "" {
+		l.Folder = l.TrustedFolder
+	}
 	var cmd agents.Command
 	var err error
 	if terminalAgent(w.Agent) {
@@ -209,6 +214,10 @@ func (s *Server) leadCommand(w api.Work, legacy, prompt string) (string, []strin
 	}
 	for _, arg := range cmd.Args {
 		command += " " + shell.Quote(arg)
+	}
+	if w.Agent == string(agents.Codex) {
+		// Recovery inspects writable rollout files owned by the tmux pane PID.
+		command = "exec " + command
 	}
 	if w.Agent == string(agents.Muse) && runtime.GOOS == "darwin" {
 		command = museZshCommand(w.Folder, command)

@@ -51,9 +51,12 @@ func useMode(m string) string {
 	return api.UseDeveloper
 }
 
-// defaultUseFolder is where works without repos start unless the user
-// picked somewhere else.
-func defaultUseFolder() string {
+// The save location follows the code folder in Developer mode unless
+// explicitly overridden. This is separate from the agent's scratch space.
+func defaultUseFolder(cfg setup.Config) string {
+	if code := expandHome(cfg.Workdir); useMode(cfg.Use.Mode) == api.UseDeveloper && code != "" {
+		return filepath.Clean(code)
+	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, "Documents", "Lasagna")
 }
@@ -70,11 +73,11 @@ func useOf(cfg setup.Config) api.Use {
 			*p, custom = v, true
 		}
 	}
-	folder := u.Folder
+	folder := expandHome(u.Folder)
 	if folder == "" {
-		folder = defaultUseFolder()
+		folder = defaultUseFolder(cfg)
 	}
-	out := api.Use{Mode: mode, Show: show, Custom: custom, Folder: folder, Kinds: useKinds[mode], CodeFolder: cfg.Workdir}
+	out := api.Use{Mode: mode, Show: show, Custom: custom, Folder: folder, FolderOverride: u.Folder != "", Kinds: useKinds[mode], CodeFolder: cfg.Workdir}
 	if cfg.Workdir == "" {
 		out.CodeSuggest = suggestCodeFolder()
 	}
@@ -128,8 +131,8 @@ func applyUse(cfg *setup.Config, req api.SetUse) error {
 		if f != "" && !filepath.IsAbs(f) {
 			return badRequestf("the folder %q needs a full path", f)
 		}
-		if f == defaultUseFolder() {
-			f = ""
+		if f != "" {
+			f = filepath.Clean(f)
 		}
 		u.Folder = f
 	}
@@ -172,6 +175,58 @@ func (s *Server) SetUse(req api.SetUse) (api.Use, error) {
 	return u, nil
 }
 
+// newOutputFolder uses the work's configured destination for its first save.
+// A code folder selected in settings must still exist. Users can create a new
+// folder by entering an explicit output override.
+func (s *Server) newOutputFolder(summary string) (string, error) {
+	cfg, err := setup.Load(s.StateDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("could not read the configured output location: %w", err)
+	}
+	root := useOf(cfg).Folder
+	if cfg.Use.Folder == "" && useMode(cfg.Use.Mode) == api.UseDeveloper && cfg.Workdir != "" {
+		var err error
+		root, err = existingCodeFolder(cfg.Workdir)
+		if err != nil {
+			return "", err
+		}
+	}
+	if !filepath.IsAbs(root) {
+		return "", badRequestf("the output folder %q needs a full path", root)
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return "", err
+	}
+	dir, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	scratch, err := filepath.EvalSymlinks(filepath.Join(s.StateDir, "work"))
+	if err != nil {
+		return "", err
+	}
+	if rel, err := filepath.Rel(scratch, dir); err == nil && filepath.IsLocal(rel) {
+		return "", badRequestf("the output folder %s is inside Lasagna's scratch space; choose another folder in Settings", root)
+	}
+	return plainFolder(root, summary)
+}
+
+// existingCodeFolder validates a configured path at the point of use.
+func existingCodeFolder(setting string) (string, error) {
+	dir := expandHome(setting)
+	if !filepath.IsAbs(dir) {
+		return "", badRequestf("the code folder %q needs a full path", dir)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return "", fmt.Errorf("opening the code folder %s: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return "", badRequestf("the code folder %s is not a directory", dir)
+	}
+	return filepath.Clean(dir), nil
+}
+
 // plainFolder makes a folder named for summary inside root, numbered when
 // the name is taken (new-work, new-work-2).
 func plainFolder(root, summary string) (string, error) {
@@ -179,14 +234,16 @@ func plainFolder(root, summary string) (string, error) {
 	if name == "" {
 		name = work.Slug(work.BlankSummary, 40)
 	}
+	// Reserve a fresh directory even if a repo, symlink or another process
+	// takes this name between requests.
 	dir := filepath.Join(root, name)
 	for i := 2; ; i++ {
-		if _, err := os.Stat(dir); os.IsNotExist(err) {
-			break
+		err := os.Mkdir(dir, 0755)
+		if !os.IsExist(err) {
+			return dir, err
 		}
 		dir = filepath.Join(root, fmt.Sprintf("%s-%d", name, i))
 	}
-	return dir, os.MkdirAll(dir, 0o755)
 }
 
 // OutputFolder is a work's output folder: where it saves what the
@@ -217,7 +274,7 @@ func (s *Server) OutputFolder(id string, req api.OutputFolder) (api.Work, error)
 			return api.Work{}, err
 		}
 	}
-	dir, err := plainFolder(s.Use().Folder, name)
+	dir, err := s.newOutputFolder(name)
 	if err == nil {
 		err = s.Store.SetOutput(id, dir)
 	}
@@ -228,8 +285,15 @@ func (s *Server) OutputFolder(id string, req api.OutputFolder) (api.Work, error)
 	return s.changed(id)
 }
 
-// lasagnaFiles are the files Lasagna writes into a work's folder.
-var lasagnaFiles = []string{"CLAUDE.md", work.HelpersNote, work.MovedNote, work.ReviewersNote, work.PairNote, noHelpers}
+// lasagnaFiles are the files Lasagna writes into this work's folder.
+func lasagnaFiles(w api.Work) []string {
+	return []string{work.InstructionsFile(w), work.HelpersNote, work.MovedNote, work.ReviewersNote, work.PairNote, noHelpers}
+}
+
+func (s *Server) isScratchFolder(folder string) bool {
+	rel, err := filepath.Rel(filepath.Join(s.StateDir, "work"), folder)
+	return err == nil && rel != "." && filepath.IsLocal(rel)
+}
 
 // removeFolder takes a work's folder away. Only folders in Lasagna's own
 // state go whole; any other (a repo-less work's from before output folders,
@@ -239,14 +303,88 @@ func (s *Server) removeFolder(w api.Work) error {
 	if w.Folder == "" {
 		return nil
 	}
-	if rel, err := filepath.Rel(filepath.Join(s.StateDir, "work"), w.Folder); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+	if s.isScratchFolder(w.Folder) {
 		return os.RemoveAll(w.Folder)
 	}
-	for _, f := range lasagnaFiles {
+	for _, f := range lasagnaFiles(w) {
 		_ = os.Remove(filepath.Join(w.Folder, f))
 	}
 	_ = os.Remove(w.Folder)
 	return nil
+}
+
+// projectDotfile reports which hidden files can be kept like ordinary
+// project output. Unknown hidden files may hold credentials.
+func projectDotfile(entry os.DirEntry) bool {
+	if !entry.Type().IsRegular() {
+		return false
+	}
+	switch entry.Name() {
+	case ".editorconfig", ".gitattributes", ".gitignore":
+		return true
+	}
+	return false
+}
+
+// checkScratchDotfiles keeps private files in the open work until the user
+// can move them. Agent support directories can be removed if they only
+// contain the expected generated files.
+func (s *Server) checkScratchDotfiles(w api.Work) error {
+	if !s.isScratchFolder(w.Folder) {
+		return nil
+	}
+	entries, err := os.ReadDir(w.Folder)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, ".") || projectDotfile(entry) ||
+			(name == ".DS_Store" && entry.Type().IsRegular()) {
+			continue
+		}
+		path := filepath.Join(w.Folder, name)
+		if entry.IsDir() {
+			var files []string
+			switch {
+			case w.Agent == "codex" && name == ".codex", w.Agent == "muse" && name == ".muse":
+				files = []string{"hooks.json"}
+			case w.Agent == "agy" && name == ".agents":
+				files = []string{"hooks.json", "mcp_config.json", "rules/lasagna-mcp.md"}
+			}
+			if len(files) > 0 {
+				if err := checkAgentSupportDir(path, files); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		return privateScratchFile(path)
+	}
+	return nil
+}
+
+func checkAgentSupportDir(dir string, files []string) error {
+	return filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || path == dir {
+			return err
+		}
+		for _, file := range files {
+			full := filepath.Join(dir, file)
+			if (entry.IsDir() && path == filepath.Dir(full)) ||
+				(entry.Type().IsRegular() && path == full) {
+				return nil
+			}
+		}
+		return privateScratchFile(path)
+	})
+}
+
+func privateScratchFile(path string) error {
+	return badRequestf("move or remove the private scratch item at %s before completing this work", path)
 }
 
 // userFile is one of a work's files the user may keep: where it is,
@@ -289,7 +427,7 @@ func (s *Server) userFiles(w api.Work) []userFile {
 		files = append(files, f)
 	}
 	own := map[string]bool{}
-	for _, f := range lasagnaFiles {
+	for _, f := range lasagnaFiles(w) {
 		own[f] = true
 	}
 	for _, r := range w.Repos {
@@ -309,7 +447,7 @@ func (s *Server) userFiles(w api.Work) []userFile {
 	entries, _ := os.ReadDir(w.Folder)
 	for _, e := range entries {
 		switch {
-		case own[e.Name()] || strings.HasPrefix(e.Name(), "."):
+		case own[e.Name()] || (strings.HasPrefix(e.Name(), ".") && !projectDotfile(e)):
 		case e.Name() == "attachments" && e.IsDir():
 			dir := filepath.Join(w.Folder, "attachments")
 			inner, _ := os.ReadDir(dir)
@@ -362,7 +500,7 @@ func (s *Server) keepFiles(w *api.Work, trash []string) (trashErr, err error) {
 			continue
 		}
 		if w.Output == "" {
-			dir, err := plainFolder(s.Use().Folder, w.Summary)
+			dir, err := s.newOutputFolder(w.Summary)
 			if err != nil {
 				return nil, err
 			}
@@ -371,7 +509,13 @@ func (s *Server) keepFiles(w *api.Work, trash []string) (trashErr, err error) {
 			}
 			w.Output = dir
 		}
-		if err := os.Rename(f.path, filepath.Join(w.Output, f.Name)); err != nil {
+		dest := filepath.Join(w.Output, f.Name)
+		if _, err := os.Lstat(dest); err == nil {
+			return nil, fmt.Errorf("keeping %s: a file already exists at %s", f.Name, dest)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("keeping %s: %w", f.Name, err)
+		}
+		if err := os.Rename(f.path, dest); err != nil {
 			return nil, fmt.Errorf("keeping %s: %w", f.Name, err)
 		}
 	}

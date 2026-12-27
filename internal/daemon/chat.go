@@ -24,6 +24,7 @@ import (
 
 // chatLog is how far a work's transcript has been read.
 type chatLog struct {
+	panel  interactionState
 	native *nativeLog
 	mu     sync.Mutex
 	path   string
@@ -189,7 +190,7 @@ func (s *Server) chatNews(id string) {
 	if fresh && len(changed) > freshTail {
 		changed = changed[len(changed)-freshTail:]
 	}
-	s.emit(api.Event{Type: "chat", ID: id, Items: s.markRoutes(id, changed)})
+	s.emit(api.Event{Type: "chat", ID: id, Items: chatArtifacts(w, s.markRoutes(id, changed))})
 }
 
 // chatLate is how long after a hook the transcript is read again: Claude
@@ -278,7 +279,12 @@ func (s *Server) chatHandler(w http.ResponseWriter, r *http.Request) {
 		limit = min(n, 1000)
 	}
 	if hasNativeChat(wk.Agent) {
-		page, err := s.nativePage(wk, r.URL.Query().Get("after"), limit)
+		after := r.URL.Query().Get("after")
+		page, err := s.nativePage(wk, after, limit)
+		if err == nil && after == "" && wk.AgentSessionID != "" {
+			w.Header().Set("Cache-Control", "no-store")
+			page.Outbox, err = s.Store.NativePending(wk)
+		}
 		reply(w, http.StatusOK, page, err)
 		return
 	}
@@ -293,9 +299,11 @@ func (s *Server) chatHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(changed) > 0 && !fresh {
 		// Read here first: the other clients hear of it too.
-		s.emit(api.Event{Type: "chat", ID: wk.ID, Items: s.markRoutes(wk.ID, changed)})
+		s.emit(api.Event{Type: "chat", ID: wk.ID, Items: chatArtifacts(wk, s.markRoutes(wk.ID, changed))})
 	}
-	writeJSON(w, http.StatusOK, chat.Page(s.withApprovals(wk.ID, s.withPairItems(wk.ID, s.withPreReviews(wk.ID, s.withRuns(wk.ID, s.markRoutes(wk.ID, all))))), r.URL.Query().Get("after"), limit))
+	page := chat.Page(s.withApprovals(wk.ID, s.withPairItems(wk.ID, s.withPreReviews(wk.ID, s.withRuns(wk.ID, s.markRoutes(wk.ID, all))))), r.URL.Query().Get("after"), limit)
+	page.Items = chatArtifacts(wk, page.Items)
+	writeJSON(w, http.StatusOK, page)
 }
 
 // modeHandler is GET /works/{id}/mode: the model the agent last answered

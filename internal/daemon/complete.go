@@ -62,9 +62,15 @@ func (s *Server) complete(id string, discard bool, trash []string) (_ api.Work, 
 	if len(unsaved) > 0 && !discard {
 		return w, unsaved, nil, ErrUnsaved
 	}
+	if err := s.checkScratchDotfiles(w); err != nil {
+		return w, nil, nil, err
+	}
 	// Anything the agent still waits on is answered no.
 	s.dropApprovals(id)
 	if _, err := s.Tmux.Run("kill-session", "-t", "="+w.Session); err != nil && !strings.Contains(err.Error(), "can't find") && !tmux.NoServer(err) {
+		return w, nil, nil, err
+	}
+	if trashErr, err = s.keepFiles(&w, trash); err != nil {
 		return w, nil, nil, err
 	}
 	for _, r := range w.Repos {
@@ -81,9 +87,6 @@ func (s *Server) complete(id string, discard bool, trash []string) (_ api.Work, 
 		// The branch's commits are on a remote or another branch (or are
 		// being discarded), so -D loses nothing that wasn't chosen.
 		_ = exec.Command("git", "-C", r.Path, "branch", "-D", r.Branch).Run()
-	}
-	if trashErr, err = s.keepFiles(&w, trash); err != nil {
-		return w, nil, nil, err
 	}
 	if err := s.removeFolder(w); err != nil {
 		return w, nil, trashErr, err

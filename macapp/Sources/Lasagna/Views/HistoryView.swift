@@ -363,9 +363,14 @@ private struct CompletedConversation: View {
             }
             LazyVStack(alignment: .leading, spacing: 16) {
                 ForEach(items) { item in
-                    message(item)
+                    VStack(alignment: .leading, spacing: 8) {
+                        message(item)
+                        ChatArtifacts(artifacts: item.artifacts)
+                    }
                 }
             }
+            .environment(\.chatArtifactWorkID, work.id)
+            .environment(\.openURL, store.chatOpenURL(work.id))
         }
         .task(id: request) { await load() }
     }
@@ -381,7 +386,7 @@ private struct CompletedConversation: View {
         case ChatKind.assistant:
             AssistantMessage(item: item)
         case ChatKind.tools:
-            ToolGroup(item: item)
+            ToolGroup(item: item, native: work.agentID == "codex" || work.agentID == "muse")
         case ChatKind.question:
             record(item.prompt.nonEmpty ?? "Question", details: item.options ?? [])
         case ChatKind.note:

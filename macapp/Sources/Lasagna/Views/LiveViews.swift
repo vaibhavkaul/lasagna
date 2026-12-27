@@ -119,21 +119,34 @@ struct CallRow: View {
     let call: ChatCall
     @Environment(\.buildBoxName) private var boxName
     @State private var hovering = false
+    @State private var open = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            header
+            if open {
+                ChatCallDetails(call: call)
+                    .padding(.leading, 20)
+            }
+        }
+    }
+
+    private var header: some View {
         let box = call.ranOn(boxName)
         let onBox = call.tool == "Bash" ? BoxCommand.inner(call.summary) : nil
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: call.isRunning ? "circle.dotted" : call.ok ? "checkmark" : "xmark")
+        let outcome = call.outcome
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: outcome.symbol)
                 .font(.ui(size: 10, weight: .bold))
-                .foregroundStyle(call.isRunning ? Palette.muted : call.ok ? Palette.success : Palette.danger)
+                .foregroundStyle(outcome.color)
                 .frame(width: 12)
+                .accessibilityLabel(outcome.label)
             Text(ToolName.pretty(call.tool))
                 .font(.ui(size: 12, weight: .medium))
                 .foregroundStyle(Palette.text2)
             Text(onBox ?? call.summary)
                 .font(Theme.mono)
-                .lineLimit(1)
+                .lineLimit(open ? nil : 1)
                 .truncationMode(.middle)
                 .foregroundStyle(Palette.muted)
                 .textSelection(.enabled)
@@ -145,6 +158,19 @@ struct CallRow: View {
                 Elapsed(since: at).font(.ui(size: 12)).foregroundStyle(Palette.faint)
             }
             Spacer(minLength: 0)
+            if ChatCallDetails.hasDetails(call) {
+                Button { open.toggle() } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.ui(size: 10, weight: .semibold))
+                        .foregroundStyle(Palette.muted)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(open ? "Hide tool details" : "Show tool details")
+                .accessibilityLabel(open ? "Hide tool details" : "Show tool details")
+            }
             let input = onBox ?? call.summary
             if !input.isEmpty {
                 CopyButton(text: input, help: call.tool == "Bash" ? "Copy command" : "Copy input")
@@ -153,6 +179,77 @@ struct CallRow: View {
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+    }
+}
+
+private extension ChatCall.Outcome {
+    var symbol: String {
+        switch self {
+        case .running: "circle.dotted"
+        case .succeeded: "checkmark"
+        case .failed: "xmark"
+        case .exitStatusUnavailable: "minus"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .succeeded: Palette.success
+        case .failed: Palette.danger
+        case .running, .exitStatusUnavailable: Palette.muted
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .running: "Running"
+        case .succeeded: "Succeeded"
+        case .failed: "Failed"
+        case .exitStatusUnavailable: "Exit status unavailable"
+        }
+    }
+}
+
+struct ChatCallDetails: View {
+    let call: ChatCall
+
+    static func hasDetails(_ call: ChatCall) -> Bool {
+        call.background == true || call.exitCode != nil || call.detail.nonEmpty != nil
+            || (call.path.nonEmpty != nil && call.path != call.summary) || !call.webLinks.isEmpty
+            || call.artifacts?.contains(where: \.canFetch) == true
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if call.background == true {
+                Label("Background command", systemImage: "terminal")
+                    .font(Theme.meta)
+                    .foregroundStyle(Palette.muted)
+            }
+            if let code = call.exitCode {
+                Text("Exit code \(code)")
+                    .font(Theme.meta.monospacedDigit())
+                    .foregroundStyle(code == 0 ? Palette.success : Palette.danger)
+                    .textSelection(.enabled)
+            }
+            if let path = call.path.nonEmpty, path != call.summary {
+                Text(path).font(Theme.mono).foregroundStyle(Palette.muted).textSelection(.enabled)
+            }
+            if let detail = call.detail.nonEmpty {
+                InteractionText(text: detail)
+            }
+            ForEach(call.webLinks, id: \.self) { url in
+                SwiftUI.Link(destination: url) {
+                    Label(url.absoluteString, systemImage: "arrow.up.right")
+                        .font(Theme.meta)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .foregroundStyle(Palette.primary)
+                .help(url.absoluteString)
+            }
+            ChatArtifacts(artifacts: call.artifacts)
+        }
     }
 }
 
@@ -197,6 +294,11 @@ struct SubagentGroup: View {
                 HStack(spacing: 6) {
                     if running {
                         ProgressView().controlSize(.mini).scaleEffect(0.7)
+                    } else if call.outcome == .failed {
+                        Image(systemName: "xmark.circle")
+                            .font(.ui(size: 10, weight: .semibold))
+                            .foregroundStyle(Palette.danger)
+                            .accessibilityLabel("Failed")
                     } else {
                         Image(systemName: "person.2")
                             .font(.ui(size: 10, weight: .semibold))
@@ -238,10 +340,13 @@ struct SubagentGroup: View {
                             .font(.ui(size: 11))
                             .foregroundStyle(Palette.faint)
                     }
+                    if ChatCallDetails.hasDetails(call) {
+                        ChatCallDetails(call: call)
+                    }
                     ForEach(Array(agent.calls.enumerated()), id: \.offset) { _, c in
                         CallRow(call: c)
                     }
-                    if agent.calls.isEmpty {
+                    if agent.calls.isEmpty && !ChatCallDetails.hasDetails(call) {
                         Text(running ? "Starting…" : "No tool calls")
                             .font(.ui(size: 12))
                             .foregroundStyle(Palette.faint)

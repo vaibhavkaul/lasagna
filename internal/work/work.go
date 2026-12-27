@@ -96,6 +96,9 @@ func ClaudeMD(w api.Work) string {
 	} else {
 		b.WriteString("- Call the lasagna `work_get` tool to see the work: its tickets, the repos it touches, their branches and worktrees, PRs, docs, and the screenshots attached to it.\n")
 	}
+	if !w.Plain {
+		b.WriteString("- When the user provides a GitHub repository or PR URL, pass the full URL to `repo_add` even if the repo is missing from `work_get`. For a newly created GitHub repository, pass its URL too. Lasagna clones it in the configured code folder and gives you an isolated worktree. Do not choose another clone folder or run git clone yourself unless the user asks for that location.\n")
+	}
 	if native {
 		b.WriteString("- Read-only inspection of a repository's shared checkout is okay. Before editing a repository or running a command that writes to one, call the lasagna `repo_add` tool for that repository and use the returned worktree path for edits and Git writes. This applies even when you already know the repo path. If `repo_add` is unavailable or fails, pause repository edits and report the problem; do not edit the shared checkout. Ordinary folders that are not repositories can be used directly and do not need a worktree. Lasagna does not automatically guard this agent's writes or route its terminal commands to a build box.\n")
 	} else if !w.Plain {
@@ -109,7 +112,7 @@ func ClaudeMD(w api.Work) string {
 	default:
 		b.WriteString("- This folder, " + w.Folder + ", is scratch space that goes when the work is completed: never leave anything the user should keep here.\n")
 		b.WriteString("- As soon as you know what the work is about (usually from the user's first message), name it with `work_set_summary`, in a few plain words.\n")
-		b.WriteString("- Before saving any file meant for the user outside a repo (a doc, notes, a draft), call the lasagna `output_folder` tool. It makes this work's folder in the user's documents, named for the work, and gives you its path; save those files there.\n")
+		b.WriteString("- Before saving any file meant for the user outside a repo (a doc, notes, a draft), call the lasagna `output_folder` tool. It makes this work's folder in the user's configured save location, named for the work, and gives you its path; save those files there.\n")
 	}
 	b.WriteString("- Tickets: `ticket_link` links a ticket to the work. To create one, use your own Jira tools, then link it with `ticket_link`. Keep the summary current with `work_set_summary` when the work becomes clearer.\n")
 	if !w.Plain {

@@ -76,14 +76,22 @@ func (d Driver) prepare(ctx context.Context, launch agents.LaunchContext, args [
 	if err := fsutil.WriteFile(filepath.Join(dir, "rules", "lasagna-mcp.md"), []byte(rule), 0o600); err != nil {
 		return agents.Command{}, fmt.Errorf("writing Antigravity MCP instructions: %w", err)
 	}
+	settings := struct {
+		TrustedWorkspaces []string `json:"trustedWorkspaces,omitempty"`
+		ColorScheme       string   `json:"colorScheme,omitempty"`
+	}{}
 	if launch.TrustedFolder != "" {
-		settings, err := json.Marshal(struct {
-			TrustedWorkspaces []string `json:"trustedWorkspaces"`
-		}{TrustedWorkspaces: []string{launch.TrustedFolder}})
+		settings.TrustedWorkspaces = []string{launch.TrustedFolder}
+	}
+	if launch.TerminalMode == "light" || launch.TerminalMode == "dark" {
+		settings.ColorScheme = launch.TerminalMode
+	}
+	if len(settings.TrustedWorkspaces) > 0 || settings.ColorScheme != "" {
+		encoded, err := json.Marshal(settings)
 		if err != nil {
-			return agents.Command{}, fmt.Errorf("encoding Antigravity folder trust: %w", err)
+			return agents.Command{}, fmt.Errorf("encoding Antigravity session settings: %w", err)
 		}
-		args = append(args, "--settings", string(settings))
+		args = append(args, "--settings", string(encoded))
 	}
 	return agents.Command{Executable: exe, Args: args, Env: launch.Environment()}, nil
 }

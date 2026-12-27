@@ -46,6 +46,7 @@ type catalogRow struct {
 func Models(home, screen string) (current string, choices []agents.ModelChoice) {
 	// The real footer sits below the composer's closing rule. This rule also
 	// remains visible when the input contains a draft.
+	screen = withoutTaskDock(screen, screen)
 	previous, footer, found := trimLastLine(strings.TrimRight(screen, " \t\r\n"))
 	if !found || !composerRule(strings.TrimSpace(previous)) {
 		return "", nil

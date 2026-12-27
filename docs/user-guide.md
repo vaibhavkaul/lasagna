@@ -16,11 +16,13 @@
 
 **Chat and Terminal** share one agent process. Press ⌘T to switch views. Each sidebar row shows its lead agent. Group works into areas or pin the ones you check most often.
 
-**Codex and Muse.** Chat shows formatted replies from the saved conversation. The menu under the composer shows the model and lists choices from the local CLI catalog. Switching uses the agent’s own `/model` command. Codex applies the new model’s default reasoning effort. If a model needs confirmation, Lasagna opens Terminal. Use Terminal for sign-in, hook review, approvals and any draft already waiting there. If the prompt is busy or unrecognized, Chat keeps your unsent draft.
+**Codex and Muse.** Chat shows formatted replies from the saved conversation. The menu under the composer shows the model and lists choices from the local CLI catalog. Switching uses the agent’s own `/model` command. Codex applies the new model’s default reasoning effort. Chat shows supported model and effort pickers. Use Terminal for sign-in, hook review, existing terminal drafts and any prompts Chat cannot display in full.
 
 **Activity.** Active means the terminal recently produced output. Quiet means the terminal is open with no recent output. An agent can be quiet while it waits for input. Ended means the agent process exited. Antigravity is experimental and uses Terminal only.
 
 **Sidebar pages.** Completed, Workflows, Machines, Review profiles and Settings all open beside your work list. Press ⌘F to search the current page. Use Back or Esc to return to the previous page, or pick a work directly. Completed lists finished work newest first. Filter by pull requests, tickets or no links. Clicking a linked row opens its first pull request or ticket.
+
+**Standalone files.** In Developer mode a work first saves files outside a repository in its own directory under your code folder, for example `~/code/site-preview`. If the name is taken, Lasagna adds a number. Everyday mode and Developer mode without a code folder default to `~/Documents/Lasagna`. **Settings → Workspace → Standalone files** overrides the location. Existing output folders and Git worktrees stay in place.
 
 **Settings.** Press ⌘, or choose Settings in the sidebar. Choose Workspace, Agents, General, Appearance, Voice or Connections on the left. Find helper models under Agents and web access and Jira under Connections. Machines has its own sidebar entry and shortcut, ⇧⌘M.
 
@@ -33,6 +35,16 @@
 - The chat follows the agent as it goes. A long command shows as "Running Bash · 6m 32s" with a ticking timer, "Working · 9m" sits at the foot, and a subagent's calls nest under the call that started it.
 - Type in the composer to talk to the agent. Return sends, Shift-Return adds a line, a pasted or dropped screenshot is attached, and Esc interrupts.
 - Permission prompts and questions show up as cards: **Allow once**, **Always allow**, **Decline**, or pick an answer. The app checks the prompt is still on the agent's screen first, so an old card can never type into the chat.
+
+### Codex and Muse follow-ups
+
+Chat sends follow-ups to a ready composer. Codex can accept a message during a turn and hold it for the next tool call. If the terminal has a draft or is waiting for setup or approval, Lasagna holds the message for that conversation. **Queued** messages can be cancelled until Lasagna hands them to the agent. If delivery is unconfirmed, check Terminal before sending again.
+
+Type `/` to see common commands for the current agent. Send a command when the agent is idle. Supported results and menus appear above the composer. Commands never wait in the message queue.
+
+When a question or approval appears, select a row and confirm the highlighted answer. A question may have a note field or a separate review step. If the prompt changes, review the new choices before answering. For permissions, check the command and whether the selected option applies once or changes future approvals. A partially hidden request needs review in Terminal.
+
+Expand a tool to see the available command, exit code, output excerpt, file changes or links. The session log determines which details are available. For Codex background jobs, **View background terminals** lists current jobs and **Stop all background terminals** stops every background terminal in that work. When Muse shows a single running task, **Select task** opens its stop control. A command can finish after the agent replies. **Exit status unavailable** means the log has no final result yet.
 
 ### Claude commands, models and modes
 
@@ -47,7 +59,7 @@
 
 When Claude leads a work, with [brigade](https://github.com/sddamico/brigade) set up it can hand tasks to other models in their own CLIs: sol in Codex, neon in Antigravity and the rest of brigade's roster. Ask for a second opinion, a review or some research in parallel, and the reply comes back into the chat as its own card, with the model it ran on.
 
-- **Settings → Agents → Helper Models** shows Brigade setup and each provider’s models. The selection guides Claude through its work instructions. It does not enforce a permission boundary.
+- **Settings → Agents → Helper Models** shows Brigade setup and each provider’s models. **Install Brigade** uses mise when available. Otherwise Lasagna verifies the GitHub release archive against its published SHA-256 digest and installs the binary in `~/.local/bin`. The selection guides Claude through its work instructions. It does not enforce a permission boundary.
 - New work has a **Helpers** switch to turn them off for one work.
 - Lasagna gives Claude the brigade tools directly. You can leave your existing Claude plugins in place.
 
@@ -154,7 +166,7 @@ Links printed by `lasagna web` or copied from Connections can include your daemo
   </tr>
 </table>
 
-Lasagna has thirteen built-in themes: Lasagna (its own look, the default), Solarized, Dracula, Gruvbox, Monokai, Terminal, MS-DOS, C64, Windows 95, Windows 3.1, Workers Unite, Comrade and High contrast. Each has a light and a dark side, and colours the terminals too. Pick one in the Mac app or web UI under Settings > Appearance, or from the command line:
+Lasagna has fourteen built-in themes: Lasagna (its own look, the default), Solarized, Dracula, Gruvbox, Monokai, Terminal, MS-DOS, C64, Windows 95, Windows 3.1, Workers Unite, Comrade, NyC and High contrast. Each has a light and a dark side, and colours the terminals too. Pick one in the Mac app or web UI under Settings > Appearance, or from the command line:
 
 ```sh
 lasagna theme list            # the themes, with the one in use marked

@@ -11,8 +11,8 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/api"
 )
 
-// The native chat does not choose a transcript by recency. Only a hook
-// from this launch can bind it, and a new session must drop the old tail.
+// The native chat does not choose a transcript by recency. Without a live
+// writer only a matching hook can bind it. New sessions drop the old tail.
 func TestNativeChatLifecycle(t *testing.T) {
 	c, _, s := startServer(t)
 	stubLeads(t, s.StateDir)
@@ -102,7 +102,7 @@ func TestNativeChatLifecycle(t *testing.T) {
 	}
 	appendTo(id, "\n")
 	s.Reap()
-	if ev := next("chat"); ev.ID != w.ID || len(ev.Items) != 1 || ev.Items[0].Markdown != "**Hi**" || ev.NativeTurn == nil || *ev.NativeTurn != working {
+	if ev := next("chat"); ev.ID != w.ID || len(ev.Items) != 1 || ev.Items[0].Markdown != "**Hi**" || ev.NativeTurn == nil || *ev.NativeTurn != working || ev.NativeReset != nil {
 		t.Fatal(ev)
 	}
 	last := get("", 1)
@@ -143,11 +143,35 @@ func TestNativeChatLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Reap()
-	if ev := next("chat"); ev.ID != w.ID || len(ev.Items) != 0 || ev.NativeTurn == nil || ev.NativeTurn.Session != other || ev.NativeTurn.Working {
+	if ev := next("chat"); ev.ID != w.ID || len(ev.Items) != 0 || ev.NativeTurn == nil || ev.NativeTurn.Session != other || ev.NativeTurn.Working ||
+		ev.NativeReset == nil || ev.NativeReset.Session != other || ev.NativeReset.Cursor != "" {
 		t.Fatal(ev)
 	}
 	if p := get("", 10); len(p.Items) != 0 || p.NativeTurn != nil {
 		t.Fatal(p)
+	}
+	replacement := `{"type":"session_meta","payload":{"id":"` + other + `"}}` + "\n" +
+		strings.Repeat(prompt+"\n", 25)
+	if err := os.WriteFile(file(other)+".new", []byte(replacement), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(file(other)+".new", file(other)); err != nil {
+		t.Fatal(err)
+	}
+	s.Reap()
+	ev := next("chat")
+	if ev.ID != w.ID || len(ev.Items) != 20 || ev.NativeReset == nil || ev.NativeReset.Session != other || ev.NativeReset.Cursor != ev.Items[0].ID {
+		t.Fatal(ev)
+	}
+	if p := get(ev.NativeReset.Cursor, 20); len(p.Items) != 5 || p.Cursor != "" {
+		t.Fatal(p)
+	}
+	// A burst bigger than one event must include its first item.
+	appendTo(other, strings.Replace(prompt, "Hello", "Keep me", 1)+"\n"+strings.Repeat(prompt+"\n", 24))
+	s.Reap()
+	firstBurst, rest := next("chat"), next("chat")
+	if len(firstBurst.Items) != 20 || firstBurst.Items[0].Text != "Keep me" || len(rest.Items) != 5 {
+		t.Fatal("lost part of a live burst", firstBurst, rest)
 	}
 	// The stub has no ready composer. An explicit Chat request must not
 	// paste into the terminal or enqueue a Claude delivery in this case.

@@ -336,3 +336,27 @@ func TestUnlinkHidesBranchAndLinkedPRs(t *testing.T) {
 		t.Fatalf("unlinking from a missing work: %v", err)
 	}
 }
+
+func TestFreshLaunchCannotRecoverPreviousConversation(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	w, err := s.Insert(api.Work{ID: "w-1", Session: "w-1", Agent: "codex", Status: api.StatusEnded, AgentSessionID: "previous"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.StartFreshAgent(w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BeginAgentLaunch(w.ID, "new"); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := s.RecordLead(w.ID, "codex", "new", "previous", false); err != nil || changed {
+		t.Fatal("fresh launch reused previous conversation", changed, err)
+	}
+	if changed, err := s.RecordLead(w.ID, "codex", "new", "current", false); err != nil || !changed {
+		t.Fatal("fresh launch lost new conversation", changed, err)
+	}
+}

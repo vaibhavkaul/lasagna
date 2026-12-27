@@ -45,7 +45,7 @@ Each task, called a *work*, has its own folder and tmux session. Agents keep run
 Your Mac has a default agent, and each task can use a different one. Lasagna shows installed versions and sign-in status when available.
 
 - **Claude Code** supports Chat, Terminal and approval cards. [Brigade](docs/user-guide.md#other-models-brigade) lets Claude delegate reviews and research to other models.
-- **Codex and Muse** support Terminal and rich-text Chat when Lasagna can read the session. Trust prompts and approvals appear in Terminal.
+- **Codex and Muse** support Terminal and rich-text Chat when Lasagna can read the session. Chat handles supported questions, command approvals and model pickers. Terminal remains available for setup and prompts that need a closer look.
 - **Antigravity** is experimental and supports Terminal only.
 
 <img src="docs/images/agent-settings-dark.png" width="100%" alt="Agents settings showing installed versions, Codex as the default, sign-in states and the helper models available through Brigade">
@@ -148,7 +148,7 @@ A QR code opens the same conversation in a phone browser. The web app supports r
 
 ## Themes
 
-Lasagna includes [**13 built-in themes**](docs/user-guide.md#themes), each with light and dark variants. The Mac app and web UI share the same theme, and both can follow the system appearance.
+Lasagna includes [**14 built-in themes**](docs/user-guide.md#themes), each with light and dark variants. **NyC** borrows its yellow, ink black and warm paper colors from the [Lasagna website](https://lasagna.vaibhavkaul.com/). The Mac app and web UI share the same theme, and both can follow the system appearance.
 
 <p align="center">
   <img src="docs/images/appearance-dark.png" width="772" alt="The Mac Appearance pane with Dracula selected. Other themes include Lasagna, Solarized, Gruvbox, Monokai, Terminal, MS-DOS, C64, Windows 95, Windows 3.1, Workers Unite, Comrade and High contrast.">

@@ -153,6 +153,106 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(thread.latestNativeReplyID, "current:4:0")
     }
 
+    func testNativeToolEventsReplaceInPlaceAndIgnoreStaleStarts() {
+        let source = Work.NativeChatSource(agent: "codex", node: nil, session: "current")
+        let start = ChatItem(id: "current:2:0", kind: ChatKind.tools,
+                             calls: [ChatCall(tool: "Bash", summary: "make", ok: false, running: true)])
+        let done = ChatItem(id: start.id, kind: ChatKind.tools, tookMs: 2500,
+                            calls: [ChatCall(tool: "Bash", summary: "make", ok: false)])
+        let prompt = item("current:1:0")
+        let reply = ChatItem(id: "current:3:0", kind: ChatKind.assistant)
+        var state = StoreState()
+        state.chats["a"] = ChatThread(loaded: true, nativeSource: source)
+        state.apply(Event(type: .chat, id: "a", items: [prompt, start, reply]))
+        let before = state.chats["a"]!
+        XCTAssertTrue(state.apply(Event(type: .chat, id: "a", items: [done])))
+        let after = state.chats["a"]!
+        XCTAssertEqual(after.items, [prompt, done, reply])
+        XCTAssertEqual(after.firstChange(since: before.revision, token: before.token), 1)
+        XCTAssertFalse(state.apply(Event(type: .chat, id: "a", items: [start])))
+        XCTAssertEqual(state.chats["a"]?.revision, after.revision)
+
+        var batched = ChatThread(loaded: true, nativeSource: source)
+        batched.merge([prompt, start, reply, done, start])
+        XCTAssertEqual(batched.items, after.items)
+        var terminalFirst = ChatThread(loaded: true, nativeSource: source)
+        terminalFirst.merge([done, start])
+        XCTAssertEqual(terminalFirst.items, [done])
+    }
+
+    func testNativeBackgroundJobAdvancesAcrossEventsAndPages() {
+        let source = Work.NativeChatSource(agent: "codex", node: nil, session: "current")
+        let id = "current:2:0"
+        func shell(_ call: ChatCall) -> ChatItem {
+            ChatItem(id: id, kind: ChatKind.tools, calls: [call])
+        }
+        let foreground = shell(ChatCall(tool: "Bash", summary: "make", ok: true, exitCode: 0))
+        let background = shell(ChatCall(tool: "Bash", summary: "make", ok: false, running: true, background: true))
+        let unavailable = shell(ChatCall(tool: "Bash", summary: "Exit status unavailable", ok: false, background: true))
+        let exited = shell(ChatCall(tool: "Bash", summary: "Exit code 0", ok: true, exitCode: 0, background: true))
+        let withOutput = shell(ChatCall(tool: "Bash", summary: "Exit code 0", ok: true, detail: "Output\nReady",
+                                        exitCode: 0, background: true))
+        let withLink = shell(ChatCall(tool: "Bash", summary: "Exit code 0", ok: true, detail: "Output\nReady",
+                                      links: ["https://example.com/result"], exitCode: 0, background: true))
+        let reply = ChatItem(id: "current:3:0", kind: ChatKind.assistant)
+
+        for (earlier, later) in [(foreground, background), (background, unavailable), (unavailable, exited),
+                                 (exited, withOutput), (withOutput, withLink), (foreground, withLink)] {
+            var streamed = ChatThread(items: [earlier, reply], loaded: true, nativeSource: source)
+            XCTAssertTrue(streamed.merge([later]))
+            XCTAssertFalse(streamed.merge([earlier]))
+            XCTAssertEqual(streamed.items, [later, reply])
+
+            var paged = ChatThread(items: [earlier, reply], loaded: true, nativeSource: source)
+            paged.prepend(ChatPage(items: [later], cursor: ""))
+            paged.prepend(ChatPage(items: [earlier], cursor: ""))
+            XCTAssertEqual(paged.items, streamed.items)
+        }
+    }
+
+    func testNativeResetDropsMissingRowsAndAcceptsReusedIDs() {
+        let source = Work.NativeChatSource(agent: "codex", node: nil, session: "s")
+        var state = StoreState()
+        let done = ChatItem(id: "s:1:0", kind: ChatKind.tools, calls: [ChatCall(tool: "Bash", summary: "", ok: true)])
+        let running = ChatItem(id: done.id, kind: ChatKind.tools, calls: [ChatCall(tool: "Read", summary: "", ok: false, running: true)])
+        state.chats["a"] = ChatThread(items: [done, item("s:2:0")], loading: true, nativeSource: source)
+        let previous = state.chats["a"]!.token
+        XCTAssertFalse(state.apply(Event(type: .chat, id: "a", nativeReset: NativeReset(session: "old", cursor: ""))))
+        XCTAssertTrue(state.apply(Event(type: .chat, id: "a", items: [running], nativeReset: NativeReset(session: "s", cursor: done.id))))
+        XCTAssertEqual(state.chats["a"]?.items, [running])
+        XCTAssertNotEqual(state.chats["a"]?.token, previous)
+        XCTAssertEqual(state.chats["a"]?.cursor, done.id)
+        XCTAssertTrue(state.apply(Event(type: .chat, id: "a", nativeReset: NativeReset(session: "s", cursor: ""))))
+        XCTAssertEqual(state.chats["a"]?.items, [])
+        XCTAssertNil(state.chats["a"]?.cursor)
+    }
+
+    func testNativeToolResultsSurvivePaginationAndInitialLoad() {
+        let source = Work.NativeChatSource(agent: "muse", node: nil, session: "current")
+        let start = ChatItem(id: "current:2:0", kind: ChatKind.tools,
+                             calls: [ChatCall(tool: "Read", summary: "", ok: false, running: true)])
+        let done = ChatItem(id: start.id, kind: ChatKind.tools,
+                            calls: [ChatCall(tool: "Read", summary: "", ok: true)])
+        let prompt = item("current:1:0")
+        let reply = ChatItem(id: "current:3:0", kind: ChatKind.assistant)
+        let expected = [prompt, done, reply]
+        for (page, live) in [(start, done), (done, start)] {
+            var reloaded = ChatThread(loaded: true, nativeSource: source)
+            reloaded.merge([prompt, page, reply])
+            reloaded.merge([live])
+            XCTAssertEqual(reloaded.items, expected)
+
+            var paged = ChatThread(items: [live, reply], cursor: live.id, loaded: true, nativeSource: source)
+            paged.prepend(ChatPage(items: [prompt, page], cursor: ""))
+            XCTAssertEqual(paged.items, expected)
+            XCTAssertNil(paged.cursor)
+        }
+
+        var paged = ChatThread(items: [reply], cursor: reply.id, loaded: true, nativeSource: source)
+        paged.prepend(ChatPage(items: [prompt, start, done, start], cursor: ""))
+        XCTAssertEqual(paged.items, expected)
+    }
+
     func testPrompts() {
         var s = StoreState()
         s.apply(Event(type: .snapshot, works: [work("a")]))

@@ -70,7 +70,7 @@ Lasagna resumes a saved native conversation ID when the agent reports one. If no
 | CLI | First launch and recovery |
 | --- | --- |
 | Claude Code 2.1.358 | Verified terminal startup, plan mode, MCP, write guard and exact resume with a local test server providing scripted model replies. Sign in to Claude Code in your terminal before use. |
-| Codex 0.180.0 | Review the Lasagna hooks in Terminal when prompted. The hooks capture the conversation ID, sometimes only after the first prompt. This version accepts per-work MCP overrides via `-c` but warns that this mechanism is deprecated. |
+| Codex 0.180.0 | Review the Lasagna hooks in Terminal when prompted. The hooks report the conversation ID. If they don’t run, Lasagna on macOS and Linux also checks for a single main transcript open for writing by the work’s Codex process. If it can’t verify a match, Terminal remains available. This version accepts per-work MCP overrides via `-c` but warns that this mechanism is deprecated. |
 | Muse 1.5.5 | The MCP connection supplies the conversation ID. Lasagna checks sign-in with `muse usage --json`. If the check times out or Muse returns an unexpected response, Settings shows “Sign-in unknown.” |
 | Antigravity 1.6.4 (experimental) | The first turn can start before MCP tools are available. Open `/mcp`, check that Lasagna is connected, then ask the agent to run `work_get` before continuing. Lasagna never resends the task automatically. |
 
@@ -110,7 +110,7 @@ For Claude works, the daemon starts Claude Code with three flags, for that one p
 
 - `--add-dir <code folder>`, when one is set: it can read your code, and the folder's own `CLAUDE.md` is loaded.
 - `--mcp-config <state>/mcp/<work>.json`: Lasagna's tools (`work_get`, `work_set_summary`, `ticket_link`, `pr_link`, `link_add`, `repo_add`, `attachments_list`, `work_create`, `work_move`, and the read-only `box_read`, `box_find` and `box_grep`), served by `lasagna mcp` for that work.
-- `--settings <state>/claude-settings.json`: hooks that report the agent's status (`lasagna hook <event>`), a guard that keeps edits out of main checkouts (`lasagna hook guard`), a hook that records the docs it publishes, and permissions that allow Lasagna's tools so Claude doesn't ask about them.
+- `--settings <state>/claude-settings-<light|dark>.json`: hooks that report the agent's status (`lasagna hook <event>`), a guard that keeps edits out of main checkouts (`lasagna hook guard`), a hook that records the docs it publishes, and permissions that allow Lasagna's tools so Claude doesn't ask about them.
 
 Each work's folder is also added as trusted in `~/.claude.json`, so Claude starts without asking whether to trust it. Only folders under `~/.lasagna` are added, and `lasagna uninstall` removes exactly those.
 

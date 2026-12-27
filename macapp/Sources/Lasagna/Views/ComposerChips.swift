@@ -108,13 +108,16 @@ struct NativeModelChip: View {
         var reply: String?
         var reconnect: Int
         var offline: Bool
+        var interaction: Int
     }
 
     private var session: String { source.session ?? "" }
     private var isCurrent: Bool { store.work(work.id)?.nativeChatSource == source }
 
     var body: some View {
-        let refresh = Refresh(reply: store.slot(work.id).nativeReplyID, reconnect: reconnect, offline: work.isOffline)
+        let slot = store.slot(work.id)
+        let refresh = Refresh(reply: slot.nativeReplyID, reconnect: reconnect, offline: work.isOffline,
+                              interaction: slot.nativeInteraction.replyVersion)
         let model = menu?.currentLabel
         let modelDescription = model.map { "Model: \($0)" }
         Menu {
@@ -183,7 +186,7 @@ struct NativeModelChip: View {
                     return
                 }
                 menu = result
-                if result.terminal == true { openTerminal() }
+                if result.terminal == true { store.slot(work.id).nativeInteraction.commandSent() }
             } catch {
                 if !Task.isCancelled, isCurrent, changeRevision == revision { changeError = error.localizedDescription }
             }

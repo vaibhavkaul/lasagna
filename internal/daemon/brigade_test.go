@@ -2,6 +2,7 @@ package daemon_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -77,9 +78,55 @@ func (b *fakeBrigade) finder() helpers.Finder {
 			b.mu.Lock()
 			defer b.mu.Unlock()
 			b.ran = append(b.ran, dir+": "+name+" "+strings.Join(args, " "))
+			if b.path == "" {
+				b.path = b.shim
+			}
 			b.version = "0.20.0"
 			return []byte("mise brigade@0.20.0 installed\n"), nil
 		},
+	}
+}
+
+func TestBrigadeInstall(t *testing.T) {
+	b := &fakeBrigade{shim: "/fake/mise/shims/brigade"}
+	defer daemon.UseHelperFinder(b.finder)()
+	srv := nodeDaemon(t, t.TempDir(), "", nil)
+	post := func() api.HelperUpdate {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "http://localhost/helpers/brigade/install", strings.NewReader(`{"command":"unexpected"}`))
+		req.Header.Set("Authorization", "Bearer test-token")
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, req)
+		var res api.HelperUpdate
+		if err := json.Unmarshal(w.Body.Bytes(), &res); w.Code != http.StatusOK || err != nil {
+			t.Fatalf("install response %d, %s (%v)", w.Code, w.Body.String(), err)
+		}
+		return res
+	}
+	res := post()
+	if !res.Ran || res.Error != "" || res.Version != "0.20.0" || !brigadeTool(t, res.Helpers).Installed || len(res.Helpers.Roster) != 1 {
+		t.Fatalf("install %+v", res)
+	}
+	if again := post(); again.Ran || again.Error != "" || again.Version != res.Version {
+		t.Fatalf("repeat install %+v", again)
+	}
+	if strings.Join(b.ran, "\n") != "/Users/pat: /fake/bin/mise use -g github:sddamico/brigade@latest" {
+		t.Fatalf("ran %q", b.ran)
+	}
+}
+
+func TestBrigadeInstallMissingHome(t *testing.T) {
+	b := &fakeBrigade{}
+	defer daemon.UseHelperFinder(func() helpers.Finder {
+		f := b.finder()
+		f.Home = ""
+		f.LookPath = func(string) (string, error) { return "", errors.New("not found") }
+		return f
+	})()
+	srv := nodeDaemon(t, t.TempDir(), "", nil)
+	res := srv.InstallBrigade(context.Background())
+	if res.Ran || !strings.Contains(res.Error, "home directory") || len(b.ran) != 0 {
+		t.Fatalf("install %+v, ran %q", res, b.ran)
 	}
 }
 

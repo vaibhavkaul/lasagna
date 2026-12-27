@@ -2,24 +2,27 @@ import SwiftUI
 
 struct AgentSettings: View {
     @Environment(AppStore.self) private var store
-    @State private var list: AgentList?
-    @State private var error: String?
-    @State private var busy = false
 
     var body: some View {
+        let status = store.agentSettings
+        let list = status.agents
+        let busy = status.agentsBusy
+        let error = status.agentError
+        let checkStatus = error == nil || busy ? "Checking…" : "Unable to check"
         SettingsForm(.agents) {
             Section {
                 if let list {
                     Picker("Default agent", selection: Binding(get: { list.defaultAgent }, set: setDefault)) {
                         if list.choice(list.defaultAgent) == nil {
-                            let name = AgentChoice.name(for: list.defaultAgent)
-                            Text(list.defaultAgent == "agy" ? "\(name) (experimental)" : name).tag(list.defaultAgent)
+                            Text(AgentChoice.pickerName(for: list.defaultAgent)).tag(list.defaultAgent)
                         }
                         ForEach(list.agents) { agent in
                             Text(agent.pickerName).tag(agent.id).disabled(!agent.installed)
                         }
                     }
                     .disabled(busy)
+                } else {
+                    LabeledContent("Default agent") { Text(checkStatus).foregroundStyle(.secondary) }
                 }
             } header: {
                 Text("New work on this Mac")
@@ -32,7 +35,7 @@ struct AgentSettings: View {
                         AgentAvailabilityRow(agent: agent, isDefault: agent.id == list.defaultAgent)
                     }
                 } else if error == nil {
-                    Text(list == nil || busy ? "Checking installed agents…" : "No agents found.")
+                    Text(list == nil ? checkStatus : "No agents found.")
                         .foregroundStyle(.secondary)
                 }
                 if let error { ErrorText(error) }
@@ -41,7 +44,7 @@ struct AgentSettings: View {
                     Text("Agent availability")
                     Spacer(minLength: 0)
                     if busy { ProgressView().controlSize(.small) }
-                    Button("Refresh") { Task { await refresh() } }
+                    Button("Refresh") { Task { await status.refreshAgents(store.client) } }
                         .buttonStyle(.borderless)
                         .disabled(busy)
                         .fixedSize()
@@ -49,33 +52,11 @@ struct AgentSettings: View {
             }
             ModelsSettings()
         }
-        .task { await refresh() }
-    }
-
-    private func refresh() async {
-        guard !busy else { return }
-        busy = true
-        error = nil
-        defer { busy = false }
-        do {
-            list = try await store.client.agents()
-        } catch {
-            self.error = error.localizedDescription
-        }
+        .onAppear { Task { await status.refresh(store.client) } }
     }
 
     private func setDefault(_ id: String) {
-        guard !busy else { return }
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do {
-                list = try await store.client.setDefaultAgent(id)
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
+        Task { await store.agentSettings.setDefaultAgent(id, client: store.client) }
     }
 }
 
@@ -199,7 +180,7 @@ struct WorkAgentPicker: View {
                         Button { draft.agent = agent.id } label: {
                             HStack(spacing: 5) {
                                 if selected { Image(systemName: "checkmark").font(.caption.bold()) }
-                                Text(agent.shortName)
+                                Text(agent.isExperimental ? agent.pickerName : agent.shortName)
                             }
                             .quickPill(on: selected)
                         }
@@ -210,7 +191,7 @@ struct WorkAgentPicker: View {
                     }
                     Menu {
                         Picker("Agent", selection: $draft.agent) {
-                            let name = list.choice(list.defaultAgent)?.pickerName ?? AgentChoice.name(for: list.defaultAgent)
+                            let name = list.choice(list.defaultAgent)?.pickerName ?? AgentChoice.pickerName(for: list.defaultAgent)
                             Text("Machine default · \(name)").tag(nil as String?)
                             ForEach(list.agents) { choice in
                                 Text("\(choice.pickerName) · \(choice.status)")
@@ -242,7 +223,7 @@ struct WorkAgentPicker: View {
                 } else if let guidance = draft.selectedAgent?.guidance(on: draft.machineName) {
                     Text(guidance).font(Theme.meta).foregroundStyle(Palette.muted)
                 } else if let choice = draft.selectedAgent, choice.installed, !choice.chat {
-                    Text(choice.isExperimental ? "Antigravity is experimental. Check /mcp if tools are missing." : "Opens in the terminal").font(Theme.meta).foregroundStyle(Palette.muted)
+                    Text(choice.isExperimental ? "Check /mcp if tools are missing." : "Opens in the terminal").font(Theme.meta).foregroundStyle(Palette.muted)
                 }
             }
         } else if draft.loadingAgents {

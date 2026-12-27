@@ -107,7 +107,7 @@ func writeJSONFile(path string, v any) error {
 // work dir to read from, Lasagna's tools, and the settings. --add-dir and
 // --mcp-config each take several values, so each is followed by another
 // option and never by the prompt.
-func (s *Server) claudeFlags(w api.Work, workdir string) ([]string, error) {
+func (s *Server) claudeFlags(w api.Work, workdir, mode string) ([]string, error) {
 	var flags []string
 	if workdir != "" {
 		flags = append(flags, "--add-dir", workdir)
@@ -123,8 +123,10 @@ func (s *Server) claudeFlags(w api.Work, workdir string) ([]string, error) {
 	if err := writeJSONFile(mcp, cfg); err != nil {
 		return nil, err
 	}
-	settings := filepath.Join(s.StateDir, "claude-settings.json")
-	if err := writeJSONFile(settings, Settings(s.Exe)); err != nil {
+	settings := filepath.Join(s.StateDir, "claude-settings-"+mode+".json")
+	opts := Settings(s.Exe)
+	opts["theme"] = mode
+	if err := writeJSONFile(settings, opts); err != nil {
 		return nil, err
 	}
 	flags = append(flags, "--mcp-config", mcp, "--settings", settings)
@@ -155,6 +157,12 @@ func (s *Server) Guard(g api.Guard) (api.GuardDecision, error) {
 		return api.GuardDecision{}, err
 	}
 	cfg := s.config()
+	if terminalAgent(w.Agent) {
+		if w.OfflineQueueKey != "" && g.Tool != "" {
+			s.guardSeen.Store(w.ID, w.OfflineQueueKey)
+		}
+		return nativeRepoGuard(w, cfg, g), nil
+	}
 	switch g.Tool {
 	case "Edit", "Write", "MultiEdit", "NotebookEdit":
 		p, _ := g.Input["file_path"].(string)

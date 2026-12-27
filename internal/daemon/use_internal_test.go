@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -52,5 +53,20 @@ func TestUsePresetAndOverrides(t *testing.T) {
 	code := t.TempDir()
 	if err := applyUse(&c, api.SetUse{CodeFolder: &code}); err != nil || useOf(c).Ask != "" || c.Workdir != code {
 		t.Fatalf("with a code folder: %v, %+v", err, useOf(c))
+	}
+}
+
+func TestInvalidSettingsDoNotRedirectOutput(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	if err := os.WriteFile(setup.ConfigPath(state), []byte("workdir: ["), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{StateDir: state}
+	if _, err := s.newOutputFolder("test"); err == nil {
+		t.Fatal("accepted invalid settings")
+	}
+	if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), "Documents")); !os.IsNotExist(err) {
+		t.Fatal("created unintended output")
 	}
 }

@@ -61,9 +61,15 @@ struct TerminalPane: View {
             } else if !work.hasClaudeControls && work.status == Status.ended {
                 VStack(spacing: 12) {
                     EmptyNote(symbol: "terminal", title: "The agent has ended",
-                              detail: work.hasSavedConversation ? "Resume the saved conversation or start fresh in this work." : "This work has no saved conversation ID. You can start a new conversation here.")
+                              detail: work.hasSavedConversation
+                                ? "Resume the saved conversation or start a new conversation in this work."
+                                : "Start a new conversation in this work.")
+                    if let error = work.error.nonEmpty {
+                        ErrorText(error).textSelection(.enabled)
+                    }
                     Button(work.hasSavedConversation ? "Resume" : "Start Fresh…") { recover(false) }
                         .buttonStyle(LasagnaButton(kind: .primary))
+                        .accessibilityLabel(work.hasSavedConversation ? "Resume saved conversation" : "Start fresh")
                     if work.hasSavedConversation {
                         Button("Start Fresh…") { recover(true) }
                             .buttonStyle(.plain)

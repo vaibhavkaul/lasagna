@@ -36,7 +36,7 @@ function apply() {
   set = [];
   const r = resolved();
   const cls = root.classList;
-  cls.remove('t-mono', 't-font', 't-square', 't-bevel', 't-title', 't-sel');
+  cls.remove('t-nyc', 't-mono', 't-font', 't-square', 't-bevel', 't-title', 't-sel');
   st.removeProperty('color-scheme');
   const metas = document.querySelectorAll('meta[name="theme-color"]');
   // Lasagna following the system is app.css as it always was.
@@ -50,6 +50,10 @@ function apply() {
   put('--shadow', dark ? '0 10px 32px rgba(0, 0, 0, .55)' : '0 8px 28px rgba(0, 0, 0, .12)');
   st.setProperty('color-scheme', dark ? 'dark' : 'light');
   const t = r.theme;
+  if (t.id === 'nyc') {
+    cls.add('t-nyc');
+    put('--newsprint', newsprint());
+  }
   if (t.font || t.mono) { put('--ui-font', t.font || MONO); cls.add('t-font'); }
   if (t.mono) cls.add('t-mono');
   if (t.square) cls.add('t-square');
@@ -124,3 +128,32 @@ try {
   const c = JSON.parse(ls.get('appearance') || 'null');
   if (c && Array.isArray(c.themes) && c.themes.length) { themes = c.themes; state = { mode: c.mode || 'system', theme: c.theme || 'lasagna' }; apply(); }
 } catch { /* nothing cached */ }
+
+// Match the Mac ink tile, including its seed, without a network asset.
+let tile: string | undefined;
+function newsprint(): string {
+  if (tile) return tile;
+  const canvas = document.createElement('canvas');
+  const size = 320;
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return 'none';
+  const bitmap = ctx.createImageData(size, size);
+  let seed = 873;
+  const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (x + (Math.floor(y / 10) % 2) * 5) % 10 - 4.5;
+      const dy = y % 10 - 4.5;
+      const wave = Math.sin((x + 2 * y) * 2 * Math.PI / size);
+      const edge = 2.2 + wave + random() * 0.7 - Math.hypot(dx, dy);
+      const fleck = random(), light = fleck < 0.029;
+      const strength = light ? 0.42 : fleck > 0.986 ? 0.55 : Math.min(1, Math.max(0, edge)) * 0.28;
+      const i = (y * size + x) * 4;
+      if (light) bitmap.data.fill(255, i, i + 3);
+      bitmap.data[i + 3] = Math.floor(strength * 255);
+    }
+  }
+  ctx.putImageData(bitmap, 0, 0);
+  return (tile = 'url(' + canvas.toDataURL() + ')');
+}

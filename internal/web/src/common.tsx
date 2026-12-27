@@ -18,9 +18,9 @@ export class HttpError extends Error {
   constructor(status: number, msg: string, json?: any) { super(msg); this.status = status; this.json = json; }
 }
 
-export async function api(path: string, opts: { method?: string; body?: any; raw?: Blob } = {}): Promise<any> {
+export async function api(path: string, opts: { method?: string; body?: any; raw?: Blob; signal?: AbortSignal } = {}): Promise<any> {
   const method = opts.method || 'GET';
-  const init: RequestInit = { method, credentials: 'same-origin', headers: {} };
+  const init: RequestInit = { method, credentials: 'same-origin', headers: {}, signal: opts.signal };
   // The daemon takes a change from a signed-in browser only with a JSON
   // (or, for an upload, image) Content-Type, even when there is no body.
   if (opts.raw !== undefined) {
@@ -200,10 +200,10 @@ export class Boundary extends Component<{ fallback?: any; children?: any }, { fa
 // which holds the button and the menu, or on Escape. That Escape goes no
 // further, so a sheet the popover is in stays open.
 export function usePopover(ref: { current: HTMLElement | null }, open: boolean, setOpen: (on: boolean) => void) {
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && !composing(e)) { e.stopPropagation(); setOpen(false); } };
     document.addEventListener('pointerdown', away);
     document.addEventListener('keydown', esc);
     return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', esc); };

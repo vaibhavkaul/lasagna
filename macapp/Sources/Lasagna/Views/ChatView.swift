@@ -47,6 +47,10 @@ struct WorkView: View {
                 VStack(spacing: 10) {
                     if work.hasClaudeControls {
                         ClaudePromptArea(work: work)
+                    } else if work.nativeChatSource != nil, !work.isOffline {
+                        let monitor = store.slot(work.id).nativeInteraction
+                        NativeInteractionCard(work: work, monitor: monitor)
+                            .id(ObjectIdentifier(monitor))
                     }
                     ForEach(work.approvals ?? []) { a in
                         ApprovalCard(approval: a)
@@ -74,6 +78,7 @@ struct WorkView: View {
         .frame(maxWidth: .infinity)
         .background(Palette.canvas)
         .onChange(of: work.nativeChatSource) { loadNativeChat() }
+        .onChange(of: work.isOffline) { loadNativeChat() }
         .alert("Start a fresh conversation?", isPresented: Binding(
             get: { freshWorkID != nil }, set: { if !$0 { freshWorkID = nil } }
         ), presenting: freshWorkID) { id in
@@ -370,7 +375,7 @@ struct ChatView: View {
     /// Rows shown at first, and added each time the top is reached: the
     /// daemon's page size.
     static let window = 200
-    private static let terminalHint = "Open Terminal for sign-in, workspace trust, or interactive prompts."
+    private static let terminalHint = "Open Terminal to sign in or review workspace and hook prompts. Return to Chat when the agent is ready."
 
     var body: some View {
         let _ = RenderCount.hit("ChatView")
@@ -386,7 +391,11 @@ struct ChatView: View {
         let older = thread.cursor != nil
         let loaded = thread.loaded
         let error = thread.error
-        let working = thread.showsWorking(for: work)
+        let interaction = work.nativeChatSource == nil ? nil : store.slot(work.id).nativeInteraction.snapshot
+        let working = interaction.map { $0.state == "working" } ?? thread.showsWorking(for: work)
+        let hasInteraction = interaction?.hasContent == true
+        let waitingForConversation = work.nativeChatSource != nil && !work.hasSavedConversation
+            && !hasInteraction && (interaction == nil || interaction?.state == "connecting")
         let empty = thread.items.isEmpty && store.slot(work.id).outbox.isEmpty && !working
         let last = thread.items.last
         let turnStart = working ? StoreState.turnStart(thread.items) : nil
@@ -432,7 +441,16 @@ struct ChatView: View {
                                 terminalButton
                             }
                             .frame(maxWidth: .infinity)
-                        } else if !loaded {
+                        } else if waitingForConversation {
+                            if !empty {
+                                waitingForConversationNote
+                                    .frame(maxWidth: .infinity)
+                            }
+                        } else if !loaded && work.isOffline && store.asleepMachine(for: work) == nil {
+                            EmptyNote(symbol: "wifi.slash", title: "Machine offline",
+                                      detail: "The conversation will load when the machine reconnects.")
+                                .frame(maxWidth: .infinity)
+                        } else if !loaded && !hasInteraction {
                             VStack(spacing: 10) {
                                 ProgressView().controlSize(.small)
                                 Text("Loading the conversation…").font(Theme.meta).foregroundStyle(Palette.muted)
@@ -461,7 +479,9 @@ struct ChatView: View {
                 .scrollIndicators(.automatic)
                 .defaultScrollAnchor(.bottom)
                 .overlay {
-                    if loaded && error == nil && empty {
+                    if error == nil && empty && waitingForConversation {
+                        waitingForConversationNote
+                    } else if loaded && error == nil && empty && !hasInteraction {
                         VStack(spacing: 12) {
                             EmptyNote(symbol: "bubble.left.and.bubble.right", title: "Nothing said yet",
                                       detail: work.hasClaudeControls ? "The agent's conversation shows here as it goes."
@@ -507,6 +527,15 @@ struct ChatView: View {
                     .padding(.bottom, 10)
                 }
             }
+        }
+    }
+
+    private var waitingForConversationNote: some View {
+        VStack(spacing: 12) {
+            EmptyNote(symbol: "bubble.left.and.bubble.right",
+                      title: "Connecting Chat to \(AgentChoice.name(for: work.agentID))…",
+                      detail: Self.terminalHint)
+            terminalButton
         }
     }
 

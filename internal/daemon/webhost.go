@@ -334,12 +334,17 @@ func (s *Server) startWebLocked() error {
 	cfg, _ := setup.Load(s.StateDir)
 	ports := []int{cfg.Web.Port}
 	if cfg.Web.Port == 0 {
-		// The daemon's own port, or the next free one after it.
+		// Try the daemon's port and higher neighbors first. Near the TCP
+		// limit, fill the remaining attempts with ports below the daemon.
 		_, p, _ := net.SplitHostPort(s.mainAddr())
 		base, _ := strconv.Atoi(p)
-		ports = nil
-		for i := 0; i < 10; i++ {
-			ports = append(ports, base+i)
+		const attempts = 10
+		ports = []int{base}
+		for port := base + 1; port <= 65535 && len(ports) < attempts; port++ {
+			ports = append(ports, port)
+		}
+		for port := base - 1; len(ports) < attempts; port-- {
+			ports = append(ports, port)
 		}
 	}
 	var ln net.Listener

@@ -120,3 +120,37 @@ func TestFolderTrustFlagOnLaunchAndResume(t *testing.T) {
 		t.Errorf("resume args = %v", resumed.Args)
 	}
 }
+
+func TestTerminalThemeOnLaunchAndResume(t *testing.T) {
+	launch := agents.LaunchContext{
+		Executable:        "/bin/muse",
+		LasagnaExecutable: "/bin/lasagna",
+		Folder:            t.TempDir(),
+		Prompt:            "Hello Muse",
+		TerminalMode:      "light",
+	}
+	driver := muse.Driver{}
+	fresh, err := driver.Launch(t.Context(), launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"-c", `tui.terminal_background="light"`, launch.Prompt}; !reflect.DeepEqual(fresh.Args[2:], want) {
+		t.Errorf("launch args = %v, want suffix %v", fresh.Args, want)
+	}
+	launch.TerminalMode = "dark"
+	resumed, err := driver.Resume(t.Context(), launch, "exact-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"-c", `tui.terminal_background="dark"`}; !reflect.DeepEqual(resumed.Args[4:], want) {
+		t.Errorf("resume args = %v, want suffix %v", resumed.Args, want)
+	}
+	launch.TerminalMode = "system"
+	resumed, err = driver.Resume(t.Context(), launch, "exact-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resumed.Args) != 4 {
+		t.Errorf("invalid theme produced extra args %v", resumed.Args[4:])
+	}
+}

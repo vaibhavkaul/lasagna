@@ -7,19 +7,33 @@ struct SlashCommand: Codable, Hashable, Identifiable {
     var description: String?
     var source: String?
     var interactive: Bool?
+    var insertText: String?
 
-    var id: String { name }
+    var token: String { insertText.nonEmpty ?? "/\(name)" }
+    var id: String { token }
     var opensTerminal: Bool { interactive ?? false }
 }
 
 /// The "/" menu's logic, apart from its view so it can be tested.
 enum SlashMenu {
+    struct Scope: Hashable {
+        let agent: String
+        let node: String?
+        let folder: String?
+
+        init(_ work: Work) {
+            agent = work.agentID
+            node = work.node
+            folder = work.folder
+        }
+    }
+
     /// What the menu filters by: the text after a leading "/", while the
     /// command's name is still being typed. Nil when the menu shouldn't show.
     static func query(_ text: String) -> String? {
         guard text.hasPrefix("/") else { return nil }
         let rest = text.dropFirst()
-        if rest.contains(where: { $0 == " " || $0 == "\n" }) { return nil }
+        if rest.contains(where: \.isWhitespace) { return nil }
         return String(rest)
     }
 
@@ -45,16 +59,29 @@ enum SlashMenu {
 
     /// The text after choosing a command: its name and a space, ready for
     /// any arguments.
-    static func complete(_ command: SlashCommand) -> String { "/\(command.name) " }
+    static func complete(_ command: SlashCommand) -> String { "\(command.token) " }
+
+    static func skills(for message: String, in commands: [SlashCommand]) -> [SlashCommand] {
+        guard message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "/skills" else { return [] }
+        return matches("", in: commands.filter { $0.insertText.nonEmpty != nil && !$0.opensTerminal })
+    }
+
+    static func isCommand(_ message: String) -> Bool {
+        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.range(of: #"^[/\$][a-zA-Z][a-zA-Z0-9_:-]*(?:\s|$)"#, options: .regularExpression) != nil
+    }
+
+    static func isSlashCommand(_ message: String) -> Bool {
+        message.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/") && isCommand(message)
+    }
 
     /// Whether a message about to be sent runs a command that opens its own
     /// screen in Claude's terminal, so the app should show the terminal.
     static func opensTerminal(_ message: String, commands: [SlashCommand]) -> Bool {
         let t = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard t.hasPrefix("/") else { return false }
-        let name = String(t.dropFirst().prefix { $0 != " " && $0 != "\n" })
+        let token = t.prefix { !$0.isWhitespace }
         let known = commands.isEmpty ? builtins : commands
-        return known.first { $0.name == name }?.opensTerminal ?? false
+        return known.first { $0.token == token }?.opensTerminal ?? false
     }
 
     /// Claude Code's own commands, for a daemon too old to list them. The

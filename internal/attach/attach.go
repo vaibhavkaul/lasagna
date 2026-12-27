@@ -1,5 +1,4 @@
-// Package attach is screenshots and other images added to a work: checking
-// an upload really is an image, and the file name it is kept under.
+// Package attach validates work attachments and assigns safe filenames.
 package attach
 
 import (
@@ -12,7 +11,7 @@ import (
 	"unicode/utf8"
 )
 
-// MaxSize is the largest image a work takes.
+// MaxSize is the largest attachment a work takes.
 const MaxSize = 20 << 20
 
 // kinds are the images Lasagna takes, by content type, with their file
@@ -24,10 +23,14 @@ var kinds = map[string]string{
 	"image/webp": ".webp",
 }
 
-// Sniff returns the file extension for an image's bytes, and false when they
-// are not a PNG, JPEG, GIF or WebP.
+// Sniff recognizes image and PDF uploads by bytes, independent of the name.
 func Sniff(data []byte) (string, bool) {
-	ext, ok := kinds[http.DetectContentType(data)]
+	ct := http.DetectContentType(data)
+	// PDFs may be attached but must stay out of the inline image allowlist.
+	if ct == "application/pdf" {
+		return ".pdf", true
+	}
+	ext, ok := kinds[ct]
 	return ext, ok
 }
 
@@ -66,17 +69,16 @@ func CleanName(name string) string {
 	return strings.TrimSpace(name)
 }
 
-// Check returns an error when data can't be attached: too big, or not an
-// image of a kind Lasagna takes.
+// Check enforces size and format limits before storing an upload.
 func Check(data []byte) error {
 	if len(data) == 0 {
-		return errors.New("the image is empty")
+		return errors.New("the attachment is empty")
 	}
 	if len(data) > MaxSize {
-		return errors.New("the image is over 20 MB")
+		return errors.New("the attachment is over 20 MB")
 	}
 	if _, ok := Sniff(data); !ok {
-		return errors.New("only PNG, JPEG, GIF and WebP images can be attached")
+		return errors.New("attach a PNG, JPEG, GIF, WebP or PDF file")
 	}
 	return nil
 }

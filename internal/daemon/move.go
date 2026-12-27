@@ -277,7 +277,7 @@ func (s *Server) moveInWork(b api.MoveBundle, fromNode bool, repos map[string]wo
 		return undo(err)
 	}
 	prompt := s.firstPrompt(w) + fmt.Sprintf("\n\nThis work moved here from %s, where it was %s. Read the note about it at the end of your %s, then carry on where it left off.", b.From, b.ID, work.InstructionsFile(w))
-	if err := s.start(w, w.Agent, prompt); err != nil {
+	if err := s.start(w, w.Agent, prompt, b.TerminalMode); err != nil {
 		return undo(err)
 	}
 	if w, err = s.Store.Get(w.ID); err != nil {
@@ -647,6 +647,7 @@ func (s *Server) Move(id, to string, replace bool) (api.Moved, error) {
 		return api.Moved{}, err
 	}
 	b.Replace = replace
+	b.TerminalMode = s.terminalMode()
 
 	var moved api.Moved
 	switch {

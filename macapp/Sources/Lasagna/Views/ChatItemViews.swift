@@ -2,18 +2,29 @@ import MarkdownUI
 import SwiftUI
 
 struct ChatItemView: View {
+    @Environment(AppStore.self) private var store
     let item: ChatItem
     let work: Work
 
     var body: some View {
         let _ = RenderCount.hit("ChatItemView")
+        VStack(alignment: .leading, spacing: 8) {
+            content
+            ChatArtifacts(artifacts: item.artifacts)
+        }
+        .environment(\.chatArtifactWorkID, work.id)
+        .environment(\.openURL, store.chatOpenURL(work.id))
+    }
+
+    @ViewBuilder
+    private var content: some View {
         switch item.kind {
         case ChatKind.user: UserBubble(item: item, work: work)
         case ChatKind.assistant:
             AssistantMessage(item: item)
                 .overlay(alignment: .topTrailing) { MessageTakeButton(item: item, work: work) }
                 .contextMenu { MessageTakeItems(item: item, work: work) }
-        case ChatKind.tools: ToolGroup(item: item)
+        case ChatKind.tools: ToolGroup(item: item, native: work.agentID == "codex" || work.agentID == "muse")
         case ChatKind.question: QuestionItem(item: item)
         case ChatKind.note: NoteItem(item: item)
         case ChatKind.workflow:
@@ -31,7 +42,8 @@ struct ChatItemView: View {
     /// Whether the item draws anything: a newer daemon's kinds, and cards
     /// missing what they show, don't.
     static func draws(_ item: ChatItem) -> Bool {
-        switch item.kind {
+        if item.artifacts?.contains(where: \.canFetch) == true { return true }
+        return switch item.kind {
         case ChatKind.user, ChatKind.assistant, ChatKind.tools, ChatKind.question, ChatKind.note: true
         case ChatKind.workflow: item.workflow != nil
         case ChatKind.prereview: item.prereview != nil
@@ -100,6 +112,7 @@ struct PendingMessages: View {
 /// or why it failed with a way to send it again.
 struct PendingBubble: View {
     @Environment(AppStore.self) private var store
+    @Environment(WorkPane.self) private var injectedPane: WorkPane?
     let message: OutgoingMessage
     let workID: String
 
@@ -122,7 +135,9 @@ struct PendingBubble: View {
                     .padding(.vertical, 10)
                     .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(16), style: .continuous))
                     .opacity(message.error == nil ? 0.6 : 1)
-                if let e = message.error {
+                if let queue = message.nativeQueue {
+                    nativeQueueStatus(queue)
+                } else if let e = message.error {
                     HStack(spacing: 8) {
                         Label("Not sent: \(e)", systemImage: "exclamationmark.circle")
                             .font(Theme.meta)
@@ -144,6 +159,50 @@ struct PendingBubble: View {
         }
         .padding(.top, 6)
         .accessibilityIdentifier("pending-message")
+    }
+
+    @ViewBuilder
+    private func nativeQueueStatus(_ queue: OutgoingMessage.NativeQueue) -> some View {
+        switch queue {
+        case .queued, .cancelling:
+            let cancelling: Bool = if case .cancelling = queue { true } else { false }
+            HStack(spacing: 8) {
+                Text(cancelling ? "Cancelling…" : "Queued for the next turn")
+                    .font(Theme.meta)
+                    .foregroundStyle(Palette.muted)
+                Button("Cancel") { store.cancelNativeSend(message.id, to: workID) }
+                    .buttonStyle(LasagnaButton(kind: .secondary))
+                    .controlSize(.small)
+                    .disabled(cancelling)
+            }
+        case .failed(let error):
+            nativeQueueIssue("Not sent: \(error)", retry: true)
+        case .unknown:
+            nativeQueueIssue("Delivery unconfirmed. Check Terminal before sending again.", review: true)
+        }
+    }
+
+    private func nativeQueueIssue(_ text: String, retry: Bool = false, review: Bool = false) -> some View {
+        HStack(spacing: 8) {
+            Label(text, systemImage: "exclamationmark.circle")
+                .font(Theme.meta)
+                .foregroundStyle(Palette.danger)
+                .lineLimit(2)
+            if retry {
+                Button("Retry") { store.retryNativeSend(message.id, to: workID) }
+                    .buttonStyle(LasagnaButton(kind: .secondary))
+                    .controlSize(.small)
+                    .disabled(!store.canRetryNativeSend(message, to: workID))
+            }
+            if review, let work = store.work(workID), !work.isOffline {
+                Button("Open Terminal") { (injectedPane ?? store.main).setTerminal(true, for: work) }
+                    .buttonStyle(LasagnaButton(kind: .secondary))
+                    .controlSize(.small)
+            }
+            Button("Dismiss") { store.discardSend(message.id, to: workID) }
+                .buttonStyle(LasagnaButton(kind: .quiet))
+                .controlSize(.small)
+        }
     }
 }
 
@@ -173,7 +232,6 @@ struct AssistantMessage: View {
             Markdown(MarkdownCache.content(item.markdown ?? ""))
                 .markdownTheme(.lasagna)
                 .textSelection(.enabled)
-                .environment(\.openURL, SafeURL.action)
             Truncated(item: item)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -187,6 +245,7 @@ struct AssistantMessage: View {
 /// and a subagent it started shows its own calls as they come.
 struct ToolGroup: View {
     let item: ChatItem
+    private let native: Bool
     /// nil until the user opens or closes it: open while a call runs.
     @State private var open: Bool?
     @State private var hovering = false
@@ -200,8 +259,9 @@ struct ToolGroup: View {
         return (boxes.count, first)
     }
 
-    init(item: ChatItem, open: Bool? = nil) {
+    init(item: ChatItem, open: Bool? = nil, native: Bool = false) {
         self.item = item
+        self.native = native
         _open = State(initialValue: open)
     }
 
@@ -250,8 +310,9 @@ struct ToolGroup: View {
         let _ = RenderCount.hit("ToolGroup")
         let calls = item.calls ?? []
         let live = calls.last { $0.isRunning }
-        let isOpen = open ?? (live != nil)
-        let liveAgents = calls.filter { c in c.agent.map { SubagentGroup.isRunning(c, $0) } ?? false }
+        let showsDetails = native && calls.count == 1 && calls.first.map(ChatCallDetails.hasDetails) == true
+        let isOpen = open ?? (live != nil || showsDetails)
+        let agents = calls.filter { c in c.agent.map { native || SubagentGroup.isRunning(c, $0) } ?? false }
         let helpers = calls.filter { $0.helper != nil }
         VStack(alignment: .leading, spacing: 0) {
             Button {
@@ -264,11 +325,22 @@ struct ToolGroup: View {
                             Text("· \(calls.count) steps").foregroundStyle(Palette.faint)
                         }
                     } else {
-                        Text("Worked for \(Formatting.duration(ms: item.tookMs))").layoutPriority(1)
+                        let hasDuration = !native || (item.tookMs ?? 0) > 0
+                        let failed = native && calls.contains { $0.outcome == .failed }
+                        if failed {
+                            Text("Failed").foregroundStyle(Palette.danger).layoutPriority(1)
+                        }
+                        if hasDuration {
+                            if failed { Text("·").foregroundStyle(Palette.faint) }
+                            let duration = native && (item.tookMs ?? 0) < 1000 ? "<1s" : Formatting.duration(ms: item.tookMs)
+                            Text("Worked for \(duration)").layoutPriority(1)
+                        }
                         let what = Self.summary(calls)
                         if !what.isEmpty {
-                            Text("·").foregroundStyle(Palette.faint)
+                            if hasDuration || failed { Text("·").foregroundStyle(Palette.faint) }
                             Text(what).lineLimit(1)
+                        } else if !hasDuration && !failed {
+                            Text("Tool completed")
                         }
                         if let n = Self.onBox(calls, boxName) {
                             OnBoxBadge(name: n.box, count: n.count)
@@ -304,12 +376,10 @@ struct ToolGroup: View {
                     Truncated(item: item)
                 }
                 .padding(.bottom, 10)
-            } else if !liveAgents.isEmpty || !helpers.isEmpty {
-                // Running subagents, and helper runs with their replies, show
-                // while the group is closed too.
+            } else if !agents.isEmpty || !helpers.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(liveAgents.enumerated()), id: \.offset) { _, c in
-                        SubagentGroup(call: c, agent: c.agent!, open: true)
+                    ForEach(Array(agents.enumerated()), id: \.offset) { _, c in
+                        SubagentGroup(call: c, agent: c.agent!)
                     }
                     ForEach(Array(helpers.enumerated()), id: \.offset) { _, c in
                         HelperRunGroup(call: c, helper: c.helper!)
@@ -349,12 +419,68 @@ struct NoteItem: View {
     let item: ChatItem
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "asterisk").font(.ui(size: 9, weight: .bold))
-            Text(item.text ?? "")
+        let text = item.text ?? ""
+        switch NativeActivityNote(text) {
+        case .context(let used, let limit):
+            VStack(alignment: .leading, spacing: 5) {
+                Label("Context usage", systemImage: "gauge.with.dots.needle.67percent")
+                    .font(.ui(size: 12, weight: .semibold))
+                ProgressView(value: Double(min(used, limit)), total: Double(limit))
+                    .tint(Palette.warning)
+                    .accessibilityHidden(true)
+                Text("\(used.formatted()) of \(limit.formatted()) tokens")
+                    .font(Theme.meta.monospacedDigit())
+                    .textSelection(.enabled)
+            }
+            .foregroundStyle(Palette.muted)
+            .frame(maxWidth: 300, alignment: .leading)
+            .accessibilityElement(children: .combine)
+        case .plan(let lines):
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Plan updated", systemImage: "checklist")
+                    .font(.ui(size: 12, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    Label(line, systemImage: NativeActivityNote.planSymbol(for: line))
+                        .font(Theme.meta)
+                        .textSelection(.enabled)
+                }
+            }
+            .foregroundStyle(Palette.text2)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .surface(Palette.card, radius: 10)
+        case .none:
+            Label(text, systemImage: text == "Turn interrupted" ? "stop.circle" : "asterisk")
+                .font(.ui(size: 12))
+                .foregroundStyle(Palette.muted)
+                .textSelection(.enabled)
         }
-        .font(.ui(size: 12))
-        .foregroundStyle(Palette.faint)
+    }
+}
+
+enum NativeActivityNote: Equatable {
+    case context(used: Int64, limit: Int64)
+    case plan([String])
+
+    init?(_ text: String) {
+        let lines = text.split(separator: "\n").map(String.init)
+        if lines.first == "Plan updated", lines.count > 1 {
+            self = .plan(Array(lines.dropFirst()))
+            return
+        }
+        let parts = text.split(separator: " ")
+        guard parts.count == 6, parts[0] == "Context", parts[1] == "usage:", parts[3] == "of", parts[5] == "tokens",
+              let used = Int64(parts[2]), let limit = Int64(parts[4]), used > 0, limit > 0 else { return nil }
+        self = .context(used: used, limit: limit)
+    }
+
+    static func planSymbol(for step: String) -> String {
+        if step.hasPrefix("Done · ") { return "checkmark.circle" }
+        if step.hasPrefix("In progress · ") { return "clock" }
+        if step.hasPrefix("Cancelled · ") { return "xmark.circle" }
+        if step.hasPrefix("Pending · ") { return "circle" }
+        return "text.alignleft"
     }
 }
 

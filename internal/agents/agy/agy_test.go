@@ -195,7 +195,7 @@ func TestScopedFolderTrustOnLaunchAndResume(t *testing.T) {
 	}
 	launch := agents.LaunchContext{
 		Folder: folder, TrustedFolder: folder, Executable: "/bin/agy", LasagnaExecutable: "/bin/lasagna",
-		Prompt: "Hello Antigravity",
+		Prompt: "Hello Antigravity", TerminalMode: "dark",
 	}
 	fresh, err := (Driver{}).Launch(t.Context(), launch)
 	if err != nil {
@@ -209,13 +209,35 @@ func TestScopedFolderTrustOnLaunchAndResume(t *testing.T) {
 		if len(cmd.Args) != 4 || cmd.Args[2] != "--settings" {
 			t.Fatalf("args = %v", cmd.Args)
 		}
-		var settings map[string][]string
+		var settings map[string]any
 		if err := json.Unmarshal([]byte(cmd.Args[3]), &settings); err != nil {
 			t.Fatal(err)
 		}
-		want := map[string][]string{"trustedWorkspaces": {folder}}
+		want := map[string]any{"trustedWorkspaces": []any{folder}, "colorScheme": "dark"}
 		if !reflect.DeepEqual(settings, want) {
 			t.Errorf("settings = %v, want %v", settings, want)
 		}
+	}
+}
+
+func TestTerminalThemeWithoutFolderTrust(t *testing.T) {
+	launch := agents.LaunchContext{
+		Folder: t.TempDir(), Executable: "/bin/agy", LasagnaExecutable: "/bin/lasagna",
+		TerminalMode: "light",
+	}
+	cmd, err := (Driver{}).Launch(t.Context(), launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"--settings", `{"colorScheme":"light"}`}; !reflect.DeepEqual(cmd.Args, want) {
+		t.Errorf("args = %v, want %v", cmd.Args, want)
+	}
+	launch.TerminalMode = "system"
+	cmd, err = (Driver{}).Launch(t.Context(), launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cmd.Args) != 0 {
+		t.Errorf("invalid theme produced args %v", cmd.Args)
 	}
 }

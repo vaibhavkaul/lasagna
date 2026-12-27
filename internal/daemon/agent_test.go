@@ -22,7 +22,7 @@ func TestClaudeStartsWithToolsSettingsAndWorkdir(t *testing.T) {
 	dir := stateDir[c.Base]
 	repo := gitRepo(t, t.TempDir(), "tb")
 	workdir := filepath.Dir(repo)
-	if err := setup.Save(dir, setup.Config{Workdir: workdir, Repos: []setup.Repo{{Name: "tb", Path: repo}}}); err != nil {
+	if err := setup.Save(dir, setup.Config{Appearance: setup.Appearance{Mode: "light"}, Workdir: workdir, Repos: []setup.Repo{{Name: "tb", Path: repo}}}); err != nil {
 		t.Fatal(err)
 	}
 	w, err := c.Create(api.CreateWork{Summary: "B2B-1 speed up login", Command: "claude"})
@@ -40,7 +40,7 @@ func TestClaudeStartsWithToolsSettingsAndWorkdir(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	mcpPath := filepath.Join(dir, "mcp", w.ID+".json")
-	settingsPath := filepath.Join(dir, "claude-settings.json")
+	settingsPath := filepath.Join(dir, "claude-settings-light.json")
 	want := []string{"--add-dir", workdir, "--mcp-config", mcpPath, "--settings", settingsPath}
 	if len(args) < len(want)+1 || strings.Join(args[:len(want)], " ") != strings.Join(want, " ") {
 		t.Fatalf("claude args = %q", args)
@@ -64,6 +64,7 @@ func TestClaudeStartsWithToolsSettingsAndWorkdir(t *testing.T) {
 	}
 
 	var settings struct {
+		Theme       string
 		Permissions struct {
 			Allow []string `json:"allow"`
 			Ask   []string `json:"ask"`
@@ -76,6 +77,9 @@ func TestClaudeStartsWithToolsSettingsAndWorkdir(t *testing.T) {
 		} `json:"hooks"`
 	}
 	readJSON(t, settingsPath, &settings)
+	if settings.Theme != "light" {
+		t.Fatalf("theme %q", settings.Theme)
+	}
 	allow, ask := strings.Join(settings.Permissions.Allow, ","), strings.Join(settings.Permissions.Ask, ",")
 	// Lasagna's own record-keeping tools are allowed; moving the work is
 	// left to Claude's permission mode.

@@ -2,6 +2,7 @@
 package store
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -23,7 +24,7 @@ type Store struct{ db *sql.DB }
 
 // The first builds' spaces table is dropped: works replace spaces, and those
 // builds kept no data worth moving.
-const schema = `
+const schema = offlineSchema + outboxSchema + `
 DROP TABLE IF EXISTS spaces;
 CREATE TABLE IF NOT EXISTS works (
 	id         TEXT PRIMARY KEY,
@@ -571,12 +572,12 @@ func (s *Store) Insert(w api.Work) (api.Work, error) {
 // Get returns one work with its tickets and repos.
 func (s *Store) Get(id string) (api.Work, error) {
 	var w api.Work
-	var sessionID sql.NullString
+	var sessionID, launch sql.NullString
 	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, status_detail, error, created_at,
-		completed_at, parent_id, handoff, ticket_space, pinned, plain, output, agent, agent_session_id
+		completed_at, parent_id, handoff, ticket_space, pinned, plain, output, agent, agent_session_id, agent_launch_id
 		FROM works WHERE id = ?`, id).
 		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.StatusDetail, &w.Error, &w.Created,
-			&w.Completed, &w.ParentID, &w.Handoff, &w.TicketSpace, &w.Pinned, &w.Plain, &w.Output, &w.Agent, &sessionID)
+			&w.Completed, &w.ParentID, &w.Handoff, &w.TicketSpace, &w.Pinned, &w.Plain, &w.Output, &w.Agent, &sessionID, &launch)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.Work{}, ErrNotFound
 	}
@@ -584,6 +585,9 @@ func (s *Store) Get(id string) (api.Work, error) {
 		return api.Work{}, err
 	}
 	w.AgentSessionID = sessionID.String
+	if launch.String != "" && sessionID.String != "" && (w.Agent == "codex" || w.Agent == "muse") && w.Status == api.StatusRunning {
+		w.OfflineQueueKey = fmt.Sprintf("%x", sha256.Sum256([]byte(launch.String)))
+	}
 	return w, s.fill(&w)
 }
 
@@ -1160,7 +1164,8 @@ func (s *Store) BeginAgentLaunch(id, launch string) error {
 // cannot overwrite a binding. Claude's /clear starts a new native session.
 func (s *Store) RecordLead(id, agent, launch, session string, clear bool) (bool, error) {
 	res, err := s.db.Exec(`UPDATE works SET agent_session_id=?, agent_previous_session_id=NULL WHERE id=? AND agent=? AND agent_launch_id=?
- AND status NOT IN ('completed','ended','queued') AND (agent_session_id IS NULL OR ?)`, session, id, agent, launch, clear)
+ AND status NOT IN ('completed','ended','queued') AND (agent_session_id IS NULL OR ?)
+ AND (agent_previous_session_id IS NULL OR agent_previous_session_id != ?)`, session, id, agent, launch, clear, session)
 	if err != nil {
 		return false, err
 	}

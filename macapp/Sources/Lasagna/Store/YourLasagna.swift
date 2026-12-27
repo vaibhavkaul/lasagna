@@ -8,8 +8,9 @@ struct UseInfo: Codable, Equatable {
     var show: UseShow
     /// A switch differs from the mode's preset.
     var custom: Bool
-    /// Where works start when Repos is off.
+    /// Parent folder for standalone files saved by each work.
     var folder: String
+    var folderOverride: Bool?
     /// The kinds of work New work suggests.
     var kinds: [WorkKind]?
     /// Where your code lives: repos are cloned here and agents can read

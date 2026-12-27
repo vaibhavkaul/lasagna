@@ -63,6 +63,7 @@ struct Work: Codable, Identifiable, Hashable {
     var agentSessionId: String?
     var activity: String?
     var nativeChat: Bool?
+    var offlineQueueKey: String?
 
     var isPinned: Bool { pinned ?? false }
     var isRemote: Bool { node != nil && node != "" }
@@ -72,6 +73,19 @@ struct Work: Codable, Identifiable, Hashable {
     var nativeChatSource: NativeChatSource? {
         guard nativeChat == true, status == Status.running, ["codex", "muse"].contains(agentID) else { return nil }
         return NativeChatSource(agent: agentID, node: node, session: agentSessionId.nonEmpty)
+    }
+    var isWaitingForCodexConversation: Bool {
+        agentID == "codex" && nativeChatSource != nil && !hasSavedConversation
+    }
+    var canQueueOfflineNativeMessage: Bool {
+        isRemote && isOffline && nativeChatSource?.session != nil && offlineQueueKey.nonEmpty != nil
+    }
+
+    func canQueueOffline(_ text: String) -> Bool {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return canQueueOfflineNativeMessage && !body.isEmpty && !body.hasPrefix("/") && !SlashMenu.isCommand(body)
+            && body.range(of: #"\battachments/[0-9]+-"#, options: .regularExpression) == nil
+            && !(attachments ?? []).contains(where: { !$0.path.isEmpty && body.contains($0.path) })
     }
     var supportsChat: Bool { hasClaudeControls || nativeChatSource != nil }
     func showsTerminal(requested: Bool) -> Bool { !supportsChat || requested }
@@ -316,6 +330,7 @@ struct Event: Codable {
     var detail: String?
     var items: [ChatItem]?
     var nativeTurn: NativeTurn?
+    var nativeReset: NativeReset?
     var prompt: Prompt?
     var boxActivity: BoxActivity?
     /// The machine's new mode and theme, on an "appearance" event.
@@ -373,6 +388,7 @@ struct ChatItem: Codable, Hashable, Identifiable {
     var markdown: String?
     var tookMs: Int64?
     var calls: [ChatCall]?
+    var artifacts: [ChatArtifact]?
     var prompt: String?
     var options: [String]?
     var multi: Bool?
@@ -389,6 +405,10 @@ struct ChatItem: Codable, Hashable, Identifiable {
 }
 
 struct ChatCall: Codable, Hashable {
+    enum Outcome: Equatable {
+        case running, succeeded, failed, exitStatusUnavailable
+    }
+
     var tool: String
     var summary: String
     var ok: Bool
@@ -410,8 +430,27 @@ struct ChatCall: Codable, Hashable {
     var box: String?
     /// Why a heavy command ran on this Mac instead of the work's box.
     var local: String?
+    /// Public tool details and web destinations prepared by the daemon.
+    var detail: String?
+    var links: [String]?
+    var exitCode: Int?
+    var background: Bool?
+    var artifacts: [ChatArtifact]?
 
     var isRunning: Bool { running ?? false }
+    var outcome: Outcome {
+        if isRunning { return .running }
+        if ok { return .succeeded }
+        if background == true && exitCode == nil && summary == "Exit status unavailable" {
+            return .exitStatusUnavailable
+        }
+        return .failed
+    }
+
+    var webLinks: [URL] {
+        var seen: Set<URL> = []
+        return (links ?? []).compactMap(SafeURL.web).filter { $0.user == nil && $0.password == nil && seen.insert($0).inserted }
+    }
 
     /// The build box this call ran on: the daemon's mark, or a command
     /// that still reads `lasagna box exec` (an older daemon).
@@ -421,6 +460,23 @@ struct ChatCall: Codable, Hashable {
         return nil
     }
     var date: Date? { ChatItem.parse(at) }
+}
+
+struct ChatArtifact: Codable, Hashable, Identifiable {
+    static let maxBytes = 20 * 1024 * 1024
+    private static let previewTypes: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp"]
+
+    var id: String
+    var name: String
+    var contentType: String
+    var size: Int
+
+    var canFetch: Bool {
+        id.utf8.count == 32 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+            && (0...Self.maxBytes).contains(size)
+    }
+
+    var canPreview: Bool { canFetch && Self.previewTypes.contains(contentType) }
 }
 
 /// A subagent's run: its type and task, its latest calls (`more` came
@@ -448,6 +504,85 @@ struct ChatAgent: Codable, Hashable {
     var more: Int?
     var tookMs: Int64?
     var running: Bool?
+}
+
+struct NativeInteraction: Decodable, Equatable {
+    static let interruptAction = "interrupt"
+
+    enum GuardStatus: Equatable {
+        case observed, unverified
+
+        var title: String {
+            switch self {
+            case .observed: "Repository hook seen"
+            case .unverified: "Repository hook unverified"
+            }
+        }
+
+        var detail: String {
+            switch self {
+            case .observed: "Lasagna observed the repository hook during this agent launch."
+            case .unverified: "Review any hook prompt in Terminal. A work started before the hook was installed may need to be resumed."
+            }
+        }
+    }
+
+    struct Action: Decodable, Equatable, Identifiable {
+        var key: String
+        var label: String
+        var selected: Bool?
+        var id: String { key }
+    }
+
+    struct Reply: Encodable, Equatable {
+        var seen: String
+        var action: String
+        var text: String? = nil
+    }
+
+    var state: String
+    var kind: String?
+    var title: String?
+    var body: String?
+    var seen: String?
+    var actions: [Action]?
+    var input: String?
+    var background: String?
+    var status: String?
+    var guardStatus: String?
+
+    var repositoryGuard: GuardStatus? {
+        switch guardStatus {
+        case "observed": .observed
+        case "unverified": .unverified
+        default: nil
+        }
+    }
+
+    var promptActions: [Action] { (actions ?? []).filter { $0.key != Self.interruptAction } }
+
+    var interruptReply: Reply? {
+        guard state == "working" else { return nil }
+        return reply(action: Self.interruptAction)
+    }
+
+    var hasContent: Bool {
+        kind.nonEmpty != nil || title.nonEmpty != nil || body.nonEmpty != nil
+            || status.nonEmpty != nil || background.nonEmpty != nil || input.nonEmpty != nil || !promptActions.isEmpty
+    }
+
+    func reply(action: String, text: String? = nil) -> Reply? {
+        guard let seen = seen.nonEmpty else { return nil }
+        if action == Self.interruptAction, state != "working" { return nil }
+        if let text {
+            let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard action == "text", input.nonEmpty != nil, !answer.isEmpty, answer.utf8.count <= 4096,
+                  answer.unicodeScalars.allSatisfy({ $0.properties.generalCategory != .control }) else { return nil }
+            return Reply(seen: seen, action: action, text: answer)
+        }
+        guard actions?.contains(where: { $0.key == action }) == true else { return nil }
+        return Reply(seen: seen, action: action)
+    }
 }
 
 /// GET /works/{id}/mode: the model the agent last answered with, and
@@ -542,15 +677,30 @@ struct OpenedPR: Codable {
     var url: String
 }
 
+struct NativeReset: Codable {
+    var session: String
+    var cursor: String
+}
+
 struct NativeTurn: Codable, Equatable {
     var session: String
     var working: Bool
 }
 
 struct ChatPage: Codable {
+    struct QueuedMessage: Codable {
+        var id: String
+        var session: String
+        var text: String
+    }
+    var outbox: [QueuedMessage]?
     var items: [ChatItem]
     var cursor: String
     var nativeTurn: NativeTurn?
+}
+
+struct NativeOutboxPage: Decodable {
+    var outbox: [ChatPage.QueuedMessage]?
 }
 
 enum PromptKind {

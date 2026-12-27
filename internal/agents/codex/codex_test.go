@@ -153,7 +153,7 @@ func TestWriteHooksKeepsExistingHooks(t *testing.T) {
 	  }
 	}`, 0o600)
 	for _, path := range []string{"/my old path/lasagna", "/my new path/lasagna"} {
-		if err := writeHooks(folder, path); err != nil {
+		if err := writeHooks(folder, path, true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -166,7 +166,7 @@ func TestWriteHooksKeepsExistingHooks(t *testing.T) {
 			t.Fatalf("existing configuration %q was lost: %s", want, data)
 		}
 	}
-	if bytes.Contains(data, []byte("old path")) || bytes.Count(data, []byte("new path")) != 2 {
+	if bytes.Contains(data, []byte("old path")) || bytes.Count(data, []byte("new path")) != 3 || bytes.Count(data, []byte("hook native-repo-guard")) != 1 {
 		t.Fatalf("old Lasagna hooks were not replaced: %s", data)
 	}
 }
@@ -192,5 +192,34 @@ func TestManagedFolderTrust(t *testing.T) {
 	resumed, err := (Driver{}).Resume(t.Context(), launch, "session")
 	if err != nil || !slices.Equal(resumed.Args, []string{"resume", "-c", override, "--", "session"}) {
 		t.Fatalf("resume = %q, %v", resumed.Args, err)
+	}
+}
+
+func TestTerminalModeAndFolderTrust(t *testing.T) {
+	for _, mode := range []string{"light", "dark", "unknown"} {
+		l := agents.LaunchContext{TerminalMode: mode, Folder: "/managed/work/w-1", TrustedFolder: "/managed/work/w-1", Executable: "codex"}
+		for _, id := range []string{"", "session"} {
+			var c agents.Command
+			var err error
+			if id == "" {
+				c, err = Driver{}.Launch(context.Background(), l)
+			} else {
+				c, err = Driver{}.Resume(context.Background(), l, id)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := strings.Join(c.Args, " ")
+			if !strings.Contains(args, `projects={"/managed/work/w-1"={trust_level="trusted"}}`) || strings.Contains(args, "bypass") {
+				t.Fatal(args)
+			}
+			if mode == "unknown" {
+				if strings.Contains(args, "tui.theme") {
+					t.Fatal(args)
+				}
+			} else if !slices.Contains(c.Args, `tui.theme="base16-ocean-`+mode+`"`) {
+				t.Fatal(args)
+			}
+		}
 	}
 }

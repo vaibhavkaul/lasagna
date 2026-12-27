@@ -104,3 +104,31 @@ func TestGitCrypt(t *testing.T) {
 		t.Fatal("a worktree was made for a locked repo")
 	}
 }
+
+func TestPrepareGitHubEmptyRepo(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+	dir := t.TempDir()
+	run(t, dir, "git", "init", "-q", "-b", "main", "quiz")
+	repo, err := Open(filepath.Join(dir, "quiz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.PrepareGitHub("1"); err == nil {
+		t.Fatal("missing PR must not fall back to main")
+	}
+	create, err := repo.PrepareGitHub("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(dir, "work")
+	if _, err := create("work", wt); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(t, wt, "git", "symbolic-ref", "--short", "HEAD"); got != "work" {
+		t.Fatalf("work branch %s", got)
+	}
+	if got := run(t, repo.Root, "git", "symbolic-ref", "--short", "HEAD"); got != "main" {
+		t.Fatalf("base branch %s", got)
+	}
+}

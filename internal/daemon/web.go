@@ -187,6 +187,9 @@ func (s *Server) webRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http
 		writeJSON(w, http.StatusOK, map[string]string{"code": s.LoginCode()})
 	}))
 	mux.HandleFunc("POST /works/{id}/send", guard(s.remoteOr(answerRaw, s.sendHandler)))
+	mux.HandleFunc("GET /works/{id}/outbox", guard(s.heldHandler))
+	mux.HandleFunc("GET /works/{id}/outbox/{message}", guard(s.remoteOr(answerRaw, s.nativeOutboxHandler)))
+	mux.HandleFunc("DELETE /works/{id}/outbox/{message}", guard(s.remoteOr(answerRaw, s.nativeOutboxHandler)))
 	mux.HandleFunc("POST /works/{id}/keys", guard(s.remoteOr(answerRaw, s.keysHandler)))
 	mux.HandleFunc("GET /works/{id}/screen", guard(s.screenHandler))
 }
@@ -248,6 +251,7 @@ type Send struct {
 	// The conversation the composer was showing. An empty ID represents
 	// a new work still waiting for its first native conversation.
 	AgentSessionID *string `json:"agent_session_id,omitempty"`
+	QueueIfBusy    bool    `json:"queue_if_busy,omitempty"`
 	NativeChat     bool    `json:"native_chat,omitempty"`
 	Text           string  `json:"text"`
 	Enter          bool    `json:"enter"`
@@ -271,7 +275,14 @@ func (s *Server) sendHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.NativeChat {
-		reply(w, http.StatusNoContent, nil, s.nativeSend(wk, req))
+		id, err := s.nativeSend(wk, req)
+		if id != "" {
+			writeJSON(w, http.StatusAccepted, map[string]string{"queued": id})
+		} else if err == nil && isNativeCommand(req.Text) {
+			writeJSON(w, http.StatusOK, map[string]bool{"terminal": true})
+		} else {
+			reply(w, http.StatusNoContent, nil, err)
+		}
 		return
 	}
 	if req.Deliver && req.Enter && strings.TrimSpace(req.Text) != "" {

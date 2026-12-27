@@ -35,6 +35,8 @@ type Work struct {
 	Agent string `json:"agent"`
 	// AgentSessionID is the lead agent's native conversation ID, when known.
 	AgentSessionID string `json:"agent_session_id,omitempty"`
+	// OfflineQueueKey binds held follow-ups to this particular agent launch.
+	OfflineQueueKey string `json:"offline_queue_key,omitempty"`
 	// NativeChat enables the rich composer for a terminal-led work on this daemon.
 	NativeChat bool   `json:"native_chat,omitempty"`
 	Activity   string `json:"activity,omitempty"` // active/quiet, independent of lifecycle
@@ -394,6 +396,8 @@ type AddLink struct {
 // CreateWork is the body of POST /works. Keys in the summary are linked; with
 // none, JiraSpace (a Jira project key) gets a new ticket.
 type CreateWork struct {
+	TerminalMode string `json:"-"` // Launch hint forwarded by the main daemon.
+
 	Summary   string `json:"summary"`
 	JiraSpace string `json:"jira_space,omitempty"`
 	// Agent selects the lead agent. Empty uses the machine's default.
@@ -470,6 +474,13 @@ type LinkTicket struct {
 	URL    string `json:"url,omitempty"`
 }
 
+// NativeReset marks an authoritative replacement page. A rewritten log
+// can reuse the same session and byte offsets for entirely different rows.
+type NativeReset struct {
+	Session string `json:"session"`
+	Cursor  string `json:"cursor"`
+}
+
 // Event is one message on GET /events. The first message is a snapshot.
 // Clients skip types they don't know.
 type Event struct {
@@ -482,7 +493,8 @@ type Event struct {
 	// Items are a work's new or changed chat items, on a "chat" event.
 	Items []ChatItem `json:"items,omitempty"`
 	// NativeTurn reports the current native turn status on a "chat" event.
-	NativeTurn *NativeTurn `json:"native_turn,omitempty"`
+	NativeTurn  *NativeTurn  `json:"native_turn,omitempty"`
+	NativeReset *NativeReset `json:"native_reset,omitempty"`
 	// Prompt is the dialog a work's agent shows, on a "prompt" event; none
 	// means the dialog is gone.
 	Prompt *Prompt `json:"prompt,omitempty"`
@@ -530,14 +542,16 @@ const (
 // Its id is the uuid of the transcript line it starts at; an item that
 // grows (a group of tool calls) keeps its id, so clients replace it.
 type ChatItem struct {
-	ID   string `json:"id"`
-	Kind string `json:"kind"`
-	At   string `json:"at"`
+	Inquiries []NativeInquiry `json:"-"`
+	ID        string          `json:"id"`
+	Kind      string          `json:"kind"`
+	At        string          `json:"at"`
 	// Text is a user message or a note; Images counts the user's images.
 	Text   string `json:"text,omitempty"`
 	Images int    `json:"images,omitempty"`
 	// Markdown is an assistant message.
-	Markdown string `json:"markdown,omitempty"`
+	Markdown  string         `json:"markdown,omitempty"`
+	Artifacts []ChatArtifact `json:"artifacts,omitempty"`
 	// TookMS and Calls are a group of tool calls, from the first call to
 	// the last result.
 	TookMS int64      `json:"took_ms,omitempty"`
@@ -562,6 +576,15 @@ type ChatItem struct {
 // MaxChatItem is the most one chat item takes, in bytes of JSON.
 const MaxChatItem = 64 << 10
 
+// ChatArtifact identifies a file offered in this work's conversation. Its
+// bytes are served by the work's artifact endpoint.
+type ChatArtifact struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ContentType string `json:"content_type"`
+	Size        int64  `json:"size"`
+}
+
 // MarshalJSON writes a question's multi and answered even when false.
 func (c ChatItem) MarshalJSON() ([]byte, error) {
 	type plain ChatItem
@@ -579,10 +602,22 @@ func (c ChatItem) MarshalJSON() ([]byte, error) {
 // line, and whether it succeeded. Running is set while its result hasn't
 // come.
 type ChatCall struct {
-	Tool    string `json:"tool"`
-	Summary string `json:"summary"`
-	OK      bool   `json:"ok"`
-	Running bool   `json:"running,omitempty"`
+	// ArtifactPath is the saved path from a structured generation result.
+	// The daemon resolves it against the work before offering a download.
+	ArtifactPath string         `json:"-"`
+	Artifacts    []ChatArtifact `json:"artifacts,omitempty"`
+	// ActivityAlias joins a runtime task event to its tool call during replay.
+	ActivityAlias string `json:"-"`
+	// ActivityInputID joins separately recorded tool arguments to a call.
+	ActivityInputID string   `json:"-"`
+	Background      bool     `json:"background,omitempty"`
+	ExitCode        *int     `json:"exit_code,omitempty"`
+	Detail          string   `json:"detail,omitempty"`
+	Links           []string `json:"links,omitempty"`
+	Tool            string   `json:"tool"`
+	Summary         string   `json:"summary"`
+	OK              bool     `json:"ok"`
+	Running         bool     `json:"running,omitempty"`
 	// At is when the call was made, so a running call can show how long
 	// it has run.
 	At string `json:"at,omitempty"`
@@ -763,9 +798,9 @@ type Use struct {
 	Show UseShow `json:"show"`
 	// Custom is set when a switch differs from the mode's preset.
 	Custom bool `json:"custom"`
-	// Folder is where works start when Show.Repos is off: each in a
-	// folder of its own inside it.
-	Folder string `json:"folder"`
+	// Folder is the parent of each work's standalone output directory.
+	Folder         string `json:"folder"`
+	FolderOverride bool   `json:"folder_override,omitempty"`
 	// Kinds are the kinds of work New work suggests.
 	Kinds []WorkKind `json:"kinds"`
 	// CodeFolder is where your code lives: where Lasagna looks for repos
@@ -907,12 +942,20 @@ type DiffHunk struct {
 	Lines    []string `json:"lines"`
 }
 
+// QueuedMessage is an unsent native follow-up and its cancellation receipt.
+type QueuedMessage struct {
+	ID      string `json:"id"`
+	Session string `json:"session"`
+	Text    string `json:"text"`
+}
+
 // ChatPage is GET /works/{id}/chat: items oldest first, and the cursor that
 // pages further back (empty when there is nothing older).
 type ChatPage struct {
-	Items      []ChatItem  `json:"items"`
-	Cursor     string      `json:"cursor"`
-	NativeTurn *NativeTurn `json:"native_turn,omitempty"`
+	Outbox     []QueuedMessage `json:"outbox,omitempty"`
+	Items      []ChatItem      `json:"items"`
+	Cursor     string          `json:"cursor"`
+	NativeTurn *NativeTurn     `json:"native_turn,omitempty"`
 }
 
 // NativeTurn is the turn status for one native chat session.
@@ -1215,6 +1258,8 @@ type Moved struct {
 // it is, the branches its repos are on (pushed before it leaves), its
 // build box, and its CLAUDE.md, which the moved work's note is built from.
 type MoveBundle struct {
+	TerminalMode string `json:"terminal_mode,omitempty"`
+
 	ID        string     `json:"id"`
 	From      string     `json:"from"`
 	Summary   string     `json:"summary"`
@@ -1433,6 +1478,7 @@ type NodeHTTP struct {
 type NodeHTTPRes struct {
 	Status      int    `json:"status"`
 	ContentType string `json:"content_type,omitempty"`
+	FileName    string `json:"file_name,omitempty"`
 	Body        []byte `json:"body,omitempty"`
 }
 
@@ -1458,6 +1504,7 @@ type TermMsg struct {
 // custom command or skill (the user's or the project's), or a plugin's.
 // Interactive ones open a screen of their own in Claude's terminal.
 type Command struct {
+	InsertText  string `json:"insert_text,omitempty"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Source      string `json:"source"`

@@ -25,7 +25,7 @@ func withWorkdirRepos(cfg setup.Config) setup.Config {
 	if cfg.Workdir == "" {
 		return cfg
 	}
-	dir, err := filepath.Abs(cfg.Workdir)
+	dir, err := existingCodeFolder(cfg.Workdir)
 	if err != nil {
 		return cfg
 	}

@@ -130,7 +130,7 @@ struct DetailsPanel: View, Equatable {
                     .disabled(work.isOffline)
                 }
                 if let out = work.output, !out.isEmpty {
-                    section("Saved in") {
+                    section("Standalone files") {
                         HStack(spacing: 7) {
                             Image(systemName: "folder").font(.ui(size: 11)).foregroundStyle(Palette.muted).frame(width: 12)
                             Text((out as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
