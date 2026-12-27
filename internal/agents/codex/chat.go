@@ -182,6 +182,11 @@ func ChatLine(line []byte) []api.ChatItem {
 // Public events carry the transcript. Response items also include model
 // inputs from the harness and repeat the public messages.
 func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
+	return ChatRecordWithContext(line, &chat.ContextUsage{})
+}
+
+// ChatRecordWithContext also tracks the latest reading in transcript order.
+func ChatRecordWithContext(line []byte, usage *chat.ContextUsage) ([]api.ChatItem, *bool) {
 	var record struct {
 		Type      string          `json:"type"`
 		Timestamp string          `json:"timestamp"`
@@ -211,6 +216,22 @@ func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
 
 	item := api.ChatItem{At: record.Timestamp}
 	switch event.Type {
+	case "token_count":
+		var count struct {
+			Info struct {
+				Limit int64 `json:"model_context_window"`
+				Last  struct {
+					Used int64 `json:"input_tokens"`
+				} `json:"last_token_usage"`
+			} `json:"info"`
+		}
+		if json.Unmarshal(record.Payload, &count) == nil {
+			usage.Update(count.Info.Last.Used, count.Info.Limit)
+		}
+		return nil, nil
+	case "context_compacted":
+		*usage = chat.ContextUsage{}
+		return chatActivity(event.Type, record.Timestamp, record.Payload), nil
 	case "task_started":
 		if event.Mode == "plan" {
 			item.Kind, item.Text = api.ChatNote, "Plan mode"
@@ -251,6 +272,9 @@ func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
 				return nil, nil
 			}
 		default:
+			if completed.Type == "ContextCompaction" && event.Type == "item_completed" {
+				*usage = chat.ContextUsage{}
+			}
 			var tookMS int64
 			if event.StartedAtMS > 0 && event.CompletedAtMS >= event.StartedAtMS {
 				tookMS = event.CompletedAtMS - event.StartedAtMS

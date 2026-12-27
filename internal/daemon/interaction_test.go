@@ -195,3 +195,18 @@ func TestOnlyMCPStatusIsVisible(t *testing.T) {
 		}
 	}
 }
+
+func TestUsageUpdateKeepsStopBoundToCurrentTurn(t *testing.T) {
+	var st interactionState
+	p := livePanel{State: "working", identity: "first", Status: "Context · 90% used"}
+	p.add("interrupt", "Stop turn", "Escape")
+	seen := st.stamp(p).Seen
+	p.Status = "Context · 91% used"
+	if seen == "" || st.stamp(p).Seen != seen {
+		t.Fatal("usage update invalidated the stop button")
+	}
+	p.identity = "second"
+	if st.stamp(p).Seen == seen {
+		t.Fatal("stop button crossed turns")
+	}
+}
