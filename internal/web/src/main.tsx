@@ -230,6 +230,9 @@ function useLive(enabled: boolean) {
   const [everLive, setEverLive] = useState(false);
   const [reconnects, setReconnects] = useState(0);
   const chatGeneration = useRef(0);
+  // A replacement can reuse every item ID and cursor in the old file.
+  // Invalidate only requests for the affected work and session.
+  const chatResets = useRef(new Map<string, number>());
   const retryNow = useRef<() => void>(() => {});
   useEffect(() => {
     if (!enabled) return;
@@ -243,6 +246,7 @@ function useLive(enabled: boolean) {
           // Chats and pairings missed events while away: each loads again
           // when opened.
           chatGeneration.current++;
+          chatResets.current.clear();
           setChats({});
           setPairs({});
           setReconnects((n) => n + 1);
@@ -257,9 +261,20 @@ function useLive(enabled: boolean) {
         if (ev.type === 'voice') { onVoiceEvent(ev.voice); return; }
         if (ev.type === 'chat') {
           if (ev.items?.length) touch(ev.id);
+          if (ev.native_reset?.session) {
+            const key = JSON.stringify([ev.id, ev.native_reset.session]);
+            chatResets.current.set(key, (chatResets.current.get(key) ?? 0) + 1);
+          }
           setChats((c) => {
             const t = c[ev.id];
             if (!t) return c;
+            if (ev.native_reset) {
+              if (!t.session || ev.native_reset.session !== t.session) return c;
+              const cursor = belongsToNativeChat(ev.native_reset.cursor, t.session) ? ev.native_reset.cursor : '';
+              const nativeTurn = ev.native_turn?.session === t.session ? ev.native_turn : undefined;
+              const items = mergeChatItems([], ev.items || [], t.session);
+              return { ...c, [ev.id]: { ...t, items, cursor, nativeTurn, loaded: true, error: undefined } };
+            }
             const nativeTurn = t.session && ev.native_turn?.session === t.session ? ev.native_turn : t.nativeTurn;
             const items = mergeChatItems(t.items, ev.items || [], t.session);
             if (items === t.items && nativeTurn === t.nativeTurn) return c;
@@ -330,6 +345,8 @@ function useLive(enabled: boolean) {
 
   const loadChat = useCallback(async (id: string, session?: string) => {
     const generation = chatGeneration.current;
+    const key = JSON.stringify([id, session]);
+    const reset = chatResets.current.get(key);
     if (session !== undefined) {
       // Start collecting live items before requesting the initial page.
       setChats((c) => {
@@ -343,6 +360,7 @@ function useLive(enabled: boolean) {
       const page = await api(wpath(id) + '/chat?limit=200');
       setChats((c) => {
         if (chatGeneration.current !== generation || (session !== undefined && c[id]?.session !== session)) return c;
+        if (chatResets.current.get(key) !== reset) return { ...c, [id]: { ...c[id], outbox: page.outbox } };
         let items: Item[] = page.items || [];
         let cursor = page.cursor || '';
         if (session !== undefined) {
@@ -355,6 +373,7 @@ function useLive(enabled: boolean) {
     } catch (e: any) {
       setChats((c) => {
         if (chatGeneration.current !== generation || (session !== undefined && c[id]?.session !== session)) return c;
+        if (chatResets.current.get(key) !== reset) return c;
         const thread = session === undefined ? { items: [], cursor: '', session } : c[id];
         return { ...c, [id]: { ...thread, loaded: true, error: e.message } };
       });
@@ -362,11 +381,13 @@ function useLive(enabled: boolean) {
   }, []);
   const loadOlder = useCallback(async (id: string, cursor: string, session?: string) => {
     const generation = chatGeneration.current;
+    const key = JSON.stringify([id, session]);
+    const reset = chatResets.current.get(key);
     try {
       const page = await api(wpath(id) + '/chat?limit=200&after=' + enc(cursor));
       setChats((c) => {
         const t = c[id];
-        if (chatGeneration.current !== generation || !t || t.session !== session || t.cursor !== cursor) return c;
+        if (chatGeneration.current !== generation || chatResets.current.get(key) !== reset || !t || t.session !== session || t.cursor !== cursor) return c;
         const items = mergeChatItems(t.items, page.items || [], session, true);
         const next = session === undefined || belongsToNativeChat(page.cursor, session) ? page.cursor || '' : '';
         return { ...c, [id]: { ...t, items, cursor: next } };
@@ -1057,6 +1078,7 @@ function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onRetry, onDi
         ) : awaitingCodex ? (
           <div class="empty" style="padding-top:80px">
             <b role="status">Connecting Chat to Codex…</b>
+            <span>If Chat stays here, open Terminal to check for a Codex hook review or sign-in prompt.</span>
             <button class="btn" onClick={onTerminal}>Open Terminal</button>
           </div>
         ) : !thread?.loaded && !items.length ? (
@@ -1497,7 +1519,15 @@ function NativeModelMenu({ id, session, live, last, busy, run, onTerminal }: {
   );
 }
 
-const attachable = (files: File[]) => files.filter((file) => file.type.startsWith('image/') || file.type === 'application/pdf');
+const attachmentTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const attachmentAccept = attachmentTypes.join(',');
+
+function attachable(files: File[]) {
+  const images = files.filter((file) => attachmentTypes.includes(file.type) ||
+    (!file.type && /\.(png|jpe?g|gif|webp)$/i.test(file.name)));
+  if (images.length < files.length) showToast('Only PNG, JPEG, GIF and WebP images can be attached.');
+  return images;
+}
 
 async function attachToDraft(w: Work, draft: string, file: File, index: number) {
   const result = await uploadAttachment(w.id, file, index);
@@ -1544,8 +1574,9 @@ function NativeComposer({ w, session, live, chatReady, last, onTerminal, onSend,
     setTimeout(() => ta.current?.focus({ preventScroll: true }));
   }, () => setClosedFor(text));
   const upload = (files: File[]) => {
+    if (!canAttach) return;
     const attachments = attachable(files);
-    if (!canAttach || !attachments.length) return;
+    if (!attachments.length) return;
     run(async () => {
       setUploading(true);
       try {
@@ -1611,8 +1642,8 @@ function NativeComposer({ w, session, live, chatReady, last, onTerminal, onSend,
         }} />
       {error && <div class="small c-danger" role="alert">{error}</div>}
       <div class="bar">
-        <label class="icon" title="Attach an image or PDF" style={canAttach ? '' : 'opacity:.5'}>⌁
-          <input type="file" accept="image/*,application/pdf" multiple class="sr" aria-label="Attach an image or PDF"
+        <label class="icon" title="Attach an image" style={canAttach ? '' : 'opacity:.5'}>⌁
+          <input type="file" accept={attachmentAccept} multiple class="sr" aria-label="Attach an image"
             disabled={!canAttach} onChange={(e: Event) => {
               const input = e.currentTarget as HTMLInputElement;
               upload(Array.from(input.files || []));
@@ -1708,8 +1739,9 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
   };
   const interrupt = () => api(wpath(w.id) + '/keys', { method: 'POST', body: { keys: ['Escape'] } }).catch(fail);
   const upload = async (files: File[]) => {
+    if (disabled) return;
     const imgs = attachable(files);
-    if (!imgs.length || disabled) return;
+    if (!imgs.length) return;
     setUploading(true);
     for (const [i, f] of imgs.entries()) {
       try {
@@ -1781,7 +1813,8 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
         }} />
       <div class="bar">
         <label class="icon" title="Attach an image (or paste or drop one)" style={disabled ? 'opacity:.5' : ''}>⌁
-          <input type="file" accept="image/*,application/pdf" multiple class="sr" disabled={disabled} onChange={(e: any) => { upload([...e.target.files]); e.target.value = ''; }} /></label>
+          <input type="file" accept={attachmentAccept} multiple class="sr" aria-label="Attach an image"
+            disabled={disabled} onChange={(e: any) => { upload([...e.target.files]); e.target.value = ''; }} /></label>
         <ChipMenu label={<Fragment><span aria-hidden="true">◇</span><span class="model-label">{modelName(st.model)}</span></Fragment>} disabled={disabled} open={pop === 'model'}
           title={st.model ? `Model: ${st.model}. Choosing one sends /model.` : 'The model shows once the agent has answered.'}
           onToggle={() => setPop(pop === 'model' ? '' : 'model')} onClose={() => setPop('')}>

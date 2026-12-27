@@ -127,6 +127,15 @@ struct ChatThread: Equatable {
         return itemID.hasPrefix(session + ":")
     }
 
+    mutating func replaceNative(_ reset: NativeReset, items: [ChatItem], turn: NativeTurn?) -> Bool {
+        guard let source = nativeSource, source.session == reset.session else { return false }
+        // A new token also rejects pre-rotation HTTP pages still in flight.
+        self = ChatThread(loaded: true, nativeSource: source)
+        if accepts(reset.cursor) { cursor = reset.cursor }
+        merge(items, turn: turn)
+        return true
+    }
+
     /// The same chat at the same change, told apart without comparing
     /// items.
     func isSame(as other: ChatThread) -> Bool {
@@ -277,7 +286,12 @@ struct StoreState: Equatable {
         case .chat:
             // A chat not opened yet loads whole when it is.
             guard let id = ev.id, var t = chats[id], t.loaded || t.loading else { return false }
-            let changed = t.merge(ev.items ?? [], turn: ev.nativeTurn)
+            let changed: Bool
+            if let reset = ev.nativeReset {
+                changed = t.replaceNative(reset, items: ev.items ?? [], turn: ev.nativeTurn)
+            } else {
+                changed = t.merge(ev.items ?? [], turn: ev.nativeTurn)
+            }
             if changed { chats[id] = t }
             return changed
         case .box:
@@ -1474,12 +1488,18 @@ final class AppStore {
         updateThread(id, request)
         do {
             let page = try await client.chat(id)
-            guard let live = core.chats[id], live.token == request.token else { return }
-            var thread = ChatThread(loaded: true, nativeSource: source)
-            if !page.cursor.isEmpty && thread.accepts(page.cursor) { thread.cursor = page.cursor }
-            thread.merge(page.items, turn: page.nativeTurn)
-            thread.merge(live.items, turn: live.nativeTurn)
-            updateThread(id, thread)
+            guard let live = core.chats[id] else { return }
+            if live.token == request.token {
+                var thread = ChatThread(loaded: true, nativeSource: source)
+                if !page.cursor.isEmpty && thread.accepts(page.cursor) { thread.cursor = page.cursor }
+                thread.merge(page.items, turn: page.nativeTurn)
+                thread.merge(live.items, turn: live.nativeTurn)
+                updateThread(id, thread)
+            } else if !live.loaded || slot(id).work?.nativeChatSource != source {
+                return
+            }
+            // A replacement log supersedes the page, but the queue belongs
+            // to the conversation and survives log rotation.
             if let queued = page.outbox {
                 let s = slot(id)
                 for entry in queued {

@@ -31,3 +31,26 @@ func TestComposerVoiceAndCollapsedOutputWithDimmedHint(t *testing.T) {
 		})
 	}
 }
+
+func TestLinuxPaletteHintAfterToolUse(t *testing.T) {
+	const hint = "Start a message with ! to run a shell command yourself"
+	const gray = "\x1b[38;5;242m"
+	const idle = "\x1b[2m" + gray + "── \x1b[0m" + gray + "ctrl+o to expand\x1b[2m ──────────\n" +
+		"\x1b[0m\x1b[38;5;214m❯ " + gray + hint + "\x1b[39m\n" +
+		"\x1b[2m" + gray + "─────────────────────\n" +
+		"\x1b[0m" + gray + "  \x1b[38;5;75mmuse-wonder-1.0\x1b[38;5;246m · max · ~/work · Auto-review\x1b[39m\n\n"
+	if !muse.ChatReadyANSI(idle) {
+		t.Fatal("empty 256-color Muse composer blocked")
+	}
+	for _, screen := range []string{
+		strings.Replace(idle, hint, "actual draft", 1),
+		strings.Replace(idle, gray+hint, hint, 1),
+		strings.Replace(idle, gray+hint, "\x1b[38;5;252m"+hint, 1),
+		strings.Replace(idle, hint, hint+"\x1b[0m more", 1),
+		"◆ Working (esc to interrupt)\n" + idle,
+	} {
+		if muse.ChatReadyANSI(screen) {
+			t.Fatal("accepted input over a draft or active command")
+		}
+	}
+}

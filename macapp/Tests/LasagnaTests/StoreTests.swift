@@ -180,6 +180,23 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(terminalFirst.items, [done])
     }
 
+    func testNativeResetDropsMissingRowsAndAcceptsReusedIDs() {
+        let source = Work.NativeChatSource(agent: "codex", node: nil, session: "s")
+        var state = StoreState()
+        let done = ChatItem(id: "s:1:0", kind: ChatKind.tools, calls: [ChatCall(tool: "Bash", summary: "", ok: true)])
+        let running = ChatItem(id: done.id, kind: ChatKind.tools, calls: [ChatCall(tool: "Read", summary: "", ok: false, running: true)])
+        state.chats["a"] = ChatThread(items: [done, item("s:2:0")], loading: true, nativeSource: source)
+        let previous = state.chats["a"]!.token
+        XCTAssertFalse(state.apply(Event(type: .chat, id: "a", nativeReset: NativeReset(session: "old", cursor: ""))))
+        XCTAssertTrue(state.apply(Event(type: .chat, id: "a", items: [running], nativeReset: NativeReset(session: "s", cursor: done.id))))
+        XCTAssertEqual(state.chats["a"]?.items, [running])
+        XCTAssertNotEqual(state.chats["a"]?.token, previous)
+        XCTAssertEqual(state.chats["a"]?.cursor, done.id)
+        XCTAssertTrue(state.apply(Event(type: .chat, id: "a", nativeReset: NativeReset(session: "s", cursor: ""))))
+        XCTAssertEqual(state.chats["a"]?.items, [])
+        XCTAssertNil(state.chats["a"]?.cursor)
+    }
+
     func testNativeToolResultsSurvivePaginationAndInitialLoad() {
         let source = Work.NativeChatSource(agent: "muse", node: nil, session: "current")
         let start = ChatItem(id: "current:2:0", kind: ChatKind.tools,

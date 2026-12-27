@@ -319,6 +319,7 @@ struct Event: Codable {
     var detail: String?
     var items: [ChatItem]?
     var nativeTurn: NativeTurn?
+    var nativeReset: NativeReset?
     var prompt: Prompt?
     var boxActivity: BoxActivity?
     /// The machine's new mode and theme, on an "appearance" event.
@@ -543,6 +544,11 @@ struct NewPR: Codable {
 struct OpenedPR: Codable {
     var repo: String
     var url: String
+}
+
+struct NativeReset: Codable {
+    var session: String
+    var cursor: String
 }
 
 struct NativeTurn: Codable, Equatable {

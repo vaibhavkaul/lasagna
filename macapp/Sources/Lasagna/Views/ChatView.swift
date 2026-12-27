@@ -521,7 +521,7 @@ struct ChatView: View {
     private var waitingForCodexNote: some View {
         VStack(spacing: 12) {
             EmptyNote(symbol: "bubble.left.and.bubble.right", title: "Connecting Chat to Codex…",
-                      detail: "You can use Terminal while Lasagna looks for the conversation.")
+                      detail: "If Chat stays here, open Terminal to check for a Codex hook review or sign-in prompt.")
             terminalButton
         }
     }

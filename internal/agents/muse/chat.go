@@ -300,7 +300,7 @@ func ChatReadyANSI(screen string) bool {
 			return false
 		}
 		params := strings.TrimSuffix(styled[loc[0]+2:loc[1]], "m")
-		if params != "2" && params != "0;2" && params != "38;2;103;108;116" && !strings.HasSuffix(params, ";38;2;103;108;116") {
+		if params != "2" && params != "0;2" && params != "38;5;242" && params != "38;2;103;108;116" && !strings.HasSuffix(params, ";38;2;103;108;116") {
 			continue
 		}
 		text := styled[loc[1]:]

@@ -470,6 +470,13 @@ type LinkTicket struct {
 	URL    string `json:"url,omitempty"`
 }
 
+// NativeReset marks an authoritative replacement page. A rewritten log
+// can reuse the same session and byte offsets for entirely different rows.
+type NativeReset struct {
+	Session string `json:"session"`
+	Cursor  string `json:"cursor"`
+}
+
 // Event is one message on GET /events. The first message is a snapshot.
 // Clients skip types they don't know.
 type Event struct {
@@ -482,7 +489,8 @@ type Event struct {
 	// Items are a work's new or changed chat items, on a "chat" event.
 	Items []ChatItem `json:"items,omitempty"`
 	// NativeTurn reports the current native turn status on a "chat" event.
-	NativeTurn *NativeTurn `json:"native_turn,omitempty"`
+	NativeTurn  *NativeTurn  `json:"native_turn,omitempty"`
+	NativeReset *NativeReset `json:"native_reset,omitempty"`
 	// Prompt is the dialog a work's agent shows, on a "prompt" event; none
 	// means the dialog is gone.
 	Prompt *Prompt `json:"prompt,omitempty"`

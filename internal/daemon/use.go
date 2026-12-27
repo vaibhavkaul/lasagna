@@ -287,6 +287,11 @@ func lasagnaFiles(w api.Work) []string {
 	return []string{work.InstructionsFile(w), work.HelpersNote, work.MovedNote, work.ReviewersNote, work.PairNote, noHelpers}
 }
 
+func (s *Server) isScratchFolder(folder string) bool {
+	rel, err := filepath.Rel(filepath.Join(s.StateDir, "work"), folder)
+	return err == nil && rel != "." && filepath.IsLocal(rel)
+}
+
 // removeFolder takes a work's folder away. Only folders in Lasagna's own
 // state go whole; any other (a repo-less work's from before output folders,
 // which is also its output folder) keeps everything but Lasagna's own
@@ -295,7 +300,7 @@ func (s *Server) removeFolder(w api.Work) error {
 	if w.Folder == "" {
 		return nil
 	}
-	if rel, err := filepath.Rel(filepath.Join(s.StateDir, "work"), w.Folder); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+	if s.isScratchFolder(w.Folder) {
 		return os.RemoveAll(w.Folder)
 	}
 	for _, f := range lasagnaFiles(w) {
@@ -303,6 +308,80 @@ func (s *Server) removeFolder(w api.Work) error {
 	}
 	_ = os.Remove(w.Folder)
 	return nil
+}
+
+// projectDotfile reports which hidden files can be kept like ordinary
+// project output. Unknown hidden files may hold credentials.
+func projectDotfile(entry os.DirEntry) bool {
+	if !entry.Type().IsRegular() {
+		return false
+	}
+	switch entry.Name() {
+	case ".editorconfig", ".gitattributes", ".gitignore":
+		return true
+	}
+	return false
+}
+
+// checkScratchDotfiles keeps private files in the open work until the user
+// can move them. Agent support directories can be removed if they only
+// contain the expected generated files.
+func (s *Server) checkScratchDotfiles(w api.Work) error {
+	if !s.isScratchFolder(w.Folder) {
+		return nil
+	}
+	entries, err := os.ReadDir(w.Folder)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, ".") || projectDotfile(entry) ||
+			(name == ".DS_Store" && entry.Type().IsRegular()) {
+			continue
+		}
+		path := filepath.Join(w.Folder, name)
+		if entry.IsDir() {
+			var files []string
+			switch {
+			case w.Agent == "codex" && name == ".codex", w.Agent == "muse" && name == ".muse":
+				files = []string{"hooks.json"}
+			case w.Agent == "agy" && name == ".agents":
+				files = []string{"hooks.json", "mcp_config.json", "rules/lasagna-mcp.md"}
+			}
+			if len(files) > 0 {
+				if err := checkAgentSupportDir(path, files); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		return privateScratchFile(path)
+	}
+	return nil
+}
+
+func checkAgentSupportDir(dir string, files []string) error {
+	return filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || path == dir {
+			return err
+		}
+		for _, file := range files {
+			full := filepath.Join(dir, file)
+			if (entry.IsDir() && path == filepath.Dir(full)) ||
+				(entry.Type().IsRegular() && path == full) {
+				return nil
+			}
+		}
+		return privateScratchFile(path)
+	})
+}
+
+func privateScratchFile(path string) error {
+	return badRequestf("move or remove the private scratch item at %s before completing this work", path)
 }
 
 // userFile is one of a work's files the user may keep: where it is,
@@ -365,7 +444,7 @@ func (s *Server) userFiles(w api.Work) []userFile {
 	entries, _ := os.ReadDir(w.Folder)
 	for _, e := range entries {
 		switch {
-		case own[e.Name()] || strings.HasPrefix(e.Name(), "."):
+		case own[e.Name()] || (strings.HasPrefix(e.Name(), ".") && !projectDotfile(e)):
 		case e.Name() == "attachments" && e.IsDir():
 			dir := filepath.Join(w.Folder, "attachments")
 			inner, _ := os.ReadDir(dir)

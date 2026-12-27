@@ -52,9 +52,33 @@ type nativeLog struct {
 	retry         time.Time
 	file          os.FileInfo
 	offset        int64
+	anchor        nativeLogAnchor
+	replaced      bool
 	items         []api.ChatItem
 	turn          api.NativeTurn
 	calls         map[string]int // transcript call ID -> stable position
+}
+
+type nativeLogAnchor [256]byte
+
+// Sample the start and end of the consumed bytes. A writer can truncate
+// and replace a log in place before the next poll, leaving its inode and
+// size indistinguishable from a normal append.
+func sampleNativeLog(file *os.File, offset int64) (nativeLogAnchor, error) {
+	var sample nativeLogAnchor
+	head := min(offset, int64(len(sample)/2))
+	tail := min(offset-head, int64(len(sample)/2))
+	if head > 0 {
+		if _, err := file.ReadAt(sample[:head], 0); err != nil {
+			return sample, err
+		}
+	}
+	if tail > 0 {
+		if _, err := file.ReadAt(sample[head:head+tail], offset-tail); err != nil {
+			return sample, err
+		}
+	}
+	return sample, nil
 }
 
 func (l *nativeLog) read(a nativeAdapter, session string) ([]api.ChatItem, error) {
@@ -93,14 +117,25 @@ func (l *nativeLog) read(a nativeAdapter, session string) ([]api.ChatItem, error
 	if !st.Mode().IsRegular() {
 		return nil, errors.New("invalid transcript")
 	}
-	if l.file != nil && (!os.SameFile(st, l.file) || st.Size() < l.offset) {
-		l.offset, l.items, l.turn, l.calls = 0, nil, api.NativeTurn{}, nil
+	replaced := l.file != nil && (!os.SameFile(st, l.file) || st.Size() < l.offset)
+	if l.file != nil && !replaced && (st.Size() != l.file.Size() || !st.ModTime().Equal(l.file.ModTime())) {
+		anchor, err := sampleNativeLog(f, l.offset)
+		if err != nil {
+			return nil, err
+		}
+		replaced = anchor != l.anchor
 	}
-	l.file = st
+	if replaced {
+		l.offset, l.items, l.turn, l.calls = 0, nil, api.NativeTurn{}, nil
+		l.anchor = nativeLogAnchor{}
+		l.replaced = true
+	}
 	if st.Size() == l.offset {
+		l.file = st
 		return nil, nil
 	}
 	before := len(l.items)
+	offset := l.offset
 	var updated []int
 	r := bufio.NewReaderSize(io.NewSectionReader(f, l.offset, st.Size()-l.offset), 64<<10)
 	for {
@@ -124,6 +159,14 @@ func (l *nativeLog) read(a nativeAdapter, session string) ([]api.ChatItem, error
 		}
 		l.offset += int64(len(line))
 	}
+	if l.offset != offset {
+		anchor, err := sampleNativeLog(f, l.offset)
+		if err != nil {
+			return nil, err
+		}
+		l.anchor = anchor
+	}
+	l.file = st
 	// Events and HTTP pages outlive this lock. Never mutate a previously
 	// published call or expose the backing array that receives completions.
 	changed := make([]api.ChatItem, 0, len(updated)+len(l.items)-before)
@@ -220,6 +263,7 @@ func (s *Server) nativeNews(w api.Work) {
 
 func (s *Server) readNative(w api.Work, l *chatLog) error {
 	before := l.native.turn
+	initial := l.native.file == nil || l.native.session != w.AgentSessionID
 	changed, err := l.native.read(nativeAdapters[w.Agent], w.AgentSessionID)
 	if err != nil {
 		return err
@@ -233,9 +277,24 @@ func (s *Server) readNative(w api.Work, l *chatLog) error {
 		// Clear the live indicator for this session.
 		status = &api.NativeTurn{Session: before.Session}
 	}
+	if l.native.replaced || (!initial && len(changed) > 200) {
+		page := chat.Page(l.native.items, "", freshTail)
+		s.emit(api.Event{
+			Type: "chat", ID: w.ID, Items: page.Items, NativeTurn: status,
+			NativeReset: &api.NativeReset{Session: w.AgentSessionID, Cursor: page.Cursor},
+		})
+		l.native.replaced = false
+		return nil
+	}
 	if len(changed) > 0 || (status != nil && turn != before) {
-		if len(changed) > freshTail {
+		// Bound initial replay, but never trim the beginning of a live
+		// burst. It can contain the user echo or a tool completion.
+		if initial && len(changed) > freshTail {
 			changed = changed[len(changed)-freshTail:]
+		}
+		for len(changed) > freshTail {
+			s.emit(api.Event{Type: "chat", ID: w.ID, Items: changed[:freshTail], NativeTurn: status})
+			changed = changed[freshTail:]
 		}
 		s.emit(api.Event{Type: "chat", ID: w.ID, Items: changed, NativeTurn: status})
 	}
