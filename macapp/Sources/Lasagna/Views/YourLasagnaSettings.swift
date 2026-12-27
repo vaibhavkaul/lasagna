@@ -50,10 +50,18 @@ struct YourLasagnaSettings: View {
                         folderRow("Code folder", path: use.codeFolder, action: chooseCodeFolder)
                         rule
                     }
-                    if !use.show.repos {
-                        folderRow("Save work in", path: use.folder, action: chooseFolder)
-                        rule
+                    VStack(alignment: .leading, spacing: 2) {
+                        folderRow("Standalone files", path: use.folder, action: chooseFolder)
+                        Text("Each work gets a new folder here when it first saves files outside a repository. Existing folders stay in place.")
+                            .font(Theme.meta).foregroundStyle(Palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if use.folderOverride == true {
+                            Button("Use default folder") { save { try await store.setUse(folder: "") } }
+                                .buttonStyle(.link)
+                        }
                     }
+                    .padding(.bottom, 10)
+                    rule
                     let kinds = use.kinds ?? []
                     HStack(spacing: 12) {
                         Text("Suggestions").fixedSize()

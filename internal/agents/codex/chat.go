@@ -229,7 +229,7 @@ func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
 
 // A running Codex TUI accepts ordinary follow-ups via Enter, queuing them
 // at its next tool boundary. Never use this exception for model commands.
-var workingLine = regexp.MustCompile(`^• Working \([0-9hms ]+ • esc to interrupt\)$`)
+var workingLine = regexp.MustCompile(`^• Working \([0-9hms ]+ • esc to interrupt\)(?: · [0-9]+ background terminals? running · /ps to view · /stop to close)?$`)
 
 // ChatReady recognizes the idle Codex composer in a plain tmux capture. An
 // unknown prompt layout, a draft or a modal keeps native sending disabled.

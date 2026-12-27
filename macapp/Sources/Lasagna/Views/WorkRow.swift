@@ -112,6 +112,10 @@ struct WorkRow: View {
         .background {
             RoundedRectangle(cornerRadius: Theme.r(10), style: .continuous)
                 .fill(selected ? Palette.selBG : hovering ? Palette.hover : .clear)
+            if selected, Palette.newsprint {
+                Newsprint().opacity(0.56)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.r(10), style: .continuous))
+            }
             if selected, Theme.bevel {
                 Bevel()
             } else if selected {

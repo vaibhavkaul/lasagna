@@ -133,3 +133,44 @@ func TestWorkServers(t *testing.T) {
 		t.Fatalf("after remove = %+v %v", list, err)
 	}
 }
+
+func TestDeveloperOutputFollowsCodeFolder(t *testing.T) {
+	c, _, srv := startServer(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	code := filepath.Join(home, "code")
+	repo := filepath.Join(code, "landing-page")
+	if err := os.MkdirAll(repo, 0755); err != nil {
+		t.Fatal(err)
+	}
+	set := func(change api.SetUse, folder string, override bool) {
+		t.Helper()
+		got, err := srv.SetUse(change)
+		if err != nil || got.Folder != folder || got.FolderOverride != override {
+			t.Fatalf("use=%+v err=%v want folder=%s override=%v", got, err, folder, override)
+		}
+	}
+	set(api.SetUse{Mode: api.UseDeveloper, CodeFolder: &code}, code, false)
+	w, err := c.Create(api.CreateWork{Summary: "Landing page", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		got, err := srv.OutputFolder(w.ID, api.OutputFolder{})
+		if err != nil || got.Output != repo+"-2" || got.Folder != w.Folder {
+			t.Fatalf("folder=%q output=%q err=%v", got.Folder, got.Output, err)
+		}
+	}
+	check()
+	docs := filepath.Join(home, "Documents", "Lasagna")
+	set(api.SetUse{Folder: &docs}, docs, true)
+	next := t.TempDir()
+	set(api.SetUse{CodeFolder: &next}, docs, true)
+	check()
+	reset := ""
+	set(api.SetUse{Folder: &reset}, next, false)
+	set(api.SetUse{Mode: api.UseEveryday}, docs, false)
+	set(api.SetUse{Mode: api.UseDeveloper}, next, false)
+	check()
+}

@@ -2281,7 +2281,7 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }
           );
         })}
       </Group>}
-      {w.output && <Group title="Saved in"><div class="line"><span class="faint">▭</span><span class="t mono" title={w.output}>{w.output}</span></div></Group>}
+      {w.output && <Group title="Standalone files"><div class="line"><span class="faint">▭</span><span class="t mono" title={w.output}>{w.output}</span></div></Group>}
       {isClaude(w) && <WhoReviews w={w} tms={tms} />}
       {prsByRepo.length > 0 && <Group title="Pull requests">
         {prsByRepo.map(([repo, prs]) => (

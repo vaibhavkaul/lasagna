@@ -107,7 +107,10 @@ extension View {
     /// The theme's title bar behind a header, when it has one.
     @ViewBuilder func titleBar() -> some View {
         if let bg = Palette.titleBG {
-            background(LinearGradient(colors: [bg, Palette.titleBG2 ?? bg], startPoint: .leading, endPoint: .trailing))
+            background {
+                LinearGradient(colors: [bg, Palette.titleBG2 ?? bg], startPoint: .leading, endPoint: .trailing)
+                if Palette.newsprint { Newsprint() }
+            }
         } else {
             self
         }
@@ -141,6 +144,7 @@ extension NSColor {
 /// when the theme changes.
 enum Palette {
     private static var p: ResolvedPalette { ThemeStore.shared.palette }
+    static var newsprint: Bool { p.id == "nyc" }
     static var canvas: Color { p.canvas }
     static var sidebar: Color { p.sidebar }
     static var card: Color { p.card }

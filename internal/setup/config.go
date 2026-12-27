@@ -67,7 +67,7 @@ type Voice struct {
 
 // Use is the Your Lasagna setting. Mode is developer (unset) or everyday;
 // Show holds only the switches turned away from the mode's preset; Folder
-// is where works without repos start (unset means ~/Documents/Lasagna).
+// overrides the default for standalone files (Developer uses Workdir when set).
 type Use struct {
 	Mode   string          `yaml:"mode,omitempty"`
 	Show   map[string]bool `yaml:"show,omitempty"`

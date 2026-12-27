@@ -763,9 +763,9 @@ type Use struct {
 	Show UseShow `json:"show"`
 	// Custom is set when a switch differs from the mode's preset.
 	Custom bool `json:"custom"`
-	// Folder is where works start when Show.Repos is off: each in a
-	// folder of its own inside it.
-	Folder string `json:"folder"`
+	// Folder is the parent of each work's standalone output directory.
+	Folder         string `json:"folder"`
+	FolderOverride bool   `json:"folder_override,omitempty"`
 	// Kinds are the kinds of work New work suggests.
 	Kinds []WorkKind `json:"kinds"`
 	// CodeFolder is where your code lives: where Lasagna looks for repos

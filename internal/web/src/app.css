@@ -1060,3 +1060,17 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
   .composer .chip-menu .pop { max-height: 40vh; overflow: auto; width: min(260px, 100%); }
   .composer .chip { padding: 0 6px; gap: 3px; }
 }
+
+/* NyC uses a stronger ink screen on yellow, with a faint print on the sidebar. */
+.t-nyc .brand, .t-nyc .head {
+  background: var(--newsprint) 0 0 / 160px 160px repeat var(--title-fill);
+}
+.t-nyc .head .seg { color: var(--text); }
+.t-nyc .head .pill-agent, .t-nyc .head .crumb .faint, .t-nyc .brand .icon { color: var(--title-fg); }
+.t-nyc .head .seg .icon.on { background: var(--text); color: var(--sidebar); opacity: 1; }
+.t-nyc .side, .t-nyc .row-w.sel {
+  background-size: auto, 160px 160px;
+  background-image: linear-gradient(var(--wash), var(--wash)), var(--newsprint);
+}
+.t-nyc .side { --wash: color-mix(in srgb, var(--sidebar) 79%, transparent); }
+.t-nyc .row-w.sel { --wash: color-mix(in srgb, var(--sel-bg) 44%, transparent); }

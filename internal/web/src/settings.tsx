@@ -217,17 +217,16 @@ function WorkspaceSettings() {
           </div>
         ))}
       </div>
-      <div class="set-sub">
-        <div class="set-sh">{u.show.repos ? 'New works start in' : 'New works save in'}</div>
-        {u.show.repos ? <div class="small muted">Your repos: each work picks the repo it needs and gets a worktree of its own.</div> : (
-          <form class="row" onSubmit={(e: Event) => { e.preventDefault(); set({ folder }); }}>
-            <input class="field grow mono" value={folder} onInput={(e: any) => setFolder(e.target.value)} aria-label="Folder for new works" />
-            <button class="btn" type="submit" disabled={folder === u.folder}>Save</button>
-          </form>
-        )}
-        {!u.show.repos && <div class="small muted">Each work gets a folder here, named for it, the first time it saves something.</div>}
-      </div>
       {u.mode === 'developer' && <CodeFolder u={u} />}
+      <div class="set-sub">
+        <div class="set-sh">Standalone files</div>
+        <form class="row" onSubmit={(e: Event) => { e.preventDefault(); set({ folder }); }}>
+          <input class="field grow mono" value={folder} onInput={(e: any) => setFolder(e.target.value)} aria-label="Folder for standalone files" />
+          <button class="btn" type="submit" disabled={folder === u.folder}>Save</button>
+          {u.folder_override && <button class="btn quiet" type="button" onClick={() => set({ folder: '' })}>Use default folder</button>}
+        </form>
+        <div class="small muted">Each work gets a new folder here when it first saves files outside a repository. Existing folders stay in place.</div>
+      </div>
       <div class="set-sub">
         <div class="set-sh">New work suggests</div>
         <div class="small muted">{u.kinds?.length ? u.kinds.map((k) => k.label).join(' · ') : 'Nothing: you describe each work yourself.'}</div>

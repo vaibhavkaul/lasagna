@@ -320,6 +320,7 @@ struct ThemeSwatch: View {
                     }
                 }
                 .frame(height: 26)
+                .overlay { if theme.id == "nyc" { Newsprint() } }
                 .clipShape(RoundedRectangle(cornerRadius: Theme.r(6), style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Theme.r(6), style: .continuous).strokeBorder(Color.primary.opacity(0.15)))
                 HStack(spacing: 4) {

@@ -149,6 +149,10 @@ func TestFollowUpWhileWorking(t *testing.T) {
 	const header = "• Working (2m 10s • esc to interrupt)\n  ↳ Tip: Use /vim\n\n"
 	const composer = rule + "\n› Ask Codex to do anything\n" + rule + "\n  probe-model default · ~/work · Initial mock\n  ← for agents · ? for shortcuts   ⚠ 1 warning · f2 to view"
 	screen := header + composer
+	background := strings.Replace(screen, "esc to interrupt)", "esc to interrupt) · 1 background terminal running · /ps to view · /stop to close", 1)
+	if !MessageReady(background, 4) || ChatReady(background) {
+		t.Fatal("background terminal should still allow follow-ups only")
+	}
 	if !MessageReady(screen, 4) || ChatReady(screen) {
 		t.Fatal("expected message-only readiness")
 	}

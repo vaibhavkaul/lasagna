@@ -22,6 +22,8 @@
 
 **Sidebar pages.** Completed, Workflows, Machines, Review profiles and Settings all open beside your work list. Press ⌘F to search the current page. Use Back or Esc to return to the previous page, or pick a work directly. Completed lists finished work newest first. Filter by pull requests, tickets or no links. Clicking a linked row opens its first pull request or ticket.
 
+**Standalone files.** In Developer mode a work first saves files outside a repository in its own directory under your code folder, for example `~/code/site-preview`. If the name is taken, Lasagna adds a number. Everyday mode and Developer mode without a code folder default to `~/Documents/Lasagna`. **Settings → Workspace → Standalone files** overrides the location. Existing output folders and Git worktrees stay in place.
+
 **Settings.** Press ⌘, or choose Settings in the sidebar. Choose Workspace, Agents, General, Appearance, Voice or Connections on the left. Find helper models under Agents and web access and Jira under Connections. Machines has its own sidebar entry and shortcut, ⇧⌘M.
 
 ### Claude's live chat

@@ -51,9 +51,12 @@ func useMode(m string) string {
 	return api.UseDeveloper
 }
 
-// defaultUseFolder is where works without repos start unless the user
-// picked somewhere else.
-func defaultUseFolder() string {
+// The save location follows the code folder in Developer mode unless
+// explicitly overridden. This is separate from the agent's scratch space.
+func defaultUseFolder(cfg setup.Config) string {
+	if code := expandHome(cfg.Workdir); useMode(cfg.Use.Mode) == api.UseDeveloper && filepath.IsAbs(code) {
+		return filepath.Clean(code)
+	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, "Documents", "Lasagna")
 }
@@ -72,9 +75,9 @@ func useOf(cfg setup.Config) api.Use {
 	}
 	folder := u.Folder
 	if folder == "" {
-		folder = defaultUseFolder()
+		folder = defaultUseFolder(cfg)
 	}
-	out := api.Use{Mode: mode, Show: show, Custom: custom, Folder: folder, Kinds: useKinds[mode], CodeFolder: cfg.Workdir}
+	out := api.Use{Mode: mode, Show: show, Custom: custom, Folder: folder, FolderOverride: u.Folder != "", Kinds: useKinds[mode], CodeFolder: cfg.Workdir}
 	if cfg.Workdir == "" {
 		out.CodeSuggest = suggestCodeFolder()
 	}
@@ -128,7 +131,10 @@ func applyUse(cfg *setup.Config, req api.SetUse) error {
 		if f != "" && !filepath.IsAbs(f) {
 			return badRequestf("the folder %q needs a full path", f)
 		}
-		if f == defaultUseFolder() {
+		if f != "" {
+			f = filepath.Clean(f)
+		}
+		if f == defaultUseFolder(*cfg) {
 			f = ""
 		}
 		u.Folder = f
@@ -179,14 +185,19 @@ func plainFolder(root, summary string) (string, error) {
 	if name == "" {
 		name = work.Slug(work.BlankSummary, 40)
 	}
+	if err := os.MkdirAll(root, 0755); err != nil {
+		return "", err
+	}
+	// Reserve a fresh directory even if a repo, symlink or another process
+	// takes this name between requests.
 	dir := filepath.Join(root, name)
 	for i := 2; ; i++ {
-		if _, err := os.Stat(dir); os.IsNotExist(err) {
-			break
+		err := os.Mkdir(dir, 0755)
+		if !os.IsExist(err) {
+			return dir, err
 		}
 		dir = filepath.Join(root, fmt.Sprintf("%s-%d", name, i))
 	}
-	return dir, os.MkdirAll(dir, 0o755)
 }
 
 // OutputFolder is a work's output folder: where it saves what the
