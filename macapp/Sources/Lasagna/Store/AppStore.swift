@@ -690,6 +690,9 @@ final class AppStore {
     var sidebarWidth = PaneWidth.sidebar.load() {
         didSet { PaneWidth.sidebar.save(sidebarWidth) }
     }
+    var artifactWidth = PaneWidth.artifacts.load() {
+        didSet { PaneWidth.artifacts.save(artifactWidth) }
+    }
     var detailsWidth = PaneWidth.details.load() {
         didSet { PaneWidth.details.save(detailsWidth) }
     }

@@ -65,6 +65,16 @@ CREATE TABLE IF NOT EXISTS work_attachments (
 	size    INTEGER NOT NULL,
 	PRIMARY KEY (work_id, n)
 );
+CREATE TABLE IF NOT EXISTS work_presented_artifacts (
+	work_id TEXT NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+	id      TEXT NOT NULL,
+	path    TEXT NOT NULL,
+	url     TEXT NOT NULL,
+	title   TEXT NOT NULL,
+	seq     INTEGER NOT NULL,
+	PRIMARY KEY (work_id, id)
+);
+CREATE INDEX IF NOT EXISTS work_presented_artifacts_order ON work_presented_artifacts (work_id, seq DESC);
 CREATE TABLE IF NOT EXISTS work_links (
 	work_id    TEXT NOT NULL REFERENCES works(id) ON DELETE CASCADE,
 	n          INTEGER NOT NULL,

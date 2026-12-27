@@ -243,6 +243,9 @@ func (l *nativeLog) record(item api.ChatItem) int {
 			delete(l.inputs, call.ActivityInputID)
 			if call.Tool == "" || call.Tool == input.Tool {
 				call.Tool = input.Tool
+				if call.Presentation == nil {
+					call.Presentation = input.Presentation
+				}
 				if call.Path == "" {
 					call.Path = input.Path
 				}
@@ -304,6 +307,9 @@ func (l *nativeLog) record(item api.ChatItem) int {
 			item.At, call.At = first.At, start.At
 			if call.Tool == "" || (call.Tool == "Bash" && (start.Tool == "Read" || start.Tool == "Grep" || start.Tool == "Glob")) {
 				call.Tool = start.Tool
+			}
+			if call.Tool == start.Tool && call.Presentation == nil {
+				call.Presentation = start.Presentation
 			}
 			if !(call.Tool == "Bash" || strings.HasPrefix(call.Tool, "mcp__") || call.Tool == "WebSearch" || call.Tool == "WebFetch") {
 				var details []string

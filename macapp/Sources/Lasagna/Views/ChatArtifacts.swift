@@ -19,11 +19,39 @@ struct ChatArtifacts: View {
 
     var body: some View {
         if let workID, let artifacts {
-            let valid = artifacts.filter(\.canFetch)
-            ForEach(valid, id: \.self) { artifact in
-                ChatArtifactView(artifact: artifact, workID: workID)
+            ForEach(artifacts.filter(\.canShow), id: \.self) { artifact in
+                if let url = artifact.webLink {
+                    ArtifactLink(file: artifact, url: url)
+                } else {
+                    ChatArtifactView(artifact: artifact, workID: workID)
+                }
             }
         }
+    }
+}
+
+struct ArtifactLink: View {
+    let file: ChatArtifact
+    let url: URL
+
+    var body: some View {
+        SwiftUI.Link(destination: url) {
+            HStack(spacing: Theme.medium) {
+                Image(systemName: "globe").foregroundStyle(Palette.primary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(file.title.nonEmpty ?? url.host ?? "Open link")
+                        .font(Theme.title).lineLimit(1)
+                    Text(url.absoluteString).font(Theme.meta).foregroundStyle(Palette.muted)
+                        .lineLimit(1).truncationMode(.tail)
+                }
+                Spacer()
+                Image(systemName: "arrow.up.right")
+            }
+            .padding(Theme.medium)
+            .surface(Palette.card, radius: 10)
+        }
+        .buttonStyle(.plain)
+        .help("Open in browser — " + url.absoluteString)
     }
 }
 
@@ -34,8 +62,12 @@ private struct ChatArtifactView: View {
     @State private var image: CGImage?
     @State private var previewError = false
     @State private var previewVersion = 0
-    @State private var saving = false
-    @State private var saveError: String?
+    @Environment(WorkPane.self) private var injectedPane: WorkPane?
+    private var kind: ArtifactKind { ArtifactKind(artifact) }
+
+    private func open() {
+        (injectedPane ?? store.main).openArtifacts(for: workID, file: artifact)
+    }
 
     private var name: String { artifact.name.isEmpty ? "Artifact" : artifact.name }
 
@@ -47,9 +79,10 @@ private struct ChatArtifactView: View {
                     .scaledToFit()
                     .frame(maxHeight: 320, alignment: .leading)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .onTapGesture(perform: open)
             }
             HStack(spacing: 8) {
-                Label(name, systemImage: artifact.canPreview ? "photo" : "doc")
+                Label(artifact.displayName, systemImage: kind.symbol)
                     .font(.ui(size: 13, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -58,10 +91,12 @@ private struct ChatArtifactView: View {
                     .font(Theme.meta)
                     .foregroundStyle(Palette.muted)
                 Spacer(minLength: 0)
-                Button("Download…") { save() }
-                    .buttonStyle(LasagnaButton(kind: .secondary))
-                    .disabled(saving)
-                    .accessibilityLabel("Download \(name)")
+                if kind != .unsupported && store.work(workID) != nil {
+                    Button("Preview", action: open)
+                        .buttonStyle(LasagnaButton(kind: .secondary))
+                        .accessibilityLabel("Preview \(name)")
+                }
+                ArtifactDownloadButton(file: artifact, workID: workID)
             }
             if artifact.canPreview && image == nil {
                 if previewError {
@@ -75,7 +110,6 @@ private struct ChatArtifactView: View {
                     ProgressView().controlSize(.small).accessibilityLabel("Loading \(name) preview")
                 }
             }
-            if let saveError { ErrorText(saveError) }
         }
         .padding(10)
         .surface(Palette.card, radius: 10)
@@ -91,35 +125,6 @@ private struct ChatArtifactView: View {
                 }
             } catch {
                 if !Task.isCancelled { previewError = true }
-            }
-        }
-    }
-
-    private func save() {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = SafeFile.remoteName(name) ?? "Artifact-\(artifact.id.prefix(8))"
-        panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let destination = panel.url else { return }
-        saving = true
-        saveError = nil
-        Task {
-            defer { saving = false }
-            do {
-                let bytes = try await store.client.chatArtifact(artifact, workID: workID, download: true)
-                let files = FileManager.default
-                let staging = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                            appropriateFor: destination, create: true)
-                defer { try? files.removeItem(at: staging) }
-                let temporary = staging.appendingPathComponent(destination.lastPathComponent)
-                try bytes.write(to: temporary)
-                try SafeFile.quarantine(temporary)
-                if files.fileExists(atPath: destination.path) {
-                    _ = try files.replaceItemAt(destination, withItemAt: temporary, options: .usingNewMetadataOnly)
-                } else {
-                    try files.moveItem(at: temporary, to: destination)
-                }
-            } catch {
-                saveError = "Couldn’t download \(name). \(error.localizedDescription)"
             }
         }
     }

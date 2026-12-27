@@ -70,6 +70,7 @@ func (r logRecord) toolEffect(item api.ChatItem) api.ChatItem {
 		call.Running = true
 		museInput(&call, firstMuseRaw(event.Arguments, event.Args, event.Input))
 	case r.PayloadType == "tool_batch.effect.terminal" && event.Kind == "terminal":
+		call.Presentation = chat.ArtifactPresentation(call.Tool, firstMuseRaw(event.Arguments, event.Args, event.Input))
 		status := event.Result.Kind
 		if status == "completed" {
 			switch event.Result.Completion.Kind {
@@ -123,6 +124,10 @@ func firstMuseText(values ...string) string {
 }
 
 func museInput(call *api.ChatCall, raw json.RawMessage) {
+	if call.Tool == chat.ArtifactPresentationTool {
+		call.Presentation = chat.ArtifactPresentation(call.Tool, raw)
+		return
+	}
 	var encoded string
 	if json.Unmarshal(raw, &encoded) == nil && json.Valid([]byte(encoded)) {
 		raw = json.RawMessage(encoded)
@@ -174,7 +179,7 @@ func museInputs(item api.ChatItem, inputs []museInputEvent) api.ChatItem {
 		}
 		call := api.ChatCall{Tool: museTool(input.Name), ActivityInputID: "input:" + input.CallID}
 		museInput(&call, input.Args)
-		if call.Detail != "" || call.Path != "" || len(call.Links) > 0 {
+		if call.Detail != "" || call.Path != "" || len(call.Links) > 0 || call.Presentation != nil {
 			item.Calls = append(item.Calls, call)
 		}
 	}
@@ -267,6 +272,7 @@ func museTaskTerminal(item api.ChatItem, id, status string) api.ChatItem {
 
 func museResult(call *api.ChatCall, raw json.RawMessage, output string, exitCodes ...*int) {
 	var value struct {
+		MCPError bool   `json:"isError"`
 		ExitCode *int   `json:"exit_code"`
 		Output   string `json:"visible_output"`
 		Added    int    `json:"added"`
@@ -279,6 +285,10 @@ func museResult(call *api.ChatCall, raw json.RawMessage, output string, exitCode
 		} `json:"results"`
 	}
 	_ = json.Unmarshal(raw, &value)
+	if call.Tool == chat.ArtifactPresentationTool && call.OK && value.MCPError {
+		call.OK = false
+		call.Summary = "Tool failed"
+	}
 	for _, code := range append(exitCodes, value.ExitCode) {
 		if code != nil {
 			call.ExitCode = code

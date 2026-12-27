@@ -31,6 +31,7 @@ type Backend interface {
 	RemoveServer(id, key string) ([]api.WorkServer, error)
 	LinkTicket(id string, req api.LinkTicket) (api.Work, error)
 	AddLink(id string, req api.AddLink) (api.Work, error)
+	PresentArtifact(id string, req api.PresentArtifact) (api.ChatArtifact, error)
 	LinkPR(id, url string) (api.Work, error)
 	Create(req api.CreateWork) (api.Work, error)
 	List() ([]api.Work, error)
@@ -155,6 +156,12 @@ type linkIn struct {
 	URL   string `json:"url" jsonschema:"the doc's web address"`
 	Title string `json:"title,omitempty" jsonschema:"what to call it; empty names it from the address"`
 	Kind  string `json:"kind,omitempty" jsonschema:"artifact, wiki, doc or link; empty works it out from the address"`
+}
+
+type artifactIn struct {
+	Path  string `json:"path,omitempty" jsonschema:"the finished file in this work's scratch or output folder"`
+	URL   string `json:"url,omitempty" jsonschema:"an HTTP(S) address without a query string or fragment; for localhost use HTTP and an explicit port"`
+	Title string `json:"title,omitempty" jsonschema:"a short display title for the artifact"`
 }
 
 type moveIn struct {
@@ -316,6 +323,19 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 				return nil, nil, err
 			}
 			return result(w.Links)
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "artifact_present",
+		Description: "Show a finished file or web address in this work's Artifacts pane. Give exactly one of path or url. For a static site, pass the HTML entry point with relative CSS and raster images. Static file previews disable scripts. Use clean HTTP(S) URLs without query strings or fragments. Localhost requires a listener owned by this work and an explicit HTTP port. Keep secrets out and keep the preview private to the work. Include a Markdown link to the same file or URL in your answer. Use link_add for reference docs."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in artifactIn) (*mcp.CallToolResult, any, error) {
+			if (in.Path != "" && in.URL != "") || (strings.TrimSpace(in.Path) == "" && strings.TrimSpace(in.URL) == "") {
+				return nil, nil, errors.New("give exactly one non-empty path or url")
+			}
+			artifact, err := backend(ctx).PresentArtifact(workID, api.PresentArtifact{Path: in.Path, URL: in.URL, Title: in.Title})
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(artifact)
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "work_create",

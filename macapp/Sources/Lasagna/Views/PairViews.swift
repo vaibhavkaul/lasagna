@@ -23,7 +23,7 @@ struct RightPanel: View, Equatable {
             .background(Palette.canvas)
             .task(id: work.id) { await store.loadPair(work.id) }
         } else {
-            DetailsPanel(work: work).equatable()
+            DetailsPanel(work: work, top: 8).equatable()
         }
     }
 }

@@ -118,7 +118,10 @@ func TestPreTrustConcurrent(t *testing.T) {
 func TestClaudeMD(t *testing.T) {
 	md := ClaudeMD(api.Work{ID: "w-1", Summary: "Fix login"})
 	for _, want := range []string{"Lasagna work w-1", "Fix login", "`work_get`", "`ticket_link`", "`work_set_summary`", "`gh pr create`",
-		"without being asked", "`pr_link` it", "`ticket_link` it", "`link_add` it", "already linked"} {
+		"without being asked", "`pr_link` it", "`ticket_link` it", "`link_add` it", "already linked",
+		"`artifact_present`", "scratch or output folder", "relative CSS and raster images", "Static file previews disable scripts",
+		"Localhost requires a listener owned by this work and an explicit HTTP port", "Markdown link to the same file or URL",
+		"`link_add` for reference docs"} {
 		if !strings.Contains(md, want) {
 			t.Fatalf("CLAUDE.md lacks %q:\n%s", want, md)
 		}
@@ -171,6 +174,7 @@ func TestNonClaudeInstructionsAndNotes(t *testing.T) {
 		"Lasagna work w-2", "Fix the invoice retry", "call the lasagna `repo_add` tool",
 		"pause repository edits and report the problem", "Ordinary folders that are not repositories can be used directly",
 		"does not automatically guard", "or route its terminal commands to a build box",
+		"`artifact_present`", "Markdown link to the same file or URL",
 		"Moved from another machine.", "Helper roster note.", "Reviewer preferences.", "Pairing instructions.",
 	} {
 		if !strings.Contains(string(got), want) {

@@ -23,6 +23,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/attach"
 	"github.com/vaibhavkaul/lasagna/internal/chat"
+	"github.com/vaibhavkaul/lasagna/internal/store"
 )
 
 const maxChatArtifacts = 8
@@ -272,6 +273,13 @@ func chatArtifacts(w api.Work, items []api.ChatItem) []api.ChatItem {
 		}
 		var calls []api.ChatCall
 		for j, call := range item.Calls {
+			// Surface successful presentations beside the tool group, even
+			// when the group is collapsed or the reply has not arrived yet.
+			if in := call.Presentation; in != nil && call.OK && !call.Running && len(item.Artifacts) < maxChatArtifacts {
+				if meta, _, err := scope.presentation(*in); err == nil {
+					item.Artifacts = append(item.Artifacts, meta)
+				}
+			}
 			if call.ArtifactPath == "" {
 				continue
 			}
@@ -298,33 +306,104 @@ func chatArtifacts(w api.Work, items []api.ChatItem) []api.ChatItem {
 	return items
 }
 
-func (s artifactScope) find(items []api.ChatItem, id string) (api.ChatArtifact, []byte, bool) {
-	var artifact api.ChatArtifact
-	var data []byte
-	var found bool
-	look := func(path string) bool {
-		return s.candidates(path, func(file artifactFile) bool {
-			if file.id == id {
-				artifact, data, found = file.read(true)
-			}
-			return found
-		})
-	}
+// In addition to explicit presentations, only look up files referenced in
+// this work's transcript. Never turn the index into a directory listing.
+func visitArtifactPaths(items []api.ChatItem, visit func(string) bool) {
 	for i := len(items) - 1; i >= 0; i-- {
 		item := items[i]
 		for _, call := range item.Calls {
-			if call.ArtifactPath != "" && look(call.ArtifactPath) {
-				return artifact, data, true
+			if in := call.Presentation; in != nil && call.OK && !call.Running && in.URL == "" && in.Path != "" && visit(strings.TrimSpace(in.Path)) {
+				return
+			}
+			if call.ArtifactPath != "" && visit(call.ArtifactPath) {
+				return
 			}
 		}
-		if item.Kind == api.ChatAssistant {
-			visitArtifactLinks(item.Markdown, look)
-			if found {
-				return artifact, data, true
+		if item.Kind == api.ChatAssistant && strings.Contains(item.Markdown, "](") {
+			stop := false
+			visitArtifactLinks(item.Markdown, func(path string) bool {
+				stop = visit(path)
+				return stop
+			})
+			if stop {
+				return
 			}
 		}
 	}
-	return api.ChatArtifact{}, nil, false
+}
+
+type artifactIndex struct {
+	Artifacts []api.ChatArtifact `json:"artifacts"`
+	Truncated bool               `json:"truncated"`
+}
+
+func (s artifactScope) index(items []api.ChatItem, presented []store.PresentedArtifact) artifactIndex {
+	result := artifactIndex{Artifacts: []api.ChatArtifact{}}
+	// Bound both successful results and file lookups (including broken links).
+	readable := make(map[string]bool)
+	for _, entry := range presented {
+		if entry.URL != "" {
+			if meta, ok := artifactURL(s.workID, entry.URL, entry.Title); ok && meta.ID == entry.ID {
+				result.Artifacts = append(result.Artifacts, meta)
+			}
+			continue
+		}
+		s.candidates(entry.Path, func(file artifactFile) bool {
+			if file.id != entry.ID {
+				return false
+			}
+			meta, _, ok := file.read(false)
+			readable[file.id] = ok
+			if ok {
+				meta.Title = entry.Title
+				result.Artifacts = append(result.Artifacts, meta)
+			}
+			return true
+		})
+	}
+	visitArtifactPaths(items, func(path string) bool {
+		s.candidates(path, func(file artifactFile) bool {
+			if ok, seen := readable[file.id]; seen {
+				return ok
+			}
+			if len(readable) >= 512 {
+				result.Truncated = true
+				return true
+			}
+			meta, _, ok := file.read(false)
+			readable[file.id] = ok
+			if ok {
+				if len(result.Artifacts) == 100 {
+					result.Truncated = true
+				} else {
+					result.Artifacts = append(result.Artifacts, meta)
+				}
+			}
+			return ok
+		})
+		return result.Truncated
+	})
+	return result
+}
+
+func (s *Server) artifactListHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	work, err := s.Store.Get(r.PathValue("id"))
+	if err != nil {
+		reply(w, 0, nil, err)
+		return
+	}
+	presented, err := s.Store.PresentedArtifacts(work.ID)
+	if err != nil {
+		reply(w, 0, nil, err)
+		return
+	}
+	items, err := s.artifactChat(work)
+	if err != nil && len(presented) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	reply(w, http.StatusOK, newArtifactScope(work).index(items, presented), nil)
 }
 
 func (s *Server) artifactFileHandler(w http.ResponseWriter, r *http.Request) {
@@ -339,14 +418,55 @@ func (s *Server) artifactFileHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scope := newArtifactScope(work)
-	items, err := s.artifactChat(work)
+	presented, err := s.Store.PresentedArtifacts(work.ID)
 	if err != nil {
+		reply(w, 0, nil, err)
+		return
+	}
+	var file artifactFile
+	lookup := func(path string) bool {
+		return scope.candidates(path, func(candidate artifactFile) bool {
+			if candidate.id != id {
+				return false
+			}
+			file = candidate
+			return true
+		})
+	}
+	for _, entry := range presented {
+		if entry.ID == id && entry.Path != "" && lookup(entry.Path) {
+			break
+		}
+	}
+	if file.id == "" {
+		items, err := s.artifactChat(work)
+		if err == nil {
+			visitArtifactPaths(items, lookup)
+		}
+		if file.id == "" {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	meta, data, ok := file.read(true)
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	meta, data, ok := scope.find(items, id)
-	if !ok {
-		http.NotFound(w, r)
+	// A separate route makes an old daemon fail closed. Even the sanitized
+	// document is only served as a download on the authenticated origin.
+	if strings.HasSuffix(r.URL.Path, "/static") {
+		ext := strings.ToLower(filepath.Ext(file.name))
+		if file.imageOnly || (ext != ".html" && ext != ".htm") || len(data) > maxArtifactHTMLInput || !utf8.Valid(data) {
+			http.Error(w, "Static preview unavailable", http.StatusUnsupportedMediaType)
+			return
+		}
+		preview, err := renderArtifactHTML(scope, file, data)
+		if err != nil {
+			http.Error(w, "Could not prepare static preview", http.StatusUnprocessableEntity)
+			return
+		}
+		serveArtifact(w, meta.Name, preview, true)
 		return
 	}
 	serveArtifact(w, meta.Name, data, r.URL.Query().Get("download") == "1")

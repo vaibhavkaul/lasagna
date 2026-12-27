@@ -190,8 +190,14 @@ enum SafeURL {
 }
 
 extension AppStore {
-    func chatOpenURL(_ workID: String) -> OpenURLAction {
+    func chatOpenURL(_ workID: String, files: [ChatArtifact]? = nil, pane: WorkPane? = nil) -> OpenURLAction {
         OpenURLAction { url in
+            // Resolve only to an ID the daemon supplied for this exact row.
+            // The link itself never grants access to a filesystem path.
+            if let pane, let files, let file = ChatArtifact.match(url, in: files) {
+                pane.openArtifacts(for: workID, file: file)
+                return .handled
+            }
             guard let web = SafeURL.web(url.absoluteString), web.user == nil, web.password == nil else { return .discarded }
             guard SafeURL.isLoopback(web) else { return .systemAction }
             guard let target = SafeURL.preview(web.absoluteString) else { return .discarded }

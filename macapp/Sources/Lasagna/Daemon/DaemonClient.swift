@@ -362,8 +362,27 @@ final class DaemonClient: @unchecked Sendable {
         let query = download ? [URLQueryItem(name: "download", value: "1")] : []
         let req = request("GET", work(workID) + "/artifacts/" + artifact.id, query: query)
         let response = try await sendResponse(req)
-        guard response.status == 200, response.data.count == artifact.size,
-              download || response.mimeType == artifact.contentType else { throw URLError(.cannotDecodeContentData) }
+        guard response.status == 200, response.data.count <= ChatArtifact.maxBytes,
+              download || (response.data.count == artifact.size && response.mimeType == artifact.contentType) else { throw URLError(.cannotDecodeContentData) }
+        return response.data
+    }
+
+    func artifactIndex(_ workID: String) async throws -> ArtifactIndex {
+        try await get(work(workID) + "/artifacts")
+    }
+
+    // A preview reads the current file, which may have changed size since
+    // the message was sent. Only the dedicated static route feeds WebKit.
+    func artifactPreview(_ file: ChatArtifact, workID: String, html: Bool) async throws -> Data {
+        guard file.canFetch, !html || ArtifactKind(file) == .html else { throw URLError(.unsupportedURL) }
+        let path = work(workID) + "/artifacts/" + file.id + (html ? "/static" : "")
+        var req = request("GET", path)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        let response = try await sendResponse(req)
+        guard response.status == 200,
+              response.mimeType == (file.canPreview ? file.contentType : "application/octet-stream"),
+              response.data.count <= (html ? 12 * 1024 * 1024 : ChatArtifact.maxBytes)
+        else { throw URLError(.cannotDecodeContentData) }
         return response.data
     }
 

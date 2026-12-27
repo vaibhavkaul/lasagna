@@ -576,9 +576,17 @@ type ChatItem struct {
 // MaxChatItem is the most one chat item takes, in bytes of JSON.
 const MaxChatItem = 64 << 10
 
-// ChatArtifact identifies a file offered in this work's conversation. Its
-// bytes are served by the work's artifact endpoint.
+// PresentArtifact registers one finished file or web address in this work.
+type PresentArtifact struct {
+	Path  string `json:"path,omitempty"`
+	URL   string `json:"url,omitempty"`
+	Title string `json:"title,omitempty"`
+}
+
+// ChatArtifact identifies an offered file or a link. Links have no file bytes.
 type ChatArtifact struct {
+	Title       string `json:"title,omitempty"`
+	URL         string `json:"url,omitempty"`
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	ContentType string `json:"content_type"`
@@ -602,6 +610,7 @@ func (c ChatItem) MarshalJSON() ([]byte, error) {
 // line, and whether it succeeded. Running is set while its result hasn't
 // come.
 type ChatCall struct {
+	Presentation *PresentArtifact `json:"-"`
 	// ArtifactPath is the saved path from a structured generation result.
 	// The daemon resolves it against the work before offering a download.
 	ArtifactPath string         `json:"-"`

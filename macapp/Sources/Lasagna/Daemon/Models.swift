@@ -462,6 +462,11 @@ struct ChatCall: Codable, Hashable {
     var date: Date? { ChatItem.parse(at) }
 }
 
+struct ArtifactIndex: Decodable {
+    var artifacts: [ChatArtifact]
+    var truncated: Bool
+}
+
 struct ChatArtifact: Codable, Hashable, Identifiable {
     static let maxBytes = 20 * 1024 * 1024
     private static let previewTypes: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp"]
@@ -471,8 +476,28 @@ struct ChatArtifact: Codable, Hashable, Identifiable {
     var contentType: String
     var size: Int
 
+    var title: String?
+    var url: String?
+
+    var displayName: String { title.nonEmpty ?? name }
+
+    var webLink: URL? {
+        guard let url, let link = SafeURL.web(url), link.user == nil, link.password == nil,
+              !SafeURL.isLoopback(link) || SafeURL.preview(url) != nil else { return nil }
+        return link
+    }
+
+    var canShow: Bool { canFetch || webLink != nil }
+
+    static func match(_ link: URL, in files: [ChatArtifact]) -> ChatArtifact? {
+        guard link.scheme == nil || link.isFileURL || link.scheme == "sandbox",
+              link.host?.isEmpty != false, link.query == nil, link.fragment == nil else { return nil }
+        let matches = files.filter { $0.canFetch && $0.name == link.lastPathComponent }
+        return matches.count == 1 ? matches.first : nil
+    }
+
     var canFetch: Bool {
-        id.utf8.count == 32 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        url == nil && id.utf8.count == 32 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
             && (0...Self.maxBytes).contains(size)
     }
 

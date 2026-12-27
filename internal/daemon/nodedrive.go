@@ -81,7 +81,7 @@ const (
 	answerApprovals                  // []api.Approval
 	answerChat                       // an api.ChatPage: the main adds its takes
 	answerArtifact                   // a work's downloadable file
-	answerServers                    // passive discovery of a work's listeners
+	answerPassive                    // JSON reads that must never wake a machine
 )
 
 // remoteOr hands calls about a joined machine's work to that machine, and
@@ -112,7 +112,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, kind proxyKind) {
 	woke := false
 	// Receipt checks and automatic attachment previews must never start a machine.
 	_, preview := attachmentNumber(api.NodeHTTP{Method: r.Method, Path: r.URL.Path})
-	if !on && kind != answerArtifact && kind != answerServers && r.PathValue("message") == "" && !preview {
+	if !on && kind != answerArtifact && kind != answerPassive && r.PathValue("message") == "" && !preview {
 		// A sleeping Lasagna machine wakes for its work.
 		on = s.wakeForNode(r.Context(), name)
 		woke = on
@@ -189,7 +189,7 @@ func (s *Server) forward(w http.ResponseWriter, ctx context.Context, n api.Node,
 		serveAttachment(w, res.Status, "attachment-"+n+ext, out)
 		return
 	}
-	if strings.HasSuffix(req.Path, "/interaction") {
+	if strings.HasSuffix(req.Path, "/interaction") || strings.HasSuffix(req.Path, "/artifacts") {
 		w.Header().Set("Cache-Control", "no-store")
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -451,7 +451,9 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("POST /works/{id}/resume", s.resumeHandler)
 	mux.HandleFunc("POST /works/{id}/attachments", s.attachmentHandler)
 	mux.HandleFunc("GET /works/{id}/attachments/{n}", s.attachmentFileHandler)
+	mux.HandleFunc("GET /works/{id}/artifacts", s.artifactListHandler)
 	mux.HandleFunc("GET /works/{id}/artifacts/{artifact}", s.artifactFileHandler)
+	mux.HandleFunc("GET /works/{id}/artifacts/{artifact}/static", s.artifactFileHandler)
 	mux.HandleFunc("POST /works/{id}/links", s.addLinkHandler)
 	mux.HandleFunc("DELETE /works/{id}/links/{n}", s.deleteLinkHandler)
 	mux.HandleFunc("PATCH /works/{id}/links/{n}", s.renameLinkHandler)

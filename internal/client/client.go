@@ -227,6 +227,12 @@ func (c *Client) AddLink(id string, req api.AddLink) (api.Work, error) {
 	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/links", req, &w)
 }
 
+// PresentArtifact records a file or web address for this work's Artifacts pane.
+func (c *Client) PresentArtifact(id string, req api.PresentArtifact) (api.ChatArtifact, error) {
+	var artifact api.ChatArtifact
+	return artifact, c.do("POST", "/works/"+url.PathEscape(id)+"/artifacts", req, &artifact)
+}
+
 // LinkPR adds an existing pull request to a work by its address.
 func (c *Client) LinkPR(id, prURL string) (api.Work, error) {
 	var w api.Work

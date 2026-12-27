@@ -15,6 +15,28 @@ final class WorkPane {
     private let modes: WorkDisplayModes
     var editingSummary = false
     var showDetails: Bool
+    private(set) var artifactWorkID: String?
+    private(set) var selectedArtifact: ChatArtifact?
+
+    func openArtifacts(for id: String, file: ChatArtifact? = nil) {
+        guard popout == nil || popout == id else { return }
+        artifactWorkID = id
+        selectedArtifact = file
+    }
+
+    func closeArtifacts() {
+        artifactWorkID = nil
+        selectedArtifact = nil
+    }
+
+    func toggleDetails(for id: String) {
+        if artifactWorkID == id {
+            closeArtifacts()
+            showDetails = true
+        } else {
+            showDetails.toggle()
+        }
+    }
 
     init(popout: String? = nil, showDetails: Bool = true, modes: WorkDisplayModes? = nil) {
         self.popout = popout

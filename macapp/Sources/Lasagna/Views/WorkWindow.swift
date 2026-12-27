@@ -28,22 +28,13 @@ struct WorkWindowContent: View {
 
     var body: some View {
         let _ = RenderCount.hit("WorkWindowContent")
-        @Bindable var store = store
         Group {
             if store.daemonDown {
                 OfflineView()
             } else if let w = store.work(workID) {
                 GeometryReader { geometry in
-                    HStack(spacing: 0) {
-                        WorkView(work: w)
-                        if pane.showDetails && store.use.show.results {
-                            let sizes = PaneWidth.fitting(window: geometry.size.width, left: 0, right: store.detailsWidth)
-                            ResizeHandle(width: $store.detailsWidth, pane: .details, direction: -1)
-                            RightPanel(work: w)
-                                .equatable()
-                                .frame(width: sizes.right)
-                        }
-                    }
+                    let sizes = PaneWidth.fitting(window: geometry.size.width, left: 0, right: store.detailsWidth)
+                    WorkArea(work: w, pane: pane, detailsWidth: sizes.right)
                 }
             } else {
                 EmptyNote(symbol: "macwindow", title: "This work is no longer open",
