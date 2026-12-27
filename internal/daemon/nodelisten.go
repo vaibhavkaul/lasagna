@@ -163,6 +163,7 @@ func (s *Server) nodeHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /nodes/join", s.joinHandler)
 	mux.HandleFunc("GET /nodes/connect", s.connectHandler)
+	mux.HandleFunc("GET /nodes/tunnel", s.tunnelHandler)
 	mux.HandleFunc("POST /nodes/renew", s.renewHandler)
 	return mux
 }

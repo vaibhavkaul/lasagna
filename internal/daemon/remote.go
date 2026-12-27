@@ -444,7 +444,13 @@ func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
 		}
 		go func(m api.NodeMsg) {
 			res := api.NodeMsg{ID: m.ID, Type: "res"}
-			body, err := s.serveMain(pctx, m.Method, m.Body, r.Name)
+			var body any
+			var err error
+			if m.Method == "tunnel.open" {
+				err = s.connectTunnel(pctx, r, m.Body)
+			} else {
+				body, err = s.serveMain(pctx, m.Method, m.Body, r.Name)
+			}
 			if err != nil {
 				res.Error = err.Error()
 			} else if body != nil {

@@ -57,6 +57,20 @@ struct LasagnaApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var stoppingForwards = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let store, !store.portForwards.active.isEmpty else { return .terminateNow }
+        if !stoppingForwards {
+            stoppingForwards = true
+            Task { @MainActor in
+                await store.portForwards.stopAllAndWait()
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+        }
+        return .terminateLater
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Run as a regular app with a Dock icon and menu bar even when
         // started straight from the binary.

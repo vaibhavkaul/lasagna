@@ -46,6 +46,7 @@ type previewRPC struct {
 }
 
 type previewResponse struct {
+	Tunnel      bool   `json:"tunnel,omitempty"`
 	Live        bool   `json:"live,omitempty"`
 	PID         int    `json:"pid,omitempty"`
 	Status      int    `json:"status"`
@@ -71,15 +72,39 @@ func previewTarget(raw string) (*url.URL, previewRPC, error) {
 }
 
 func (s *Server) previewHandler(w http.ResponseWriter, r *http.Request) {
+	s.openDevelopmentService(w, r, false)
+}
+
+func (s *Server) openDevelopmentService(w http.ResponseWriter, r *http.Request, tunnel bool) {
 	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
 	auth, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !net.ParseIP(peer).IsLoopback() || !bearer || auth == "" || !s.hasToken(r) {
 		http.Error(w, "open this preview from the Mac app on this machine", http.StatusForbidden)
 		return
 	}
-	var body previewRequest
+	var body struct {
+		previewRequest
+		LocalPort int    `json:"local_port"`
+		Action    string `json:"action"`
+	}
 	if !decode(w, r, &body) {
 		return
+	}
+	if tunnel {
+		w.Header().Set("Cache-Control", "no-store")
+		if r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" {
+			http.Error(w, "use the local Mac app", http.StatusForbidden)
+			return
+		}
+		if body.Action != "" || body.Key != "" {
+			s.controlTunnel(w, r, body.Key, body.Action)
+			return
+		}
+		if body.LocalPort != 0 && (body.LocalPort < 1024 || body.LocalPort > 65535) {
+			http.Error(w, "choose a port between 1024 and 65535", http.StatusBadRequest)
+			return
+		}
+		body.Live = true
 	}
 	target, req, err := previewTarget(body.URL)
 	if err != nil {
@@ -138,6 +163,15 @@ func (s *Server) previewHandler(w http.ResponseWriter, r *http.Request) {
 		if verified.Host == "::1" {
 			req.Family = "ip6"
 		}
+	}
+	if tunnel {
+		if !verified.Tunnel {
+			reply(w, 0, nil, errOldNode)
+			return
+		}
+		opened, err := s.openTunnel(conn, id, req, body.LocalPort)
+		reply(w, http.StatusOK, opened, err)
+		return
 	}
 	opened, err := s.openPreview(conn, req, target)
 	w.Header().Set("Cache-Control", "no-store")
@@ -381,7 +415,7 @@ func (s *Server) workPreview(ctx context.Context, req previewRPC) (previewRespon
 		result, err = fetchWorkPreview(ctx, conn, addr, req)
 	}
 	if req.Live {
-		result.Live, result.PID = true, pid
+		result.Live, result.PID, result.Tunnel = true, pid, true
 	}
 	return result, err
 }
@@ -495,4 +529,34 @@ func fetchWorkPreview(ctx context.Context, conn net.Conn, addr string, req previ
 		out.Location = location.RequestURI()
 	}
 	return out, nil
+}
+
+func (s *Server) activePreviewSession(id string) string {
+	work, err := s.Store.Get(id)
+	if err != nil || work.Status == api.StatusEnded || work.Status == api.StatusQueued || work.Status == api.StatusCompleted {
+		return ""
+	}
+	return work.Session
+}
+
+// Keep long-lived WebSocket and TCP streams tied to the original work session.
+func (s *Server) watchPreviewSession(ctx context.Context, work, session string) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+
+	go func() {
+		check := time.NewTicker(time.Second)
+		defer check.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-check.C:
+				if s.activePreviewSession(work) != session {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return ctx, cancel
 }

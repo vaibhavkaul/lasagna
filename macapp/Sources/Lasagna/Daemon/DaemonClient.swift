@@ -427,6 +427,25 @@ final class DaemonClient: @unchecked Sendable {
         return preview
     }
 
+    func openPortProxy(_ id: String, url: URL, localPort: Int? = nil) async throws -> PortProxyLease {
+        struct Body: Encodable {
+            let url: String
+            let localPort: Int?
+        }
+        return try await call("POST", work(id) + "/api-proxy", Body(url: url.absoluteString, localPort: localPort))
+    }
+
+    func controlPortProxy(_ id: String, key: String, action: String) async throws -> PortProxyStatus {
+        struct Body: Encodable {
+            let key: String
+            let action: String
+        }
+        var req = request("POST", work(id) + "/api-proxy",
+                          body: try JSON.encoder.encode(Body(key: key, action: action)))
+        req.timeoutInterval = 4
+        return try JSON.decoder.decode(PortProxyStatus.self, from: await send(req))
+    }
+
     func prompt(_ id: String) async throws -> Prompt { try await get(work(id) + "/prompt") }
 
     func interaction(_ id: String) async throws -> NativeInteraction {

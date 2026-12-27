@@ -1,0 +1,25 @@
+import Foundation
+
+/// The key authorizes control through the daemon only.
+struct PortProxyLease: Decodable {
+    let url: String
+    let key: String
+
+    var validKey: Bool {
+        key.utf8.count == 48 && key.utf8.allSatisfy {
+            (48...57).contains($0) || (97...102).contains($0)
+        }
+    }
+
+    /// Accept only the daemon's canonical IPv4 loopback address.
+    var localURL: URL? {
+        guard let parsed = URL(string: url), parsed.scheme == "http",
+              parsed.host == "127.0.0.1", let port = parsed.port, (1...65535).contains(port),
+              url == "http://127.0.0.1:\(port)/" else { return nil }
+        return parsed
+    }
+}
+
+struct PortProxyStatus: Decodable {
+    let active: Bool?
+}

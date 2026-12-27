@@ -115,27 +115,12 @@ func (s *Server) serveViteHMR(ctx context.Context, w http.ResponseWriter, r *htt
 }
 
 func (s *Server) relayWorkViteHMR(ctx context.Context, req previewRPC, send func(string) error) {
-	session := s.activeViteSession(req.Work)
+	session := s.activePreviewSession(req.Work)
 	if session == "" {
 		return
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := s.watchPreviewSession(ctx, req.Work, session)
 	defer cancel()
-	go func() {
-		check := time.NewTicker(time.Second)
-		defer check.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-check.C:
-				if s.activeViteSession(req.Work) != session {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
 	handshake, done := context.WithTimeout(ctx, previewTimeout)
 	socket, err := s.dialWorkPreview(handshake, req)
 	if err != nil {
@@ -175,14 +160,6 @@ func (s *Server) relayWorkViteHMR(ctx context.Context, req previewRPC, send func
 			return
 		}
 	}
-}
-
-func (s *Server) activeViteSession(id string) string {
-	work, err := s.Store.Get(id)
-	if err != nil || work.Status == api.StatusEnded || work.Status == api.StatusQueued || work.Status == api.StatusCompleted {
-		return ""
-	}
-	return work.Session
 }
 
 func dialViteHMR(ctx context.Context, socket net.Conn, target string) (*websocket.Conn, error) {

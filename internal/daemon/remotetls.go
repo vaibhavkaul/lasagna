@@ -40,6 +40,10 @@ type stopRetrying struct{ error }
 // node's certificate, or, for a node that joined before node connections
 // were encrypted, over plain HTTP with its token alone.
 func (s *Server) dialMain(ctx context.Context, r setup.Remote) (*websocket.Conn, error) {
+	return s.dialNodeSocket(ctx, r, "")
+}
+
+func (s *Server) dialNodeSocket(ctx context.Context, r setup.Remote, stream string) (*websocket.Conn, error) {
 	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	opts := &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + r.Token}}}
@@ -54,6 +58,14 @@ func (s *Server) dialMain(ctx context.Context, r setup.Remote) (*websocket.Conn,
 		}
 		opts.HTTPClient = &http.Client{Transport: mainTransport(r.Socket, r.CA, &cert)}
 		url = "wss://" + r.Main + "/nodes/connect"
+	}
+	if stream != "" {
+		if r.CA == "" {
+			return nil, errNeedTLS
+		}
+		url = "wss://" + r.Main + "/nodes/tunnel"
+		opts.HTTPHeader.Set("X-Lasagna-Stream", stream)
+		opts.HTTPClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 	c, resp, err := websocket.Dial(dctx, url, opts)
 	if err != nil {

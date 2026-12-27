@@ -66,12 +66,13 @@ type nodeConn struct {
 	version string
 	logins  []string
 	// features are what the node said it can do in its hello.
-	features  []string
-	mu        sync.Mutex
-	seq       int
-	pending   map[string]chan api.NodeMsg
-	previews  int // loopback previews tied to this connection
-	viteFeeds map[string]viteFeed
+	features    []string
+	mu          sync.Mutex
+	seq         int
+	pending     map[string]chan api.NodeMsg
+	previews    int           // loopback previews and forwards tied to this connection
+	tunnelSlots chan struct{} // shared across forwards, leaving room for relay control traffic
+	viteFeeds   map[string]viteFeed
 	// streams are the terminal streams open on the node, by stream id.
 	streams map[string]chan api.TermMsg
 	// done closes when the connection ends.

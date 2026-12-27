@@ -39,12 +39,14 @@ import (
 
 // Server is one node's daemon.
 type Server struct {
-	control   controlBroker
-	guardSeen sync.Map // work ID -> launch key of the last observed native repository guard
-	activity  sync.Map // work ID -> display-only terminal activity
-	Tmux      tmux.Tmux
-	Token     string
-	Store     *store.Store
+	tunnels       sync.Map // local app lease key -> *portTunnel
+	tunnelStreams sync.Map // one-time nonce -> *tunnelStream
+	control       controlBroker
+	guardSeen     sync.Map // work ID -> launch key of the last observed native repository guard
+	activity      sync.Map // work ID -> display-only terminal activity
+	Tmux          tmux.Tmux
+	Token         string
+	Store         *store.Store
 	// StateDir holds the works, the config and the generated Claude settings.
 	StateDir string
 	// Exe is the lasagna binary Claude's hooks run (`<Exe> hook <event>`).
@@ -271,6 +273,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc, socket bo
 	mux.HandleFunc("PATCH /works/{id}/links/{n}", guard(s.remoteOr(answerWork, s.renameLinkHandler)))
 	mux.HandleFunc("GET /works/{id}/servers", guard(s.remoteOr(answerPassive, s.serversHandler)))
 	mux.HandleFunc("POST /works/{id}/preview", guard(s.previewHandler))
+	mux.HandleFunc("POST /works/{id}/api-proxy", guard(s.apiProxyHandler))
 	mux.HandleFunc("POST /works/{id}/servers", guard(s.remoteOr(answerRaw, s.addServerHandler)))
 	mux.HandleFunc("DELETE /works/{id}/servers", guard(s.remoteOr(answerRaw, s.removeServerHandler)))
 	mux.HandleFunc("POST /hooks", guard(s.hookHandler))
