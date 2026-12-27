@@ -566,6 +566,12 @@ struct NativeInteraction: Decodable, Equatable {
         return reply(action: Self.interruptAction)
     }
 
+    var statusOnly: String? {
+        guard kind.nonEmpty == nil, title.nonEmpty == nil, body.nonEmpty == nil,
+              background.nonEmpty == nil, input.nonEmpty == nil, promptActions.isEmpty else { return nil }
+        return status.nonEmpty
+    }
+
     var hasContent: Bool {
         kind.nonEmpty != nil || title.nonEmpty != nil || body.nonEmpty != nil
             || status.nonEmpty != nil || background.nonEmpty != nil || input.nonEmpty != nil || !promptActions.isEmpty

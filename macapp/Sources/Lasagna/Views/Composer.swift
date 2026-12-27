@@ -3,8 +3,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Where the user writes to the agent. Return sends, Shift-Return makes a
-/// new line. A pasted or dropped image is uploaded to the work and its path
-/// put in the message. Esc interrupts the agent. What's typed and not sent
+/// new line. Pasted files appear as previews and are sent as references.
+/// Esc interrupts the agent. What's typed and not sent
 /// is kept per work, across switching works and restarts.
 struct Composer: View {
     @Environment(AppStore.self) private var store
@@ -13,13 +13,20 @@ struct Composer: View {
     /// A dialog is up: typing would go into it.
     let blocked: Bool
     @State private var text: String
+    @State private var attached: [Attachment]
+
+    private var message: String {
+        ChatAttachmentParts.message(text: text, files: attached, work: work)
+    }
 
     /// draft is the text to start with; nil starts with the work's kept
     /// draft.
     init(work: Work, blocked: Bool, draft: String? = nil) {
         self.work = work
         self.blocked = blocked
-        _text = State(initialValue: draft ?? Drafts().text(work.id))
+        let parts = ChatAttachmentParts(draft ?? Drafts().text(work.id), work: work)
+        _text = State(initialValue: parts.text)
+        _attached = State(initialValue: parts.files)
     }
     @State private var uploading = false
     @State private var attachmentFailures: [String] = []
@@ -108,14 +115,30 @@ struct Composer: View {
             store.slot(work.id).composerFill = nil
         }
         .onChange(of: nativeSend) { _, state in
-            if case .sent(let draft) = state, text == draft {
+            if case .sent(let draft) = state, message == draft {
                 text = ""
+                attached = []
             }
         }
     }
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if nativeSend != .sending, !attached.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(attached.enumerated()), id: \.offset) { index, file in
+                            ChatAttachmentPreview(work: work, file: file) {
+                                attached.remove(at: index)
+                                saveAttachments()
+                                focused = true
+                            }
+                            .id(file.n)
+                        }
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
             ZStack(alignment: .topLeading) {
                 if text.isEmpty {
                     Text(placeholder)
@@ -268,7 +291,7 @@ struct Composer: View {
                 }
                 Button(action: submit) {
                     ViewThatFits(in: .horizontal) {
-                        if sendLabel != "Send message" && !text.isEmpty {
+                        if sendLabel != "Send message" && !message.isEmpty {
                             Text(sendLabel).lineLimit(1).padding(.horizontal, 10).frame(height: 30)
                         }
                         Image(systemName: queueingOffline ? "clock" : "arrow.up")
@@ -295,12 +318,12 @@ struct Composer: View {
                         .buttonStyle(LasagnaButton(kind: .secondary))
                 }
             }
-            if text.isEmpty, let message = deliveryLabel {
+            if text.isEmpty, attached.isEmpty, let message = deliveryLabel {
                 Label(message, systemImage: "checkmark.circle")
                     .font(Theme.meta)
                     .foregroundStyle(Palette.muted)
             }
-            if queueingOffline, !text.isEmpty, !work.canQueueOffline(text) {
+            if queueingOffline, !message.isEmpty, !work.canQueueOffline(message) {
                 Text("Commands and attachments require the machine to be online.")
                     .font(Theme.meta)
                     .foregroundStyle(Palette.muted)
@@ -416,10 +439,10 @@ struct Composer: View {
     }
 
     private var canSend: Bool {
-        guard !disabled, !uploading, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        guard !disabled, !uploading, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         if work.hasClaudeControls { return true }
         if mic.recording || mic.working { return false }
-        return queueingOffline ? work.canQueueOffline(text) : store.slot(work.id).nativeChatReady
+        return queueingOffline ? work.canQueueOffline(message) : store.slot(work.id).nativeChatReady
     }
 
     private var canAttach: Bool { !disabled && !queueingOffline && !uploading }
@@ -505,10 +528,10 @@ struct Composer: View {
             }
             draftWrite?.cancel()
             draftWrite = nil
-            store.sendNative(text, to: work)
+            store.sendNative(message, to: work)
             return
         }
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let t = message.trimmingCharacters(in: .whitespacesAndNewlines)
         if !work.isRemote, let to = PairMention.route(t, pair: work.pair?.login, teammates: store.teammates) {
             // @Name goes to that teammate, not the agent.
             guard !to.question.isEmpty else { return }
@@ -517,6 +540,7 @@ struct Composer: View {
             store.send(t, to: work.id)
         }
         text = ""
+        attached = []
         draftWrite?.cancel()
         store.drafts.clear(work.id)
     }
@@ -525,9 +549,15 @@ struct Composer: View {
         (injectedPane ?? store.main).setTerminal(true, for: work)
     }
 
+    private func saveAttachments() {
+        draftWrite?.cancel()
+        draftWrite = nil
+        store.drafts.set(work.id, message)
+    }
+
     private func keepDraftSoon() {
         draftWrite?.cancel()
-        let drafts = store.drafts, id = work.id, t = text
+        let drafts = store.drafts, id = work.id, t = message
         draftWrite = Task {
             try? await Task.sleep(for: Self.draftDelay)
             if !Task.isCancelled { drafts.set(id, t) }
@@ -538,7 +568,7 @@ struct Composer: View {
         guard let pending = draftWrite else { return }
         pending.cancel()
         draftWrite = nil
-        store.drafts.set(work.id, text)
+        store.drafts.set(work.id, message)
     }
 
     private var nativeStopTarget: StopTarget? {
@@ -582,10 +612,10 @@ struct Composer: View {
             attachmentFailures = batch.errors
             for (name, data) in batch.files {
                 do {
-                    let path = try await store.attach(work.id, name: name, data: data)
-                    let reference = path.contains(where: \.isWhitespace) ? "`\(path)`" : path
-                    text += (text.isEmpty || text.hasSuffix(" ") || text.hasSuffix("\n") ? "" : " ") + reference + " "
-                    store.drafts.set(work.id, text)
+                    let file = try await store.attach(work.id, name: name, data: data)
+                    await store.thumbnails.remember(data, id: work.id, file: file)
+                    attached.append(file)
+                    saveAttachments()
                 } catch {
                     if let status = (error as? DaemonError)?.status, (400..<500).contains(status), status != 408 {
                         attachmentFailures.append("Couldn’t attach \(name). \(error.localizedDescription)")

@@ -15,7 +15,22 @@ struct NativeInteractionCard: View {
         let snapshot = monitor.snapshot
         VStack(alignment: .leading, spacing: 8) {
             if let snapshot, snapshot.hasContent {
-                card(snapshot)
+                if let status = snapshot.statusOnly {
+                    HStack(spacing: 6) {
+                        Text(status)
+                            .font(Theme.meta)
+                            .foregroundStyle(Palette.muted)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        if status.contains("Warnings available") {
+                            terminalButton.controlSize(.small)
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                } else {
+                    card(snapshot)
+                }
             }
             if let message = monitor.error ?? monitor.connectionNotice {
                 HStack(spacing: 8) {

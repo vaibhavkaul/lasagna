@@ -193,3 +193,62 @@ func TestPDFAttachmentRoundTrip(t *testing.T) {
 		t.Fatal("expected the unchanged PDF as a download", res.Status, res.Header, err)
 	}
 }
+
+func TestComposerUploadDoesNotNotifyBeforeSend(t *testing.T) {
+	c, _, srv := startServer(t)
+	w, err := c.Create(api.CreateWork{Summary: "Composer preview", Command: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := pngBytes(t)
+	path := "/works/" + w.ID + "/attachments"
+	leadRequest(t, c, "POST", path+"?name=shot.png&draft=1", string(img), 201)
+	if got := leadRequest(t, c, "GET", path+"/1", "", 200); !bytes.Equal(got, img) {
+		t.Fatal("thumbnail bytes differ")
+	}
+	if deliveries, err := srv.Store.Deliveries(w.ID, 10); err != nil || len(deliveries) != 0 {
+		t.Fatal("upload sent its own turn", err, deliveries)
+	}
+}
+
+func TestComposerPreviewRefusesReplacedFiles(t *testing.T) {
+	c, _, _ := startServer(t)
+	w, err := c.Create(api.CreateWork{Summary: "Preview", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := c.AttachImage(w.ID, "shot.png", pngBytes(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(w.Folder, a.Path)
+	if err := os.Link(path, filepath.Join(w.Folder, "other.png")); err != nil {
+		t.Fatal(err)
+	}
+	url := "/works/" + w.ID + "/attachments/1"
+	leadRequest(t, c, "GET", url, "", 404)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	leadRequest(t, c, "GET", url, "", 404)
+}
+
+func TestComposerPreviewThroughJoinedMachine(t *testing.T) {
+	main := nodeDaemon(t, t.TempDir(), "", nil)
+	node := nodeDaemon(t, t.TempDir(), "", nil)
+	join(t, main, node)
+	c := clientOf(main)
+	w, err := c.Create(api.CreateWork{Summary: "Preview", Node: "mini", Queue: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := pngBytes(t)
+	path := "/works/" + w.ID + "/attachments"
+	leadRequest(t, c, "POST", path+"?name=shot.png&draft=1", string(img), http.StatusCreated)
+	if got := leadRequest(t, c, "GET", path+"/1", "", http.StatusOK); !bytes.Equal(got, img) {
+		t.Fatal("joined preview differs from upload")
+	}
+}

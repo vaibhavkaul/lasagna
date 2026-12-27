@@ -3,7 +3,7 @@
 // right; on a phone, a works list and then a work's chat. Served by the
 // daemon, bundled by cmd/webbuild into internal/web/dist.
 import { h, render, Fragment } from 'preact';
-import { useState, useEffect, useRef, useMemo, useCallback } from 'preact/hooks';
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'preact/hooks';
 import { Terminal } from '@xterm/xterm';
 import {
   ls, setSignedOut, HttpError, api, enc, safeHref, wpath, wsURL, isPhone, usePhone, isWide, when, ago, took, since, useNow, plural, useAction,
@@ -25,7 +25,10 @@ import { viewportFrame, mentionQuery, mentionRoute, mergePairItem, mergeChatItem
 import { AgentPicker, useAgents } from './agents';
 import { activityLabel, agentName, agentReady, belongsToNativeChat, compactAgentName, hasNativeChat, isClaude, selectedAgent, showTerminal } from './agent-selection';
 import { NativeInteractionPanel, useNativeInteraction } from './interaction';
-import { ChatArtifacts, LocalLinks, type ChatArtifact } from './chat-content';
+import {
+  ChatArtifacts, ChatAttachmentMessage, ChatAttachments, LocalLinks, isAttachmentPath, messageWithAttachments,
+  splitMessageAttachments, type AttachmentWork, type ChatArtifact, type WorkAttachment,
+} from './chat-content';
 
 type Work = any;
 type Item = any;
@@ -427,7 +430,12 @@ function useLive(enabled: boolean) {
     });
   }, []);
   const retry = useCallback(() => retryNow.current(), []);
-  return { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, updateTick, wfList, setWfList, tmEvent, loadChat, loadOlder, loadPrompt, pairs, loadPair, setPair, mergeChat };
+  // The upload response and the work update can arrive in either order.
+  const noteAttachment = useCallback((id: string, attachment: WorkAttachment) => {
+    setWorks(current => current.map(work => work.id === id && !work.attachments?.some((item: WorkAttachment) => item.n === attachment.n)
+      ? { ...work, attachments: [...(work.attachments || []), attachment] } : work));
+  }, []);
+  return { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, updateTick, wfList, setWfList, tmEvent, loadChat, loadOlder, loadPrompt, pairs, loadPair, setPair, mergeChat, noteAttachment };
 }
 
 // "Lasagna vX is out", while the daemon knows of a newer version that
@@ -975,7 +983,7 @@ const ChatItem = memo(function ChatItem({ it, now, bx, w, nativeTools = w?.agent
           {it.images > 0 && <div class="imgs" role="img" aria-label={plural(it.images, 'attached image', 'attached images')}>
             {Array.from({ length: it.images }).map((_, i) => <span key={i} aria-hidden="true">▧</span>)}
           </div>}
-          {it.text && <div class="bubble">{it.text}</div>}
+          <ChatAttachmentMessage work={w} message={it.text || ''} />
           {it.truncated && <div class="faint small" style="text-align:right">{CUT_SHORT}</div>}
           {delivered && <div class="native-echo-status small muted" role="status">Delivered</div>}
         </div></div>
@@ -1043,12 +1051,12 @@ function NativeOutboxPoll({ work, id, onStatus }: {
   return null;
 }
 
-function NativePendingBubble({ echo, onCancel, onRestore }: {
-  echo: NativeEcho; onCancel?: () => Promise<void>; onRestore?: () => void;
+function NativePendingBubble({ w, echo, onCancel, onRestore }: {
+  w: Work; echo: NativeEcho; onCancel?: () => Promise<void>; onRestore?: () => void;
 }) {
   const [busy, run] = useAction();
   return <div class="bubble-row"><div>
-    <div class="bubble">{echo.text}</div>
+    <ChatAttachmentMessage work={w} message={echo.text} />
     <div class="native-echo-status">
       <span class={echo.notice ? 'small c-danger' : 'small muted'} role="status">
         {echo.notice || (echo.queued ? 'Queued' : echo.expiresAt ? 'Sent' : 'Sending…')}
@@ -1183,7 +1191,7 @@ function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onRetry, onDi
             {changes[it.id] && Use.showsChanges(use, w) && <ChangesCard files={changes[it.id]} folder={w.folder} onDiff={onDiff} ro={!!w.offline} />}
           </Fragment>
         ))}
-        {undelivered.map((echo) => <NativePendingBubble key={echo.id} echo={echo}
+        {undelivered.map((echo) => <NativePendingBubble key={echo.id} w={w} echo={echo}
           onCancel={onCancelPending && echo.queued && (!w.offline || heldOffline(echo.queued)) ? () => onCancelPending(echo) : undefined}
           onRestore={onRestorePending ? () => onRestorePending(echo) : undefined} />)}
         {isWorking && !interaction && thread?.loaded && !w.offline && <WorkingLine at={lastUser?.at ? Date.parse(lastUser.at) : lastActive ? lastActive * 1000 : 0} now={now} act={bx.act} />}
@@ -1626,24 +1634,111 @@ function attachable(files: File[]) {
   return images;
 }
 
-function appendAttachment(w: Work, draft: string, attachment: string) {
-  const path = !w.node && w.folder ? w.folder.replace(/\/$/, '') + '/' + attachment : attachment;
-  return draft + (draft && !/\s$/.test(draft) ? ' ' : '') + path + ' ';
+type ComposeDraft = { text: string; paths: string[] };
+type NoteAttachment = (id: string, attachment: WorkAttachment) => void;
+
+function readComposeDraft(w: AttachmentWork, key: string): ComposeDraft {
+  const saved = ls.get(key + '.with-attachments');
+  if (saved) {
+    try {
+      const draft = JSON.parse(saved);
+      if (typeof draft.text === 'string' && Array.isArray(draft.paths)) {
+        return { text: draft.text, paths: draft.paths.filter((path: unknown) => typeof path === 'string' && isAttachmentPath(path)) };
+      }
+    } catch { /* fall back to the original text draft */ }
+  }
+  const { text, attachments } = splitMessageAttachments(w, ls.get(key));
+  return { text, paths: attachments.map(attachment => attachment.path) };
 }
 
-function NativeComposer({ w, session, live, chatReady, offlineQueue, last, onTerminal, onSend, onSendFinished, onInteraction }: {
+function useComposeDraft(w: AttachmentWork, key: string) {
+  const [value, setValue] = useState(() => readComposeDraft(w, key));
+  const current = useRef(value);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    const sync = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (detail.key !== key) return;
+      current.current = detail.value;
+      setValue(detail.value);
+    };
+    mounted.current = true;
+    window.addEventListener('lasagna:draftchange', sync);
+    return () => {
+      mounted.current = false;
+      window.removeEventListener('lasagna:draftchange', sync);
+    };
+  }, [key]);
+  const update = (edit: (draft: ComposeDraft) => ComposeDraft) => {
+    // An upload or send may complete while another work is open.
+    const before = mounted.current ? current.current : readComposeDraft(w, key);
+    const after = edit(before);
+    if (after === before) return;
+    current.current = after;
+    if (after.text || after.paths.length) ls.set(key + '.with-attachments', JSON.stringify(after));
+    else ls.del(key + '.with-attachments');
+    ls.del(key);
+    if (mounted.current) setValue(after);
+    else window.dispatchEvent(new CustomEvent('lasagna:draftchange', { detail: { key, value: after } }));
+  };
+  const setText = (text: string) => update(draft => ({ ...draft, text }));
+  const add = (path: string) => update(draft => ({ ...draft, paths: [...draft.paths, path] }));
+  const remove = (index: number) => update(draft => ({ ...draft, paths: draft.paths.filter((_, i) => i !== index) }));
+  const clear = (sent: ComposeDraft, keepPaths = false) => update(draft => draft.text === sent.text &&
+    draft.paths.length === sent.paths.length && draft.paths.every((path, index) => path === sent.paths[index])
+    ? { text: '', paths: keepPaths ? draft.paths : [] } : draft);
+  return { value, get: () => current.current, setText, add, remove, clear, update };
+}
+
+function useComposeUpload(w: Work, enabled: boolean, run: ReturnType<typeof useAction>[1], add: (path: string) => void, onAttachment: NoteAttachment) {
+  const [uploading, setUploading] = useState(false);
+  const [failed, setFailed] = useState<{ files: File[]; message: string } | undefined>(undefined);
+  const upload = (files: File[]) => {
+    if (!enabled) return;
+    const batch = attachable(files);
+    if (!batch.length) return;
+    run(async () => {
+      setUploading(true);
+      setFailed(undefined);
+      const failures: File[] = [];
+      let message = '';
+      try {
+        for (const [index, file] of batch.entries()) {
+          try {
+            const attachment = await uploadAttachment(w.id, file, index, true);
+            if (!attachment || !isAttachmentPath(attachment.path)) throw new Error('The upload did not return an attachment.');
+            onAttachment(w.id, attachment);
+            add(attachment.path);
+          } catch (e) {
+            failures.push(file);
+            message = e instanceof Error ? e.message : 'Could not attach the file.';
+          }
+        }
+      } finally {
+        if (failures.length) setFailed({ files: failures, message });
+        setUploading(false);
+      }
+    });
+  };
+  const alert = failed && <div class="composer-alert">
+    <span class="small c-danger" role="alert">{failed.message}</span>
+    <button type="button" class="btn quiet" disabled={!enabled} onClick={() => upload(failed.files)}>Retry attachment</button>
+  </div>;
+  return { uploading, upload, alert };
+}
+
+function NativeComposer({ w, session, live, chatReady, offlineQueue, last, onTerminal, onSend, onSendFinished, onInteraction, onAttachment }: {
   w: Work; session: string; live: boolean; chatReady: boolean; offlineQueue: boolean; last?: string; onTerminal: () => void;
   onSend: (text: string) => number; onSendFinished: (id: number, sent: boolean, queued?: string) => void;
-  onInteraction: () => void;
+  onInteraction: () => void; onAttachment: NoteAttachment;
 }) {
   const draftKey = 'native-draft.' + JSON.stringify([w.id, session]);
-  const [text, setText] = useState(() => ls.get(draftKey));
-  const draft = useRef(text);
+  const draft = useComposeDraft(w, draftKey);
+  const { text, paths } = draft.value;
+  const saveDraft = draft.setText;
   const [error, setError] = useState('');
-  const [failedUploads, setFailedUploads] = useState<{ files: File[]; message: string } | undefined>(undefined);
   const [busy, run] = useAction();
   const [sending, setSending] = useState(false);
-  const [uploading, setUploading] = useState(false);
   const [cmds, setCmds] = useState<SlashCommand[]>([]);
   const [closedFor, setClosedFor] = useState<string | null>(null);
   const [browseCommands, setBrowseCommands] = useState<'' | 'commands' | 'skills'>('');
@@ -1652,8 +1747,9 @@ function NativeComposer({ w, session, live, chatReady, offlineQueue, last, onTer
   const tap = useMemo(() => tapFocus(() => ta.current), []);
   const command = isNativeSlashCommand(text);
   const offlineCommand = offlineQueue && /^\s*[/$]/.test(text);
-  const canSend = live && !!session && !busy && !!text.trim() && browseCommands !== 'skills' && (offlineQueue ? !offlineCommand : chatReady);
+  const canSend = live && !!session && !busy && (!!text.trim() || !!paths.length) && browseCommands !== 'skills' && (offlineQueue ? !offlineCommand : chatReady);
   const canAttach = live && !!session && !w.offline && !busy;
+  const { uploading, upload, alert } = useComposeUpload(w, canAttach, run, draft.add, onAttachment);
   const canDiscover = canAttach && cmds.length > 0;
   useEffect(() => {
     if (!live || !session || w.offline) return;
@@ -1663,31 +1759,29 @@ function NativeComposer({ w, session, live, chatReady, offlineQueue, last, onTer
     }).catch(() => { if (active) setCmds([]); });
     return () => { active = false; };
   }, [w.id, session, live, !!w.offline]);
-  const saveDraft = (value: string) => {
-    draft.current = value;
-    setText(value);
-    if (value) ls.set(draftKey, value); else ls.del(draftKey);
-  };
   useEffect(() => {
     const restore = (event: Event) => {
       const detail = (event as CustomEvent).detail;
       if (detail?.id !== w.id || typeof detail.text !== 'string') return;
-      const current = draft.current;
-      if (current !== detail.text) saveDraft(current ? current + '\n\n' + detail.text : detail.text);
+      const { text, attachments } = splitMessageAttachments(w, detail.text);
+      draft.update(current => ({
+        text: current.text && text && current.text !== text ? current.text + '\n\n' + text : current.text || text,
+        paths: [...new Set([...current.paths, ...attachments.map(attachment => attachment.path)])],
+      }));
       ta.current?.focus({ preventScroll: true });
     };
     window.addEventListener('lasagna:compose', restore);
     return () => window.removeEventListener('lasagna:compose', restore);
-  }, [draftKey, w.id]);
+  }, [draftKey, w.attachments, w.folder]);
   const skills = cmds.filter(item => !!item.insert_text);
   const partialCommand = /^\/([^\s]*)$/.exec(text.trimStart());
   const skillQuery = /^\/skills(?:\s+(.*))?$/i.exec(text.trimStart());
   const q = !canDiscover ? undefined : browseCommands === 'skills' ? skillQuery?.[1] || '' :
     browseCommands === 'commands' ? '' : closedFor !== text ? partialCommand?.[1] : undefined;
   const closeCommands = () => {
-    if (browseCommands === 'skills' && /^\/skills\s/i.test(draft.current)) saveDraft('/skills');
+    if (browseCommands === 'skills' && /^\/skills\s/i.test(draft.get().text)) saveDraft('/skills');
     setBrowseCommands('');
-    setClosedFor(draft.current);
+    setClosedFor(draft.get().text);
   };
   const skillPicker = browseCommands === 'skills';
   const slash = useSlashMenu(q, skillPicker ? skills : cmds, (command) => {
@@ -1697,31 +1791,6 @@ function NativeComposer({ w, session, live, chatReady, offlineQueue, last, onTer
     setTimeout(() => ta.current?.focus({ preventScroll: true }));
   }, closeCommands, true, skillPicker ? 'Skills' : 'Commands');
   usePopover(composer, slash.shown || skillPicker, on => { if (!on) closeCommands(); });
-  const upload = (files: File[]) => {
-    if (!canAttach) return;
-    const attachments = attachable(files);
-    if (!attachments.length) return;
-    run(async () => {
-      setUploading(true);
-      setFailedUploads(undefined);
-      const failures: File[] = [];
-      let message = '';
-      try {
-        for (const [index, file] of attachments.entries()) {
-          try {
-            const result = await uploadAttachment(w.id, file, index);
-            saveDraft(appendAttachment(w, draft.current, result.path));
-          } catch (e) {
-            failures.push(file);
-            message = e instanceof Error ? e.message : 'Could not attach the file.';
-          }
-        }
-      } finally {
-        if (failures.length) setFailedUploads({ files: failures, message });
-        setUploading(false);
-      }
-    });
-  };
   const send = () => {
     if (!canSend) return;
     if (!offlineQueue && text.trim().toLowerCase() === '/skills' && skills.length) {
@@ -1733,17 +1802,15 @@ function NativeComposer({ w, session, live, chatReady, offlineQueue, last, onTer
     run(async () => {
       setError('');
       setSending(true);
-      const echo = command ? undefined : onSend(text);
+      const sent = draft.get();
+      const message = messageWithAttachments(w, sent.text, command ? [] : sent.paths);
+      const echo = command ? undefined : onSend(message);
       try {
         const response = await api(wpath(w.id) + '/send', {
-          method: 'POST', body: { native_chat: true, queue_if_busy: !command, agent_session_id: session, text, enter: true },
+          method: 'POST', body: { native_chat: true, queue_if_busy: !command, agent_session_id: session, text: message, enter: true },
         });
         if (echo !== undefined) onSendFinished(echo, response?.terminal !== true, response?.queued);
-        if (draft.current === text) {
-          draft.current = '';
-          if (ls.get(draftKey) === text) ls.del(draftKey);
-          setText('');
-        }
+        draft.clear(sent, command);
         onInteraction();
       } catch (e) {
         if (echo !== undefined) onSendFinished(echo, false);
@@ -1765,7 +1832,7 @@ function NativeComposer({ w, session, live, chatReady, offlineQueue, last, onTer
       {slash.menu}
       {skillPicker && !slash.shown && <div class="small muted" role="status">No matching skills</div>}
       <label for="composer" class="sr">Message to {agentName(w.agent)}</label>
-      <textarea id="composer" ref={ta} rows={2} value={text} disabled={!session} readOnly={sending || uploading}
+      <textarea id="composer" ref={ta} rows={2} value={text} disabled={!session} readOnly={sending}
         aria-controls={slash.shown ? slash.menuId : undefined} aria-activedescendant={slash.activeId} aria-autocomplete="list"
         aria-describedby={error ? 'native-send-error' : undefined}
         placeholder={!session ? 'Finish setup in Terminal' : offlineQueue ? 'Queue a message' : 'Message ' + agentName(w.agent)}
@@ -1780,7 +1847,7 @@ function NativeComposer({ w, session, live, chatReady, offlineQueue, last, onTer
         }}
         onPaste={(e: ClipboardEvent) => {
           const files = Array.from(e.clipboardData?.files || []);
-          if (files.length || uploading || sending) e.preventDefault();
+          if (files.length || sending) e.preventDefault();
           if (files.length) upload(files);
         }}
         onKeyDown={(e: KeyboardEvent) => {
@@ -1792,10 +1859,11 @@ function NativeComposer({ w, session, live, chatReady, offlineQueue, last, onTer
         }} />
       {error && <div id="native-send-error" class="small c-danger" role="alert">{error}</div>}
       {offlineCommand && <div class="small muted" role="status">Commands are available when the machine reconnects.</div>}
-      {failedUploads && <div class="composer-alert">
-        <span class="small c-danger" role="alert">{failedUploads.message}</span>
-        <button type="button" class="btn quiet" disabled={!canAttach} onClick={() => upload(failedUploads.files)}>Retry attachment</button>
-      </div>}
+      <ChatAttachments work={w} paths={paths} disabled={busy} onRemove={index => {
+        draft.remove(index);
+        ta.current?.focus({ preventScroll: true });
+      }} />
+      {alert}
       <div class="bar">
         <label class="icon attach-trigger" title="Attach an image or PDF" style={canAttach ? '' : 'opacity:.5'}>⌁
           <input type="file" accept={attachmentAccept} multiple class="sr" aria-label="Attach an image or PDF"
@@ -1822,15 +1890,13 @@ function NativeComposer({ w, session, live, chatReady, offlineQueue, last, onTer
   );
 }
 
-// What's typed and not sent is kept per work in localStorage, across
-// switching works and reloads; sending clears it. An attached image's path
-// is in the text, so it comes back too.
-function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
-  const [text, setText] = useState(() => ls.get('draft.' + w.id));
-  useEffect(() => { if (text.trim()) ls.set('draft.' + w.id, text); else ls.del('draft.' + w.id); }, [text]);
+function Composer({ w, blocked, models, onTerminal, tms, onAsked, onAttachment }: any) {
+  const draft = useComposeDraft(w, 'draft.' + w.id);
+  const { text, paths } = draft.value;
+  const setText = draft.setText;
   const [focus, setFocus] = useState(false);
   const [busy, run] = useAction();
-  const [uploading, setUploading] = useState(false);
+  const [sending, setSending] = useState(false);
   const [cmds, setCmds] = useState<SlashCommand[]>(BUILTINS);
   const [st, setSt] = useState<{ model?: string; mode?: string }>({});
   const [pop, setPop] = useState<'' | 'model' | 'mode'>('');
@@ -1843,6 +1909,8 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
   const [closedFor, setClosedFor] = useState<string | null>(null);
   const ta = useRef<HTMLTextAreaElement>(null);
   const disabled = blocked || !!w.offline || w.status === 'ended' || w.status === 'queued';
+  const canAttach = !disabled && !busy;
+  const { uploading, upload, alert } = useComposeUpload(w, canAttach, run, draft.add, onAttachment);
   const placeholder = blocked ? 'Waiting for your answer above' : w.offline ? `${w.node || 'That machine'} is offline`
     : w.status === 'ended' ? 'The agent ended. Resume it from the ⋯ menu.' : w.status === 'queued' ? 'Queued: press Start above to begin'
       : w.pair && !w.node ? `Ask anything. @${firstName(w.pair)} to ask ${profileOf(firstName(w.pair))}.`
@@ -1876,42 +1944,40 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
   const grow = () => { const el = ta.current; if (el) { el.style.height = 'auto'; el.style.height = Math.min(180, el.scrollHeight) + 'px'; } };
   useEffect(() => { if (text) grow(); }, []);
   const send = async () => {
-    const t = text.trim();
-    if (!t || disabled) return;
+    const sent = draft.get();
+    const t = sent.text.trim();
+    if ((!t && !sent.paths.length) || disabled || busy) return;
     // @Name goes to that teammate, not the agent.
     const to = w.node ? null : mentionRoute(t, w.pair?.login, tms || []);
+    const command = /^\/([^\s]+)/.exec(t)?.[1];
+    const keepAttachments = isNativeSlashCommand(t);
     if (to) {
       if (!to.question) { showToast('Type your question after @' + firstName({ login: to.login, name: (tms || []).find((x: any) => x.login === to.login)?.name })); return; }
       await run(async () => {
-        const it = await askPair(w.id, to.question, 'composer', to.login);
-        setText(''); ls.del('draft.' + w.id); setTimeout(grow);
-        onAsked?.(it);
+        setSending(true);
+        try {
+          const it = await askPair(w.id, messageWithAttachments(w, to.question, sent.paths), 'composer', to.login);
+          draft.clear(sent);
+          setTimeout(grow);
+          onAsked?.(it);
+        } finally { setSending(false); }
       });
       return;
     }
     await run(async () => {
-      await api(wpath(w.id) + '/send', { method: 'POST', body: { text: t, enter: true } });
-      setText(''); ls.del('draft.' + w.id); setTimeout(grow);
-      // A command that opens its own screen (/model, /mcp, ...) shows up in
-      // the terminal, so go there.
-      const name = /^\/([^\s]+)/.exec(t)?.[1];
-      if (name && cmds.find((c) => c.name === name)?.interactive) onTerminal();
+      setSending(true);
+      try {
+        const message = messageWithAttachments(w, t, keepAttachments ? [] : sent.paths);
+        await api(wpath(w.id) + '/send', { method: 'POST', body: { text: message, enter: true } });
+        draft.clear(sent, keepAttachments);
+        setTimeout(grow);
+        // A command that opens its own screen (/model, /mcp, ...) shows up in
+        // the terminal, so go there.
+        if (command && cmds.find((c) => c.name === command)?.interactive) onTerminal();
+      } finally { setSending(false); }
     });
   };
   const interrupt = () => api(wpath(w.id) + '/keys', { method: 'POST', body: { keys: ['Escape'] } }).catch(fail);
-  const upload = async (files: File[]) => {
-    if (disabled) return;
-    const imgs = attachable(files);
-    if (!imgs.length) return;
-    setUploading(true);
-    for (const [i, f] of imgs.entries()) {
-      try {
-        const a = await uploadAttachment(w.id, f, i);
-        setText((t) => appendAttachment(w, t, a.path));
-      } catch (e) { fail(e); }
-    }
-    setUploading(false);
-  };
   // Switches the agent's model as `/model <id>` does.
   const setModel = async (alias: string) => {
     setPop('');
@@ -1950,7 +2016,7 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
       {slash.menu}
       {people.length > 0 && <MentionList people={people} pair={w.pair?.login} pick={Math.min(mPick, people.length - 1)} onPick={mention} />}
       <label for="composer" class="sr">Message to the agent</label>
-      <textarea id="composer" ref={ta} rows={2} value={text} placeholder={placeholder} disabled={disabled} enterkeyhint={isPhone() ? 'enter' : 'send'}
+      <textarea id="composer" ref={ta} rows={2} value={text} placeholder={placeholder} disabled={disabled} readOnly={sending} enterkeyhint={isPhone() ? 'enter' : 'send'}
         onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
         {...tap}
         onInput={(e: any) => { setText(e.target.value); grow(); }}
@@ -1971,10 +2037,15 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
           }
           if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !isPhone()) { e.preventDefault(); send(); }
         }} />
+      <ChatAttachments work={w} paths={paths} disabled={busy} onRemove={index => {
+        draft.remove(index);
+        ta.current?.focus({ preventScroll: true });
+      }} />
+      {alert}
       <div class="bar">
-        <label class="icon" title="Attach an image or PDF (or paste or drop one)" style={disabled ? 'opacity:.5' : ''}>⌁
+        <label class="icon attach-trigger" title="Attach an image or PDF (or paste or drop one)" style={!canAttach ? 'opacity:.5' : ''}>⌁
           <input type="file" accept={attachmentAccept} multiple class="sr" aria-label="Attach an image or PDF"
-            disabled={disabled} onChange={(e: any) => { upload([...e.target.files]); e.target.value = ''; }} /></label>
+            disabled={!canAttach} onChange={(e: any) => { upload([...e.target.files]); e.target.value = ''; }} /></label>
         <ChipMenu label={<Fragment><span aria-hidden="true">◇</span><span class="model-label">{modelName(st.model)}</span></Fragment>} disabled={disabled} open={pop === 'model'}
           title={st.model ? `Model: ${st.model}. Choosing one sends /model.` : 'The model shows once the agent has answered.'}
           onToggle={() => setPop(pop === 'model' ? '' : 'model')} onClose={() => setPop('')}>
@@ -1997,7 +2068,7 @@ function Composer({ w, blocked, models, onTerminal, tms, onAsked }: any) {
         {uploading && <span class="small muted attaching">Attaching…</span>}
         <span class="grow" />
         <span class="agent-st"><span class="dot" style={`background:${statusColor}`} /><span class="agent-st-t">{statusLine}</span></span>
-        <button class="send" onClick={send} disabled={disabled || busy || !text.trim()} aria-label="Send" title="Send (Return)">↑</button>
+        <button class="send" onClick={send} disabled={disabled || busy || (!text.trim() && !paths.length)} aria-label="Send" title="Send (Return)">↑</button>
       </div>
       {other !== null && (
         <Sheet title="Use another model" onClose={() => setOther(null)}>
@@ -2224,9 +2295,9 @@ function setBuildBox(w: Work, m: any) {
 
 // Uploads the ith file attached to a work. A pasted screenshot (the
 // browser calls them all image.png) is named pasted-<i+1>.<type>.
-function uploadAttachment(workId: string, f: File, i: number) {
+function uploadAttachment(workId: string, f: File, i: number, draft = false): Promise<WorkAttachment> {
   const name = f.name && f.name !== 'image.png' ? f.name : `pasted-${i + 1}.${f.type.split('/')[1] || 'png'}`;
-  return api(wpath(workId) + '/attachments?name=' + enc(name), { method: 'POST', raw: f });
+  return api(wpath(workId) + '/attachments?name=' + enc(name) + (draft ? '&draft=1' : ''), { method: 'POST', raw: f });
 }
 
 // Beside the Builds chip while the work's box runs its commands: a pulsing
@@ -3068,7 +3139,8 @@ function CompletedDetail({ w }: { w: Work }) {
           : it.kind === 'question' ? [it.prompt, ...(it.options || [])] : null;
         return record ? <div key={it.id} class="surface completed-record">{record.filter(Boolean).join('\n')}</div>
           : <Fragment key={it.id}>
-            <ChatItem it={it} now={w.completed} bx={{ work: w.id }} nativeTools={w.agent === 'codex' || w.agent === 'muse'} />
+            <ChatItem it={it} now={w.completed} bx={{ work: w.id }} nativeTools={w.agent === 'codex' || w.agent === 'muse'}
+              w={it.kind === 'user' ? w : undefined} />
             <ChatArtifacts work={w.id} artifacts={it.artifacts} />
           </Fragment>;
       })}
@@ -3316,7 +3388,7 @@ function settingsDestination(search: string, hash: string) {
 }
 
 function Main({ onLogout }: { onLogout: () => void }) {
-  const { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, updateTick, wfList, setWfList, tmEvent, loadChat, loadOlder, loadPrompt, pairs, loadPair, setPair, mergeChat } = useLive(true);
+  const { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, updateTick, wfList, setWfList, tmEvent, loadChat, loadOlder, loadPrompt, pairs, loadPair, setPair, mergeChat, noteAttachment } = useLive(true);
   const tms = useTeammates(live, tmEvent);
   const [sel, setSel] = useState(workFromLocation(location.search, location.hash));
   const [screen, setScreen] = useState<'list' | 'work'>(sel ? 'work' : 'list');
@@ -3753,6 +3825,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
                       shortcuts={interacting && !sheet && !menu && !switcher && (!detailsOn || isWide())} onTerminal={() => setTerm(true)} />
                     <NativeComposer key={JSON.stringify([w.id, nativeSession])} w={w} session={nativeSession} live={live}
                       chatReady={!!thread?.loaded && !thread.error} offlineQueue={offlineQueue} last={thread?.items?.[thread.items.length - 1]?.id}
+                      onAttachment={noteAttachment}
                       onTerminal={() => setTerm(true)} onInteraction={interaction.refresh} onSend={(text) => showNativeEcho(w.id, nativeSession, text)}
                       onSendFinished={(id, sent, queued) => finishNativeEcho(w.id, nativeSession, id, sent, queued)} />
                   </Fragment>
@@ -3766,7 +3839,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
                     {w.moving_to && <MovingCard w={w} />}
                     {w.status === 'queued' && <QueuedCard w={w} onStart={() => startWork(w)} />}
                     {w.status === 'ended' && <button class="btn" style="align-self:center" onClick={() => resume(w)}>Resume the agent</button>}
-                    <Composer key={w.id} w={w} blocked={!!prompt} models={models} onTerminal={() => setTerm(true)} tms={tms} onAsked={asked} />
+                    <Composer key={w.id} w={w} blocked={!!prompt} models={models} onTerminal={() => setTerm(true)} tms={tms} onAsked={asked} onAttachment={noteAttachment} />
                   </Fragment>
                 )}</div>
               </Fragment>

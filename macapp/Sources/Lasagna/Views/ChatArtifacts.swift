@@ -84,7 +84,7 @@ private struct ChatArtifactView: View {
             previewError = false
             do {
                 let bytes = try await store.client.chatArtifact(artifact, workID: workID, download: false)
-                let thumbnail = await Task.detached { Self.thumbnail(bytes) }.value
+                let thumbnail = await Task.detached { Attachments.thumbnail(bytes) }.value
                 if !Task.isCancelled {
                     image = thumbnail
                     previewError = thumbnail == nil
@@ -93,17 +93,6 @@ private struct ChatArtifactView: View {
                 if !Task.isCancelled { previewError = true }
             }
         }
-    }
-
-    private nonisolated static func thumbnail(_ bytes: Data) -> CGImage? {
-        let options = [
-            kCGImageSourceShouldCache: false,
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 1200,
-        ] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
     }
 
     private func save() {
