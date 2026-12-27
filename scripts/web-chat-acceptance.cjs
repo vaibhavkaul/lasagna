@@ -13,8 +13,9 @@ async function check(browser, agent, width) {
   try {
     const work = {
       id: 'fixture', summary: 'Screenshot fixture', agent, native_chat: agent !== 'claude',
-      status: 'running', agent_session_id: agent === 'codex' ? '' : 'session', folder: '/fixture/Example work', repos: [],
+      status: 'running', agent_session_id: agent === 'codex' ? '' : 'session', folder: '/fixture/Example work', repos: [], attachments: [],
     };
+    const otherWork = { id: 'other', summary: 'Another work', agent: 'claude', status: 'running' };
     const uploads = [];
     const actions = [];
     const sends = [];
@@ -22,6 +23,8 @@ async function check(browser, agent, width) {
     const requests = [];
     let queueSequence = 0;
     let rejectSend = false;
+    let delaySend;
+    let delayUpload;
     let failInteractionRead = false;
     let polls = 0;
     let interaction = agent === 'codex'
@@ -54,14 +57,31 @@ async function check(browser, agent, width) {
         return route.fulfill({ path: path.join(dist, pathname === '/' ? 'index.html' : path.basename(pathname)) });
       }
       if (pathname === '/works/fixture/attachments') {
-        uploads.push(searchParams.get('name'));
-        return fail ? route.fulfill({ status: 413, body: 'Fixture attachment failed' })
-          : route.fulfill({ json: { path: uploads.at(-1) === 'spec.pdf' ? 'attachments/2-spec.pdf' : 'attachments/1-test-image.png' } });
+        assert.equal(searchParams.get('draft'), '1');
+        const name = searchParams.get('name');
+        uploads.push(name);
+        if (delayUpload) await delayUpload;
+        if (fail) return route.fulfill({ status: 413, body: 'Fixture attachment failed' });
+        const n = work.attachments.length + 1;
+        const attached = { n, name, path: 'attachments/' + n + '-' + name.replaceAll(' ', '-'), size: route.request().postDataBuffer().length };
+        work.attachments.push(attached);
+        return route.fulfill({ json: attached });
+      }
+      if (pathname.startsWith('/works/fixture/attachments/')) {
+        const attached = work.attachments.find(item => String(item.n) === pathname.split('/').pop());
+        if (!attached) return route.fulfill({ status: 404 });
+        if (attached.name.endsWith('.pdf')) return route.fulfill({ body: '%PDF-1.7', contentType: 'application/octet-stream' });
+        return route.fulfill({ body: pngBytes, contentType: 'image/png' });
       }
       if (pathname === '/works/fixture/send') {
         const send = route.request().postDataJSON();
         sends.push(send);
+        if (delaySend) await delaySend;
         if (rejectSend) return route.fulfill({ status: 409, body: 'The agent is reconnecting. Try again in a moment.' });
+        if (!work.native_chat) {
+          push({ type: 'chat', id: work.id, items: [{ id: 'claude:' + sends.length, kind: 'user', text: send.text }] });
+          return route.fulfill({ status: 204 });
+        }
         if (send.text === '/status') interaction = { state: 'idle', kind: 'command', title: '/status', body: 'Context 42%\nModel fixture', status: 'Plan mode' };
         else if (send.text === '/model') interaction = picker;
         else if (send.text === 'Confirm delivery' || send.text === 'This draft should survive a failed send') return route.fulfill({ status: 204 });
@@ -69,7 +89,7 @@ async function check(browser, agent, width) {
           const sequence = ++queueSequence;
           const queued = work.offline ? 'held-' + sequence.toString(16).padStart(32, '0') : 'q' + sequence;
           queue.set(queued, { id: queued, text: send.text, session: send.agent_session_id, state: 'queued', offline: !!work.offline });
-          if (send.text === 'Recover this failed queued message') {
+          if (send.text.startsWith('Recover this failed queued message')) {
             queue.set(queued, { ...queue.get(queued), state: 'failed', error: 'The pane changed. This message was not sent.' });
           }
           return route.fulfill({ status: 202, json: { queued } });
@@ -155,7 +175,7 @@ async function check(browser, agent, width) {
     await page.routeWebSocket('**/*', ws => {
       if (new URL(ws.url()).pathname !== '/events') return;
       push = event => ws.send(JSON.stringify(event));
-      push({ type: 'snapshot', works: [work] });
+      push({ type: 'snapshot', works: [work, otherWork] });
     });
 
     await page.goto('http://lasagna.test/#work=fixture');
@@ -176,29 +196,123 @@ async function check(browser, agent, width) {
     await page.getByText('Attach a PNG, JPEG, GIF, WebP or PDF file.', { exact: true }).waitFor();
     assert.deepEqual(uploads, []);
 
-    const png = { name: 'test image.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgo=', 'base64') };
+    const png = { name: 'test image.png', mimeType: 'image/png', buffer: pngBytes };
     await attachment.setInputFiles(png);
     await page.getByText('Fixture attachment failed', { exact: true }).waitFor();
     assert.equal(await composer.inputValue(), 'Retain this draft');
 
     fail = false;
-    if (work.native_chat) await page.getByRole('button', { name: 'Retry attachment' }).click();
-    else await attachment.setInputFiles(png);
-    await page.waitForFunction(() => document.querySelector('#composer').value.endsWith('attachments/1-test-image.png '));
-    assert.equal(await composer.inputValue(), 'Retain this draft /fixture/Example work/attachments/1-test-image.png ');
+    const draftPreviews = page.locator('.draft-attachments');
+    const chatView = page.getByRole('region', { name: 'Conversation' });
+    const waitForImage = async (within, name) => {
+      const image = within.getByRole('img', { name, exact: true });
+      await image.waitFor();
+      await image.scrollIntoViewIfNeeded();
+      assert.ok(await image.evaluate(async img => {
+        await img.decode();
+        return img.naturalWidth > 0;
+      }));
+      return image;
+    };
+    await page.getByRole('button', { name: 'Retry attachment' }).click();
+    const firstImage = await waitForImage(draftPreviews, png.name);
+    assert.equal(await firstImage.getAttribute('src'), '/works/fixture/attachments/1');
+    assert.equal(await composer.inputValue(), 'Retain this draft');
     assert.deepEqual(uploads, ['test image.png', 'test image.png']);
-    await attachment.setInputFiles({ name: 'spec.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7') });
-    await page.waitForFunction(() => document.querySelector('#composer').value.endsWith('attachments/2-spec.pdf '));
+    const second = { ...png, name: 'another image.png' };
+    let releaseUpload;
+    delayUpload = new Promise(resolve => { releaseUpload = resolve; });
+    try {
+      await attachment.setInputFiles([second, { name: 'spec.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7') }]);
+      await page.getByText('Attaching…', { exact: true }).waitFor();
+      await composer.fill('An edited draft');
+    } finally {
+      releaseUpload();
+      delayUpload = undefined;
+    }
+    await waitForImage(draftPreviews, second.name);
+    await draftPreviews.getByRole('link', { name: 'spec.pdf', exact: true }).waitFor();
     assert.equal(uploads.at(-1), 'spec.pdf');
+    assert.equal(await composer.inputValue(), 'An edited draft');
+    await page.evaluate(() => { location.hash = 'work=other'; });
+    await page.waitForFunction(() => document.querySelector('#composer')?.value === '');
+    await draftPreviews.waitFor({ state: 'detached' });
+    await page.evaluate(() => { location.hash = 'work=fixture'; });
+    await waitForImage(draftPreviews, png.name);
+    assert.equal(await composer.inputValue(), 'An edited draft');
+    await page.reload();
+    await waitForImage(draftPreviews, second.name);
+    assert.equal(await composer.inputValue(), 'An edited draft');
+    await draftPreviews.getByRole('button', { name: 'Remove ' + png.name, exact: true }).click();
+    await firstImage.waitFor({ state: 'detached' });
+    assert.equal(await composer.inputValue(), 'An edited draft');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+
+    const chat = { type: 'chat', id: work.id };
+    const sendButton = page.getByRole('button', { name: 'Send', exact: true });
+    const sentBubble = chatView.locator('.bubble-row').filter({ hasText: 'An edited draft' });
+    let releaseSend;
+    if (work.native_chat) delaySend = new Promise(resolve => { releaseSend = resolve; });
+    await sendButton.click();
     if (work.native_chat) {
-      await composer.evaluate(el => {
-        const files = new DataTransfer();
-        files.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'image.png', { type: 'image/png' }));
-        el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: files }));
-      });
-      await page.waitForFunction(() => document.querySelector('#composer').value.match(/1-test-image\.png/g)?.length === 2);
-      assert.equal(uploads.at(-1), 'pasted-1.png');
-      const chat = { type: 'chat', id: work.id };
+      try {
+        await sentBubble.getByText('Sending…', { exact: true }).waitFor();
+        await waitForImage(sentBubble, second.name);
+      } finally {
+        releaseSend();
+        delaySend = undefined;
+      }
+      await sentBubble.getByText('Queued', { exact: true }).waitFor();
+      queue.get('q' + queueSequence).state = 'sent';
+      await sentBubble.getByText('Sent', { exact: true }).waitFor();
+      push({ ...chat, items: [{ id: 'session:0:0', kind: 'user', text: sends.at(-1).text }] });
+      await sentBubble.getByText('Delivered', { exact: true }).waitFor();
+    }
+    await waitForImage(sentBubble, second.name);
+    await sentBubble.getByRole('link', { name: 'spec.pdf', exact: true }).waitFor();
+    assert.equal(await sentBubble.locator('.bubble').textContent(), 'An edited draft');
+    const expected = 'An edited draft `/fixture/Example work/attachments/2-another-image.png` `/fixture/Example work/attachments/3-spec.pdf`';
+    assert.equal(sends.at(-1).text, expected);
+    assert.equal(await sentBubble.getByRole('img', { name: png.name, exact: true }).count(), 0);
+    await draftPreviews.waitFor({ state: 'detached' });
+
+    await composer.evaluate(el => {
+      const files = new DataTransfer();
+      files.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'image.png', { type: 'image/png' }));
+      el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: files }));
+    });
+    await waitForImage(draftPreviews, 'pasted-1.png');
+    assert.equal(uploads.at(-1), 'pasted-1.png');
+    assert.equal(await composer.inputValue(), '');
+    rejectSend = true;
+    await sendButton.click();
+    await page.getByText('The agent is reconnecting.', { exact: false }).waitFor();
+    await waitForImage(draftPreviews, 'pasted-1.png');
+    rejectSend = false;
+    await sendButton.click();
+    const pasted = chatView.locator('.bubble-row').filter({ has: page.getByRole('img', { name: 'pasted-1.png', exact: true }) });
+    if (work.native_chat) {
+      await pasted.getByText('Queued', { exact: true }).waitFor();
+      queue.get('q' + queueSequence).state = 'sent';
+      await pasted.getByText('Sent', { exact: true }).waitFor();
+      push({ ...chat, items: [{ id: 'session:0:1', kind: 'user', text: sends.at(-1).text }] });
+      await pasted.getByText('Delivered', { exact: true }).waitFor();
+    }
+    await waitForImage(pasted, 'pasted-1.png');
+    assert.equal(sends.at(-1).text, '`/fixture/Example work/attachments/4-pasted-1.png`');
+    assert.equal(await pasted.locator('.bubble').count(), 0);
+    const unsafe = 'https://example.test/attachments/1-test-image.png /tmp/attachments/1-test-image.png attachments/999-unknown.png';
+    push({ ...chat, items: [{ id: 'session:0:2', kind: 'user', text: unsafe },
+      { id: 'session:0:3', kind: 'user', text: 'Old reference /fixture/Example work/attachments/1-test-image.png' }] });
+    await chatView.getByText(unsafe, { exact: true }).waitFor();
+    const oldBubble = chatView.locator('.bubble-row').filter({ hasText: 'Old reference' });
+    await waitForImage(oldBubble, png.name);
+    assert.equal(await oldBubble.locator('.bubble').textContent(), 'Old reference');
+    assert.ok(requests.every(([, url]) => !url.endsWith('/attachments/999')));
+
+    sends.length = 0;
+    await composer.fill('Retain this draft');
+    if (work.native_chat) {
       const row = { id: 'session:1:0', kind: 'user', text: 'Old message' };
       const ghost = { ...row, id: 'session:2:0', text: 'Ghost message' };
       push({ ...chat, items: [row, ghost] });
@@ -254,12 +368,18 @@ async function check(browser, agent, width) {
       push({ ...chat, native_reset, items: [{ id: 'session:3:0', kind: 'user', text: 'Replacement transcript message' }] });
       await page.getByText('Replacement transcript message', { exact: true }).waitFor();
       assert.equal(await page.getByText('Delivered', { exact: true }).count(), 0);
+      const retryImage = { ...png, name: 'retry.png' };
+      await attachment.setInputFiles(retryImage);
+      await waitForImage(draftPreviews, retryImage.name);
       await send('Recover this failed queued message');
       const failedSend = page.locator('.bubble-row').filter({ hasText: 'Recover this failed queued message' });
       await failedSend.getByText('The pane changed. This message was not sent.').waitFor();
+      await waitForImage(failedSend, retryImage.name);
       await composer.fill('Keep this draft');
       await failedSend.getByRole('button', { name: 'Restore draft' }).click();
       assert.equal(await composer.inputValue(), 'Keep this draft\n\nRecover this failed queued message');
+      await waitForImage(draftPreviews, retryImage.name);
+      await draftPreviews.getByRole('button', { name: 'Remove ' + retryImage.name }).click();
       await send('/status');
       assert.equal(sends.at(-1)?.text, '/status');
       await panel.getByText('/status', { exact: true }).waitFor();
@@ -435,6 +555,9 @@ async function check(browser, agent, width) {
       await panel.getByText('Done', { exact: true }).waitFor();
       assert.ok(polls > terminalPolls);
 
+      const offlineImage = { ...png, name: 'offline.png' };
+      await attachment.setInputFiles(offlineImage);
+      await waitForImage(draftPreviews, offlineImage.name);
       Object.assign(work, { node: 'Fixture machine', offline: true, offline_queue_key: 'fixture-launch' });
       push({ type: 'updated', work });
       await page.getByText('Fixture machine is offline', { exact: true }).waitFor();
@@ -455,12 +578,14 @@ async function check(browser, agent, width) {
       const offlineBubble = page.locator('.bubble-row').filter({ hasText: 'Keep this for the offline machine' });
       await offlineBubble.getByText('Queued', { exact: true }).waitFor();
       assert.equal(sends.at(-1).queue_if_busy, true);
+      assert.equal(sends.at(-1).text, 'Keep this for the offline machine ' + work.attachments.at(-1).path);
       await page.reload();
       await page.getByText('Fixture machine is offline', { exact: true }).waitFor();
       await offlineBubble.getByText('Queued', { exact: true }).waitFor();
+      await offlineBubble.getByText(offlineImage.name, { exact: true }).waitFor();
       await offlineBubble.getByRole('button', { name: 'Cancel queued message' }).click();
       await offlineBubble.waitFor({ state: 'detached' });
-      assert.ok(requests.slice(offlineStarts).every(([, url]) => !/\/works\/fixture\/(chat|interaction|screen|commands|models|attachments|servers)$/.test(url)));
+      assert.ok(requests.slice(offlineStarts).every(([, url]) => !/\/works\/fixture\/(chat|interaction|screen|commands|models|attachments|servers)(?:\/|$)/.test(url)));
       work.offline = false;
       push({ type: 'updated', work });
       await panel.getByText('Done', { exact: true }).waitFor();
@@ -476,7 +601,7 @@ async function check(browser, agent, width) {
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome' });
   try {
-    for (const [agent, width] of [['claude', 1280], ['codex', 1280], ['muse', 1280], ['codex', 320], ['muse', 320]]) {
+    for (const [agent, width] of [['claude', 1280], ['codex', 1280], ['muse', 1280], ['claude', 320], ['codex', 320], ['muse', 320]]) {
       await check(browser, agent, width);
     }
   } finally {

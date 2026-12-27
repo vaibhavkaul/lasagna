@@ -40,7 +40,7 @@ private final class StubDaemon: URLProtocol {
             response = interaction(request)
         } else if request.url?.path.hasSuffix("/commands") == true, let commands = Self.commandsBody {
             response = (200, commands)
-        } else if request.url?.pathComponents.contains("artifacts") == true, let artifact = Self.onArtifact {
+        } else if request.url?.pathComponents.contains(where: { ["artifacts", "attachments"].contains($0) }) == true, let artifact = Self.onArtifact {
             let (status, body, mime) = artifact(request)
             response = (status, body)
             headers = ["Content-Type": mime]
@@ -329,6 +329,32 @@ final class PendingSendTests: XCTestCase {
         }
         Task { await monitor.answer(stop, workID: work.id, client: s.client) }
         wait("stale confirmation explained") { monitor.error?.contains("active turn changed") == true }
+    }
+
+    func testDraftUploadAndAuthenticatedAttachmentPreview() async throws {
+        let s = store(status: 404)
+        StubDaemon.onArtifact = { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer sample")
+            if request.httpMethod == "POST" {
+                XCTAssertEqual(request.url?.path, "/works/a/attachments")
+                XCTAssertTrue(request.url?.query?.contains("draft=1") == true)
+                return (201, #"{"n":1,"name":"shot.png","path":"attachments/1-shot.png"}"#, "application/json")
+            }
+            XCTAssertEqual(request.url?.path, "/works/a/attachments/1")
+            return (200, "image", "image/png")
+        }
+        defer { StubDaemon.onArtifact = nil }
+        let file = try await s.attach("a", name: "shot.png", data: Data("image".utf8))
+        XCTAssertEqual(s.work("a")?.attachments, [file])
+        let bytes = try await s.client.attachmentImage("a", file: file)
+        XCTAssertEqual(bytes, Data("image".utf8))
+        StubDaemon.onArtifact = { _ in (200, "<svg/>", "image/svg+xml") }
+        do {
+            _ = try await s.client.attachmentImage("a", file: file)
+            XCTFail("Unexpected content type")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .cannotDecodeContentData)
+        }
     }
 
     func testArtifactPreviewAndDownloadUseAuthenticatedWorkRoute() async throws {

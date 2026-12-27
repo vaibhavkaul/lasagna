@@ -110,8 +110,9 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, kind proxyKind) {
 		return
 	}
 	woke := false
-	// Checking or cancelling an outbox receipt must never start a machine.
-	if !on && kind != answerArtifact && kind != answerServers && r.PathValue("message") == "" {
+	// Receipt checks and automatic attachment previews must never start a machine.
+	_, preview := attachmentNumber(api.NodeHTTP{Method: r.Method, Path: r.URL.Path})
+	if !on && kind != answerArtifact && kind != answerServers && r.PathValue("message") == "" && !preview {
 		// A sleeping Lasagna machine wakes for its work.
 		on = s.wakeForNode(r.Context(), name)
 		woke = on

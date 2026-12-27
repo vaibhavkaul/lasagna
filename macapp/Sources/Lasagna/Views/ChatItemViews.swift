@@ -54,6 +54,43 @@ struct ChatItemView: View {
     }
 }
 
+private struct UserMessageContent: View {
+    let text: String
+    let work: Work?
+    var images: Int?
+
+    var body: some View {
+        let parts = ChatAttachmentParts(text, work: work)
+        VStack(alignment: .trailing, spacing: 6) {
+            if let work, !parts.files.isEmpty {
+                ForEach(Array(parts.files.enumerated()), id: \.offset) { _, file in
+                    ChatAttachmentPreview(work: work, file: file).id(file.n)
+                }
+            } else if let n = images, n > 0 {
+                HStack(spacing: 6) {
+                    ForEach(0..<n, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: Theme.r(8), style: .continuous)
+                            .fill(Palette.raised)
+                            .frame(width: 64, height: 48)
+                            .overlay(Image(systemName: "photo").foregroundStyle(Palette.muted))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.r(8), style: .continuous).strokeBorder(Palette.border))
+                    }
+                }
+            }
+            if !parts.text.isEmpty {
+                Text(parts.text)
+                    .font(Theme.body)
+                    .foregroundStyle(Palette.text)
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(16), style: .continuous))
+            }
+        }
+    }
+}
+
 /// What the user said: a soft bubble on the right.
 struct UserBubble: View {
     @Environment(AppStore.self) private var store
@@ -65,27 +102,7 @@ struct UserBubble: View {
         HStack {
             Spacer(minLength: 120)
             VStack(alignment: .trailing, spacing: 6) {
-                if let n = item.images, n > 0 {
-                    HStack(spacing: 6) {
-                        ForEach(0..<n, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: Theme.r(8), style: .continuous)
-                                .fill(Palette.raised)
-                                .frame(width: 64, height: 48)
-                                .overlay(Image(systemName: "photo").foregroundStyle(Palette.muted))
-                                .overlay(RoundedRectangle(cornerRadius: Theme.r(8), style: .continuous).strokeBorder(Palette.border))
-                        }
-                    }
-                }
-                if let t = item.text, !t.isEmpty {
-                    Text(t)
-                        .font(Theme.body)
-                        .foregroundStyle(Palette.text)
-                        .lineSpacing(3)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(16), style: .continuous))
-                }
+                UserMessageContent(text: item.text ?? "", work: work, images: item.images)
                 Truncated(item: item)
             }
         }
@@ -126,14 +143,7 @@ struct PendingBubble: View {
         HStack {
             Spacer(minLength: 120)
             VStack(alignment: .trailing, spacing: 6) {
-                Text(message.text)
-                    .font(Theme.body)
-                    .foregroundStyle(Palette.text)
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(16), style: .continuous))
+                UserMessageContent(text: message.text, work: store.work(workID))
                     .opacity(message.error == nil ? 0.6 : 1)
                 if let queue = message.nativeQueue {
                     nativeQueueStatus(queue)

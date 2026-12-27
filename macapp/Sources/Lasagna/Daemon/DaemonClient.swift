@@ -331,8 +331,20 @@ final class DaemonClient: @unchecked Sendable {
         try await callNoResult("POST", work(id) + "/keys", ["keys": keys])
     }
 
-    func attach(_ id: String, name: String, data: Data) async throws -> Attachment {
-        let req = request("POST", work(id) + "/attachments", query: [URLQueryItem(name: "name", value: name)],
+    func attachmentImage(_ id: String, file: Attachment) async throws -> Data {
+        guard file.n > 0 else { throw URLError(.badURL) }
+        let req = request("GET", work(id) + "/attachments/" + String(file.n))
+        let response = try await sendResponse(req)
+        guard response.status == 200, response.data.count <= Attachments.maxBytes,
+              ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(response.mimeType ?? "")
+        else { throw URLError(.cannotDecodeContentData) }
+        return response.data
+    }
+
+    func attach(_ id: String, name: String, data: Data, draft: Bool = false) async throws -> Attachment {
+        var query = [URLQueryItem(name: "name", value: name)]
+        if draft { query.append(URLQueryItem(name: "draft", value: "1")) }
+        let req = request("POST", work(id) + "/attachments", query: query,
                           body: data, contentType: "application/octet-stream")
         return try JSON.decoder.decode(Attachment.self, from: try await send(req))
     }

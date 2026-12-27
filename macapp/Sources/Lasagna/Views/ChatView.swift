@@ -574,6 +574,7 @@ struct ChatRow: View, Equatable {
     static func == (a: ChatRow, b: ChatRow) -> Bool {
         a.item == b.item && a.changes == b.changes && a.work.id == b.work.id && a.work.node == b.work.node
             && a.work.offline == b.work.offline && a.work.folder == b.work.folder
+            && (a.item.kind != ChatKind.user || a.work.attachments == b.work.attachments)
     }
 
     var body: some View {

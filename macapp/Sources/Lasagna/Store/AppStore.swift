@@ -647,6 +647,7 @@ enum MainPage: Equatable {
 @Observable
 @MainActor
 final class AppStore {
+    let thumbnails = ChatThumbnails()
     /// What the app knows. Kept out of observation: views read it through
     /// the work slots, sidebarIDs and waitingIDs, so each redraws only for
     /// what it shows. `state` reads and writes it whole.
@@ -1830,15 +1831,15 @@ final class AppStore {
         run { try await self.client.keys(id, ["Escape"]) }
     }
 
-    /// Uploads an image to a work and returns the path the agent reads it
-    /// at.
-    func attach(_ id: String, name: String, data: Data) async throws -> String {
-        guard let w = work(id) else { throw DaemonError.http(404, "The work is unavailable.") }
-        let a = try await client.attach(w.id, name: name, data: data)
-        if let folder = w.folder, !folder.isEmpty, !w.isRemote {
-            return (folder as NSString).appendingPathComponent(a.path)
+    /// A draft upload can finish before the work event reaches the composer.
+    func attach(_ id: String, name: String, data: Data) async throws -> Attachment {
+        guard work(id) != nil else { throw DaemonError.http(404, "The work is unavailable.") }
+        let file = try await client.attach(id, name: name, data: data, draft: true)
+        if var current = work(id), current.attachments?.contains(where: { $0.n == file.n }) != true {
+            current.attachments = (current.attachments ?? []) + [file]
+            mutate { $0.applyAnswer(current) }
         }
-        return a.path
+        return file
     }
 
     /// Answers the dialog of the selected work. A dialog that changed

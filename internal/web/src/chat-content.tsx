@@ -1,8 +1,86 @@
 import { Fragment, h } from 'preact';
+import { useState } from 'preact/hooks';
 import { enc, wpath } from './common';
 import { isLoopbackURL, localChatLinks, remoteLoopbackHint } from './logic';
 
 export type ChatArtifact = { id: string; name: string; content_type: string; size: number };
+export type WorkAttachment = { n: number; name: string; path: string; size: number };
+export type AttachmentWork = { id: string; folder?: string; node?: string; offline?: boolean; attachments?: WorkAttachment[] };
+
+const attachmentPath = /^attachments\/\d+-[a-z0-9._-]+\.(?:png|jpe?g|gif|webp|pdf)$/i;
+export const isAttachmentPath = (path: string) => attachmentPath.test(path);
+
+function absoluteAttachmentPath(work: AttachmentWork, path: string) {
+  return work.folder ? work.folder.replace(/\/$/, '') + '/' + path : path;
+}
+
+// Keep local paths usable even when the agent runs from a repo in the
+// work folder. Remote agents receive their work-relative paths as before.
+export function messageWithAttachments(work: AttachmentWork, text: string, paths: string[]) {
+  if (!paths.length) return text;
+  const references = paths.map(path => {
+    const ref = work.node ? path : absoluteAttachmentPath(work, path);
+    return /^\//.test(ref) || /\s/.test(ref) ? '`' + ref + '`' : ref;
+  });
+  return [text.trim(), ...references].filter(Boolean).join(' ');
+}
+
+// Recognize only whole references to known attachments. Absolute paths
+// can contain spaces and older messages did not wrap them in backticks.
+export function splitMessageAttachments(work: AttachmentWork, message: string) {
+  const refs = new Map<string, WorkAttachment>();
+  for (const attachment of work.attachments || []) {
+    if (!isAttachmentPath(attachment.path)) continue;
+    refs.set(attachment.path, attachment);
+    refs.set(absoluteAttachmentPath(work, attachment.path), attachment);
+  }
+  if (!refs.size) return { text: message, attachments: [] };
+  const escaped = [...refs.keys()].map(ref => ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const pattern = new RegExp('(^|\\s)(?:`(' + escaped + ')`|(' + escaped + '))(?=\\s|$)', 'g');
+  const attachments: WorkAttachment[] = [];
+  const text = message.replace(pattern, (_, _space, quoted, bare) => {
+    attachments.push(refs.get(quoted || bare)!);
+    return '';
+  });
+  return { text: attachments.length ? text.trim() : text, attachments };
+}
+
+function AttachmentPreview({ href, name, image, pdf }: { href?: string; name: string; image: boolean; pdf: boolean }) {
+  const [failed, setFailed] = useState(false);
+  if (href && image && !failed) return <a class="attachment-image" href={href} target="_blank" rel="noopener" title={name}>
+    <img src={href} alt={name} loading="lazy" decoding="async" onError={() => setFailed(true)} />
+  </a>;
+  const label = <>{pdf && <b aria-hidden="true">PDF</b>}<span>{name}</span></>;
+  return href ? <a class="attachment-file" href={href} download={name} title={name}>{label}</a> :
+    <span class="attachment-file" title={name}>{label}</span>;
+}
+
+export function ChatAttachments({ work, paths, onRemove, disabled }: {
+  work: AttachmentWork; paths: string[]; onRemove?: (index: number) => void; disabled?: boolean;
+}) {
+  if (!paths.length) return null;
+  return <ul class={'chat-attachments' + (onRemove ? ' draft-attachments' : '')} aria-label="Attachments">
+    {paths.map((path, index) => {
+      const attachment = work.attachments?.find(item => item.path === path);
+      const href = !work.offline && attachment && Number.isSafeInteger(attachment.n) && attachment.n > 0
+        ? wpath(work.id) + '/attachments/' + attachment.n : undefined;
+      const name = attachment?.name || path.split('/').pop() || 'Attachment';
+      return <li key={path + ':' + index}>
+        <AttachmentPreview key={href} href={href} name={name} image={/\.(png|jpe?g|gif|webp)$/i.test(path)} pdf={/\.pdf$/i.test(path)} />
+        {onRemove && <button class="attachment-remove" type="button" disabled={disabled} aria-label={'Remove ' + name} title={'Remove ' + name}
+          onClick={() => onRemove(index)}>×</button>}
+      </li>;
+    })}
+  </ul>;
+}
+
+export function ChatAttachmentMessage({ work, message }: { work?: AttachmentWork; message: string }) {
+  const { text, attachments } = work ? splitMessageAttachments(work, message) : { text: message, attachments: [] };
+  return <>
+    {work && attachments.length > 0 && <ChatAttachments work={work} paths={attachments.map(attachment => attachment.path)} />}
+    {text && <div class="bubble">{text}</div>}
+  </>;
+}
 
 const imageFormats = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const size = (bytes: number) =>

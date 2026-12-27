@@ -927,6 +927,12 @@ func (s *Server) CreateWork(req api.CreateWork) (api.Work, error) {
 // CLAUDE.md. A running agent is told about it once it is idle; a held one
 // finds it in its first prompt.
 func (s *Server) AddAttachment(id, name string, data []byte) (api.Attachment, error) {
+	return s.addAttachment(id, name, data, true)
+}
+
+// The Rich Text composer includes its own references when the user presses
+// Send. A pending upload must not start a separate turn in Claude.
+func (s *Server) addAttachment(id, name string, data []byte, notify bool) (api.Attachment, error) {
 	if err := attach.Check(data); err != nil {
 		return api.Attachment{}, err
 	}
@@ -962,7 +968,7 @@ func (s *Server) AddAttachment(id, name string, data []byte) (api.Attachment, er
 	_, held := s.held[id]
 	held = held || w.Status == api.StatusQueued
 	s.mu.Unlock()
-	if !held {
+	if notify && !held {
 		s.tell(id, work.AttachedMessage(a), api.DeliveryAttachment)
 	}
 	return a, nil
@@ -1739,7 +1745,7 @@ func (s *Server) attachmentHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	a, err := s.AddAttachment(r.PathValue("id"), r.URL.Query().Get("name"), data)
+	a, err := s.addAttachment(r.PathValue("id"), r.URL.Query().Get("name"), data, r.URL.Query().Get("draft") != "1")
 	reply(w, http.StatusCreated, a, err)
 }
 
@@ -1757,9 +1763,16 @@ func (s *Server) attachmentFileHandler(w http.ResponseWriter, r *http.Request) {
 		path, err := attachmentFile(wk.Folder, a)
 		var data []byte
 		if err == nil {
-			data, err = os.ReadFile(path)
+			// Uploads may since have changed on disk. Apply the size and
+			// regular-file limits to automatic previews as well.
+			var file *os.File
+			file, _, err = openArtifact(path)
+			if err == nil {
+				defer file.Close()
+				data, err = io.ReadAll(io.LimitReader(file, attach.MaxSize+1))
+			}
 		}
-		if err != nil {
+		if err != nil || len(data) > attach.MaxSize {
 			http.Error(w, "no such attachment", http.StatusNotFound)
 			return
 		}
