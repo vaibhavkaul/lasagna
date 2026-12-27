@@ -19,30 +19,86 @@ final class PortForwardTests: XCTestCase {
         XCTAssertFalse(try lease(valid.url, key: "short").validKey)
     }
 
-    @MainActor func testOnlyLiveRemoteLoopbackServersCanBeForwarded() {
-        let manager = PortForwards(client: DaemonClient())
+    @MainActor func testOnlyOnlineRemoteWorksAreWatched() {
         var work = Work(id: "w", summary: "work", status: Status.running)
-        var server = WorkServer(name: "App", url: "http://localhost:5173/", up: true)
-        XCTAssertFalse(manager.canStart(work, server: server))
+        XCTAssertFalse(PortForwards.eligible(work))
         work.node = "remote"
-        XCTAssertTrue(manager.canStart(work, server: server))
-        server.up = false
-        XCTAssertFalse(manager.canStart(work, server: server))
-        server.up = true
-        server.url = "https://example.com/"
-        XCTAssertFalse(manager.canStart(work, server: server))
-        server.url = "http://localhost:5173/"
+        XCTAssertTrue(PortForwards.eligible(work))
         work.offline = true
-        XCTAssertFalse(manager.canStart(work, server: server))
+        XCTAssertFalse(PortForwards.eligible(work))
         work.offline = false
-        work.status = Status.queued
-        XCTAssertFalse(manager.canStart(work, server: server))
-        work.status = Status.ended
-        XCTAssertFalse(manager.canStart(work, server: server))
+        for state in [Status.queued, Status.completed, Status.ended] {
+            work.status = state
+            XCTAssertFalse(PortForwards.eligible(work))
+        }
     }
 
-    @MainActor func testForwardLabelOmitsPathAndQuery() {
-        let forward = PortForward(workID: "w", remote: URL(string: "http://localhost:5173/private?token=secret")!)
-        XCTAssertEqual(forward.remoteAddress, "localhost:5173")
+    func testOnlyCanonicalListenersAreEligible() {
+        for address in ["http://127.0.0.1:5172", "http://[::1]:5172"] {
+            XCTAssertEqual(PortListener(name: "API", url: address, pid: 41).target?.port, 5172)
+            XCTAssertNil(PortListener(name: "API", url: address, pid: 0).target)
+        }
+        for address in ["http://0.0.0.0:1234", "http://localhost:1234", "http://127.0.0.1:80",
+                        "http://127.0.0.1:1234/?token=secret", "http://example.org:1234"] {
+            XCTAssertNil(PortListener(name: "API", url: address, pid: 41).target, address)
+        }
+    }
+
+    @MainActor func testDiscoveryWithoutAnOpenPaneAndOfflineRecovery() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ForwardingDaemon.self]
+        let client = DaemonClient(config: DaemonConfig(home: FileManager.default.temporaryDirectory,
+                                                      addr: "127.0.0.1:9", token: "test"),
+                                  session: URLSession(configuration: config))
+        let store = AppStore(client: client)
+        let ports = store.portForwards
+        let work = Work(id: "mini:w1", summary: "API", status: Status.running, node: "mini")
+        store.connection = .live
+        store.mutate { $0.works = [work] }
+        for _ in 0..<100 {
+            if ports.forWork(work.id).first?.local != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let first = ports.forWork(work.id).first
+        XCTAssertEqual(first?.local?.port, 12465)
+        store.selectedID = work.id
+        store.mutate { $0.works = [work] }
+        XCTAssertEqual(ports.forWork(work.id).count, 1)
+        XCTAssertEqual(ports.forWork(work.id).first?.id, first?.id)
+        store.mutate { $0.works[0].offline = true }
+        XCTAssertTrue(ports.forWork(work.id).isEmpty)
+        store.mutate { $0.works = [work] }
+        for _ in 0..<150 {
+            if ports.forWork(work.id).first?.local != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertNotEqual(ports.forWork(work.id).first?.id, first?.id)
+        XCTAssertEqual(ports.forWork(work.id).first?.local?.port, 12465)
+        await ports.stopAllAndWait()
+        XCTAssertTrue(ports.active.isEmpty)
+    }
+}
+
+private final class ForwardingDaemon: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let url = request.url!
+        let body: String
+        if url.path.hasSuffix("/servers/listeners") {
+            body = #"[{"name":"API","pid":41,"url":"http://127.0.0.1:5172"}]"#
+        } else if url.path.hasSuffix("/api-proxy") {
+            let key = String(repeating: "a", count: 48)
+            body = #"{"url":"http://127.0.0.1:12465/","key":"\#(key)","active":true}"#
+        } else {
+            XCTFail("Unexpected request to \(url.path)")
+            body = "{}"
+        }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
     }
 }

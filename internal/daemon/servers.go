@@ -197,6 +197,11 @@ func (s *Server) sessionPIDs(session string) []int {
 // lsofPorts asks lsof which TCP ports the processes listen on. Without
 // lsof it finds none.
 func lsofPorts(pids []int) []Listen {
+	return parseLsof(lsofTCP(pids, "-Fcn"))
+}
+
+// lsofTCP limits the listing to the supplied processes and TCP listeners.
+func lsofTCP(pids []int, fields string) []byte {
 	if len(pids) == 0 {
 		return nil
 	}
@@ -206,8 +211,82 @@ func lsofPorts(pids []int) []Listen {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, _ := exec.CommandContext(ctx, "lsof", "-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-p", strings.Join(list, ","), "-Fcn").Output()
-	return parseLsof(out)
+	out, _ := exec.CommandContext(ctx, "lsof", "-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-p", strings.Join(list, ","), fields).Output()
+	return out
+}
+
+// workListener describes a loopback listener owned by a work's processes.
+type workListener struct {
+	URL      string `json:"url"`
+	Name     string `json:"name"`
+	Up       bool   `json:"up"`
+	Detected bool   `json:"detected"`
+	PID      int    `json:"pid"`
+}
+
+// parseWorkListeners accepts only explicit loopback bindings from the work's
+// processes. Wildcard bindings are intentionally excluded.
+func parseWorkListeners(out []byte, pids []int) []workListener {
+	allowed := make(map[int]bool, len(pids))
+	for _, pid := range pids {
+		if pid > 0 {
+			allowed[pid] = true
+		}
+	}
+	found := []workListener{}
+	seen := map[int]bool{}
+	pid, command := 0, ""
+	for _, line := range strings.Split(string(out), "\n") {
+		if line == "" {
+			continue
+		}
+		switch line[0] {
+		case 'p':
+			pid, _ = strconv.Atoi(line[1:])
+			command = ""
+		case 'c':
+			command = line[1:]
+		case 'n':
+			if !allowed[pid] {
+				continue
+			}
+			host, port, err := net.SplitHostPort(line[1:])
+			if err != nil || (host != "127.0.0.1" && host != "::1") {
+				continue
+			}
+			p, err := strconv.Atoi(port)
+			if err != nil || p < 1024 || p > 65535 || seen[p] {
+				continue
+			}
+			seen[p] = true
+			found = append(found, workListener{
+				URL:  "http://" + net.JoinHostPort(host, strconv.Itoa(p)),
+				Name: command, Up: true, Detected: true, PID: pid,
+			})
+		}
+	}
+	sort.Slice(found, func(i, j int) bool {
+		a, _ := url.Parse(found[i].URL)
+		b, _ := url.Parse(found[j].URL)
+		ap, _ := strconv.Atoi(a.Port())
+		bp, _ := strconv.Atoi(b.Port())
+		return ap < bp
+	})
+	return found
+}
+
+func (s *Server) listenersHandler(w http.ResponseWriter, r *http.Request) {
+	work, err := s.Store.Get(r.PathValue("id"))
+	if err != nil {
+		reply(w, http.StatusOK, nil, err)
+		return
+	}
+	list := []workListener{}
+	if work.Status != api.StatusEnded && work.Status != api.StatusQueued && work.Status != api.StatusCompleted && work.Session != "" {
+		pids := s.sessionPIDs(work.Session)
+		list = parseWorkListeners(lsofTCP(pids, "-Fpcn"), pids)
+	}
+	reply(w, http.StatusOK, list, nil)
 }
 
 // parseLsof reads lsof -F c,n output: a process's command, then the

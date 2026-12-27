@@ -947,7 +947,7 @@ final class AppStore {
     /// Brings every slot and list in step with the state.
     private func syncAll() {
         revision &+= 1
-        portForwards.reconcile(core.works)
+        if connection == .live { portForwards.reconcile(core.works) }
         syncOrder()
         let byID = Dictionary(core.works.map { ($0.id, $0) }) { a, _ in a }
         for (id, s) in slots {
@@ -999,7 +999,7 @@ final class AppStore {
         guard let id else { return syncAll() }
         switch ev.type {
         case .status:
-            portForwards.reconcile(core.works)
+            if connection == .live { portForwards.reconcile(core.works) }
             // A status doesn't move a work in the sidebar: only its entry
             // and the waiting list can change.
             guard let w = core.works.first(where: { $0.id == id }),
@@ -1013,7 +1013,7 @@ final class AppStore {
                 syncThread(id, slot: s)
             }
         case .created, .updated:
-            portForwards.reconcile(core.works)
+            if connection == .live { portForwards.reconcile(core.works) }
             syncOrder()
             if let s = slots[id] {
                 let w = core.works.first { $0.id == id }
@@ -1119,6 +1119,8 @@ final class AppStore {
                 Task { @MainActor in
                     self?.client = c
                     self?.updates.client = c
+                    self?.portForwards.replaceClient(c)
+                    if let self, self.connection == .live { self.portForwards.reconcile(self.core.works) }
                 }
                 return c
             },
@@ -1195,6 +1197,7 @@ final class AppStore {
             }
         case .connecting:
             reconcileTask?.cancel()
+            portForwards.stopAll()
         }
     }
 

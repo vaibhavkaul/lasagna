@@ -427,12 +427,21 @@ final class DaemonClient: @unchecked Sendable {
         return preview
     }
 
-    func openPortProxy(_ id: String, url: URL, localPort: Int? = nil) async throws -> PortProxyLease {
+    func portListeners(_ id: String) async throws -> [PortListener] {
+        var req = request("GET", work(id) + "/servers/listeners")
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.timeoutInterval = 10
+        return try JSON.decoder.decode([PortListener].self, from: await send(req))
+    }
+
+    func openPortProxy(_ id: String, url: URL, pid: Int, preferredPort: Int?) async throws -> PortProxyLease {
         struct Body: Encodable {
             let url: String
-            let localPort: Int?
+            let pid: Int
+            let preferredPort: Int?
         }
-        return try await call("POST", work(id) + "/api-proxy", Body(url: url.absoluteString, localPort: localPort))
+        let body = Body(url: url.absoluteString, pid: pid, preferredPort: preferredPort)
+        return try await call("POST", work(id) + "/api-proxy", body)
     }
 
     func controlPortProxy(_ id: String, key: String, action: String) async throws -> PortProxyStatus {

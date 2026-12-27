@@ -323,37 +323,27 @@ struct PRRow: View {
     }
 }
 
-/// "Running" in the details panel: what the work runs at web addresses,
-/// named by its agent or found listening in its processes, each with
-/// whether it answers. Checked every ten seconds while shown; hidden when
-/// there is nothing.
+/// The app owns the remote connections. This pane adds names and ordinary
+/// server links, including local work and services that are currently down.
 struct RunningSection: View {
     @Environment(AppStore.self) private var store
     let work: Work
     @State private var servers: [WorkServer] = []
-    @State private var portChoice: PortChoice?
-
-    private struct PortChoice: Identifiable {
-        let server: WorkServer
-        var id: String { server.url }
-    }
 
     var body: some View {
+        let forwards = store.portForwards.forWork(work.id)
+        let other = servers.filter { server in
+            !forwards.contains { matches(server, $0) }
+        }
         Group {
-            let forwards = store.portForwards.forWork(work.id)
-            if !servers.isEmpty || !forwards.isEmpty || store.portForwards.errors[work.id] != nil {
+            if !other.isEmpty || !forwards.isEmpty {
                 VStack(alignment: .leading, spacing: 7) {
                     SectionLabel(text: "Running").padding(.leading, 4)
-                    VStack(alignment: .leading, spacing: 9) {
-                        ForEach(servers, id: \.url) { row($0) }
+                    VStack(alignment: .leading, spacing: 10) {
                         ForEach(forwards) { forward in
-                            PortForwardRow(forward: forward)
+                            service(forward, named: servers.first { matches($0, forward) })
                         }
-                        if let error = store.portForwards.errors[work.id] {
-                            Text(error).font(.ui(size: 12)).foregroundStyle(Palette.muted)
-                            Button("Dismiss") { store.portForwards.dismissError(work.id) }
-                                .buttonStyle(.link)
-                        }
+                        ForEach(other, id: \.url) { row($0) }
                     }
                     .font(.ui(size: 13))
                     .foregroundStyle(Palette.text)
@@ -366,120 +356,91 @@ struct RunningSection: View {
         .task(id: work.id) {
             servers = []
             while !Task.isCancelled {
-                if let list = try? await store.client.servers(work.id) { servers = list }
+                if let list = try? await store.client.servers(work.id), !Task.isCancelled { servers = list }
                 try? await Task.sleep(for: .seconds(10))
-            }
-        }
-        .sheet(item: $portChoice) { choice in
-            SpecificPortSheet { port in
-                if let current = store.work(work.id), !store.daemonDown {
-                    store.portForwards.start(current, server: choice.server, localPort: port)
-                }
-                portChoice = nil
-            } cancel: {
-                portChoice = nil
             }
         }
     }
 
-    private func row(_ s: WorkServer) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Button { store.openWorkLink(s.url, for: work) } label: {
-                HStack(spacing: 7) {
-                    StatusDot(color: s.up ? Palette.success : Palette.faint, size: 7).frame(width: 12)
-                    Text(s.name).lineLimit(1).foregroundStyle(s.up ? Palette.text : Palette.muted)
-                    Text(s.up ? s.url : "\(s.url) · not running")
-                        .font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1).truncationMode(.middle)
-                    if work.isRemote, let node = work.node {
-                        Text("on \(node)").font(.ui(size: 12)).foregroundStyle(Palette.faint).lineLimit(1)
-                    }
+    private func matches(_ server: WorkServer, _ forward: PortForward) -> Bool {
+        SafeURL.preview(server.url)?.port == forward.remote.port
+    }
+
+    private func service(_ forward: PortForward, named server: WorkServer?) -> some View {
+        let target = server?.url ?? forward.remote.absoluteString
+        return VStack(alignment: .leading, spacing: 4) {
+            Button { store.openWorkLink(target, for: work) } label: {
+                HStack(spacing: 6) {
+                    StatusDot(color: forward.local == nil ? Palette.faint : Palette.success, size: 7)
+                    Text(server?.name ?? forward.listener.name).lineLimit(1)
                     Spacer(minLength: 0)
+                    Text("Remote \(String(forward.remote.port ?? 0))")
+                        .font(.ui(size: 11)).foregroundStyle(Palette.muted).fixedSize()
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(work.isRemote && SafeURL.preview(s.url) != nil ? "Open a private preview from \(work.node ?? "the other machine")" : s.url)
-            .contextMenu {
-                Button("Copy URL") { Pasteboard.copy(s.url) }
-                if s.detected != true {
-                    Button("Remove") {
-                        Task { if let list = try? await store.client.removeServer(work.id, key: s.url) { servers = list } }
+            .help("Open a private preview from \(work.node ?? "the other machine")")
+            if let local = forward.local {
+                HStack(spacing: 4) {
+                    Button { store.open(local.absoluteString) } label: {
+                        Text(local.absoluteString.dropLast()).font(.ui(size: 12))
+                            .lineLimit(1).minimumScaleFactor(0.8)
                     }
-                    .disabled(work.isOffline)
-                }
-            }
-            if store.portForwards.canStart(work, server: s),
-               store.portForwards.existing(work.id, server: s) == nil {
-                HStack(spacing: 10) {
-                    Button("Forward Port") {
-                        if let current = store.work(work.id) { store.portForwards.start(current, server: s) }
+                    .buttonStyle(.plain)
+                    .help("Open the local address in your browser")
+                    Spacer(minLength: 0)
+                    Button { Pasteboard.copy(String(local.absoluteString.dropLast())) } label: {
+                        Image(systemName: "doc.on.doc").frame(width: 22, height: 20)
                     }
-                    Button("Choose Port…") { portChoice = PortChoice(server: s) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Copy local URL")
+                    .help("Copy local URL")
                 }
-                .buttonStyle(.link)
-                .font(.ui(size: 12))
-                .padding(.leading, 19)
-                .disabled(store.daemonDown)
-            }
-        }
-    }
-}
-
-private struct SpecificPortSheet: View {
-    @State private var port = ""
-    let submit: (Int) -> Void
-    let cancel: () -> Void
-
-    private var validPort: Int? {
-        guard !port.isEmpty, port.utf8.allSatisfy({ (48...57).contains($0) }),
-              let number = Int(port), (1024...65535).contains(number) else { return nil }
-        return number
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Forward to Specific Port").font(.ui(size: 16, weight: .semibold))
-            Text("Choose an unused port from 1024 to 65535. Any app on this Mac can connect while forwarding is on.")
-                .font(.ui(size: 13)).foregroundStyle(Palette.muted)
-            TextField("Local port", text: $port)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit { if let validPort { submit(validPort) } }
-            HStack {
-                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-                Spacer()
-                Button("Forward") { if let validPort { submit(validPort) } }
-                    .keyboardShortcut(.defaultAction).disabled(validPort == nil)
-            }
-        }
-        .padding(20)
-        .frame(width: 300)
-    }
-}
-
-private struct PortForwardRow: View {
-    @Environment(AppStore.self) private var store
-    let forward: PortForward
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Forwarding \(forward.remoteAddress)")
-                .font(.ui(size: 12)).foregroundStyle(Palette.muted)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-            if let url = forward.local {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(url.absoluteString).font(Theme.mono).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("Copy") { Pasteboard.copy(url.absoluteString) }.buttonStyle(.link)
-                }
-                Text("Any app on this Mac can use this port, including for writes.")
+                .foregroundStyle(Palette.accent)
+                .help("Any app on this Mac can use this address, including for writes.")
+            } else {
+                Text(forward.retrying ? "Reconnecting…" : "Connecting…")
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if !forward.stopping {
-                Text("Starting forward…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
             }
-            Button(forward.stopping ? "Stopping…" : "Stop") { store.portForwards.stop(forward) }
-                .buttonStyle(.link).disabled(forward.stopping)
+        }
+        .contextMenu {
+            if let local = forward.local {
+                Button("Copy Local URL") { Pasteboard.copy(String(local.absoluteString.dropLast())) }
+            }
+            Button("Copy Remote URL") { Pasteboard.copy(target) }
+            if let server { removeButton(server) }
+        }
+    }
+
+    @ViewBuilder private func removeButton(_ s: WorkServer) -> some View {
+        if s.detected != true {
+            Button("Remove") {
+                Task { if let list = try? await store.client.removeServer(work.id, key: s.url) { servers = list } }
+            }
+            .disabled(work.isOffline)
+        }
+    }
+
+    private func row(_ s: WorkServer) -> some View {
+        Button { store.openWorkLink(s.url, for: work) } label: {
+            HStack(spacing: 7) {
+                StatusDot(color: s.up ? Palette.success : Palette.faint, size: 7).frame(width: 12)
+                Text(s.name).lineLimit(1).foregroundStyle(s.up ? Palette.text : Palette.muted)
+                Text(s.up ? s.url : "\(s.url) · not running")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1).truncationMode(.middle)
+                if work.isRemote, let node = work.node {
+                    Text("on \(node)").font(.ui(size: 12)).foregroundStyle(Palette.faint).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(work.isRemote && SafeURL.preview(s.url) != nil ? "Open a private preview from \(work.node ?? "the other machine")" : s.url)
+        .contextMenu {
+            Button("Copy URL") { Pasteboard.copy(s.url) }
+            removeButton(s)
         }
     }
 }

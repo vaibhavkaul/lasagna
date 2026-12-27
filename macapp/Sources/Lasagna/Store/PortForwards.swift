@@ -5,114 +5,138 @@ import Observation
 final class PortForward: Identifiable {
     let id = UUID()
     let workID: String
+    let listener: PortListener
     let remote: URL
     fileprivate(set) var local: URL?
-    fileprivate(set) var stopping = false
+    fileprivate(set) var retrying = false
+    fileprivate var stopping = false
 
-    init(workID: String, remote: URL) {
+    init(workID: String, listener: PortListener, remote: URL) {
         self.workID = workID
+        self.listener = listener
         self.remote = remote
-    }
-
-    var remoteAddress: String {
-        guard let host = remote.host, let port = remote.port else { return "" }
-        let displayHost = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
-        return "\(displayHost):\(port)"
     }
 }
 
-/// Owns forwards across work selections. Each forward has one serial heartbeat.
+/// Discovery belongs to the app, independent of selection, windows and the
+/// context pane. Each service gets a separate lease on the local daemon.
 @MainActor @Observable
 final class PortForwards {
     private(set) var active: [PortForward] = []
-    private(set) var errors: [String: String] = [:]
+    @ObservationIgnored private var discovery: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
-    @ObservationIgnored private let client: DaemonClient
+    @ObservationIgnored private var preferred: [String: [Int: Int]] = [:]
+    @ObservationIgnored private var client: DaemonClient
+    @ObservationIgnored private var shuttingDown = false
 
     init(client: DaemonClient) { self.client = client }
 
-    func forWork(_ id: String) -> [PortForward] { active.filter { $0.workID == id } }
+    func forWork(_ id: String) -> [PortForward] { active.filter { $0.workID == id && !$0.stopping } }
 
-    func canStart(_ work: Work, server: WorkServer) -> Bool {
-        work.isRemote && !work.isOffline && work.status != Status.ended && work.status != Status.completed && work.status != Status.queued
-            && server.up && SafeURL.preview(server.url) != nil
+    static func eligible(_ work: Work) -> Bool {
+        work.isRemote && !work.isOffline && ![Status.ended, Status.completed, Status.queued].contains(work.status)
     }
 
-    /// All eligible preview addresses refer to loopback on the same work.
-    func existing(_ workID: String, server: WorkServer) -> PortForward? {
-        guard let port = SafeURL.preview(server.url)?.port else { return nil }
-        return active.first { $0.workID == workID && $0.remote.port == port }
+    func replaceClient(_ newClient: DaemonClient) {
+        stopAll()
+        client = newClient
     }
-
-    func start(_ work: Work, server: WorkServer, localPort: Int? = nil) {
-        guard canStart(work, server: server), let remote = SafeURL.preview(server.url),
-              localPort.map({ (1024...65535).contains($0) }) ?? true,
-              existing(work.id, server: server) == nil else { return }
-        errors[work.id] = nil
-        let forward = PortForward(workID: work.id, remote: remote)
-        active.append(forward)
-        tasks[forward.id] = Task { await run(forward, localPort: localPort) }
-    }
-
-    func stop(_ forward: PortForward) {
-        forward.stopping = true
-    }
-
-    func dismissError(_ id: String) { errors[id] = nil }
 
     func reconcile(_ works: [Work]) {
-        let valid = Set(works.filter {
-            $0.isRemote && !$0.isOffline && $0.status != Status.ended && $0.status != Status.completed && $0.status != Status.queued
-        }.map(\.id))
-        for forward in active where !valid.contains(forward.workID) { stop(forward) }
+        guard !shuttingDown else { return }
+        let valid = Set(works.filter(Self.eligible).map(\.id))
+        for id in Set(discovery.keys).subtracting(valid) {
+            discovery.removeValue(forKey: id)?.cancel()
+            retire(id)
+        }
+        for id in valid where discovery[id] == nil {
+            discovery[id] = Task { [weak self, client] in
+                while !Task.isCancelled {
+                    let listeners = try? await client.portListeners(id)
+                    guard !Task.isCancelled, self != nil else { return }
+                    self?.update(id, listeners: listeners ?? [])
+                    try? await Task.sleep(for: .seconds(4))
+                }
+            }
+        }
+    }
+
+    private func retire(_ id: String) {
+        for forward in forWork(id) { forward.stopping = true }
+    }
+
+    private func update(_ id: String, listeners: [PortListener]) {
+        var found: [Int: PortListener] = [:]
+        for listener in listeners {
+            if let port = listener.target?.port { found[port] = listener }
+        }
+        for forward in forWork(id) {
+            guard let port = forward.remote.port, let current = found[port],
+                  forward.listener.pid == current.pid, current.target == forward.remote else {
+                forward.stopping = true
+                continue
+            }
+            found[port] = nil
+        }
+        for port in found.keys.sorted() {
+            guard let listener = found[port], let url = listener.target else { continue }
+            let forward = PortForward(workID: id, listener: listener, remote: url)
+            active.append(forward)
+            // Wait for a replaced process's lease to release its port first.
+            let previous = active.last { $0.workID == id && $0.remote.port == port && $0.stopping }
+            let predecessor = previous.flatMap { tasks[$0.id] }
+            tasks[forward.id] = Task { [client] in
+                await predecessor?.value
+                await run(forward, port: port, client: client)
+            }
+        }
     }
 
     func stopAll() {
-        for forward in active { stop(forward) }
+        for task in discovery.values { task.cancel() }
+        discovery.removeAll()
+        for forward in active { forward.stopping = true }
     }
 
     func stopAllAndWait() async {
+        shuttingDown = true
         stopAll()
         for task in Array(tasks.values) { await task.value }
     }
 
-    private func run(_ forward: PortForward, localPort: Int?) async {
+    private func run(_ forward: PortForward, port: Int, client: DaemonClient) async {
         defer {
             active.removeAll { $0.id == forward.id }
             tasks[forward.id] = nil
         }
-        var key: String?
-        do {
-            let lease = try await client.openPortProxy(forward.workID, url: forward.remote, localPort: localPort)
-            guard lease.validKey else { throw URLError(.cannotParseResponse) }
-            key = lease.key
-            guard let url = lease.localURL, localPort == nil || url.port == localPort else {
-                throw URLError(.cannotParseResponse)
-            }
-            if !forward.stopping { forward.local = url }
-            while !forward.stopping {
-                let result = try await client.controlPortProxy(forward.workID, key: lease.key, action: "poll")
-                guard !forward.stopping else { break }
-                guard result.active == true else { throw URLError(.cannotParseResponse) }
-                try? await Task.sleep(for: .seconds(1))
-            }
-        } catch {
-            if !forward.stopping {
-                if case DaemonError.http(409, let reason) = error {
-                    errors[forward.workID] = "Couldn’t forward port. " + String(reason.prefix(200))
-                } else {
-                    errors[forward.workID] = "Port forwarding stopped. Check the machine and try again."
-                }
-            }
-        }
-        if let key {
+        let id = forward.workID
+        while !forward.stopping {
+            var key: String?
             do {
-                _ = try await client.controlPortProxy(forward.workID, key: key, action: "stop")
-            } catch {
-                if errors[forward.workID] == nil {
-                    errors[forward.workID] = "Couldn’t confirm the forward stopped. The daemon will expire it automatically."
+                let lease = try await client.openPortProxy(id, url: forward.remote, pid: forward.listener.pid,
+                                                          preferredPort: preferred[id]?[port])
+                guard lease.validKey else { throw URLError(.cannotParseResponse) }
+                key = lease.key
+                guard let url = lease.localURL, let localPort = url.port else { throw URLError(.cannotParseResponse) }
+                if !forward.stopping {
+                    preferred[id, default: [:]][port] = localPort
+                    forward.retrying = false
+                    forward.local = url
                 }
+                while !forward.stopping {
+                    try? await Task.sleep(for: .seconds(1))
+                    if forward.stopping { break }
+                    let result = try await client.controlPortProxy(id, key: lease.key, action: "poll")
+                    guard result.active == true else { break }
+                }
+            } catch {
+                // The next discovery pass removes a vanished listener. A
+                // transient error on a still-running service retries below.
             }
+            forward.local = nil
+            forward.retrying = true
+            if let key { _ = try? await client.controlPortProxy(id, key: key, action: "stop") }
+            if !forward.stopping { try? await Task.sleep(for: .seconds(3)) }
         }
     }
 }

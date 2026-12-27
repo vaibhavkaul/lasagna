@@ -23,3 +23,17 @@ struct PortProxyLease: Decodable {
 struct PortProxyStatus: Decodable {
     let active: Bool?
 }
+
+/// Only the node's observed listeners can start a forward. A named link or
+/// user-supplied server URL alone cannot nominate a target.
+struct PortListener: Decodable {
+    let name: String
+    let url: String
+    let pid: Int
+
+    var target: URL? {
+        guard pid > 0, let target = SafeURL.preview(url), let port = target.port,
+              url == "http://127.0.0.1:\(port)" || url == "http://[::1]:\(port)" else { return nil }
+        return target
+    }
+}

@@ -463,6 +463,7 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("DELETE /works/{id}/links/{n}", s.deleteLinkHandler)
 	mux.HandleFunc("PATCH /works/{id}/links/{n}", s.renameLinkHandler)
 	mux.HandleFunc("GET /works/{id}/servers", s.serversHandler)
+	mux.HandleFunc("GET /works/{id}/servers/listeners", s.listenersHandler)
 	mux.HandleFunc("POST /works/{id}/servers", s.addServerHandler)
 	mux.HandleFunc("DELETE /works/{id}/servers", s.removeServerHandler)
 	mux.HandleFunc("POST /works/{id}/linked-prs", s.linkPRHandler)

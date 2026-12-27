@@ -84,8 +84,10 @@ func (s *Server) openDevelopmentService(w http.ResponseWriter, r *http.Request, 
 	}
 	var body struct {
 		previewRequest
-		LocalPort int    `json:"local_port"`
-		Action    string `json:"action"`
+		LocalPort     int    `json:"local_port"`
+		PreferredPort int    `json:"preferred_port"`
+		PID           int    `json:"pid"`
+		Action        string `json:"action"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -100,7 +102,8 @@ func (s *Server) openDevelopmentService(w http.ResponseWriter, r *http.Request, 
 			s.controlTunnel(w, r, body.Key, body.Action)
 			return
 		}
-		if body.LocalPort != 0 && (body.LocalPort < 1024 || body.LocalPort > 65535) {
+		if body.PreferredPort != 0 && (body.LocalPort != 0 || body.PreferredPort < 1024 || body.PreferredPort > 65535) ||
+			body.LocalPort != 0 && (body.LocalPort < 1024 || body.LocalPort > 65535) {
 			http.Error(w, "choose a port between 1024 and 65535", http.StatusBadRequest)
 			return
 		}
@@ -113,6 +116,9 @@ func (s *Server) openDevelopmentService(w http.ResponseWriter, r *http.Request, 
 	}
 	id := r.PathValue("id")
 	req.Live = body.Live
+	if tunnel {
+		req.PID = body.PID
+	}
 	if !isRemote(id) {
 		if req.Live {
 			http.Error(w, "live previews require a joined machine", http.StatusBadRequest)
@@ -169,7 +175,11 @@ func (s *Server) openDevelopmentService(w http.ResponseWriter, r *http.Request, 
 			reply(w, 0, nil, errOldNode)
 			return
 		}
-		opened, err := s.openTunnel(conn, id, req, body.LocalPort)
+		if body.PID != 0 && verified.PID != body.PID {
+			reply(w, 0, nil, errPreviewGone)
+			return
+		}
+		opened, err := s.openTunnel(conn, id, req, body.LocalPort, body.PreferredPort)
 		reply(w, http.StatusOK, opened, err)
 		return
 	}

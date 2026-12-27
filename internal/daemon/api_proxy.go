@@ -58,31 +58,44 @@ func (s *Server) controlTunnel(w http.ResponseWriter, r *http.Request, key, acti
 	writeJSON(w, http.StatusOK, map[string]bool{"active": t.ctx.Err() == nil})
 }
 
-func (s *Server) openTunnel(n *nodeConn, work string, req previewRPC, localPort int) (previewRequest, error) {
+func (s *Server) openTunnel(n *nodeConn, work string, req previewRPC, localPort, preferredPort int) (previewRequest, error) {
 	n.mu.Lock()
-	if n.previews >= 8 {
+	if n.forwards >= 24 {
 		n.mu.Unlock()
-		return previewRequest{}, conflict("too many previews or port forwards on this machine")
+		return previewRequest{}, conflict("too many port forwards on this machine")
 	}
-	ln, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(localPort))
+	// Keep an existing dev-server configuration working through a reconnect.
+	// A preferred port is only a hint. Never displace an occupied listener.
+	var ln net.Listener
+	var err error
+	if preferredPort != 0 {
+		ln, err = net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(preferredPort))
+	}
+	if ln == nil {
+		ln, err = net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(localPort))
+	}
 	if err != nil {
 		n.mu.Unlock()
 		return previewRequest{}, conflict("cannot bind that local port; choose another one")
 	}
-	n.previews++
+	n.forwards++
 	if n.tunnelSlots == nil {
 		n.tunnelSlots = make(chan struct{}, 24)
 	}
 	slots := n.tunnelSlots
 	n.mu.Unlock()
-	ctx, stop := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
+	// A replacement may claim this port as soon as stop returns.
+	stop := sync.OnceFunc(func() {
+		cancel()
+		_ = ln.Close()
+	})
 	key := randomHex(24)
 	t := &portTunnel{ctx: ctx, stop: stop, work: work, heartbeat: time.Now()}
 	s.tunnels.Store(key, t)
 	go func() {
-		defer stop()
-		defer ln.Close()
 		defer s.tunnels.Delete(key)
+		defer stop()
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
@@ -100,7 +113,7 @@ func (s *Server) openTunnel(n *nodeConn, work string, req previewRPC, localPort 
 	}()
 	go func() {
 		defer stop()
-		defer func() { n.mu.Lock(); n.previews--; n.mu.Unlock() }()
+		defer func() { n.mu.Lock(); n.forwards--; n.mu.Unlock() }()
 
 		for {
 			c, err := ln.Accept()

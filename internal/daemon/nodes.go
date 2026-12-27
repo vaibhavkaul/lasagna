@@ -70,7 +70,8 @@ type nodeConn struct {
 	mu          sync.Mutex
 	seq         int
 	pending     map[string]chan api.NodeMsg
-	previews    int           // loopback previews and forwards tied to this connection
+	previews    int           // loopback previews tied to this connection
+	forwards    int           // background port forwards have their own budget
 	tunnelSlots chan struct{} // shared across forwards, leaving room for relay control traffic
 	viteFeeds   map[string]viteFeed
 	// streams are the terminal streams open on the node, by stream id.

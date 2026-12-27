@@ -272,6 +272,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc, socket bo
 	mux.HandleFunc("DELETE /works/{id}/links/{n}", guard(s.remoteOr(answerWork, s.deleteLinkHandler)))
 	mux.HandleFunc("PATCH /works/{id}/links/{n}", guard(s.remoteOr(answerWork, s.renameLinkHandler)))
 	mux.HandleFunc("GET /works/{id}/servers", guard(s.remoteOr(answerPassive, s.serversHandler)))
+	mux.HandleFunc("GET /works/{id}/servers/listeners", guard(s.remoteOr(answerPassive, s.listenersHandler)))
 	mux.HandleFunc("POST /works/{id}/preview", guard(s.previewHandler))
 	mux.HandleFunc("POST /works/{id}/api-proxy", guard(s.apiProxyHandler))
 	mux.HandleFunc("POST /works/{id}/servers", guard(s.remoteOr(answerRaw, s.addServerHandler)))
