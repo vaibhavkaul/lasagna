@@ -7,7 +7,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/doclinks"
+	"github.com/vaibhavkaul/lasagna/internal/pidfile"
 )
 
 // Listen is a TCP port a process listens on, and the process's command.
@@ -222,6 +225,8 @@ type workListener struct {
 	Up       bool   `json:"up"`
 	Detected bool   `json:"detected"`
 	PID      int    `json:"pid"`
+	Command  string `json:"command,omitempty"`
+	Folder   string `json:"folder,omitempty"`
 }
 
 // parseWorkListeners accepts only explicit loopback bindings from the work's
@@ -275,6 +280,49 @@ func parseWorkListeners(out []byte, pids []int) []workListener {
 	return found
 }
 
+// Describe only processes that actually own a work listener. Keep arguments
+// and absolute paths on the node. Missing metadata must never block a forward.
+func describeListeners(list []workListener) {
+	if len(list) == 0 {
+		return
+	}
+	commands := map[int]string{}
+	var ids []string
+	for _, l := range list {
+		if _, ok := commands[l.PID]; !ok {
+			ids = append(ids, strconv.Itoa(l.PID))
+			raw, _ := pidfile.Command(l.PID)
+			commands[l.PID] = listenerCommand(raw)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, "lsof", "-nP", "-a", "-p", strings.Join(ids, ","), "-d", "cwd", "-Fpn").Output()
+	home, _ := os.UserHomeDir()
+	folders := listenerFolders(out, home)
+	for i, l := range list {
+		list[i].Command = commands[l.PID]
+		list[i].Folder = folders[l.PID]
+	}
+}
+
+func listenerFolders(out []byte, home string) map[int]string {
+	folders := map[int]string{}
+	var pid int
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if s, ok := strings.CutPrefix(line, "p"); ok {
+			pid, _ = strconv.Atoi(s)
+		}
+		if dir, ok := strings.CutPrefix(line, "n"); ok && pid > 0 && filepath.IsAbs(dir) {
+			base := filepath.Base(dir)
+			if dir != home && base != "/" && !strings.HasPrefix(base, ".") && len(base) <= 80 && !strings.ContainsAny(base, "\\\r\t") {
+				folders[pid] = base
+			}
+		}
+	}
+	return folders
+}
+
 func (s *Server) listenersHandler(w http.ResponseWriter, r *http.Request) {
 	work, err := s.Store.Get(r.PathValue("id"))
 	if err != nil {
@@ -285,6 +333,7 @@ func (s *Server) listenersHandler(w http.ResponseWriter, r *http.Request) {
 	if work.Status != api.StatusEnded && work.Status != api.StatusQueued && work.Status != api.StatusCompleted && work.Session != "" {
 		pids := s.sessionPIDs(work.Session)
 		list = parseWorkListeners(lsofTCP(pids, "-Fpcn"), pids)
+		describeListeners(list)
 	}
 	reply(w, http.StatusOK, list, nil)
 }

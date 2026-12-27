@@ -118,7 +118,7 @@ type outputIn struct {
 }
 
 type serverIn struct {
-	Name string `json:"name" jsonschema:"a short name for what runs there, such as Billing frontend"`
+	Name string `json:"name" jsonschema:"a short name describing the service and version when relevant, such as Orders API v2 or Checkout frontend"`
 	URL  string `json:"url" jsonschema:"its web address, such as http://localhost:5173"`
 }
 

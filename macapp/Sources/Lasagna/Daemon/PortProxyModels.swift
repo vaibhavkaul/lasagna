@@ -26,10 +26,23 @@ struct PortProxyStatus: Decodable {
 
 /// Only the node's observed listeners can start a forward. A named link or
 /// user-supplied server URL alone cannot nominate a target.
-struct PortListener: Decodable {
+struct PortListener: Decodable, Equatable {
     let name: String
     let url: String
     let pid: Int
+    var command: String?
+    var folder: String?
+
+    /// An inferred process name from /servers must not hide a project name.
+    func label(named server: WorkServer?) -> (title: String, detail: String) {
+        let explicit = server?.detected == true ? nil : server?.name
+        let process = command ?? name
+        let title = explicit ?? folder ?? process
+        var details: [String] = []
+        if !process.isEmpty && process != title { details.append(process) }
+        if let folder, folder != title, folder != process { details.append(folder) }
+        return (title, details.joined(separator: " · "))
+    }
 
     var target: URL? {
         guard pid > 0, let target = SafeURL.preview(url), let port = target.port,

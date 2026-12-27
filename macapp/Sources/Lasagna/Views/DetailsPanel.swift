@@ -368,11 +368,12 @@ struct RunningSection: View {
 
     private func service(_ forward: PortForward, named server: WorkServer?) -> some View {
         let target = server?.url ?? forward.remote.absoluteString
+        let label = forward.listener.label(named: server)
         return VStack(alignment: .leading, spacing: 4) {
             Button { store.openWorkLink(target, for: work) } label: {
                 HStack(spacing: 6) {
                     StatusDot(color: forward.local == nil ? Palette.faint : Palette.success, size: 7)
-                    Text(server?.name ?? forward.listener.name).lineLimit(1)
+                    Text(label.title).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
                     Text("Remote \(String(forward.remote.port ?? 0))")
                         .font(.ui(size: 11)).foregroundStyle(Palette.muted).fixedSize()
@@ -381,6 +382,13 @@ struct RunningSection: View {
             }
             .buttonStyle(.plain)
             .help("Open a private preview from \(work.node ?? "the other machine")")
+            if !label.detail.isEmpty {
+                Text(label.detail)
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                    .lineLimit(2).truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(label.detail)
+            }
             if let local = forward.local {
                 HStack(spacing: 4) {
                     Button { store.open(local.absoluteString) } label: {

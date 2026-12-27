@@ -19,6 +19,22 @@ final class PortForwardTests: XCTestCase {
         XCTAssertFalse(try lease(valid.url, key: "short").validKey)
     }
 
+    func testServiceLabelDistinguishesProjectsAndKeepsAgentNames() throws {
+        let url = "http://127.0.0.1:5172"
+        let listener = PortListener(name: "node", url: url, pid: 41, command: "node server.js", folder: "orders-v2")
+        let detected = WorkServer(name: "node", url: url, up: true, detected: true)
+        let named = WorkServer(name: "Orders API", url: url, up: true)
+        XCTAssertEqual(listener.label(named: detected).title, "orders-v2")
+        XCTAssertEqual(listener.label(named: nil).detail, "node server.js")
+        XCTAssertEqual(listener.label(named: named).title, "Orders API")
+        XCTAssertEqual(listener.label(named: named).detail, "node server.js · orders-v2")
+
+        let old = try JSONDecoder().decode(PortListener.self, from: Data(#"{"name":"node","url":"http://127.0.0.1:5172","pid":41}"#.utf8))
+        XCTAssertEqual(old.label(named: nil).title, "node")
+        XCTAssertTrue(old.label(named: detected).detail.isEmpty)
+        XCTAssertEqual(old.label(named: named).detail, "node")
+    }
+
     @MainActor func testOnlyOnlineRemoteWorksAreWatched() {
         var work = Work(id: "w", summary: "work", status: Status.running)
         XCTAssertFalse(PortForwards.eligible(work))

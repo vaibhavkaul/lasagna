@@ -5,7 +5,7 @@ import Observation
 final class PortForward: Identifiable {
     let id = UUID()
     let workID: String
-    let listener: PortListener
+    fileprivate(set) var listener: PortListener
     let remote: URL
     fileprivate(set) var local: URL?
     fileprivate(set) var retrying = false
@@ -76,6 +76,7 @@ final class PortForwards {
                 forward.stopping = true
                 continue
             }
+            if forward.listener != current { forward.listener = current }
             found[port] = nil
         }
         for port in found.keys.sorted() {

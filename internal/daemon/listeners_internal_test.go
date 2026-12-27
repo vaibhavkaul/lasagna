@@ -18,3 +18,11 @@ func TestParseWorkListeners(t *testing.T) {
 		t.Fatalf("unowned listeners = %+v", got)
 	}
 }
+
+func TestListenerFolders(t *testing.T) {
+	data := []byte("p41\nfcwd\nn/Users/dev/projects/orders-v2\np42\nfcwd\nn/Users/dev\np43\nfcwd\nn/\np44\nfcwd\nn/Users/dev/.private\np45\nfcwd\nn/Users/dev/projects/Checkout App\n")
+	want := map[int]string{41: "orders-v2", 45: "Checkout App"}
+	if got := listenerFolders(data, "/Users/dev"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("listener folders = %v, want %v", got, want)
+	}
+}
