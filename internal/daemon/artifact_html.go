@@ -93,7 +93,7 @@ func (r *artifactHTMLRenderer) render(n *html.Node) {
 	}
 
 	switch n.DataAtom {
-	case atom.Script, atom.Base, atom.Meta, atom.Form, atom.Input, atom.Button, atom.Select,
+	case atom.Script, atom.Base, atom.Meta, atom.Form, atom.Input, atom.Select,
 		atom.Textarea, atom.Keygen, atom.Object, atom.Embed, atom.Applet, atom.Iframe, atom.Frame,
 		atom.Audio, atom.Video, atom.Canvas, atom.Template, atom.Noscript, atom.Noembed, atom.Noframes,
 		atom.Plaintext, atom.Xmp:
@@ -114,7 +114,7 @@ func (r *artifactHTMLRenderer) render(n *html.Node) {
 		path := r.assetPath(r.dir, artifactHTMLAttr(n, "href"), true)
 		r.writeStyle(r.readAsset(path, true), artifactHTMLAttr(n, "media"))
 		return
-	case atom.Html, atom.Head, atom.Body, atom.Title,
+	case atom.Html, atom.Head, atom.Body, atom.Title, atom.Button,
 		atom.A, atom.Abbr, atom.Address, atom.Article, atom.Aside, atom.B, atom.Bdi, atom.Bdo,
 		atom.Blockquote, atom.Br, atom.Caption, atom.Center, atom.Cite, atom.Code, atom.Col, atom.Colgroup,
 		atom.Data, atom.Dd, atom.Del, atom.Details, atom.Dfn, atom.Div, atom.Dl, atom.Dt, atom.Em,
@@ -138,6 +138,10 @@ func (r *artifactHTMLRenderer) renderChildren(n *html.Node) {
 
 func (r *artifactHTMLRenderer) renderElement(n *html.Node) {
 	r.out.write("<" + n.Data)
+	if n.DataAtom == atom.Button {
+		// Keep the visible label and layout without allowing submission.
+		r.out.write(` type="button" disabled`)
+	}
 	switch n.DataAtom {
 	case atom.Html:
 		// Keep the policy and encoding declarations near the start of the document.
@@ -168,7 +172,7 @@ func (r *artifactHTMLRenderer) renderAttrs(n *html.Node) {
 			continue
 		}
 		switch attr.Key {
-		case "class", "id", "lang", "dir", "title", "role", "aria-label", "aria-hidden", "aria-labelledby",
+		case "hidden", "class", "id", "lang", "dir", "title", "role", "aria-label", "aria-hidden", "aria-labelledby",
 			"aria-describedby", "align", "valign", "width", "height", "border", "cellpadding", "cellspacing",
 			"colspan", "rowspan", "scope", "start", "reversed", "value", "open", "datetime":
 			r.writeAttr(attr.Key, attr.Val)

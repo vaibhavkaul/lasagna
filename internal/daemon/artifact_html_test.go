@@ -105,7 +105,9 @@ func TestRenderArtifactHTMLInert(t *testing.T) {
 		</style>
 	</head><body onload="alert(1)">
 		<script>activeScript()</script>
-		<form action="/submit"><button>activeForm</button></form>
+		<button onclick="alert(1)" type="submit" formaction="/send">Show tip</button>
+        <p hidden>Closed tip</p>
+        <form action="/submit"><button>activeForm</button></form>
 		<iframe srcdoc="<script>frameScript()</script>">activeFrame</iframe>
 		<svg><script>activeSVG()</script><image href="https://remote.invalid/svg"/></svg>
 		<math><mi>activeMath</mi></math>
@@ -125,7 +127,7 @@ func TestRenderArtifactHTMLInert(t *testing.T) {
 	withoutCSSString := strings.ReplaceAll(out, `\3c /sTyLe><img src=x>`, "")
 	for _, bad := range []string{
 		"remote.invalid", "activeScript", "activeForm", "activeFrame", "activeSVG", "activeMath", "activeTemplate",
-		"alert(", "onload=", "onerror=", "target=", "href=", "src=", "srcset=", "<sTyLe", "<iframe", "<form",
+		"alert(", "formaction=", "onclick=", "onload=", "onerror=", "target=", "href=", "src=", "srcset=", "<sTyLe", "<iframe", "<form",
 		"<svg", "<math", "<template", "<base", `http-equiv="refresh"`, "@import", "@font-face",
 	} {
 		if strings.Contains(withoutCSSString, bad) {
@@ -133,6 +135,7 @@ func TestRenderArtifactHTMLInert(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
+		`<button type="button" disabled>Show tip</button>`, `<p hidden="">Closed tip</p>`,
 		"<a>Passive text</a>", ">Useful text</p>", "color: blue", "color: rgb(4, 5, 6)",
 		`content: "\3c /sTyLe><img src=x>";`,
 	} {
