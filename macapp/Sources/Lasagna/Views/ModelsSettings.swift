@@ -466,7 +466,7 @@ struct BrigadeDetail: View {
                                 .disabled(preview || busy)
                         }
                         Button("Check again", action: check).disabled(preview || busy)
-                        Link("Documentation", destination: URL(string: "https://github.com/sddamico/brigade")!)
+                        if let docs = HelperSetup.guide("brigade")?.docs, let url = URL(string: docs) { SwiftUI.Link("Documentation", destination: url) }
                     }
                     Text("Uses mise if available, otherwise downloads from GitHub.").font(Theme.meta).foregroundStyle(.secondary)
                 } else {
