@@ -204,7 +204,6 @@ func TestCodexActivityDetailsAndNotes(t *testing.T) {
 	}
 	for _, tc := range []struct{ event, note string }{
 		{`{"type":"plan_update","plan":[{"step":"Verify replay","status":"in_progress"}]}`, "Plan updated\nIn progress · Verify replay"},
-		{`{"type":"token_count","info":{"model_context_window":20000,"last_token_usage":{"input_tokens":17000}}}`, "Context usage: 17000 of 20000 tokens"},
 		{`{"type":"context_compacted","summary":"hidden"}`, "Context compacted"},
 		{`{"type":"warning","message":"hidden"}`, "Codex reported a warning. Open Terminal for details."},
 	} {

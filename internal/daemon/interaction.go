@@ -138,7 +138,11 @@ func (st *interactionState) stamp(p livePanel) livePanel {
 		st.signature, st.seen = "", ""
 		return p
 	}
-	encoded, _ := json.Marshal(p)
+	// Live telemetry can change between drawing a prompt and clicking it.
+	// Keep the action bound to the same prompt and turn across readings.
+	prompt := p
+	prompt.Status = ""
+	encoded, _ := json.Marshal(prompt)
 	sig := fmt.Sprintf("%x", sha256.Sum256(append(encoded, p.identity...)))
 	if sig != st.signature {
 		st.signature = sig
@@ -175,7 +179,7 @@ func (s *Server) currentPanel(w api.Work, l *chatLog) (livePanel, liveFrame, err
 		}
 		if s.readNative(w, l) == nil && l.native.session == w.AgentSessionID {
 			items := l.native.items
-			p.Status = l.native.contextStatus
+			p.Status = l.native.usage.Status()
 			if l.native.turn.Working {
 				p.State = "working"
 				if f.interruptible {

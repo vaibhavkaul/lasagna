@@ -439,15 +439,14 @@ func musePlan(todos []museTodo) string {
 	return "Plan updated\n" + chat.MergeActivityDetail(strings.Join(steps, "\n"))
 }
 
-func (r logRecord) sessionActivity(item api.ChatItem) api.ChatItem {
+func (r logRecord) sessionActivity(item api.ChatItem, usage *chat.ContextUsage) api.ChatItem {
 	var payload struct {
 		Kind   string `json:"kind"`
 		Record struct {
-			Items    []museTodo `json:"items"`
-			Used     int64      `json:"used_tokens"`
-			Limit    int64      `json:"window_tokens"`
-			Pressure string     `json:"pressure"`
-			Mode     string     `json:"mode"`
+			Items []museTodo `json:"items"`
+			Used  int64      `json:"used_tokens"`
+			Limit int64      `json:"window_tokens"`
+			Mode  string     `json:"mode"`
 		} `json:"record"`
 	}
 	if json.Unmarshal(r.Payload, &payload) != nil {
@@ -455,13 +454,11 @@ func (r logRecord) sessionActivity(item api.ChatItem) api.ChatItem {
 	}
 	switch {
 	case r.PayloadType == "context.compaction.installed":
+		*usage = chat.ContextUsage{}
 		item.Text = "Context compacted"
 	case r.PayloadType == "context.usage" && payload.Kind == "context_usage":
-		record := payload.Record
-		if record.Used <= 0 || record.Limit <= 0 || (record.Pressure != "warning" && record.Pressure != "blocked") {
-			return api.ChatItem{}
-		}
-		item.Text = "Context usage: " + strconv.FormatInt(record.Used, 10) + " of " + strconv.FormatInt(record.Limit, 10) + " tokens"
+		usage.Update(payload.Record.Used, payload.Record.Limit)
+		return api.ChatItem{}
 	case r.PayloadType == "session.todo_list.changed" && payload.Kind == "todo_snapshot":
 		item.Text = musePlan(payload.Record.Items)
 		if item.Text == "" {

@@ -2,8 +2,6 @@ package daemon
 
 import (
 	"bufio"
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -26,7 +24,7 @@ import (
 // the sole owner of the agent, including trust and permission dialogs.
 type nativeAdapter struct {
 	path    func(string, string) (string, error)
-	line    func([]byte) ([]api.ChatItem, *bool)
+	line    func([]byte, *chat.ContextUsage) ([]api.ChatItem, *bool)
 	ready   func(string) bool
 	models  func(string, string) (string, []agents.ModelChoice)
 	command func(string) string
@@ -34,12 +32,12 @@ type nativeAdapter struct {
 
 var nativeAdapters = map[string]nativeAdapter{
 	"codex": {
-		path: codex.TranscriptPath, line: codex.ChatRecord,
+		path: codex.TranscriptPath, line: codex.ChatRecordWithContext,
 		ready:  codex.ChatReadyANSI,
 		models: codex.Models, command: codex.ModelCommand,
 	},
 	"muse": {
-		path: muse.TranscriptPath, line: muse.ChatRecord, ready: muse.ChatReadyANSI,
+		path: muse.TranscriptPath, line: muse.ChatRecordWithContext, ready: muse.ChatReadyANSI,
 		models: muse.Models, command: muse.ModelCommand,
 	},
 }
@@ -53,7 +51,7 @@ func hasNativeChat(agent string) bool {
 // records. IDs are stable across daemon restarts and unique across sessions.
 type nativeLog struct {
 	session, path string
-	contextStatus string
+	usage         chat.ContextUsage
 	retry         time.Time
 	file          os.FileInfo
 	offset        int64
@@ -136,7 +134,7 @@ func (l *nativeLog) read(a nativeAdapter, session string) ([]api.ChatItem, error
 	}
 	if replaced {
 		l.offset, l.items, l.turn, l.calls = 0, nil, api.NativeTurn{}, nil
-		l.contextStatus = ""
+		l.usage = chat.ContextUsage{}
 		l.inputs = nil
 		l.background = nil
 		l.anchor = nativeLogAnchor{}
@@ -159,15 +157,7 @@ func (l *nativeLog) read(a nativeAdapter, session string) ([]api.ChatItem, error
 		if err != nil {
 			return nil, err
 		}
-		items, working := a.line(line)
-		if bytes.Contains(line, []byte(`"token_count"`)) || bytes.Contains(line, []byte(`"context.usage"`)) {
-			l.recordUsage(line)
-		}
-		for _, item := range items {
-			if item.Kind == api.ChatNote && item.Text == "Context compacted" {
-				l.contextStatus = ""
-			}
-		}
+		items, working := a.line(line, &l.usage)
 		if working != nil {
 			l.turn = api.NativeTurn{Session: session, Working: *working}
 			if !*working {
@@ -584,41 +574,4 @@ func (s *Server) nativePrompt(pane string, a nativeAdapter) (string, error) {
 		return "", conflict("Open Terminal to finish setup, answer a prompt, or clear the input before sending.")
 	}
 	return chat.Strip(screen), nil
-}
-
-// Keep the current context gauge separate from transcript warnings. A token
-// count can arrive with every request, even well below the warning threshold.
-func (l *nativeLog) recordUsage(line []byte) {
-	var r struct {
-		Type        string
-		Record      string `json:"record_type"`
-		PayloadType string `json:"payload_type"`
-		Stream      struct{ Kind string }
-		Payload     struct {
-			Type, Kind string
-			Info       struct {
-				Limit int64 `json:"model_context_window"`
-				Last  struct {
-					Used int64 `json:"input_tokens"`
-				} `json:"last_token_usage"`
-			}
-			Record struct {
-				Used  int64 `json:"used_tokens"`
-				Limit int64 `json:"window_tokens"`
-			}
-		}
-	}
-	if json.Unmarshal(line, &r) != nil {
-		return
-	}
-	var used, limit int64
-	switch {
-	case r.Type == "event_msg" && r.Payload.Type == "token_count":
-		used, limit = r.Payload.Info.Last.Used, r.Payload.Info.Limit
-	case r.Record == "event" && r.Stream.Kind == "session" && r.PayloadType == "context.usage" && r.Payload.Kind == "context_usage":
-		used, limit = r.Payload.Record.Used, r.Payload.Record.Limit
-	}
-	if used > 0 && used <= limit && limit <= 1_000_000_000 {
-		l.contextStatus = fmt.Sprintf("Context · %d%% used", used*100/limit)
-	}
 }

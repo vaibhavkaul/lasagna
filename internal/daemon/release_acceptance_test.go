@@ -68,21 +68,58 @@ func TestParallelHistoryRecovery(t *testing.T) {
 	}
 }
 
-func TestCurrentUsageAndPrivateFailures(t *testing.T) {
-	var log nativeLog
-	log.recordUsage([]byte(`{"type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":20000,"last_token_usage":{"input_tokens":5000}}}}`))
-	if log.contextStatus != "Context · 25% used" {
-		t.Fatal(log.contextStatus)
+func TestContextUsageIsLiveState(t *testing.T) {
+	const musePrefix = `{"schema_version":1,"record_type":"event","durability":"durable","stream":{"kind":"session"},"payload_schema_version":1,"payload_type":`
+	for _, agent := range []string{"codex", "muse"} {
+		t.Run(agent, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "context.jsonl")
+			a := nativeAdapters[agent]
+			a.path = func(string, string) (string, error) { return path, nil }
+			var log nativeLog
+			var raw strings.Builder
+			read := func(line, want string, count int) {
+				t.Helper()
+				raw.WriteString(line + "\n")
+				if err := os.WriteFile(path, []byte(raw.String()), 0600); err != nil {
+					t.Fatal(err)
+				}
+				items, err := log.read(a, "session")
+				if err != nil || len(items) != count || log.usage.Status() != want {
+					t.Fatalf("status %q, items %+v, err %v", log.usage.Status(), items, err)
+				}
+			}
+			reading := func(n int) string {
+				if agent == "codex" {
+					return fmt.Sprintf(`{"type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":258400,"last_token_usage":{"input_tokens":%d}}}}`, n)
+				}
+				return fmt.Sprintf(musePrefix+`"context.usage","payload":{"kind":"context_usage","record":{"pressure":"warning","used_tokens":%d,"window_tokens":258400}}}`, n)
+			}
+			read(reading(64600), "Context · 25% used", 0)
+			for _, n := range []int{238624, 239341, 240164, 240483, 240617} {
+				read(reading(n), fmt.Sprintf("Context · %d%% used (%d of 258400 tokens)", n*100/258400, n), 0)
+			}
+			compact := `{"type":"event_msg","payload":{"type":"context_compacted"}}`
+			if agent == "muse" {
+				compact = musePrefix + `"context.compaction.installed","payload":{}}`
+			}
+			read(compact, "", 1)
+			if agent == "muse" {
+				read(fmt.Sprintf(`{"retained_frame":"transaction","frame_schema_version":1,"children":[{"record_json":%q},{"record_json":%q}]}`, reading(238624), reading(64600)), "Context · 25% used", 0)
+			}
+			items, err := new(nativeLog).read(a, "session")
+			if err != nil || len(items) != 1 || items[0].Text != "Context compacted" {
+				t.Fatalf("replay %+v, err %v", items, err)
+			}
+		})
 	}
-	log.recordUsage([]byte(`{"record_type":"event","stream":{"kind":"session"},"payload_type":"context.usage","payload":{"kind":"context_usage","record":{"used_tokens":75,"window_tokens":100}}}`))
-	if log.contextStatus != "Context · 75% used" {
-		t.Fatal(log.contextStatus)
-	}
+}
+
+func TestPrivateFailures(t *testing.T) {
 	for _, tc := range []struct{ agent, raw, want string }{
 		{"codex", `{"type":"event_msg","payload":{"type":"error","message":"rate_limit private-marker"}}`, "usage limit"},
 		{"muse", `{"schema_version":1,"record_type":"event","durability":"durable","stream":{"kind":"session"},"payload_schema_version":1,"payload_type":"runtime.session","payload":{"kind":"run","event":{"kind":"terminal","terminal":"failed","message":"token expired private-marker"}}}`, "Sign in"},
 	} {
-		got, busy := nativeAdapters[tc.agent].line([]byte(tc.raw))
+		got, busy := nativeAdapters[tc.agent].line([]byte(tc.raw), &chat.ContextUsage{})
 		if len(got) != 1 || got[0].Kind != api.ChatNote || !strings.Contains(got[0].Text, tc.want) || strings.Contains(got[0].Text, "private-marker") || busy == nil || *busy {
 			t.Fatal("unsafe failure", tc.agent, got)
 		}

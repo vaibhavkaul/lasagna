@@ -98,6 +98,11 @@ func ChatLine(line []byte) []api.ChatItem {
 // one complete physical line. Other records, such as model input and output
 // traces, can repeat the prompt and response.
 func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
+	return ChatRecordWithContext(line, &chat.ContextUsage{})
+}
+
+// ChatRecordWithContext also tracks the latest reading in transcript order.
+func ChatRecordWithContext(line []byte, usage *chat.ContextUsage) ([]api.ChatItem, *bool) {
 	var entry struct {
 		logRecord
 		RetainedFrame string `json:"retained_frame"`
@@ -110,7 +115,7 @@ func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
 		return nil, nil
 	}
 	if entry.RetainedFrame == "" {
-		item, working := entry.chatEvent()
+		item, working := entry.chatEvent(usage)
 		if item.Kind != "" {
 			return []api.ChatItem{item}, working
 		}
@@ -126,7 +131,7 @@ func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
 	for _, child := range entry.Children {
 		var record logRecord
 		if json.Unmarshal([]byte(child.Record), &record) == nil {
-			item, status := record.chatEvent()
+			item, status := record.chatEvent(usage)
 			if item.Kind != "" {
 				items = append(items, item)
 			}
@@ -138,7 +143,7 @@ func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
 	return items, working
 }
 
-func (r logRecord) chatEvent() (api.ChatItem, *bool) {
+func (r logRecord) chatEvent(usage *chat.ContextUsage) (api.ChatItem, *bool) {
 	if r.SchemaVersion != 1 || r.RecordType != "event" || r.Durability != "durable" || r.Stream.Kind != "session" {
 		return api.ChatItem{}, nil
 	}
@@ -156,7 +161,7 @@ func (r logRecord) chatEvent() (api.ChatItem, *bool) {
 		return r.subagentActivity(item), nil
 	case r.PayloadVersion == 1 && (r.PayloadType == "runtime.session" || r.PayloadType == "runtime.session.task"):
 	case r.PayloadVersion == 1:
-		return r.sessionActivity(item), nil
+		return r.sessionActivity(item, usage), nil
 	default:
 		return api.ChatItem{}, nil
 	}
