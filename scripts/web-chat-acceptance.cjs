@@ -525,12 +525,20 @@ async function check(browser, agent, width) {
 
       push({ ...chat, items: [{ id: 'session:14:0', kind: 'assistant',
         markdown: 'Preview at `localhost:3000/demo` or https://localhost:4000/demo. [Alternate address](http://127.0.0.23:9000/). Ignore http://localhost.invalid:80.',
-        artifacts: [screenshot, vector],
+        artifacts: [screenshot, vector,
+          { id: 'demo', title: 'City guide', url: 'https://example.org/demo' },
+          { id: 'local', title: 'Local demo', url: 'http://localhost:8123/' },
+          { id: 'bad', title: 'Invalid demo', url: 'javascript:alert(1)' }],
       }] });
       await page.getByRole('link', { name: 'localhost:3000/demo', exact: true }).waitFor();
       await page.getByRole('link', { name: 'https://localhost:4000/demo', exact: true }).waitFor();
       await page.getByRole('link', { name: 'Alternate address', exact: true }).waitFor();
       assert.equal(await page.getByRole('link', { name: /localhost\.invalid/ }).count(), 0);
+      const shared = page.getByRole('link', { name: 'City guide', exact: true });
+      assert.equal(await shared.getAttribute('href'), 'https://example.org/demo');
+      assert.equal(await shared.getAttribute('download'), null);
+      assert.equal(await page.locator('.chat-artifacts a[href*="8123"], .chat-artifacts a[href^="javascript:"]').count(), 0);
+      await page.getByText('Open in Lasagna on Mac', { exact: true }).waitFor();
       const image = page.getByRole('img', { name: 'Screenshot.png' });
       await image.scrollIntoViewIfNeeded();
       await image.evaluate(el => el.decode());
