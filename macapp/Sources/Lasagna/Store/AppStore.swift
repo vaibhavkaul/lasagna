@@ -487,6 +487,10 @@ enum NativeSendState: Equatable {
     case failed(String)
 }
 
+enum NativeDelivery: Equatable {
+    case sent, command
+}
+
 /// One work's live pieces, observed on their own: a change to one work
 /// redraws only the views that show that work, not every view that reads
 /// the store. The store keeps them in step with its state.
@@ -502,12 +506,14 @@ final class WorkSlot {
             outbox.removeAll()
             nativeRequest = nil
             nativeSend = nil
+            nativeDelivery = nil
         }
     }
     var thread = ChatThread()
     /// Messages sent from the composer that the chat doesn't show yet.
     var outbox: [OutgoingMessage] = []
     var nativeSend: NativeSendState?
+    var nativeDelivery: NativeDelivery?
     var nativeRequest: UUID?
     @ObservationIgnored private var nativeCursor: String?
     var nativeChatReady = false
@@ -541,6 +547,7 @@ final class WorkSlot {
         outbox.append(message)
         nativeRequest = message.id
         nativeSend = .sending
+        nativeDelivery = nil
     }
 
     func restoreNative(_ queued: ChatPage.QueuedMessage) -> UUID? {
@@ -1324,7 +1331,7 @@ final class AppStore {
         if agentStates.keys.contains(where: gone) { agentStates = agentStates.filter { !gone($0.key) } }
         if diffs.keys.contains(where: gone) { diffs = diffs.filter { !gone($0.key) } }
         if commands.keys.contains(where: gone) { commands = commands.filter { !gone($0.key) } }
-        if commandAgents.keys.contains(where: gone) { commandAgents = commandAgents.filter { !gone($0.key) } }
+        if commandScopes.keys.contains(where: gone) { commandScopes = commandScopes.filter { !gone($0.key) } }
         if reviewers.keys.contains(where: gone) { reviewers = reviewers.filter { !gone($0.key) } }
         if planErrors.keys.contains(where: gone) { planErrors = planErrors.filter { !gone($0.key) } }
     }
@@ -1481,7 +1488,12 @@ final class AppStore {
     }
 
     func loadChat(_ id: String) async {
-        if let source = work(id)?.nativeChatSource {
+        if let work = work(id), let source = work.nativeChatSource {
+            if work.canQueueOfflineNativeMessage, asleepMachine(for: work) == nil {
+                guard let page = try? await client.nativeOutbox(id), self.work(id)?.nativeChatSource == source else { return }
+                restoreNativeOutbox(page.outbox, workID: id)
+                return
+            }
             await loadNativeChat(id, source: source)
             return
         }
@@ -1520,19 +1532,20 @@ final class AppStore {
             }
             // A replacement log supersedes the page, but the queue belongs
             // to the conversation and survives log rotation.
-            if let queued = page.outbox {
-                let s = slot(id)
-                for entry in queued {
-                    if let message = s.restoreNative(entry) {
-                        watchNativeQueue(message, workID: id, slot: s)
-                    }
-                }
-            }
+            restoreNativeOutbox(page.outbox, workID: id)
         } catch {
             guard var thread = core.chats[id], thread.token == request.token else { return }
             thread.loading = false
             thread.error = error.localizedDescription
             updateThread(id, thread)
+        }
+    }
+
+    private func restoreNativeOutbox(_ queued: [ChatPage.QueuedMessage]?, workID: String) {
+        guard let queued, !queued.isEmpty else { return }
+        let s = slot(workID)
+        for entry in queued {
+            if let message = s.restoreNative(entry) { watchNativeQueue(message, workID: workID, slot: s) }
         }
     }
 
@@ -1554,30 +1567,46 @@ final class AppStore {
 
     /// Keeps the draft until the guarded send is acknowledged.
     func sendNative(_ draft: String, to work: Work) {
+        sendNative(draft, to: work, retrying: nil)
+    }
+
+    private func sendNative(_ draft: String, to work: Work, retrying: UUID?) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard work.nativeChatSource != nil, !text.isEmpty else { return }
+        guard let source = work.nativeChatSource, !text.isEmpty else { return }
         let id = work.id
         let s = slot(id)
-        guard s.nativeChatReady, s.work?.nativeChatSource == work.nativeChatSource, s.nativeSend != .sending else { return }
+        guard let current = s.work, current.nativeChatSource == source, s.nativeSend != .sending else { return }
+        let ready = current.isOffline && asleepMachine(for: current) == nil
+            ? current.canQueueOffline(text) : s.nativeChatReady
+        guard ready else { return }
+        if let retrying { s.outbox.removeAll { $0.id == retrying } }
         let message = OutgoingMessage(text: text)
         s.enqueueNative(message)
-        drafts.set(id, draft)
+        if retrying == nil { drafts.set(id, draft) }
         noteWaking(for: id)
+        let ownsDraft = retrying == nil
+        let sent = NativeSendState.sent(draft: ownsDraft ? draft : "")
         Task {
             do {
                 let receipt = try await client.sendText(id, text, agentSessionId: work.agentSessionId.nonEmpty ?? "")
                 guard slots[id] === s, s.nativeRequest == message.id else { return }
                 s.nativeRequest = nil
-                if drafts.text(id) == draft { drafts.clear(id) }
-                s.nativeSend = .sent(draft: draft)
+                if ownsDraft, drafts.text(id) == draft { drafts.clear(id) }
+                s.nativeSend = sent
                 switch receipt {
                 case .sent:
+                    s.nativeDelivery = .sent
                     await markDelivered(message.id, in: s)
                 case .terminal:
+                    s.nativeDelivery = .command
                     s.outbox.removeAll { $0.id == message.id }
                     s.nativeInteraction.commandSent()
                 case .queued(let queueID):
                     guard let i = s.outbox.firstIndex(where: { $0.id == message.id }) else { return }
+                    if s.outbox.contains(where: { $0.nativeQueue == .queued(queueID) || $0.nativeQueue == .cancelling(queueID) }) {
+                        s.outbox.remove(at: i)
+                        return
+                    }
                     s.outbox[i].nativeQueue = .queued(queueID)
                     watchNativeQueue(message.id, workID: id, slot: s)
                 }
@@ -1586,19 +1615,25 @@ final class AppStore {
                 s.nativeRequest = nil
                 guard let i = s.outbox.firstIndex(where: { $0.id == message.id }) else {
                     // The transcript confirmed the send before the request failed.
-                    if drafts.text(id) == draft { drafts.clear(id) }
-                    s.nativeSend = .sent(draft: draft)
+                    if ownsDraft, drafts.text(id) == draft { drafts.clear(id) }
+                    s.nativeSend = sent
+                    s.nativeDelivery = .sent
                     return
                 }
                 let status = (error as? DaemonError)?.status
                 if let status, (400..<500).contains(status), status != 408,
                    !error.localizedDescription.hasPrefix("Could not confirm submission.") {
-                    s.outbox.remove(at: i)
-                    s.nativeSend = .failed(error.localizedDescription)
+                    if ownsDraft {
+                        s.outbox.remove(at: i)
+                        s.nativeSend = .failed(error.localizedDescription)
+                    } else {
+                        s.outbox[i].nativeQueue = .failed(error.localizedDescription)
+                        s.nativeSend = nil
+                    }
                 } else {
                     s.outbox[i].nativeQueue = .unknown
-                    if drafts.text(id) == draft { drafts.clear(id) }
-                    s.nativeSend = .sent(draft: draft)
+                    if ownsDraft, drafts.text(id) == draft { drafts.clear(id) }
+                    s.nativeSend = sent
                 }
             }
         }
@@ -1628,6 +1663,18 @@ final class AppStore {
         Task { await refreshNativeQueue(message, queueID: queueID, workID: workID, slot: s, cancel: true) }
     }
 
+    func canRetryNativeSend(_ message: OutgoingMessage, to workID: String) -> Bool {
+        let s = slot(workID)
+        guard case .failed = message.nativeQueue, s.nativeSend != .sending, let work = s.work else { return false }
+        return work.isOffline && asleepMachine(for: work) == nil ? work.canQueueOffline(message.text) : s.nativeChatReady
+    }
+
+    func retryNativeSend(_ id: UUID, to workID: String) {
+        guard let work = work(workID), let message = slot(workID).outbox.first(where: { $0.id == id }),
+              canRetryNativeSend(message, to: workID) else { return }
+        sendNative(message.text, to: work, retrying: id)
+    }
+
     private func refreshNativeQueue(_ message: UUID, queueID: String, workID: String, slot: WorkSlot, cancel: Bool) async {
         let expected: OutgoingMessage.NativeQueue = cancel ? .cancelling(queueID) : .queued(queueID)
         do {
@@ -1641,7 +1688,11 @@ final class AppStore {
                 slot.outbox[i].nativeQueue = nil
                 await markDelivered(message, in: slot)
             case .failed:
-                slot.outbox[i].nativeQueue = .failed(result.error ?? "The queued message failed.")
+                if result.failureAllowsRetry {
+                    slot.outbox[i].nativeQueue = .failed(result.error ?? "The queued message failed.")
+                } else {
+                    slot.outbox[i].nativeQueue = .unknown
+                }
             case .cancelled:
                 slot.outbox.remove(at: i)
             }
@@ -1743,29 +1794,30 @@ final class AppStore {
 
     /// Each work's slash commands, as its daemon lists them.
     var commands: [String: [SlashCommand]] = [:]
-    private var commandAgents: [String: String] = [:]
+    private var commandScopes: [String: SlashMenu.Scope] = [:]
 
     func slashCommands(for work: Work) -> [SlashCommand] {
-        let source = commandAgents[work.id]
+        let source = commandScopes[work.id]
+        let current = SlashMenu.Scope(work)
         if work.hasClaudeControls {
-            if source == nil || source == work.agentID, let list = commands[work.id] { return list }
+            if source == nil || source == current, let list = commands[work.id] { return list }
             return SlashMenu.builtins
         }
-        return source == work.agentID ? commands[work.id] ?? [] : []
+        return source == current ? commands[work.id] ?? [] : []
     }
 
     /// Loads a work's slash commands for the "/" menu, once per work. A
     /// daemon or machine too old to list them gets Claude Code's own.
     func loadCommands(_ id: String) {
-        guard let work = work(id), work.supportsChat else { return }
-        let agent = work.agentID
-        let source = commandAgents[id]
-        guard commands[id] == nil || (source != agent && !(source == nil && work.hasClaudeControls)) else { return }
-        commandAgents[id] = agent
-        commands[id] = work.hasClaudeControls ? SlashMenu.builtins : []
+        guard let work = work(id), work.supportsChat, !work.isOffline else { return }
+        let current = SlashMenu.Scope(work)
+        let source = commandScopes[id]
+        guard commands[id] == nil || (source != current && !(source == nil && work.hasClaudeControls)) else { return }
+        commandScopes[id] = current
+        commands[id] = work.hasClaudeControls ? SlashMenu.builtins : nil
         Task {
             let list = try? await client.commands(id)
-            guard commandAgents[id] == agent, self.work(id)?.agentID == agent else { return }
+            guard commandScopes[id] == current, self.work(id).map(SlashMenu.Scope.init) == current else { return }
             if work.hasClaudeControls {
                 if let list, !list.isEmpty { commands[id] = list }
             } else {
@@ -1780,18 +1832,13 @@ final class AppStore {
 
     /// Uploads an image to a work and returns the path the agent reads it
     /// at.
-    func attach(_ id: String, name: String, data: Data) async -> String? {
-        guard let w = work(id) else { return nil }
-        do {
-            let a = try await client.attach(w.id, name: name, data: data)
-            if let folder = w.folder, !folder.isEmpty, !w.isRemote {
-                return (folder as NSString).appendingPathComponent(a.path)
-            }
-            return a.path
-        } catch {
-            self.error = error.localizedDescription
-            return nil
+    func attach(_ id: String, name: String, data: Data) async throws -> String {
+        guard let w = work(id) else { throw DaemonError.http(404, "The work is unavailable.") }
+        let a = try await client.attach(w.id, name: name, data: data)
+        if let folder = w.folder, !folder.isEmpty, !w.isRemote {
+            return (folder as NSString).appendingPathComponent(a.path)
         }
+        return a.path
     }
 
     /// Answers the dialog of the selected work. A dialog that changed

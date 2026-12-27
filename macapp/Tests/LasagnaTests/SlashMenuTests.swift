@@ -38,4 +38,17 @@ final class SlashMenuTests: XCTestCase {
         XCTAssertFalse(SlashMenu.isCommand("/.config"))
         XCTAssertFalse(SlashMenu.isCommand("run /model"))
     }
+
+    func testDiscoveredSkillInsertsItsNativeToken() throws {
+        let command = try JSON.decoder.decode(SlashCommand.self, from: Data(
+            #"{"name":"release-review","source":"skill","insert_text":"$release-review"}"#.utf8
+        ))
+        XCTAssertEqual(SlashMenu.matches("release", in: [command]).first, command)
+        XCTAssertEqual(SlashMenu.complete(command), "$release-review ")
+        XCTAssertTrue(SlashMenu.isCommand("$release-review arguments"))
+        XCTAssertFalse(SlashMenu.isCommand("Budget $10"))
+        XCTAssertEqual(SlashMenu.skills(for: " /skills ", in: list + [command]), [command])
+        XCTAssertTrue(SlashMenu.skills(for: "/skills extra", in: [command]).isEmpty)
+        XCTAssertTrue(SlashMenu.skills(for: "/skills", in: list).isEmpty)
+    }
 }

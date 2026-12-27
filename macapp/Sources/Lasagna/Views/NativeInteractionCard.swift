@@ -32,6 +32,7 @@ struct NativeInteractionCard: View {
                 .surface(Palette.card, radius: 10)
             }
         }
+        .environment(\.openURL, store.chatOpenURL(work.id))
         .onAppear {
             let id = work.id
             monitor.observe(observer) { [weak store] in
@@ -76,7 +77,7 @@ struct NativeInteractionCard: View {
     private func contents(_ snapshot: NativeInteraction) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if let body = snapshot.body.nonEmpty {
-                Text(body)
+                Text(SafeURL.linkPreviews(in: body))
                     .font(snapshot.kind == "command" || snapshot.kind == "permission" ? Theme.mono : .ui(size: 13))
                     .foregroundStyle(Palette.text2)
                     .textSelection(.enabled)
@@ -91,7 +92,8 @@ struct NativeInteractionCard: View {
                 Label(background, systemImage: "terminal").font(Theme.meta).foregroundStyle(Palette.text2)
                     .textSelection(.enabled)
             }
-            if let actions = snapshot.actions, !actions.isEmpty {
+            let actions = snapshot.promptActions
+            if !actions.isEmpty {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 6) { actionButtons(snapshot, actions: actions, full: false) }
                     VStack(alignment: .leading, spacing: 6) { actionButtons(snapshot, actions: actions, full: true) }
@@ -223,7 +225,7 @@ struct InteractionText: View {
     }
 
     private var contents: some View {
-        Text(text)
+        Text(SafeURL.linkPreviews(in: text))
             .font(monospaced ? Theme.mono : .ui(size: 13))
             .foregroundStyle(Palette.text2)
             .textSelection(.enabled)

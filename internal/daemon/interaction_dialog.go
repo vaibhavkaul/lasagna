@@ -19,17 +19,18 @@ type liveChoice struct {
 	move     int
 }
 type livePanel struct {
-	State      string       `json:"state"`
-	Kind       string       `json:"kind,omitempty"`
-	Title      string       `json:"title,omitempty"`
-	Body       string       `json:"body,omitempty"`
-	Seen       string       `json:"seen,omitempty"`
-	Actions    []liveChoice `json:"actions,omitempty"`
-	Input      string       `json:"input,omitempty"`
-	Background string       `json:"background,omitempty"`
-	Status     string       `json:"status,omitempty"`
-	identity   string
-	questions  int
+	GuardStatus string       `json:"guard_status,omitempty"`
+	State       string       `json:"state"`
+	Kind        string       `json:"kind,omitempty"`
+	Title       string       `json:"title,omitempty"`
+	Body        string       `json:"body,omitempty"`
+	Seen        string       `json:"seen,omitempty"`
+	Actions     []liveChoice `json:"actions,omitempty"`
+	Input       string       `json:"input,omitempty"`
+	Background  string       `json:"background,omitempty"`
+	Status      string       `json:"status,omitempty"`
+	identity    string
+	questions   int
 }
 
 func (p *livePanel) add(key, label, press string) {
@@ -37,6 +38,7 @@ func (p *livePanel) add(key, label, press string) {
 }
 
 var (
+	toggleHint      = regexp.MustCompile(`(?i)\bspace (?:to )?(?:toggle|select|check)\b`)
 	optionRow       = regexp.MustCompile(`^([›⟩❯►▶→>]?)[ \t]*([0-9]{1,2})[.)]\s+(.+)$`)
 	questionTitle   = regexp.MustCompile(`(?i)^(?:question [0-9]+(?:/| of )[0-9]+|(?:◆\s*)?request user input\b)`)
 	permissionTitle = regexp.MustCompile(`(?i)^(?:(?:◆|●)\s*)?(?:would you like to (?:run|make|allow|apply|approve|grant|proceed)|allow (?:this |the |muse |codex )|approve (?:this |the |command|changes|execution)|permission (?:request|required)|do you want to (?:allow|run|make|proceed|apply)|do you trust this (?:folder|workspace)|hooks need review|grant (?:additional )?permissions|confirm (?:full access|unrestricted))`)
@@ -68,6 +70,15 @@ func publicPanelText(lines []string) string {
 	return chat.ActivityText(strings.Join(safe, "\n"))
 }
 
+func hookTable(lines []string) bool {
+	for _, line := range lines[:min(len(lines), 3)] {
+		if strings.Join(strings.Fields(line), " ") == "Event Installed Active Review Description" {
+			return true
+		}
+	}
+	return false
+}
+
 // A native dialog must have a known heading and its own interaction footer.
 // Do not treat a numbered list in an assistant reply as an approval.
 func parseLiveDialog(agent, screen string) (livePanel, bool) {
@@ -97,6 +108,14 @@ func parseLiveDialog(agent, screen string) (livePanel, bool) {
 	for i := last; i >= 0; i-- {
 		l := lines[i]
 		switch {
+		case agent == "codex" && l == "Hooks" && i < last && hookTable(lines[i+1:last]) && footer == "t trust all · enter review · esc close":
+			// This is a read-only view. Trust changes need the full review in Terminal.
+			p.Kind = "command"
+		case agent == "muse" && footer == "esc to close" && last > 0 && lines[last-1] == "For CLI options: muse --help" &&
+			(l == "[General]  Commands  Custom commands" || l == "General  [Commands]  Custom commands" || l == "General  Commands  [Custom commands]"):
+			p.Kind = "command"
+			p.add("left", "Previous tab", "Left")
+			p.add("right", "Next tab", "Right")
 		case questionTitle.MatchString(l):
 			p.Kind = "question"
 		case permissionTitle.MatchString(l):
@@ -142,6 +161,13 @@ func parseLiveDialog(agent, screen string) (livePanel, bool) {
 		return livePanel{}, false
 	}
 	if p.Kind == "command" {
+		if p.Title == "Hooks" {
+			p.add("up", "Previous event", "Up")
+			p.add("down", "Next event", "Down")
+		} else if agent == "muse" && footer == "esc to close" && strings.Contains(p.Title, "Custom commands") {
+			p.Body = publicPanelText(lines)
+			p.Title = "Muse help"
+		}
 		p.State = "idle"
 		if strings.Contains(footer, "k keep & next") {
 			p.add("next", "Keep and continue", "k")
@@ -278,7 +304,7 @@ func parseLiveDialog(agent, screen string) (livePanel, bool) {
 	if p.Kind == "question" && strings.Contains(footer, "tab") {
 		p.add("notes", "Add a note", "Tab")
 	}
-	if p.Kind != "permission" && strings.Contains(footer, "space") {
+	if p.Kind != "permission" && toggleHint.MatchString(footer) {
 		p.add("toggle", "Toggle choice", "Space")
 	}
 	confirm := "Confirm"
@@ -291,4 +317,43 @@ func parseLiveDialog(agent, screen string) (livePanel, bool) {
 	p.add("confirm", confirm, "Enter")
 	p.add("cancel", "Cancel", "Escape")
 	return p, true
+}
+
+// MCP status rows sit next to arbitrary startup errors, URLs and environment
+// details. Copy only a server identifier and an enumerated connection state.
+var (
+	codexMCP      = regexp.MustCompile(`^• ([A-Za-z0-9_.-]{1,80})(?: \(environment [^()]+\))?: (connected|disabled|failed|starting|disconnected)(?: \([0-9]+ tools?\))?$`)
+	museMCPName   = regexp.MustCompile(`^SERVER\s+"([A-Za-z0-9_.-]{1,80})"$`)
+	museMCPStatus = regexp.MustCompile(`^STATUS\s+(connected|disabled|failed|starting|disconnected)$`)
+)
+
+func mcpSummary(lines []string) string {
+	var out []string
+	var name, kind string
+	for _, line := range lines {
+		row := strings.Trim(line, "│ ")
+		switch row {
+		case "🔌  MCP Tools":
+			out, kind, name = nil, "codex", ""
+		case "MCP TOOLS":
+			out, kind, name = nil, "muse", ""
+		default:
+			if kind == "codex" {
+				if m := codexMCP.FindStringSubmatch(row); m != nil {
+					out = append(out, m[1]+" · "+m[2])
+				}
+			} else if kind == "muse" && strings.HasPrefix(line, "│") {
+				if strings.HasPrefix(row, "SERVER ") {
+					name = ""
+					if m := museMCPName.FindStringSubmatch(row); m != nil {
+						name = m[1]
+					}
+				} else if m := museMCPStatus.FindStringSubmatch(row); m != nil && name != "" {
+					out = append(out, name+" · "+m[1])
+					name = ""
+				}
+			}
+		}
+	}
+	return publicPanelText(out)
 }

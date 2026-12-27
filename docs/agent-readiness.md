@@ -6,6 +6,8 @@ Run each check on a throwaway project with a local Lasagna daemon first. Compare
 
 Use **live** for an observed interaction with a real CLI and provider, **fixture** for a deterministic replay or simulated dependency, **code** for inspection, **gap** for a missing behavior, **blocked** for an unavailable prerequisite and **open** for everything else. Mark a check complete only after all relevant release targets pass. A Terminal handoff keeps work accessible but does not count as Rich Text parity.
 
+See the [0.8.5 verification report](0.8.5-readiness.md) for subsequent changes to Stop, installed skills, offline messages, artifact downloads, previews and reconnect testing. The tables below preserve the evidence from each earlier run.
+
 ## Priority Chat checks on PR #81
 
 This follow-up covers 12 priority items. Live here means a request through the local Lasagna daemon against signed-in Codex 0.180.0 or Muse 1.5.5. Client fixture tests, simulated node requests and live provider runs are separate checks. The earlier Linux run below used rc.3 and predates the new controls.

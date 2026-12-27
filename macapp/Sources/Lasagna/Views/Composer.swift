@@ -22,14 +22,22 @@ struct Composer: View {
         _text = State(initialValue: draft ?? Drafts().text(work.id))
     }
     @State private var uploading = false
+    @State private var attachmentFailures: [String] = []
+    @State private var attachmentsToRetry: [(name: String, data: Data)] = []
     @State private var mic = VoiceCapture()
-    @State private var askInterrupt = false
+    private enum StopTarget {
+        case claude
+        case native(Work.NativeChatSource, NativeInteraction.Reply)
+    }
+    @State private var stopConfirmation: StopTarget?
     @AppStorage("interruptConfirmed") private var interruptConfirmed = false
     @FocusState private var focused: Bool
     /// The "/" menu: the highlighted row, and whether Esc closed it for the
     /// text as it is now.
     @State private var menuIndex = 0
     @State private var menuClosedFor: String?
+    @State private var showingSkills = false
+    @State private var showingGuard = false
     /// The "@" list: the highlighted row, and whether Esc closed it for the
     /// text as it is now.
     @State private var mentionIndex = 0
@@ -42,7 +50,8 @@ struct Composer: View {
     /// The work's cloud machine sleeps: a message wakes it, so the
     /// composer stays open.
     private var asleep: CloudBox? { store.asleepMachine(for: work) }
-    private var offline: Bool { work.isOffline && asleep == nil }
+    private var queueingOffline: Bool { asleep == nil && work.canQueueOfflineNativeMessage }
+    private var offline: Bool { work.isOffline && asleep == nil && !queueingOffline }
     private var nativeSend: NativeSendState? { work.hasClaudeControls ? nil : store.slot(work.id).nativeSend }
 
     var disabled: Bool {
@@ -55,11 +64,12 @@ struct Composer: View {
             return store.isWaking(work) ? "\(work.node ?? "Its machine") is waking…"
                 : "\(work.node ?? "Its machine") is asleep. Sending wakes it (\(CloudMachineFormat.wakeTime(box.provider)))."
         }
+        if queueingOffline { return "Write a message to send when \(work.node ?? "the machine") reconnects." }
         if work.isOffline { return "\(work.node ?? "That machine") is offline" }
         if work.status == Status.ended { return "The agent ended. Resume it from the ⋯ menu." }
         if work.status == Status.queued { return "Queued: press Start above to begin" }
         if work.hasClaudeControls, let p = work.pair, !work.isRemote { return "Ask anything. @\(p.firstName) to ask \(Teammate.profile(p.firstName))." }
-        return "Ask anything. Paste or drop a screenshot to attach it."
+        return "Ask anything. Paste or drop an image to attach it."
     }
 
     var body: some View {
@@ -127,6 +137,7 @@ struct Composer: View {
                     .focused($focused)
                     .disabled(disabled)
                     .onKeyPress(.return, phases: .down) { press in
+                        guard !isComposing else { return .ignored }
                         if press.modifiers.contains(.shift) || press.modifiers.contains(.option) { return .ignored }
                         if let t = mentionChoice {
                             mention(t)
@@ -140,6 +151,7 @@ struct Composer: View {
                         return .handled
                     }
                     .onKeyPress(.tab) {
+                        guard !isComposing else { return .ignored }
                         if let t = mentionChoice {
                             mention(t)
                             return .handled
@@ -149,6 +161,7 @@ struct Composer: View {
                         return .handled
                     }
                     .onKeyPress(.upArrow) {
+                        guard !isComposing else { return .ignored }
                         let people = mentions
                         if !people.isEmpty {
                             mentionIndex = (mentionIndex - 1 + people.count) % people.count
@@ -159,6 +172,7 @@ struct Composer: View {
                         return .handled
                     }
                     .onKeyPress(.downArrow) {
+                        guard !isComposing else { return .ignored }
                         let people = mentions
                         if !people.isEmpty {
                             mentionIndex = (mentionIndex + 1) % people.count
@@ -169,37 +183,39 @@ struct Composer: View {
                         return .handled
                     }
                     .onKeyPress(.escape) {
+                        guard !isComposing else { return .ignored }
                         if !mentions.isEmpty {
                             mentionClosedFor = text
                             return .handled
                         }
                         if !menuItems.isEmpty {
                             menuClosedFor = text
+                            showingSkills = false
                             return .handled
                         }
-                        guard work.hasClaudeControls else { return .ignored }
-                        interrupt()
+                        guard stopTurn() else { return .ignored }
                         return .handled
                     }
                     .onChange(of: text) {
                         menuIndex = 0
                         mentionIndex = 0
+                        showingSkills = false
                         keepDraftSoon()
                     }
                     .onKeyPress(characters: ["v"], phases: .down) { press in
-                        guard press.modifiers.contains(.command), let pasted = Attachments.pasted() else { return .ignored }
-                        Task { upload(await Attachments.load(pasted)) }
+                        guard canAttach, press.modifiers.contains(.command), let pasted = Attachments.pasted() else { return .ignored }
+                        upload(pasted)
                         return .handled
                     }
             }
             HStack(spacing: 8) {
-                IconButton(symbol: "paperclip", help: "Attach an image (or paste or drop one)") { pickFiles() }
-                    .disabled(disabled)
+                IconButton(symbol: "paperclip", help: "Attach an image") { pickFiles() }
+                    .disabled(!canAttach)
                 if work.hasClaudeControls {
                     ModelChip(work: work, disabled: disabled)
                     ModeChip(work: work, disabled: disabled)
                 } else if let source = work.nativeChatSource {
-                    NativeModelChip(work: work, source: source, disabled: disabled)
+                    NativeModelChip(work: work, source: source, disabled: disabled || queueingOffline)
                         .id(source)
                 }
                 if store.voice?.isSetUp == true {
@@ -222,25 +238,90 @@ struct Composer: View {
                 .help(agentLine)
                 .font(.ui(size: 12))
                 .foregroundStyle(Palette.muted)
+                if let guardStatus = store.slot(work.id).nativeInteraction.snapshot?.repositoryGuard {
+                    IconButton(symbol: "info.circle", help: guardStatus.title) { showingGuard.toggle() }
+                        .accessibilityHint("Shows repository hook details")
+                        .popover(isPresented: $showingGuard, arrowEdge: .top) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(guardStatus.title)
+                                    .font(.ui(size: 13, weight: .semibold))
+                                    .accessibilityAddTraits(.isHeader)
+                                Text(guardStatus.detail).font(Theme.meta).foregroundStyle(Palette.muted)
+                                if guardStatus == .unverified {
+                                    Button("Open Terminal") { openTerminal() }
+                                        .buttonStyle(LasagnaButton(kind: .secondary))
+                                }
+                            }
+                            .padding(14)
+                            .frame(width: 245, alignment: .leading)
+                        }
+                }
+                if let target = nativeStopTarget {
+                    Button { stopTurn(target) } label: {
+                        Label("Stop", systemImage: "stop.fill")
+                            .font(.ui(size: 12, weight: .semibold))
+                    }
+                    .buttonStyle(LasagnaButton(kind: .secondary))
+                    .disabled(store.slot(work.id).nativeInteraction.submitting)
+                    .accessibilityLabel("Stop active turn")
+                    .help("Stop the active turn (Esc)")
+                }
                 Button(action: submit) {
-                    Image(systemName: "arrow.up")
-                        .font(.ui(size: 13, weight: .bold))
-                        .foregroundStyle(canSend ? Palette.canvas : Palette.faint)
-                        .frame(width: 30, height: 30)
-                        .background(canSend ? Palette.text : Palette.raised, in: Circle())
+                    ViewThatFits(in: .horizontal) {
+                        if sendLabel != "Send message" && !text.isEmpty {
+                            Text(sendLabel).lineLimit(1).padding(.horizontal, 10).frame(height: 30)
+                        }
+                        Image(systemName: queueingOffline ? "clock" : "arrow.up")
+                            .frame(width: 30, height: 30)
+                    }
+                    .font(.ui(size: 13, weight: .bold))
+                    .foregroundStyle(canSend ? Palette.canvas : Palette.faint)
+                    .background(canSend ? Palette.text : Palette.raised, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!canSend)
-                .accessibilityLabel("Send message")
-                .help("Return to send, Shift-Return for a new line")
+                .accessibilityLabel(sendLabel)
+                .help("\(sendLabel) with Return. Use Shift-Return for a new line.")
             }
             if case .failed(let message) = nativeSend {
                 HStack(spacing: 8) {
                     ErrorText(message)
                     Spacer()
-                    Button("Open Terminal") { (injectedPane ?? store.main).setTerminal(true, for: work) }
+                    Button("Retry") { submit() }
                         .buttonStyle(LasagnaButton(kind: .secondary))
+                        .disabled(!canSend)
+                    Button("Open Terminal") { openTerminal() }
+                        .buttonStyle(LasagnaButton(kind: .secondary))
+                }
+            }
+            if text.isEmpty, let message = deliveryLabel {
+                Label(message, systemImage: "checkmark.circle")
+                    .font(Theme.meta)
+                    .foregroundStyle(Palette.muted)
+            }
+            if queueingOffline, !text.isEmpty, !work.canQueueOffline(text) {
+                Text("Commands and attachments require the machine to be online.")
+                    .font(Theme.meta)
+                    .foregroundStyle(Palette.muted)
+            }
+            if !attachmentFailures.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(attachmentFailures.enumerated()), id: \.offset) { _, failure in
+                        ErrorText(failure)
+                    }
+                    HStack {
+                        if !attachmentsToRetry.isEmpty {
+                            Button("Retry attachments") { upload(nil) }
+                                .buttonStyle(LasagnaButton(kind: .secondary))
+                                .disabled(!canAttach)
+                        }
+                        Button("Dismiss") {
+                            attachmentFailures = []
+                            attachmentsToRetry = []
+                        }
+                        .buttonStyle(LasagnaButton(kind: .quiet))
+                    }
                 }
             }
             if let e = mic.error { ErrorText(e) }
@@ -254,27 +335,28 @@ struct Composer: View {
         .opacity(disabled ? 0.7 : 1)
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter(Attachments.accepts)
-            guard !files.isEmpty, !disabled else { return false }
-            Task { upload(await Attachments.load(files)) }
+            guard !files.isEmpty, canAttach else { return false }
+            upload(.files(files))
             return true
         }
-        .onAppear {
-            focused = true
-            store.loadCommands(work.id)
-        }
-        .onChange(of: work.agentID) { store.loadCommands(work.id) }
+        .onAppear { focused = true }
+        .task(id: SlashMenu.Scope(work)) { store.loadCommands(work.id) }
+        .onChange(of: work.isOffline) { if !work.isOffline { store.loadCommands(work.id) } }
         .onDisappear {
             keepDraftNow()
             if !work.hasClaudeControls { mic.cancel() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in keepDraftNow() }
-        .confirmationDialog("Interrupt the agent?", isPresented: $askInterrupt) {
-            Button("Interrupt") {
+        .confirmationDialog("Stop the active turn?", isPresented: Binding(
+            get: { stopConfirmation != nil }, set: { if !$0 { stopConfirmation = nil } }
+        ), presenting: stopConfirmation) { target in
+            Button("Stop turn") {
                 interruptConfirmed = true
-                store.interrupt(work.id)
+                performStop(target)
             }
-        } message: {
-            Text("Esc stops what the agent is doing, as Esc does in the terminal.")
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Escape also stops the active turn while the message field has focus.")
         }
     }
 
@@ -292,10 +374,13 @@ struct Composer: View {
 
     /// The commands the "/" menu shows for what's typed, or none.
     private var menuItems: [SlashCommand] {
-        guard !disabled, menuClosedFor != text, let q = SlashMenu.query(text) else { return [] }
-        let found = SlashMenu.matches(q, in: store.slashCommands(for: work))
+        guard !disabled, !queueingOffline, menuClosedFor != text else { return [] }
+        let commands = store.slashCommands(for: work)
+        if showingSkills { return SlashMenu.skills(for: text, in: commands) }
+        guard let q = SlashMenu.query(text) else { return [] }
+        let found = SlashMenu.matches(q, in: commands)
         // Typed in full already: nothing left to complete.
-        if found.count == 1, found[0].name == q { return [] }
+        if found.count == 1, found[0].token == text { return [] }
         return found
     }
 
@@ -331,18 +416,46 @@ struct Composer: View {
     }
 
     private var canSend: Bool {
-        guard !disabled, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        return work.hasClaudeControls || (store.slot(work.id).nativeChatReady && !mic.recording && !mic.working && !uploading)
+        guard !disabled, !uploading, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        if work.hasClaudeControls { return true }
+        if mic.recording || mic.working { return false }
+        return queueingOffline ? work.canQueueOffline(text) : store.slot(work.id).nativeChatReady
+    }
+
+    private var canAttach: Bool { !disabled && !queueingOffline && !uploading }
+    private var isComposing: Bool { (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true }
+
+    private var sendLabel: String {
+        if queueingOffline { return "Queue message" }
+        if work.nativeChatSource != nil && !SlashMenu.isSlashCommand(text) {
+            let active = store.slot(work.id).nativeInteraction.snapshot.map { $0.state == "working" }
+                ?? store.thread(work.id).showsWorking(for: work)
+            if active { return "Send follow-up" }
+        }
+        return "Send message"
+    }
+
+    private var deliveryLabel: String? {
+        let slot = store.slot(work.id)
+        switch slot.nativeDelivery {
+        case .sent: return slot.outbox.isEmpty ? "Message sent" : nil
+        case .command: return "Command sent"
+        case nil: return nil
+        }
     }
 
     /// What the agent is doing, beside the send button.
     private var agentLine: String {
         if asleep != nil { return store.isWaking(work) ? "Waking" : "Asleep" }
+        if queueingOffline { return "Queues while offline" }
         if work.isOffline { return "Offline" }
         if !work.hasClaudeControls {
             if nativeSend == .sending { return "Sending…" }
             if let interaction = store.slot(work.id).nativeInteraction.snapshot,
                let label = NativeInteractionCard.label(for: interaction.state) {
+                if interaction.state == "failed" && store.thread(work.id).items.last?.text == "Turn interrupted" {
+                    return "Turn stopped"
+                }
                 if interaction.state == "working", store.thread(work.id).items.last?.calls?.contains(where: \.isRunning) == true {
                     return "Running tools"
                 }
@@ -378,13 +491,18 @@ struct Composer: View {
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = Attachments.types
         guard panel.runModal() == .OK else { return }
-        let urls = panel.urls
-        Task { upload(await Attachments.load(urls)) }
+        upload(.files(panel.urls))
     }
 
     private func submit() {
-        guard canSend else { return }
+        guard canSend, !isComposing else { return }
         if !work.hasClaudeControls {
+            if !SlashMenu.skills(for: text, in: store.slashCommands(for: work)).isEmpty {
+                menuClosedFor = nil
+                menuIndex = 0
+                showingSkills = true
+                return
+            }
             draftWrite?.cancel()
             draftWrite = nil
             store.sendNative(text, to: work)
@@ -403,6 +521,10 @@ struct Composer: View {
         store.drafts.clear(work.id)
     }
 
+    private func openTerminal() {
+        (injectedPane ?? store.main).setTerminal(true, for: work)
+    }
+
     private func keepDraftSoon() {
         draftWrite?.cancel()
         let drafts = store.drafts, id = work.id, t = text
@@ -419,22 +541,58 @@ struct Composer: View {
         store.drafts.set(work.id, text)
     }
 
-    private func interrupt() {
-        guard !work.isOffline else { return }
+    private var nativeStopTarget: StopTarget? {
+        guard !work.isOffline, let source = work.nativeChatSource,
+              let reply = store.slot(work.id).nativeInteraction.snapshot?.interruptReply else { return nil }
+        return .native(source, reply)
+    }
+
+    @discardableResult
+    private func stopTurn(_ target: StopTarget? = nil) -> Bool {
+        guard !work.isOffline else { return false }
+        guard let target = target ?? (work.hasClaudeControls ? .claude : nativeStopTarget) else { return false }
         if interruptConfirmed {
-            store.interrupt(work.id)
+            performStop(target)
         } else {
-            askInterrupt = true
+            stopConfirmation = target
+        }
+        return true
+    }
+
+    private func performStop(_ target: StopTarget) {
+        switch target {
+        case .claude:
+            guard store.work(work.id)?.hasClaudeControls == true else { return }
+            store.interrupt(work.id)
+        case .native(let source, let reply):
+            guard store.work(work.id)?.nativeChatSource == source else { return }
+            let monitor = store.slot(work.id).nativeInteraction
+            Task { await monitor.answer(reply, workID: work.id, client: store.client) }
         }
     }
 
-    private func upload(_ files: [(name: String, data: Data)]) {
-        guard !files.isEmpty, !disabled else { return }
+    private func upload(_ pasted: Attachments.Pasted?) {
+        guard canAttach else { return }
+        let pending = attachmentsToRetry
+        attachmentsToRetry = []
+        attachmentFailures = []
         uploading = true
         Task {
-            for (name, data) in files {
-                if let path = await store.attach(work.id, name: name, data: data) {
-                    text += (text.isEmpty || text.hasSuffix(" ") || text.hasSuffix("\n") ? "" : " ") + path + " "
+            let batch = if let pasted { await Attachments.read(pasted) } else { Attachments.Batch(files: pending) }
+            attachmentFailures = batch.errors
+            for (name, data) in batch.files {
+                do {
+                    let path = try await store.attach(work.id, name: name, data: data)
+                    let reference = path.contains(where: \.isWhitespace) ? "`\(path)`" : path
+                    text += (text.isEmpty || text.hasSuffix(" ") || text.hasSuffix("\n") ? "" : " ") + reference + " "
+                    store.drafts.set(work.id, text)
+                } catch {
+                    if let status = (error as? DaemonError)?.status, (400..<500).contains(status), status != 408 {
+                        attachmentFailures.append("Couldn’t attach \(name). \(error.localizedDescription)")
+                    } else {
+                        attachmentFailures.append("Couldn’t confirm the upload of \(name). Check the work’s attachments before retrying.")
+                        attachmentsToRetry.append((name, data))
+                    }
                 }
             }
             uploading = false

@@ -232,3 +232,18 @@ func TestManagedAgentIsCheckedAndSaved(t *testing.T) {
 		})
 	}
 }
+
+func TestSetupPreservesInvalidSettings(t *testing.T) {
+	home := t.TempDir()
+	path := ConfigPath(home)
+	const bad = "workdir: ["
+	if err := os.WriteFile(path, []byte(bad), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(Options{Home: home, CodeFolder: filepath.Join(home, "code"), In: strings.NewReader(""), Out: io.Discard}); err == nil {
+		t.Fatal("setup overwrote unreadable settings")
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != bad {
+		t.Fatal("previous settings lost", err)
+	}
+}

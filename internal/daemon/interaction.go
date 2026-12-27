@@ -41,8 +41,8 @@ type interactionReply struct {
 	Text   string `json:"text,omitempty"`
 }
 type liveFrame struct {
-	pane, owner, screen string
-	ready, canSend      bool
+	pane, owner, screen           string
+	ready, canSend, interruptible bool
 }
 
 func (s *Server) liveFrame(w api.Work) (liveFrame, error) {
@@ -59,10 +59,14 @@ func (s *Server) liveFrame(w api.Work) (liveFrame, error) {
 	fr := liveFrame{pane: pane, owner: strings.Join(f[:3], " ") + "/" + w.AgentSessionID, screen: chat.Strip(raw)}
 	fr.ready = f[4] == "2" && nativeAdapters[w.Agent].ready(raw)
 	fr.canSend = fr.ready
+	if w.Agent == "muse" && f[4] == "2" {
+		fr.interruptible = muse.InterruptReadyANSI(raw)
+	}
 	if w.Agent == "codex" && f[4] == "2" {
 		var row int
 		if _, err := fmt.Sscan(f[5], &row); err == nil {
 			fr.canSend = codex.MessageReadyANSI(raw, row)
+			fr.interruptible = codex.InterruptReadyANSI(raw, row)
 		}
 	}
 	return fr, nil
@@ -114,6 +118,14 @@ func (s *Server) interactionHandler(rw http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// Observing a call is evidence that the guard ran. Silence may also
+	// mean no guarded operation has happened, especially after restart.
+	if w.OfflineQueueKey != "" && !w.Plain {
+		p.GuardStatus = "unverified"
+		if launch, ok := s.guardSeen.Load(w.ID); ok && launch == w.OfflineQueueKey {
+			p.GuardStatus = "observed"
+		}
+	}
 	reply(rw, http.StatusOK, p, err)
 }
 
@@ -155,6 +167,7 @@ func (s *Server) currentPanel(w api.Work, l *chatLog) (livePanel, liveFrame, err
 		p.State = "connecting"
 	}
 	var inquiry api.ChatItem
+	var turnID string
 	if w.AgentSessionID != "" {
 		l.mu.Lock()
 		if l.native == nil {
@@ -162,18 +175,27 @@ func (s *Server) currentPanel(w api.Work, l *chatLog) (livePanel, liveFrame, err
 		}
 		if s.readNative(w, l) == nil && l.native.session == w.AgentSessionID {
 			items := l.native.items
+			p.Status = l.native.contextStatus
 			if l.native.turn.Working {
 				p.State = "working"
+				if f.interruptible {
+					for i := len(items) - 1; i >= 0; i-- {
+						if items[i].Kind == api.ChatUser {
+							turnID = items[i].ID
+							break
+						}
+					}
+				}
 			} else if len(items) > 0 {
 				it := items[len(items)-1]
 				if it.Kind == api.ChatAssistant {
 					p.State = "done"
-				} else if it.Kind == api.ChatNote && it.Text == "Turn interrupted" {
+				} else if it.Kind == api.ChatNote && (it.Text == "Turn interrupted" || strings.HasPrefix(it.Text, "Turn failed.")) {
 					p.State = "failed"
 				}
 			}
 			for i := len(items) - 1; i >= 0; i-- {
-				if items[i].Kind == api.ChatUser || items[i].Text == "Turn interrupted" {
+				if items[i].Kind == api.ChatUser || (items[i].Kind == api.ChatNote && (items[i].Text == "Turn interrupted" || strings.HasPrefix(items[i].Text, "Turn failed."))) {
 					break
 				}
 				if len(items[i].Inquiries) > 0 {
@@ -194,7 +216,7 @@ func (s *Server) currentPanel(w api.Work, l *chatLog) (livePanel, liveFrame, err
 		p.State = "working"
 	}
 	if strings.Contains(tail, "? for shortcuts") && strings.Contains(tail, "Plan mode") {
-		p.Status = "Plan mode"
+		p.Status = strings.Trim(p.Status+" · Plan mode", " ·")
 	}
 	if strings.Contains(tail, "warning") && strings.Contains(tail, "f2 to view") {
 		p.Status = strings.Trim(p.Status+" · Warnings available", " ·")
@@ -223,6 +245,10 @@ func (s *Server) currentPanel(w api.Work, l *chatLog) (livePanel, liveFrame, err
 			p.add("jobs", "View background terminals", "/ps")
 			p.add("stop-jobs", "Stop all background terminals", "/stop")
 		}
+	}
+	if turnID != "" && p.State == "working" {
+		p.identity = turnID
+		p.add("interrupt", "Stop turn", "Escape")
 	}
 	if st.command != nil {
 		if time.Since(st.command.at) > 3*time.Minute {
@@ -298,6 +324,16 @@ func (s *Server) performInteraction(w api.Work, st *interactionState, f liveFram
 	var choice liveChoice
 	if i >= 0 {
 		choice = p.Actions[i]
+	}
+	if r.Action == "interrupt" {
+		// Re-read both transcript and terminal after processing the click.
+		// The same pane can already be running the next turn.
+		latest, frame, err := s.currentPanel(w, s.chatLog(w.ID))
+		if err != nil || !frame.interruptible || frame.owner != f.owner || p.identity == "" || latest.Seen != r.Seen || latest.identity != p.identity {
+			return stalePanel()
+		}
+		_, err = s.Tmux.Run("send-keys", "-t", f.pane, "Escape")
+		return err
 	}
 	if r.Action == "dismiss" {
 		if p.Kind == "question" {
@@ -495,6 +531,21 @@ func (c *commandCapture) update(screen string) {
 	}
 	// These commands have a fixed output heading. A ticking time or a
 	// new status box can change every preceding line of a small pane.
+	if c.name == "/mcp" {
+		if n > 0 || len(c.before) == 0 {
+			c.result = mcpSummary(lines[n:])
+		} else {
+			// An unmatched full redraw may be prior history. Do not display
+			// anything unless the command output heading is new.
+			for i, l := range lines {
+				if (l == "🔌  MCP Tools" || strings.Trim(l, "│ ") == "MCP TOOLS") && !slices.Contains(c.before, hashes[i]) {
+					c.result = mcpSummary(lines[i:])
+					break
+				}
+			}
+		}
+		return
+	}
 	if c.name == "/ps" {
 		for i := len(lines) - 2; i >= 0; i-- {
 			if lines[i] != "/ps" || lines[i+1] != "Background terminals" {

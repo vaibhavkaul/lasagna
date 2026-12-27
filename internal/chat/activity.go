@@ -58,6 +58,9 @@ func ActivityText(raw string) string {
 		line = activityURL.ReplaceAllStringFunc(line, func(rawURL string) string {
 			links := ActivityLinks(rawURL)
 			if len(links) == 0 {
+				if u, _ := LocalPreviewURL(rawURL); u != nil && !activityPrivate.MatchString(u.Path) && !opaqueValue.MatchString(u.Path) {
+					return u.String()
+				}
 				return "[link omitted]"
 			}
 			return links[0]
@@ -201,6 +204,28 @@ func ActivityLinks(rawLinks ...string) []string {
 		}
 	}
 	return links
+}
+
+// LocalPreviewURL accepts only a literal loopback HTTP development address.
+// Authentication material in URL queries or fragments is omitted.
+func LocalPreviewURL(raw string) (*url.URL, int) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "http" || u.User != nil || u.Opaque != "" || len(raw) > 4096 ||
+		strings.IndexFunc(u.Path, unicode.IsControl) >= 0 || strings.HasPrefix(u.Path, "//") ||
+		strings.Contains(u.Path, "\\") {
+		return nil, 0
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port < 1024 || port > 65535 {
+		return nil, 0
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "localhost", "127.0.0.1", "::1":
+		u.RawQuery, u.Fragment, u.RawFragment, u.ForceQuery = "", "", "", false
+		return u, port
+	default:
+		return nil, 0
+	}
 }
 
 // ActivityParameters shows small, recognizable argument fields. Other

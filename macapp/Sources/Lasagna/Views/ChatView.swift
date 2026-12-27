@@ -78,6 +78,7 @@ struct WorkView: View {
         .frame(maxWidth: .infinity)
         .background(Palette.canvas)
         .onChange(of: work.nativeChatSource) { loadNativeChat() }
+        .onChange(of: work.isOffline) { loadNativeChat() }
         .alert("Start a fresh conversation?", isPresented: Binding(
             get: { freshWorkID != nil }, set: { if !$0 { freshWorkID = nil } }
         ), presenting: freshWorkID) { id in
@@ -374,7 +375,7 @@ struct ChatView: View {
     /// Rows shown at first, and added each time the top is reached: the
     /// daemon's page size.
     static let window = 200
-    private static let terminalHint = "Open Terminal to check sign-in, workspace trust, or the agent’s screen."
+    private static let terminalHint = "Open Terminal to sign in or review workspace and hook prompts. Return to Chat when the agent is ready."
 
     var body: some View {
         let _ = RenderCount.hit("ChatView")
@@ -445,6 +446,10 @@ struct ChatView: View {
                                 waitingForConversationNote
                                     .frame(maxWidth: .infinity)
                             }
+                        } else if !loaded && work.isOffline && store.asleepMachine(for: work) == nil {
+                            EmptyNote(symbol: "wifi.slash", title: "Machine offline",
+                                      detail: "The conversation will load when the machine reconnects.")
+                                .frame(maxWidth: .infinity)
                         } else if !loaded && !hasInteraction {
                             VStack(spacing: 10) {
                                 ProgressView().controlSize(.small)

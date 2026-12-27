@@ -14,9 +14,11 @@ struct SlashMenuList: View {
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { i, c in
-                        SlashMenuRow(command: c, on: i == selected)
+                        Button { choose(c) } label: { SlashMenuRow(command: c, on: i == selected) }
+                            .buttonStyle(.plain)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityAddTraits(i == selected ? .isSelected : [])
                             .id(c.id)
-                            .onTapGesture { choose(c) }
                     }
                 }
                 .padding(6)
@@ -39,7 +41,7 @@ struct SlashMenuRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text("/" + command.name)
+            Text(command.token)
                 .font(.ui(size: 13, weight: .semibold, design: .monospaced))
                 .foregroundStyle(Palette.text)
                 .lineLimit(1)

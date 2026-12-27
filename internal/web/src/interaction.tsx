@@ -1,6 +1,7 @@
 import { h } from 'preact';
-import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { api, HttpError, wpath } from './common';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { api, composing, HttpError, wpath } from './common';
+import { LocalLinks } from './chat-content';
 
 const labels = {
   idle: 'Idle',
@@ -21,6 +22,7 @@ type Interaction = {
   input?: string;
   background?: string;
   status?: string;
+  guard_status?: 'observed' | 'unverified';
 };
 
 type Screen = {
@@ -28,6 +30,7 @@ type Screen = {
   data?: Interaction;
   busy?: boolean;
   error?: string;
+  readError?: string;
   unavailable?: boolean;
 };
 
@@ -56,12 +59,13 @@ export function useNativeInteraction(id: string | undefined, session: string | u
     let busy = false;
     let unavailable = false;
     let error: string | undefined;
+    let readError: string | undefined;
     let refreshRequested = false;
     const publish = () => {
-      const next = JSON.stringify([current, busy, error, unavailable]);
+      const next = JSON.stringify([current, busy, error, readError, unavailable]);
       if (next === last) return;
       last = next;
-      setScreen({ scope, data: current, busy, error, unavailable });
+      setScreen({ scope, data: current, busy, error, readError, unavailable });
     };
     publish();
 
@@ -73,11 +77,12 @@ export function useNativeInteraction(id: string | undefined, session: string | u
       reading = read;
       try {
         const data = snapshot(await api(path, { signal: read.signal }));
-        if (!read.signal.aborted) { current = data; unavailable = !data; publish(); }
+        if (!read.signal.aborted) { current = data; unavailable = !data; readError = undefined; publish(); }
       } catch (e) {
         if (!read.signal.aborted) {
           current = undefined;
           unavailable = e instanceof HttpError && [404, 405, 501].includes(e.status);
+          readError = unavailable ? undefined : e instanceof Error ? e.message : 'Could not read the agent state.';
           publish();
         }
       } finally {
@@ -110,7 +115,9 @@ export function useNativeInteraction(id: string | undefined, session: string | u
         } catch (e) {
           if (!(e instanceof HttpError && e.status === 400)) current = undefined;
           error = e instanceof HttpError && [409, 410, 412].includes(e.status)
-            ? 'This prompt changed or expired. Review the current prompt before responding.'
+            ? action === 'interrupt'
+              ? 'The agent state changed. Check its current state before stopping it.'
+              : 'This prompt changed or expired. Review the current prompt before responding.'
             : e instanceof Error ? e.message : 'Could not respond to the agent.';
         } finally {
           if (!lifetime.signal.aborted) { busy = false; publish(); void poll(); }
@@ -145,33 +152,63 @@ function TextReply({ prompt, busy, onSend }: { prompt: string; busy?: boolean; o
   );
 }
 
-export function NativeInteractionPanel({ interaction, runningTools, onTerminal }: {
-  interaction: ReturnType<typeof useNativeInteraction>; runningTools: boolean; onTerminal: () => void;
+export function NativeInteractionPanel({ interaction, runningTools, shortcuts, loopback, onTerminal }: {
+  interaction: ReturnType<typeof useNativeInteraction>; runningTools: boolean; shortcuts: boolean; loopback: boolean; onTerminal: () => void;
 }) {
-  const { data, busy, error, unavailable, respond } = interaction;
-  if (!data && !error && !unavailable) return null;
-  const { state, title, body, background, status, seen, input, actions } = data || {};
-  const controls = seen && !!(actions?.length || input);
-  const fallback = unavailable || (state === 'waiting' && !controls);
+  const { data, busy, error, readError, unavailable, respond, refresh } = interaction;
+  const { state, title, body, background, status, seen, input, actions, guard_status } = data || {};
+  const canStop = state === 'working' && !!seen && actions?.some(a => a.key === 'interrupt');
+  const choices = actions?.filter(a => a.key !== 'interrupt');
+  const controls = seen && !!(choices?.length || input);
+  const fallback = unavailable || readError || (state === 'waiting' && !controls);
   const card = title || body || controls || background || fallback || error;
   const label = state === 'working' && runningTools ? 'Running tools' : state && labels[state];
+  const stop = useCallback(() => {
+    if (canStop && seen && !busy && window.confirm('Stop the current response?')) respond(seen, 'interrupt');
+  }, [canStop, seen, busy, respond]);
+  useEffect(() => {
+    if (!shortcuts || !canStop || busy) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || composing(event) ||
+        document.querySelector('[role="dialog"], .menu, .pop')) return;
+      event.preventDefault();
+      stop();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [shortcuts, canStop, busy, stop]);
+  if (!data && !error && !readError && !unavailable) return null;
   return (
     <section class={'interaction' + (card ? ' surface' : '')} aria-label="Agent interaction">
-      {(label || status) && <div class="interaction-state" role="status" data-state={state}>
-        {(state === 'working' || state === 'connecting') && <span class="spin" aria-hidden="true" />}
-        {label && <span class="interaction-state-label">{label}</span>}
-        {status && <span class="muted">{status}</span>}
+      {(label || status || canStop) && <div class="interaction-head">
+        <div class="interaction-state" role="status" data-state={state}>
+          {(state === 'working' || state === 'connecting') && <span class="spin" aria-hidden="true" />}
+          {label && <span class="interaction-state-label">{label}</span>}
+          {status && <span class="muted">{status}</span>}
+        </div>
+        {canStop && <button type="button" class="btn quiet c-danger" disabled={busy} title="Stop response (Esc)" onClick={stop}>Stop</button>}
       </div>}
       {title && <div class="interaction-title">{title}</div>}
-      {body && <pre class="interaction-body">{body}</pre>}
+      {body && <pre class="interaction-body"><LocalLinks text={body} loopback={loopback} /></pre>}
       {background && <div class="interaction-background">{background}</div>}
       {error && <div class="small c-danger" role="alert">{error}</div>}
-      {seen && !!actions?.length && <div class="interaction-actions">
-        {actions.map(a => <button type="button" class="btn" key={a.key} disabled={busy}
+      {readError && <div class="small c-danger" role="status">{readError}</div>}
+      {seen && !!choices?.length && <div class="interaction-actions">
+        {choices.map(a => <button type="button" class="btn" key={a.key} disabled={busy}
           aria-pressed={a.selected} onClick={() => respond(seen, a.key)}>{a.label}</button>)}
       </div>}
       {seen && input && <TextReply key={seen} prompt={input} busy={busy} onSend={(text) => respond(seen, 'text', text)} />}
-      {fallback && <div class="interaction-actions"><button type="button" class="btn quiet" onClick={onTerminal}>Open Terminal</button></div>}
+      {fallback && <div class="interaction-actions">
+        {readError && <button type="button" class="btn" onClick={refresh}>Retry connection</button>}
+        <button type="button" class="btn quiet" onClick={onTerminal}>Open Terminal</button>
+      </div>}
+      {guard_status && <details class="interaction-guard">
+        <summary>{guard_status === 'observed' ? 'Repository hook seen' : 'Repository hook not yet verified'}</summary>
+        <p>{guard_status === 'observed'
+          ? 'Lasagna saw the repository hook run during this session.'
+          : 'Lasagna has yet to see the repository hook run during this session. Review any hook prompt in Terminal. Some hook changes take effect on the next launch.'}</p>
+        {guard_status === 'unverified' && !fallback && <button type="button" class="btn quiet" onClick={onTerminal}>Open Terminal</button>}
+      </details>}
     </section>
   );
 }

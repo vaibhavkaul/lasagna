@@ -157,3 +157,41 @@ func TestInteractionRefreshAfterRedraw(t *testing.T) {
 		}
 	}
 }
+
+func TestHelpHooksAndMultiSelect(t *testing.T) {
+	for _, tc := range []struct{ agent, screen, keys string }{
+		{"codex", "old history\nHooks\nLifecycle hooks from config and enabled plugins.\n⚠ 3 hooks need review before they can run.\nEvent    Installed   Active   Review  Description\nUserPromptSubmit    1  0  1   Prompt\n↓\nt trust all · enter review · esc close", "up down close"},
+		{"muse", "old history\n[General]  Commands  Custom commands\nFor CLI options: muse --help\nEsc to close", "left right close"},
+	} {
+		p, ok := parseLiveDialog(tc.agent, tc.screen)
+		var keys []string
+		for _, a := range p.Actions {
+			keys = append(keys, a.Key)
+		}
+		if !ok || p.Kind != "command" || strings.Contains(p.Body, "old history") || strings.Join(keys, " ") != tc.keys {
+			t.Fatal(p)
+		}
+	}
+	for hint, allowed := range map[string]bool{"Space to toggle": true, "Workspace settings": false} {
+		p, ok := parseLiveDialog("codex", strings.Replace(codexQuestion, "tab to add notes", hint, 1))
+		got := false
+		for _, a := range p.Actions {
+			got = got || a.Key == "toggle"
+		}
+		if !ok || got != allowed {
+			t.Fatal(hint, p)
+		}
+	}
+}
+func TestOnlyMCPStatusIsVisible(t *testing.T) {
+	for screen, want := range map[string]string{
+		"/mcp\n🔌  MCP Tools\n• lasagna: connected (16 tools)\n• unknown: secret output\n› Ask anything":           "lasagna · connected",
+		"│  MCP TOOLS  │\n│  SERVER     \"lasagna\"   │\n│  STATUS    failed │\n│ ERROR private credentials │\n❯": "lasagna · failed",
+	} {
+		c := commandCapture{name: "/mcp", at: time.Now()}
+		c.update(screen)
+		if c.result != want {
+			t.Fatalf("got %q, want %q", c.result, want)
+		}
+	}
+}

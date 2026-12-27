@@ -79,8 +79,12 @@ final class NativeInteractionMonitor {
     }
 
     func answer(_ reply: NativeInteraction.Reply, workID: String, client: DaemonClient) async {
-        guard !observers.isEmpty, !submitting,
-              snapshot?.reply(action: reply.action, text: reply.text) == reply else { return }
+        guard !observers.isEmpty, !submitting else { return }
+        let stopping = reply.action == NativeInteraction.interruptAction
+        guard snapshot?.reply(action: reply.action, text: reply.text) == reply else {
+            if stopping { error = "The active turn changed. Review the current turn before stopping it." }
+            return
+        }
         submitting = true
         error = nil
         fetchVersion &+= 1
@@ -94,7 +98,11 @@ final class NativeInteractionMonitor {
         } catch {
             guard !observers.isEmpty else { return }
             let status = (error as? DaemonError)?.status
-            if status == 409 || status == 410 {
+            if stopping {
+                self.error = (status == 409 || status == 410)
+                    ? "The active turn changed. Review the current turn before stopping it."
+                    : "Couldn’t confirm that the turn stopped. Check the current agent status."
+            } else if status == 409 || status == 410 {
                 self.error = "The prompt changed. Review the current prompt before answering."
             } else {
                 self.error = "Couldn’t confirm the reply. Check the current prompt before answering again."

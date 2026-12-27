@@ -70,6 +70,7 @@ type nodeConn struct {
 	mu       sync.Mutex
 	seq      int
 	pending  map[string]chan api.NodeMsg
+	previews int // loopback previews tied to this connection
 	// streams are the terminal streams open on the node, by stream id.
 	streams map[string]chan api.TermMsg
 	// done closes when the connection ends.
@@ -484,6 +485,10 @@ func (s *Server) Call(ctx context.Context, nodeID, method string, body any) (jso
 	if nc == nil {
 		return nil, ErrNodeOffline
 	}
+	return nc.call(ctx, method, body)
+}
+
+func (nc *nodeConn) call(ctx context.Context, method string, body any) (json.RawMessage, error) {
 	var raw json.RawMessage
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -513,6 +518,8 @@ func (s *Server) Call(ctx context.Context, nodeID, method string, body any) (jso
 			return nil, errors.New(m.Error)
 		}
 		return m.Body, nil
+	case <-nc.done:
+		return nil, ErrNodeOffline
 	case <-ctx.Done():
 		nc.mu.Lock()
 		delete(nc.pending, id)

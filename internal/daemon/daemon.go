@@ -39,10 +39,11 @@ import (
 
 // Server is one node's daemon.
 type Server struct {
-	activity sync.Map // work ID -> display-only terminal activity
-	Tmux     tmux.Tmux
-	Token    string
-	Store    *store.Store
+	guardSeen sync.Map // work ID -> launch key of the last observed native repository guard
+	activity  sync.Map // work ID -> display-only terminal activity
+	Tmux      tmux.Tmux
+	Token     string
+	Store     *store.Store
 	// StateDir holds the works, the config and the generated Claude settings.
 	StateDir string
 	// Exe is the lasagna binary Claude's hooks run (`<Exe> hook <event>`).
@@ -242,12 +243,14 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("POST /works/{id}/resume", guard(s.remoteOr(answerWork, s.resumeHandler)))
 	mux.HandleFunc("POST /works/{id}/attachments", guard(s.remoteOr(answerRaw, s.attachmentHandler)))
 	mux.HandleFunc("GET /works/{id}/attachments/{n}", guard(s.remoteOr(answerRaw, s.attachmentFileHandler)))
+	mux.HandleFunc("GET /works/{id}/artifacts/{artifact}", guard(s.remoteOr(answerArtifact, s.artifactFileHandler)))
 	mux.HandleFunc("POST /works/{id}/links", guard(s.remoteOr(answerWork, s.addLinkHandler)))
 	mux.HandleFunc("POST /works/{id}/linked-prs", guard(s.remoteOr(answerWork, s.linkPRHandler)))
 	mux.HandleFunc("DELETE /works/{id}/linked-prs", guard(s.remoteOr(answerWork, s.unlinkPRHandler)))
 	mux.HandleFunc("DELETE /works/{id}/links/{n}", guard(s.remoteOr(answerWork, s.deleteLinkHandler)))
 	mux.HandleFunc("PATCH /works/{id}/links/{n}", guard(s.remoteOr(answerWork, s.renameLinkHandler)))
-	mux.HandleFunc("GET /works/{id}/servers", guard(s.remoteOr(answerRaw, s.serversHandler)))
+	mux.HandleFunc("GET /works/{id}/servers", guard(s.remoteOr(answerServers, s.serversHandler)))
+	mux.HandleFunc("POST /works/{id}/preview", guard(s.previewHandler))
 	mux.HandleFunc("POST /works/{id}/servers", guard(s.remoteOr(answerRaw, s.addServerHandler)))
 	mux.HandleFunc("DELETE /works/{id}/servers", guard(s.remoteOr(answerRaw, s.removeServerHandler)))
 	mux.HandleFunc("POST /hooks", guard(s.hookHandler))
@@ -388,6 +391,18 @@ func (s *Server) watchPanes(retry map[string]time.Time) {
 // Watch marks works whose tmux session has gone as ended, and runs until
 // ctx ends.
 func (s *Server) Watch(ctx context.Context) {
+	go func() {
+		t := time.NewTicker(750 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				s.forwardHeld(ctx)
+			}
+		}
+	}()
 	t := time.NewTicker(2 * time.Second)
 	defer t.Stop()
 	retry := make(map[string]time.Time)
@@ -423,6 +438,7 @@ func (s *Server) config() setup.Config {
 // are answered no, its pair's timers and its plan rounds stop) and the
 // clients drop it.
 func (s *Server) forgetWork(id string) {
+	s.guardSeen.Delete(id)
 	s.activity.Delete(id)
 	s.dropApprovals(id)
 	s.forgetPair(id)

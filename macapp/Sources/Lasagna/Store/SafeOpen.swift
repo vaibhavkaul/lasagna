@@ -147,8 +147,63 @@ enum SafeURL {
         web(url.absoluteString) == nil ? .discarded : .systemAction
     }
 
+    static func isLoopback(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        return ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)
+    }
+
+    static func preview(_ link: String) -> URL? {
+        guard let url = web(link), url.scheme?.lowercased() == "http", isLoopback(url),
+              url.user == nil, url.password == nil, let port = url.port, (1024...65535).contains(port) else { return nil }
+        return url
+    }
+
+    private static let urlPattern = try! NSRegularExpression(pattern: #"(?i)https?://[^\s<>"'`]+"#)
+
+    /// Link preview addresses in otherwise plain tool output.
+    static func linkPreviews(in text: String) -> AttributedString {
+        var result = AttributedString()
+        var start = text.startIndex
+        for match in urlPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let range = Range(match.range, in: text) else { continue }
+            let raw = text[range]
+            var end = raw.endIndex
+            while end > raw.startIndex, ".,;:)]}".contains(raw[raw.index(before: end)]) {
+                end = raw.index(before: end)
+            }
+            let token = String(text[range.lowerBound..<end])
+            guard let url = preview(token) else { continue }
+            result.append(AttributedString(String(text[start..<range.lowerBound])))
+            var linked = AttributedString(token)
+            linked.link = url
+            result.append(linked)
+            start = end
+        }
+        result.append(AttributedString(String(text[start...])))
+        return result
+    }
+
     /// Opens the link in the browser if it's a web page; otherwise nothing.
     @MainActor static func open(_ link: String) {
         if let u = web(link) { NSWorkspace.shared.open(u) }
+    }
+}
+
+extension AppStore {
+    func chatOpenURL(_ workID: String) -> OpenURLAction {
+        OpenURLAction { url in
+            guard let web = SafeURL.web(url.absoluteString), web.user == nil, web.password == nil else { return .discarded }
+            guard SafeURL.isLoopback(web) else { return .systemAction }
+            guard let target = SafeURL.preview(web.absoluteString) else { return .discarded }
+            Task {
+                do {
+                    let preview = try await self.client.chatPreview(workID, url: target)
+                    NSWorkspace.shared.open(preview)
+                } catch {
+                    self.error = "Couldn’t open this preview. \(error.localizedDescription)"
+                }
+            }
+            return .handled
+        }
     }
 }

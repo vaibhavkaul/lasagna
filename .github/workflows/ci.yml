@@ -52,6 +52,13 @@ jobs:
       - name: Web type check
         run: npx --yes -p typescript@5 tsc -p internal/web --noEmit
 
+      - name: Browser regression tests
+        run: |
+          npm install --prefix "$RUNNER_TEMP/lasagna-web" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
+          export NODE_PATH="$RUNNER_TEMP/lasagna-web/node_modules"
+          node scripts/web-navigation.cjs
+          node scripts/web-chat-acceptance.cjs
+
       - name: Test
         run: go test ./...
 

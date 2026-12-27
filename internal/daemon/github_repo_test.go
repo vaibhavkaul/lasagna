@@ -8,7 +8,7 @@ import (
 func TestGitHubForWork(t *testing.T) {
 	const pr = "https://github.com/Acme/quiz/pull/1/changes?tab=diff#file"
 	for _, tt := range []struct{ input, summary, linked, pull string }{
-		{pr, "", "", "1"}, {"quiz", "take over " + pr, "", "1"}, {"quiz", "", pr, "1"},
+		{pr, "", "", "1"}, {"quiz", "See [the PR](" + pr + ")", "", "1"}, {"quiz", "take over " + pr, "", "1"}, {"quiz", "", pr, "1"},
 		{"https://github.com/Acme/quiz.git", "", "", ""},
 	} {
 		got, err := githubForWork(api.Work{Summary: tt.summary, LinkedPRs: []api.PR{{URL: tt.linked}}}, tt.input)

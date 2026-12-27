@@ -5,15 +5,24 @@ import Foundation
 /// the daemon lists (GET /works), for pasting into a bug report when a work
 /// shows that shouldn't, or the other way round.
 enum WorkDiagnostics {
-    static func text(app: [Work], daemon: Result<[Work], Error>, connection: String, now: Date = Date()) -> String {
+    static func text(app: [Work], daemon: Result<[Work], Error>, connection: EventStream.State, now: Date = Date()) -> String {
+        let state = switch connection {
+        case .connecting: "connecting"
+        case .live: "live"
+        case .down: "down"
+        }
         var out = ["Lasagna work diagnostics, " + ISO8601DateFormatter().string(from: now),
-                   "Connection: " + connection, ""]
+                   "Connection: " + state, ""]
+        if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
+            out.insert("App version: " + version, at: 1)
+        }
         out.append("App (\(app.count)):")
         out += app.map(line)
         out.append("")
         switch daemon {
         case .failure(let e):
-            out.append("Daemon GET /works failed: " + e.localizedDescription)
+            let status = (e as? DaemonError)?.status
+            out.append("Daemon GET /works failed" + (status.map { " (HTTP \($0))" } ?? ""))
         case .success(let listed):
             out.append("Daemon GET /works (\(listed.count)):")
             out += listed.map(line)
@@ -34,10 +43,12 @@ enum WorkDiagnostics {
 
     private static func line(_ w: Work) -> String {
         var parts = ["  " + w.id, w.status]
-        if let n = w.node, !n.isEmpty { parts.append("node " + n) }
+        parts.append(["claude", "codex", "muse", "agy"].contains(w.agentID) ? w.agentID : "unknown agent")
+        parts.append(w.isRemote ? "remote" : "local")
         if w.offline == true { parts.append("offline") }
-        if let e = w.error, !e.isEmpty { parts.append("error: " + e) }
-        parts.append("\"" + w.summary + "\"")
+        if w.error.nonEmpty != nil { parts.append("launch error") }
+        if !w.hasClaudeControls { parts.append(w.hasSavedConversation ? "conversation linked" : "conversation unlinked") }
+        if w.canQueueOfflineNativeMessage { parts.append("offline queue enabled") }
         return parts.joined(separator: "  ")
     }
 }
@@ -47,7 +58,7 @@ extension AppStore {
     func copyDiagnostics() async {
         let daemon: Result<[Work], Error>
         do { daemon = .success(try await client.works()) } catch { daemon = .failure(error) }
-        let text = WorkDiagnostics.text(app: state.works, daemon: daemon, connection: "\(connection)")
+        let text = WorkDiagnostics.text(app: state.works, daemon: daemon, connection: connection)
         Pasteboard.copy(text)
         notice = "Copied work diagnostics to the clipboard."
     }

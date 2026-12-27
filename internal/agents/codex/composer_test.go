@@ -17,6 +17,9 @@ func TestBorderlessComposer(t *testing.T) {
 		t.Fatal("composer accepted input with the cursor on the wrong row")
 	}
 	working := "• Working (1s • esc to interrupt)\n" + screen
+	if InterruptReadyANSI(screen, 2) || !InterruptReadyANSI(working, 3) || InterruptReadyANSI(working, 2) || InterruptReadyANSI(strings.Replace(working, "Ask Codex", "Draft", 1), 3) {
+		t.Fatal("interrupt must require an active turn and empty composer")
+	}
 	if ChatReadyANSI(working) || !MessageReadyANSI(working, 3) {
 		t.Fatal("working composer should permit follow-ups only")
 	}

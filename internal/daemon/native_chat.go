@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -51,6 +53,7 @@ func hasNativeChat(agent string) bool {
 // records. IDs are stable across daemon restarts and unique across sessions.
 type nativeLog struct {
 	session, path string
+	contextStatus string
 	retry         time.Time
 	file          os.FileInfo
 	offset        int64
@@ -133,6 +136,7 @@ func (l *nativeLog) read(a nativeAdapter, session string) ([]api.ChatItem, error
 	}
 	if replaced {
 		l.offset, l.items, l.turn, l.calls = 0, nil, api.NativeTurn{}, nil
+		l.contextStatus = ""
 		l.inputs = nil
 		l.background = nil
 		l.anchor = nativeLogAnchor{}
@@ -156,6 +160,14 @@ func (l *nativeLog) read(a nativeAdapter, session string) ([]api.ChatItem, error
 			return nil, err
 		}
 		items, working := a.line(line)
+		if bytes.Contains(line, []byte(`"token_count"`)) || bytes.Contains(line, []byte(`"context.usage"`)) {
+			l.recordUsage(line)
+		}
+		for _, item := range items {
+			if item.Kind == api.ChatNote && item.Text == "Context compacted" {
+				l.contextStatus = ""
+			}
+		}
 		if working != nil {
 			l.turn = api.NativeTurn{Session: session, Working: *working}
 			if !*working {
@@ -316,6 +328,9 @@ func (l *nativeLog) record(item api.ChatItem) int {
 			if call.Path == "" {
 				call.Path = start.Path
 			}
+			if call.ArtifactPath == "" {
+				call.ArtifactPath = start.ArtifactPath
+			}
 			if !start.Running && !reopening && !finishing {
 				call.Tool, call.Path = start.Tool, start.Path
 				if start.Summary != "" {
@@ -411,7 +426,7 @@ func (s *Server) readNative(w api.Work, l *chatLog) error {
 	if l.native.replaced || (!initial && len(changed) > 200) {
 		page := chat.Page(l.native.items, "", freshTail)
 		s.emit(api.Event{
-			Type: "chat", ID: w.ID, Items: page.Items, NativeTurn: status,
+			Type: "chat", ID: w.ID, Items: chatArtifacts(w, page.Items), NativeTurn: status,
 			NativeReset: &api.NativeReset{Session: w.AgentSessionID, Cursor: page.Cursor},
 		})
 		l.native.replaced = false
@@ -424,10 +439,10 @@ func (s *Server) readNative(w api.Work, l *chatLog) error {
 			changed = changed[len(changed)-freshTail:]
 		}
 		for len(changed) > freshTail {
-			s.emit(api.Event{Type: "chat", ID: w.ID, Items: changed[:freshTail], NativeTurn: status})
+			s.emit(api.Event{Type: "chat", ID: w.ID, Items: chatArtifacts(w, changed[:freshTail]), NativeTurn: status})
 			changed = changed[freshTail:]
 		}
-		s.emit(api.Event{Type: "chat", ID: w.ID, Items: changed, NativeTurn: status})
+		s.emit(api.Event{Type: "chat", ID: w.ID, Items: chatArtifacts(w, changed), NativeTurn: status})
 	}
 	return nil
 }
@@ -443,6 +458,7 @@ func (s *Server) nativePage(w api.Work, after string, limit int) (api.ChatPage, 
 		return api.ChatPage{}, conflict("Could not read this conversation. Open Terminal to continue.")
 	}
 	page := chat.Page(l.native.items, after, limit)
+	page.Items = chatArtifacts(w, page.Items)
 	if l.native.turn.Session != "" {
 		page.NativeTurn = new(l.native.turn)
 	}
@@ -453,6 +469,10 @@ var nativeSlash = regexp.MustCompile(`^/[a-zA-Z][a-zA-Z0-9_:-]*(\s|$)`)
 
 func isNativeCommand(text string) bool { return nativeSlash.MatchString(strings.TrimSpace(text)) }
 
+func hasInputControl(text string) bool {
+	return strings.IndexFunc(text, func(r rune) bool { return r < 32 && r != '\n' && r != '\t' || r == 127 }) >= 0
+}
+
 // Don't send text to an approval, login, or a draft already in the terminal.
 // Native TUIs get just one submit, never the Claude paste retry sequence.
 func (s *Server) nativeSend(w api.Work, req Send) (string, error) {
@@ -460,7 +480,7 @@ func (s *Server) nativeSend(w api.Work, req Send) (string, error) {
 	if !ok || !req.Enter || strings.TrimSpace(req.Text) == "" {
 		return "", badRequest("a native chat message needs a supported agent and text")
 	}
-	if strings.IndexFunc(req.Text, func(r rune) bool { return r < 32 && r != '\n' && r != '\t' || r == 127 }) >= 0 {
+	if hasInputControl(req.Text) {
 		return "", badRequest("unsupported control character in message")
 	}
 	s.changing.Lock()
@@ -558,4 +578,41 @@ func (s *Server) nativePrompt(pane string, a nativeAdapter) (string, error) {
 		return "", conflict("Open Terminal to finish setup, answer a prompt, or clear the input before sending.")
 	}
 	return chat.Strip(screen), nil
+}
+
+// Keep the current context gauge separate from transcript warnings. A token
+// count can arrive with every request, even well below the warning threshold.
+func (l *nativeLog) recordUsage(line []byte) {
+	var r struct {
+		Type        string
+		Record      string `json:"record_type"`
+		PayloadType string `json:"payload_type"`
+		Stream      struct{ Kind string }
+		Payload     struct {
+			Type, Kind string
+			Info       struct {
+				Limit int64 `json:"model_context_window"`
+				Last  struct {
+					Used int64 `json:"input_tokens"`
+				} `json:"last_token_usage"`
+			}
+			Record struct {
+				Used  int64 `json:"used_tokens"`
+				Limit int64 `json:"window_tokens"`
+			}
+		}
+	}
+	if json.Unmarshal(line, &r) != nil {
+		return
+	}
+	var used, limit int64
+	switch {
+	case r.Type == "event_msg" && r.Payload.Type == "token_count":
+		used, limit = r.Payload.Info.Last.Used, r.Payload.Info.Limit
+	case r.Record == "event" && r.Stream.Kind == "session" && r.PayloadType == "context.usage" && r.Payload.Kind == "context_usage":
+		used, limit = r.Payload.Record.Used, r.Payload.Record.Limit
+	}
+	if used > 0 && used <= limit && limit <= 1_000_000_000 {
+		l.contextStatus = fmt.Sprintf("Context · %d%% used", used*100/limit)
+	}
 }

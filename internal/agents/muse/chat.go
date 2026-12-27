@@ -218,7 +218,7 @@ func (r logRecord) chatEvent() (api.ChatItem, *bool) {
 		case "cancelled":
 			item.Kind, item.Text = api.ChatNote, "Turn interrupted"
 		case "failed":
-			item.Kind, item.Text = api.ChatNote, "Turn failed. Open Terminal for details."
+			item.Kind, item.Text = api.ChatNote, chat.TurnFailure(string(r.Payload))
 		}
 		return item, new(false)
 	case "assistant_message_committed":
@@ -402,4 +402,26 @@ func composerHeader(line string) bool {
 
 func composerRule(line string) bool {
 	return strings.HasPrefix(line, "──") && strings.Trim(line, "─") == ""
+}
+
+// InterruptReadyANSI requires a live progress footer and an empty composer.
+// Escape also dismisses menus and drafts, so a transcript flag alone is
+// insufficient to offer interruption.
+func InterruptReadyANSI(screen string) bool {
+	lines := strings.Split(strings.TrimRight(screen, "\r\n \t"), "\n")
+	if len(lines) < 5 {
+		return false
+	}
+	start := len(lines) - 4
+	for i := start - 1; i >= max(0, start-6); i-- {
+		line := strings.TrimSpace(chat.Strip(lines[i]))
+		if line == "" || strings.HasPrefix(line, "└") {
+			continue
+		}
+		if !strings.HasPrefix(line, "◆ ") || !strings.HasSuffix(line, "esc to interrupt)") {
+			return false
+		}
+		return ChatReadyANSI(strings.Join(lines[start:], "\n"))
+	}
+	return false
 }

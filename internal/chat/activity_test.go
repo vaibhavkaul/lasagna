@@ -46,6 +46,16 @@ func TestActivityURLsAndMCPFields(t *testing.T) {
 	}
 }
 
+func TestActivityKeepsCredentialFreeLocalPreviewAddresses(t *testing.T) {
+	got := ActivityText("Local: http://localhost:5173/docs?signature=hidden#state\n" +
+		"Other: http://user:pass@localhost:5173\nWrong port: http://127.0.0.1:22\n" +
+		"IPv6: http://[::1]:3000/")
+	want := "Local: http://localhost:5173/docs\nOther: [link omitted]\nWrong port: [link omitted]\nIPv6: http://[::1]:3000/"
+	if got != want {
+		t.Fatalf("development addresses = %q, want %q", got, want)
+	}
+}
+
 func TestActivityFilePreview(t *testing.T) {
 	if got := ActivityFilePreview("demo.txt", "HELLO_QA_123\n"); got != "+HELLO_QA_123" {
 		t.Fatal(got)

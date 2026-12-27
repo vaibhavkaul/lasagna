@@ -63,6 +63,7 @@ struct Work: Codable, Identifiable, Hashable {
     var agentSessionId: String?
     var activity: String?
     var nativeChat: Bool?
+    var offlineQueueKey: String?
 
     var isPinned: Bool { pinned ?? false }
     var isRemote: Bool { node != nil && node != "" }
@@ -75,6 +76,16 @@ struct Work: Codable, Identifiable, Hashable {
     }
     var isWaitingForCodexConversation: Bool {
         agentID == "codex" && nativeChatSource != nil && !hasSavedConversation
+    }
+    var canQueueOfflineNativeMessage: Bool {
+        isRemote && isOffline && nativeChatSource?.session != nil && offlineQueueKey.nonEmpty != nil
+    }
+
+    func canQueueOffline(_ text: String) -> Bool {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return canQueueOfflineNativeMessage && !body.isEmpty && !body.hasPrefix("/") && !SlashMenu.isCommand(body)
+            && body.range(of: #"\battachments/[0-9]+-"#, options: .regularExpression) == nil
+            && !(attachments ?? []).contains(where: { !$0.path.isEmpty && body.contains($0.path) })
     }
     var supportsChat: Bool { hasClaudeControls || nativeChatSource != nil }
     func showsTerminal(requested: Bool) -> Bool { !supportsChat || requested }
@@ -377,6 +388,7 @@ struct ChatItem: Codable, Hashable, Identifiable {
     var markdown: String?
     var tookMs: Int64?
     var calls: [ChatCall]?
+    var artifacts: [ChatArtifact]?
     var prompt: String?
     var options: [String]?
     var multi: Bool?
@@ -423,6 +435,7 @@ struct ChatCall: Codable, Hashable {
     var links: [String]?
     var exitCode: Int?
     var background: Bool?
+    var artifacts: [ChatArtifact]?
 
     var isRunning: Bool { running ?? false }
     var outcome: Outcome {
@@ -447,6 +460,23 @@ struct ChatCall: Codable, Hashable {
         return nil
     }
     var date: Date? { ChatItem.parse(at) }
+}
+
+struct ChatArtifact: Codable, Hashable, Identifiable {
+    static let maxBytes = 20 * 1024 * 1024
+    private static let previewTypes: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp"]
+
+    var id: String
+    var name: String
+    var contentType: String
+    var size: Int
+
+    var canFetch: Bool {
+        id.utf8.count == 32 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+            && (0...Self.maxBytes).contains(size)
+    }
+
+    var canPreview: Bool { canFetch && Self.previewTypes.contains(contentType) }
 }
 
 /// A subagent's run: its type and task, its latest calls (`more` came
@@ -477,6 +507,26 @@ struct ChatAgent: Codable, Hashable {
 }
 
 struct NativeInteraction: Decodable, Equatable {
+    static let interruptAction = "interrupt"
+
+    enum GuardStatus: Equatable {
+        case observed, unverified
+
+        var title: String {
+            switch self {
+            case .observed: "Repository hook seen"
+            case .unverified: "Repository hook unverified"
+            }
+        }
+
+        var detail: String {
+            switch self {
+            case .observed: "Lasagna observed the repository hook during this agent launch."
+            case .unverified: "Review any hook prompt in Terminal. A work started before the hook was installed may need to be resumed."
+            }
+        }
+    }
+
     struct Action: Decodable, Equatable, Identifiable {
         var key: String
         var label: String
@@ -499,14 +549,31 @@ struct NativeInteraction: Decodable, Equatable {
     var input: String?
     var background: String?
     var status: String?
+    var guardStatus: String?
+
+    var repositoryGuard: GuardStatus? {
+        switch guardStatus {
+        case "observed": .observed
+        case "unverified": .unverified
+        default: nil
+        }
+    }
+
+    var promptActions: [Action] { (actions ?? []).filter { $0.key != Self.interruptAction } }
+
+    var interruptReply: Reply? {
+        guard state == "working" else { return nil }
+        return reply(action: Self.interruptAction)
+    }
 
     var hasContent: Bool {
         kind.nonEmpty != nil || title.nonEmpty != nil || body.nonEmpty != nil
-            || status.nonEmpty != nil || background.nonEmpty != nil || input.nonEmpty != nil || actions?.isEmpty == false
+            || status.nonEmpty != nil || background.nonEmpty != nil || input.nonEmpty != nil || !promptActions.isEmpty
     }
 
     func reply(action: String, text: String? = nil) -> Reply? {
         guard let seen = seen.nonEmpty else { return nil }
+        if action == Self.interruptAction, state != "working" { return nil }
         if let text {
             let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard action == "text", input.nonEmpty != nil, !answer.isEmpty, answer.utf8.count <= 4096,
@@ -630,6 +697,10 @@ struct ChatPage: Codable {
     var items: [ChatItem]
     var cursor: String
     var nativeTurn: NativeTurn?
+}
+
+struct NativeOutboxPage: Decodable {
+    var outbox: [ChatPage.QueuedMessage]?
 }
 
 enum PromptKind {

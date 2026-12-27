@@ -187,6 +187,7 @@ func (s *Server) webRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http
 		writeJSON(w, http.StatusOK, map[string]string{"code": s.LoginCode()})
 	}))
 	mux.HandleFunc("POST /works/{id}/send", guard(s.remoteOr(answerRaw, s.sendHandler)))
+	mux.HandleFunc("GET /works/{id}/outbox", guard(s.heldHandler))
 	mux.HandleFunc("GET /works/{id}/outbox/{message}", guard(s.remoteOr(answerRaw, s.nativeOutboxHandler)))
 	mux.HandleFunc("DELETE /works/{id}/outbox/{message}", guard(s.remoteOr(answerRaw, s.nativeOutboxHandler)))
 	mux.HandleFunc("POST /works/{id}/keys", guard(s.remoteOr(answerRaw, s.keysHandler)))

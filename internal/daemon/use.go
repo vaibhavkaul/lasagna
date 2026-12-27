@@ -179,7 +179,10 @@ func (s *Server) SetUse(req api.SetUse) (api.Use, error) {
 // A code folder selected in settings must still exist. Users can create a new
 // folder by entering an explicit output override.
 func (s *Server) newOutputFolder(summary string) (string, error) {
-	cfg := s.config()
+	cfg, err := setup.Load(s.StateDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("could not read the configured output location: %w", err)
+	}
 	root := useOf(cfg).Folder
 	if cfg.Use.Folder == "" && useMode(cfg.Use.Mode) == api.UseDeveloper && cfg.Workdir != "" {
 		var err error

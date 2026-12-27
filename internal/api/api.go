@@ -35,6 +35,8 @@ type Work struct {
 	Agent string `json:"agent"`
 	// AgentSessionID is the lead agent's native conversation ID, when known.
 	AgentSessionID string `json:"agent_session_id,omitempty"`
+	// OfflineQueueKey binds held follow-ups to this particular agent launch.
+	OfflineQueueKey string `json:"offline_queue_key,omitempty"`
 	// NativeChat enables the rich composer for a terminal-led work on this daemon.
 	NativeChat bool   `json:"native_chat,omitempty"`
 	Activity   string `json:"activity,omitempty"` // active/quiet, independent of lifecycle
@@ -548,7 +550,8 @@ type ChatItem struct {
 	Text   string `json:"text,omitempty"`
 	Images int    `json:"images,omitempty"`
 	// Markdown is an assistant message.
-	Markdown string `json:"markdown,omitempty"`
+	Markdown  string         `json:"markdown,omitempty"`
+	Artifacts []ChatArtifact `json:"artifacts,omitempty"`
 	// TookMS and Calls are a group of tool calls, from the first call to
 	// the last result.
 	TookMS int64      `json:"took_ms,omitempty"`
@@ -573,6 +576,15 @@ type ChatItem struct {
 // MaxChatItem is the most one chat item takes, in bytes of JSON.
 const MaxChatItem = 64 << 10
 
+// ChatArtifact identifies a file offered in this work's conversation. Its
+// bytes are served by the work's artifact endpoint.
+type ChatArtifact struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ContentType string `json:"content_type"`
+	Size        int64  `json:"size"`
+}
+
 // MarshalJSON writes a question's multi and answered even when false.
 func (c ChatItem) MarshalJSON() ([]byte, error) {
 	type plain ChatItem
@@ -590,6 +602,10 @@ func (c ChatItem) MarshalJSON() ([]byte, error) {
 // line, and whether it succeeded. Running is set while its result hasn't
 // come.
 type ChatCall struct {
+	// ArtifactPath is the saved path from a structured generation result.
+	// The daemon resolves it against the work before offering a download.
+	ArtifactPath string         `json:"-"`
+	Artifacts    []ChatArtifact `json:"artifacts,omitempty"`
 	// ActivityAlias joins a runtime task event to its tool call during replay.
 	ActivityAlias string `json:"-"`
 	// ActivityInputID joins separately recorded tool arguments to a call.
@@ -1462,6 +1478,7 @@ type NodeHTTP struct {
 type NodeHTTPRes struct {
 	Status      int    `json:"status"`
 	ContentType string `json:"content_type,omitempty"`
+	FileName    string `json:"file_name,omitempty"`
 	Body        []byte `json:"body,omitempty"`
 }
 
@@ -1487,6 +1504,7 @@ type TermMsg struct {
 // custom command or skill (the user's or the project's), or a plugin's.
 // Interactive ones open a screen of their own in Claude's terminal.
 type Command struct {
+	InsertText  string `json:"insert_text,omitempty"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Source      string `json:"source"`

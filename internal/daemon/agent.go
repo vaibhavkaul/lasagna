@@ -158,6 +158,9 @@ func (s *Server) Guard(g api.Guard) (api.GuardDecision, error) {
 	}
 	cfg := s.config()
 	if terminalAgent(w.Agent) {
+		if w.OfflineQueueKey != "" && g.Tool != "" {
+			s.guardSeen.Store(w.ID, w.OfflineQueueKey)
+		}
 		return nativeRepoGuard(w, cfg, g), nil
 	}
 	switch g.Tool {

@@ -86,6 +86,7 @@ export function mergeChatItems<T extends ChatRow>(current: T[], incoming: T[], s
 
 export type NativeEcho = {
   id: number; text: string; after?: ChatPosition; expiresAt?: number; queued?: string; notice?: string;
+  deliveredItem?: string;
 };
 
 export type NativeOutboxStatus = {
@@ -122,19 +123,29 @@ export function nativeEchoAfter(items: NativeChatItem[]): ChatPosition | undefin
   }, undefined);
 }
 
-export function reconcileNativeEchoes(pending: NativeEcho[], items: NativeChatItem[], displayOnly = false): NativeEcho[] {
+export function reconcileNativeEchoes(pending: NativeEcho[], items: NativeChatItem[], displayOnly = false, keepDelivered = false): NativeEcho[] {
   if (!pending.length) return pending;
   const users = items.flatMap((it) => {
     if (it.kind !== 'user' || !it.text) return [];
     const position = chatPosition(it.id);
     return position ? [{ ...it, position, normalized: echoText(it.text) }] : [];
   }).sort((a, b) => compareChatPositions(a.position, b.position));
+  const usersByID = new Map(users.map(it => [it.id, it]));
   let matched: ChatPosition | undefined;
   const unconfirmed = new Set<string>();
   const remaining = pending.flatMap((echo) => {
     if (echo.notice) return [echo];
-    const after = matched && (!echo.after || compareChatPositions(matched, echo.after) > 0) ? matched : echo.after;
     const normalized = echoText(echo.text);
+    const matchesText = (it: typeof users[number]) =>
+      it.normalized === normalized || (!!it.truncated && !!it.normalized && normalized.startsWith(it.normalized));
+    if (echo.deliveredItem) {
+      // A transcript replacement can reuse an ID for a different message.
+      const original = usersByID.get(echo.deliveredItem);
+      if (!original || !matchesText(original)) return [];
+      if (!matched || compareChatPositions(original.position, matched) > 0) matched = original.position;
+      return [echo];
+    }
+    const after = matched && (!echo.after || compareChatPositions(matched, echo.after) > 0) ? matched : echo.after;
     // A transcript entry can arrive before the send or outbox response.
     // Wait for confirmation before spending it on an identical pending send.
     // For display, hide an echo already visible in the transcript while
@@ -143,15 +154,12 @@ export function reconcileNativeEchoes(pending: NativeEcho[], items: NativeChatIt
       unconfirmed.add(normalized);
       return [after === echo.after ? echo : { ...echo, after }];
     }
-    const found = users.find((it) => {
-      if (after && compareChatPositions(it.position, after) <= 0) return false;
-      return it.normalized === normalized || (!!it.truncated && !!it.normalized && normalized.startsWith(it.normalized));
-    });
+    const found = users.find(it => (!after || compareChatPositions(it.position, after) > 0) && matchesText(it));
     if (!found) return [after === echo.after ? echo : { ...echo, after }];
     matched = found.position;
-    return [];
+    return keepDelivered ? [{ ...echo, deliveredItem: found.id, expiresAt: undefined }] : [];
   });
-  return matched ? remaining : pending;
+  return remaining.length !== pending.length || remaining.some((echo, index) => echo !== pending[index]) ? remaining : pending;
 }
 
 // ---- @mentions -----------------------------------------------------------------
@@ -333,18 +341,59 @@ export const pairUnread = (items: { at?: number; via?: string; state?: string }[
 // tables, bold, italic, inline code and http(s) links.
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+export const remoteLoopbackHint = 'Open this address on the machine running the work.';
+
+export function isLoopbackURL(href: string): boolean {
+  try {
+    const host = new URL(href, 'https://lasagna.invalid').hostname.replace(/\.$/, '');
+    return host === 'localhost' || host.endsWith('.localhost') || host === '0.0.0.0' ||
+      /^127(?:\.\d{1,3}){3}$/.test(host) || host === '[::1]' || host === '[::]' ||
+      /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]+\]$/.test(host) || host === '[::ffff:0:0]';
+  } catch { return false; }
+}
+
+// Turn loopback addresses printed by an agent into links without changing
+// their text or treating an arbitrary hostname as local.
+export function localChatLinks(text: string): { text: string; href?: string }[] {
+  const pattern = /(?:^|[\s(\[<])((https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])(?=[:/?#\s)\]>]|$)([^\s<>"'`\\]*))/gi;
+  const parts: { text: string; href?: string }[] = [];
+  let offset = 0;
+  for (const match of text.matchAll(pattern)) {
+    const [, raw, scheme, host, suffix] = match;
+    const tail = suffix.replace(/[.,;!?)\]}]+$/, '');
+    if (!scheme && !/^:\d+(?:[/?#]|$)/.test(tail)) continue;
+    const url = (scheme || '') + host + tail;
+    const candidate = (scheme || 'http://') + host + tail;
+    try {
+      const address = new URL(candidate);
+      if (!['localhost', '127.0.0.1', '[::1]'].includes(address.hostname) || address.username || address.password) continue;
+    } catch { continue; }
+    const start = match.index! + match[0].length - raw.length;
+    if (start > offset) parts.push({ text: text.slice(offset, start) });
+    parts.push({ text: url, href: candidate });
+    offset = start + url.length;
+  }
+  if (offset < text.length) parts.push({ text: text.slice(offset) });
+  return parts;
+}
+
 // A line's inline markup. Code spans and links are made first and held as
 // \u0000<n>\u0000 placeholders, so bold and italic never reach inside them
 // (an underscore in a URL stays one); the text can't hold one of its own,
 // as NULs are dropped first.
-function inline(src: string): string {
-  const held: string[] = [];
-  const hold = (html: string) => { held.push(html); return `\u0000${held.length - 1}\u0000`; };
-  const put = (s: string) => s.replace(/\u0000(\d+)\u0000/g, (_m, i) => held[+i]);
-  let s = src.replace(/\u0000/g, '').replace(/`([^`]+)`/g, (_m, c) => hold(`<code>${esc(c)}</code>`));
-  s = esc(s);
-  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)\u0000]+)\)/g, (_m, t, u) => hold(`<a href="${u}" target="_blank" rel="noopener">${put(emphasis(t))}</a>`));
-  return put(emphasis(s));
+function inline(src: string, loopback: boolean): string {
+  const held: { html: string; label: string }[] = [];
+  const hold = (html: string, label = html) => { held.push({ html, label }); return `\u0000${held.length - 1}\u0000`; };
+  const put = (s: string, key: 'html' | 'label' = 'html') => s.replace(/\u0000(\d+)\u0000/g, (_m, i) => held[+i][key]);
+  const anchor = (text: string, href: string, rel = 'noopener noreferrer') => !loopback && isLoopbackURL(href)
+    ? `<span title="${remoteLoopbackHint}">${text}</span>`
+    : `<a href="${esc(href)}" target="_blank" rel="${rel}">${text}</a>`;
+  const local = (text: string, link: (text: string, href: string) => string) =>
+    localChatLinks(text).map(p => p.href ? link(esc(p.text), p.href) : esc(p.text)).join('');
+  let s = src.replace(/\u0000/g, '').replace(/`([^`]+)`/g, (_m, c) =>
+    hold(`<code>${local(c, anchor)}</code>`, `<code>${esc(c)}</code>`));
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)\u0000]+)\)/g, (_m, t, u) => hold(anchor(put(emphasis(esc(t)), 'label'), u, 'noopener')));
+  return put(emphasis(local(s, (text, href) => hold(anchor(text, href)))));
 }
 function emphasis(s: string): string {
   s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
@@ -352,11 +401,12 @@ function emphasis(s: string): string {
   return s.replace(/(^|[\s(])_([^_\s][^_]*)_(?=[\s.,;:)!?]|$)/g, '$1<em>$2</em>');
 }
 
-export function markdown(src: string): string {
+export function markdown(src: string, loopback = true): string {
   const lines = (src || '').replace(/\r/g, '').split('\n');
   const out: string[] = [];
   let i = 0;
   const cells = (l: string) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+  const markup = (text: string) => inline(text, loopback);
   while (i < lines.length) {
     const l = lines[i];
     if (/^\s*```/.test(l)) {
@@ -369,20 +419,20 @@ export function markdown(src: string): string {
     }
     if (/^\s*$/.test(l)) { i++; continue; }
     const hm = /^(#{1,6})\s+(.*)$/.exec(l);
-    if (hm) { const n = Math.min(3, hm[1].length); out.push(`<h${n}>${inline(hm[2])}</h${n}>`); i++; continue; }
+    if (hm) { const n = Math.min(3, hm[1].length); out.push(`<h${n}>${markup(hm[2])}</h${n}>`); i++; continue; }
     if (l.includes('|') && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
       const head = cells(l);
       i += 2;
       const rows: string[][] = [];
       while (i < lines.length && lines[i].includes('|') && lines[i].trim()) rows.push(cells(lines[i++]));
-      out.push('<div class="tbl"><table><thead><tr>' + head.map((c) => `<th>${inline(c)}</th>`).join('') + '</tr></thead><tbody>' +
-        rows.map((r) => '<tr>' + r.map((c) => `<td>${inline(c)}</td>`).join('') + '</tr>').join('') + '</tbody></table></div>');
+      out.push('<div class="tbl"><table><thead><tr>' + head.map((c) => `<th>${markup(c)}</th>`).join('') + '</tr></thead><tbody>' +
+        rows.map((r) => '<tr>' + r.map((c) => `<td>${markup(c)}</td>`).join('') + '</tr>').join('') + '</tbody></table></div>');
       continue;
     }
     if (/^\s*>/.test(l)) {
       const q: string[] = [];
       while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, ''));
-      out.push(`<blockquote>${inline(q.join(' '))}</blockquote>`);
+      out.push(`<blockquote>${markup(q.join(' '))}</blockquote>`);
       continue;
     }
     if (/^\s*([-*+]|\d+[.)])\s+/.test(l)) {
@@ -391,7 +441,7 @@ export function markdown(src: string): string {
       while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) {
         let it = lines[i++].replace(/^\s*([-*+]|\d+[.)])\s+/, '');
         while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) it += ' ' + lines[i++].trim();
-        items.push(`<li>${inline(it)}</li>`);
+        items.push(`<li>${markup(it)}</li>`);
       }
       out.push(ordered ? `<ol>${items.join('')}</ol>` : `<ul>${items.join('')}</ul>`);
       continue;
@@ -401,7 +451,7 @@ export function markdown(src: string): string {
       if (lines[i].includes('|') && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) break;
       p.push(lines[i++]);
     }
-    if (p.length) out.push(`<p>${inline(p.join(' '))}</p>`);
+    if (p.length) out.push(`<p>${markup(p.join(' '))}</p>`);
     else i++;
   }
   return out.join('');

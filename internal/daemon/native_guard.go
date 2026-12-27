@@ -101,12 +101,32 @@ func githubClone(command, code string) bool {
 			return true
 		}
 		args := call.Args
+		if args[0].Lit() == "command" {
+			args = args[1:]
+		}
 		exe := filepath.Base(args[0].Lit())
+		if exe == "git" {
+			args = args[1:]
+			// Global options precede the subcommand, e.g. git -C /tmp clone …
+			for len(args) > 0 {
+				opt := args[0].Lit()
+				if opt == "-C" || opt == "-c" || opt == "--git-dir" || opt == "--work-tree" || opt == "--config-env" {
+					if len(args) < 2 {
+						return true
+					}
+					args = args[2:]
+				} else if strings.HasPrefix(opt, "-") {
+					args = args[1:]
+				} else {
+					break
+				}
+			}
+		}
 		switch {
-		case exe == "gh" && args[1].Lit() == "repo" && args[2].Lit() == "clone":
+		case exe == "gh" && len(args) >= 3 && args[1].Lit() == "repo" && args[2].Lit() == "clone":
 			args = args[3:]
-		case exe == "git" && args[1].Lit() == "clone":
-			args = args[2:]
+		case exe == "git" && len(args) > 0 && args[0].Lit() == "clone":
+			args = args[1:]
 		default:
 			return true
 		}

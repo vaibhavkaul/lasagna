@@ -216,6 +216,7 @@ struct ChatCallDetails: View {
     static func hasDetails(_ call: ChatCall) -> Bool {
         call.background == true || call.exitCode != nil || call.detail.nonEmpty != nil
             || (call.path.nonEmpty != nil && call.path != call.summary) || !call.webLinks.isEmpty
+            || call.artifacts?.contains(where: \.canFetch) == true
     }
 
     var body: some View {
@@ -247,8 +248,8 @@ struct ChatCallDetails: View {
                 .foregroundStyle(Palette.primary)
                 .help(url.absoluteString)
             }
+            ChatArtifacts(artifacts: call.artifacts)
         }
-        .environment(\.openURL, SafeURL.action)
     }
 }
 

@@ -37,12 +37,20 @@ func Run(o Options) (Config, error) {
 	}
 	// Every other setting is kept: the joined main, helpers, theme,
 	// updates and the rest.
-	cfg := Config{}
-	if prev, err := Load(o.Home); err == nil {
-		cfg = prev
+	cfg, err := Load(o.Home)
+	if err != nil && !os.IsNotExist(err) {
+		return Config{}, fmt.Errorf("reading existing Lasagna settings: %w", err)
 	}
 	if o.CodeFolder != "" {
-		dir, err := filepath.Abs(o.CodeFolder)
+		folder := o.CodeFolder
+		if folder == "~" || strings.HasPrefix(folder, "~/") {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return Config{}, err
+			}
+			folder = filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(folder, "~"), "/"))
+		}
+		dir, err := filepath.Abs(folder)
 		if err != nil {
 			return Config{}, err
 		}

@@ -11,6 +11,7 @@ private final class StubDaemon: URLProtocol {
     nonisolated(unsafe) static var commandsBody: String?
     nonisolated(unsafe) static var onOutbox: ((URLRequest) -> (Int, String))?
     nonisolated(unsafe) static var onInteraction: ((URLRequest) -> (Int, String))?
+    nonisolated(unsafe) static var onArtifact: ((URLRequest) -> (Int, String, String))?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -32,19 +33,24 @@ private final class StubDaemon: URLProtocol {
 
     override func startLoading() {
         let response: (Int, String?)
-        if request.url?.path.contains("/outbox/") == true, let outbox = Self.onOutbox {
+        var headers: [String: String]?
+        if request.url?.pathComponents.contains("outbox") == true, let outbox = Self.onOutbox {
             response = outbox(request)
         } else if request.url?.path.hasSuffix("/interaction") == true, let interaction = Self.onInteraction {
             response = interaction(request)
         } else if request.url?.path.hasSuffix("/commands") == true, let commands = Self.commandsBody {
             response = (200, commands)
+        } else if request.url?.pathComponents.contains("artifacts") == true, let artifact = Self.onArtifact {
+            let (status, body, mime) = artifact(request)
+            response = (status, body)
+            headers = ["Content-Type": mime]
         } else {
             if request.url?.path.hasSuffix("/send") == true { Self.onSend?(request) }
             let status = Self.status
             response = (status, Self.sendBody ?? (status >= 300 ? "this work has no running agent" : nil))
         }
         let (code, body) = response
-        let resp = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!
+        let resp = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: headers)!
         client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
         if let body { client?.urlProtocol(self, didLoad: Data(body.utf8)) }
         client?.urlProtocolDidFinishLoading(self)
@@ -231,6 +237,13 @@ final class PendingSendTests: XCTestCase {
         XCTAssertTrue(slot.outbox.isEmpty)
     }
 
+    func testNativeFailureReceiptDistinguishesRejectionFromUncertainDelivery() {
+        XCTAssertTrue(NativeOutboxStatus(state: .failed, error: "The agent pane changed. This message was not sent.").failureAllowsRetry)
+        XCTAssertFalse(NativeOutboxStatus(state: .failed, error: "Delivery unconfirmed. Check Terminal before sending again.").failureAllowsRetry)
+        XCTAssertFalse(NativeOutboxStatus(state: .failed, error: "Offline queue expired. Check Chat before sending again.").failureAllowsRetry)
+        XCTAssertFalse(NativeOutboxStatus(state: .failed, error: nil).failureAllowsRetry)
+    }
+
     func testNativeSlashMenuUsesOnlyDaemonCommands() {
         let work = Work(id: "menu", summary: "Native commands", status: Status.running, agent: "codex", nativeChat: true)
         let s = store(status: 204, work: work)
@@ -240,6 +253,107 @@ final class PendingSendTests: XCTestCase {
         XCTAssertTrue(s.slashCommands(for: work).isEmpty)
         s.loadCommands(work.id)
         wait("loaded native slash commands") { s.slashCommands(for: work).map(\.name) == ["statusline"] }
+    }
+
+    func testOfflineQueueAcceptsTextBeforeChatLoadsAndRestoresAfterReload() throws {
+        let work = Work(id: "node:w", summary: "Offline work", status: Status.running, node: "node",
+                        offline: true, agent: "muse", agentSessionId: "first", nativeChat: true, offlineQueueKey: "opaque")
+        let s = store(status: 202, work: work)
+        s.drafts = Drafts(defaults: try XCTUnwrap(UserDefaults(suiteName: "lasagna-offline-\(UUID())")))
+        let slot = s.slot(work.id)
+        s.mutate { $0.chats[work.id] = ChatThread(nativeSource: work.nativeChatSource) }
+        XCTAssertFalse(slot.nativeChatReady)
+        s.sendNative("/model", to: work)
+        XCTAssertNil(slot.nativeSend)
+        StubDaemon.sendBody = #"{"queued":"held"}"#
+        StubDaemon.onSend = { request in
+            let body = (try? JSONSerialization.jsonObject(with: StubDaemon.body(request))) as? [String: Any]
+            XCTAssertEqual(body?["text"] as? String, "Check the build")
+            XCTAssertEqual(body?["agent_session_id"] as? String, "first")
+            XCTAssertEqual(body?["queue_if_busy"] as? Bool, true)
+        }
+        StubDaemon.onOutbox = { request in
+            if request.url?.path.hasSuffix("/outbox") == true {
+                return (200, #"{"outbox":[{"id":"held","text":"Check the build","session":"first"}]}"#)
+            }
+            if request.httpMethod == "DELETE" { return (200, #"{"state":"cancelled"}"#) }
+            return (200, #"{"state":"queued"}"#)
+        }
+        defer {
+            StubDaemon.sendBody = nil
+            StubDaemon.onSend = nil
+            StubDaemon.onOutbox = nil
+        }
+
+        s.sendNative("Check the build", to: work)
+        wait("held offline") { slot.outbox.first?.nativeQueue == .queued("held") }
+        XCTAssertEqual(s.drafts.text(work.id), "")
+        slot.outbox.removeAll()
+        Task { await s.loadChat(work.id) }
+        wait("outbox restored without remote chat") { slot.outbox.first?.nativeQueue == .queued("held") }
+        s.cancelNativeSend(try XCTUnwrap(slot.outbox.first?.id), to: work.id)
+        wait("offline cancellation") { slot.outbox.isEmpty }
+
+        var oldDaemon = work
+        oldDaemon.offlineQueueKey = nil
+        XCTAssertFalse(oldDaemon.canQueueOffline("Check the build"))
+    }
+
+    func testStopUsesTheTurnSeenAtConfirmation() throws {
+        let work = Work(id: "stop", summary: "Stop active turn", status: Status.running,
+                        agent: "muse", agentSessionId: "first", nativeChat: true)
+        let s = store(status: 200, work: work)
+        let monitor = s.slot(work.id).nativeInteraction
+        let observer = UUID()
+        let working = #"{"state":"working","seen":"first-turn","actions":[{"key":"interrupt","label":"Stop turn"}]}"#
+        StubDaemon.onInteraction = { request in
+            if request.httpMethod == "GET" { return (200, working) }
+            let body = (try? JSONSerialization.jsonObject(with: StubDaemon.body(request))) as? [String: String]
+            XCTAssertEqual(body, ["seen": "first-turn", "action": "interrupt"])
+            return (200, #"{"state":"done"}"#)
+        }
+        defer {
+            monitor.stopObserving(observer)
+            StubDaemon.onInteraction = nil
+        }
+
+        monitor.observe(observer) { try await s.client.interaction(work.id) }
+        wait("working turn") { monitor.snapshot?.interruptReply != nil }
+        XCTAssertFalse(try XCTUnwrap(monitor.snapshot).hasContent, "Stop belongs in the composer")
+        let stop = try XCTUnwrap(monitor.snapshot?.interruptReply)
+        Task { await monitor.answer(stop, workID: work.id, client: s.client) }
+        wait("stopped turn") { monitor.snapshot?.state == "done" }
+        StubDaemon.onInteraction = { request in
+            XCTAssertEqual(request.httpMethod, "GET", "stale Stop is not resubmitted")
+            return (200, #"{"state":"done"}"#)
+        }
+        Task { await monitor.answer(stop, workID: work.id, client: s.client) }
+        wait("stale confirmation explained") { monitor.error?.contains("active turn changed") == true }
+    }
+
+    func testArtifactPreviewAndDownloadUseAuthenticatedWorkRoute() async throws {
+        let s = store(status: 404)
+        let id = String(repeating: "a", count: 32)
+        let wire = #"{"id":"item","kind":"assistant","artifacts":[{"id":"\#(id)","name":"result.png","content_type":"image/png","size":4}]}"#
+        let item = try JSON.decoder.decode(ChatItem.self, from: Data(wire.utf8))
+        let artifact = try XCTUnwrap(item.artifacts?.first)
+        XCTAssertTrue(artifact.canPreview)
+        StubDaemon.onArtifact = { request in
+            XCTAssertEqual(request.url?.path, "/works/test/artifacts/" + id)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer sample")
+            XCTAssertEqual(request.httpMethod, "GET")
+            return request.url?.query == "download=1" ? (200, "file", "application/octet-stream") : (200, "test", "image/png")
+        }
+        defer { StubDaemon.onArtifact = nil }
+        let preview = try await s.client.chatArtifact(artifact, workID: "test", download: false)
+        XCTAssertEqual(preview, Data("test".utf8))
+        let download = try await s.client.chatArtifact(artifact, workID: "test", download: true)
+        XCTAssertEqual(download, Data("file".utf8))
+        var untrusted = artifact
+        untrusted.contentType = "image/svg+xml"
+        XCTAssertFalse(untrusted.canPreview)
+        untrusted.id = "../" + id
+        XCTAssertFalse(untrusted.canFetch)
     }
 
     func testNativeSlashCommandKeepsFailedDraftAndStaysInChat() throws {

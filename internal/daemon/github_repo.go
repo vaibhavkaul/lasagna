@@ -35,7 +35,8 @@ func githubForWork(w api.Work, input string) (githubTarget, error) {
 		return githubTarget{}, badRequest("Use a local repo name or the full https://github.com/owner/repo or pull request URL.")
 	}
 	var match githubTarget
-	candidates := strings.Fields(w.Summary)
+	// Include GitHub URLs wrapped as Markdown links, including [PR](url).
+	candidates := strings.Fields(strings.ReplaceAll(w.Summary, "](", "] "))
 	for _, p := range w.LinkedPRs {
 		candidates = append(candidates, p.URL)
 	}

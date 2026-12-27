@@ -315,11 +315,13 @@ func (s *Server) stopRemote() {
 	}
 }
 
-func (s *Server) setRemote(connected bool, err string) {
+func (s *Server) setRemote(connected bool, err string) bool {
 	l := s.remote()
 	l.mu.Lock()
+	wasConnected := l.connected
 	l.connected, l.err = connected, err
 	l.mu.Unlock()
+	return wasConnected
 }
 
 // refusedJoin is the main's no to a join, with its reason.
@@ -346,9 +348,8 @@ func (s *Server) remoteLoop(ctx context.Context, r setup.Remote) {
 		log.Printf("main %s: connecting without encryption: this machine joined before Lasagna encrypted node connections; join again with a new invite (`lasagna node invite --name %s` on the main)", r.Main, r.Name)
 	}
 	for {
-		start := time.Now()
 		err := s.remoteOnce(ctx, r)
-		s.setRemote(false, "")
+		connected := s.setRemote(false, "")
 		if ctx.Err() != nil {
 			return
 		}
@@ -361,8 +362,9 @@ func (s *Server) remoteLoop(ctx context.Context, r setup.Remote) {
 		if err != nil {
 			s.setRemote(false, err.Error())
 		}
-		// A connection that stayed up a while starts the waits over.
-		if time.Since(start) > max {
+		// A successful hello resets earlier failures, even if this connection
+		// was short. A second drop should not inherit a 30-second delay.
+		if connected {
 			wait = min
 		}
 		select {
@@ -437,7 +439,7 @@ func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
 		}
 		go func(m api.NodeMsg) {
 			res := api.NodeMsg{ID: m.ID, Type: "res"}
-			body, err := s.serveMain(m.Method, m.Body, r.Name)
+			body, err := s.serveMain(pctx, m.Method, m.Body, r.Name)
 			if err != nil {
 				res.Error = err.Error()
 			} else if body != nil {
@@ -449,7 +451,7 @@ func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
 }
 
 // serveMain answers one request from the main.
-func (s *Server) serveMain(method string, body json.RawMessage, name string) (any, error) {
+func (s *Server) serveMain(ctx context.Context, method string, body json.RawMessage, name string) (any, error) {
 	switch method {
 	case "ping":
 		return map[string]bool{"pong": true}, nil
@@ -474,6 +476,14 @@ func (s *Server) serveMain(method string, body json.RawMessage, name string) (an
 			return nil, err
 		}
 		return s.Get(req.ID)
+	case "preview":
+		var req previewRPC
+		if err := json.Unmarshal(body, &req); err != nil {
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(ctx, previewTimeout)
+		defer cancel()
+		return s.workPreview(ctx, req)
 	case "update":
 		return s.updateSelf()
 	case "work.move.out":

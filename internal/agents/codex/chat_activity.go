@@ -25,6 +25,8 @@ func chatActivity(kind, at string, payload json.RawMessage) []api.ChatItem {
 		call, tookMS = mcpActivity(kind == "mcp_tool_call_begin", payload)
 	case "web_search_begin", "web_search_end":
 		call = webActivity(kind == "web_search_begin", payload)
+	case "image_generation_begin", "image_generation_end":
+		call = artifactActivity(kind == "image_generation_begin", payload)
 	case "context_compacted", "token_count", "warning", "plan_update":
 		return chatSessionActivity(kind, at, payload)
 	default:
@@ -550,16 +552,23 @@ func collabActivity(at string, payload json.RawMessage) []api.ChatItem {
 func artifactActivity(running bool, payload json.RawMessage) api.ChatCall {
 	var event struct {
 		ID     string `json:"id"`
+		CallID string `json:"call_id"`
 		Status string `json:"status"`
 		Path   string `json:"saved_path"`
 	}
 	if json.Unmarshal(payload, &event) != nil {
 		return api.ChatCall{}
 	}
+	if event.ID == "" {
+		event.ID = event.CallID
+	}
 	call := newActivity("Image generation", "artifact", event.ID, running)
 	call.Path = chat.ActivityPath(event.Path)
 	call.Summary = call.Path
 	call.OK = !running && (event.Status == "completed" || event.Status == "succeeded")
+	if call.OK && len(event.Path) <= 4096 {
+		call.ArtifactPath = event.Path
+	}
 	return call
 }
 

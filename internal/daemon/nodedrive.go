@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -78,6 +80,8 @@ const (
 	answerWork                       // an api.Work
 	answerApprovals                  // []api.Approval
 	answerChat                       // an api.ChatPage: the main adds its takes
+	answerArtifact                   // a work's downloadable file
+	answerServers                    // passive discovery of a work's listeners
 )
 
 // remoteOr hands calls about a joined machine's work to that machine, and
@@ -102,8 +106,12 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, kind proxyKind) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
+	if s.offlineRequest(w, r, n, on) {
+		return
+	}
 	woke := false
-	if !on {
+	// Checking or cancelling an outbox receipt must never start a machine.
+	if !on && kind != answerArtifact && kind != answerServers && r.PathValue("message") == "" {
 		// A sleeping Lasagna machine wakes for its work.
 		on = s.wakeForNode(r.Context(), name)
 		woke = on
@@ -141,6 +149,9 @@ func (s *Server) forward(w http.ResponseWriter, ctx context.Context, n api.Node,
 	out := res.Body
 	if res.Status < 300 && kind == answerChat {
 		out = s.chatWithTakes(n.Name, req, out)
+		if !strings.Contains(req.Query, "after=") {
+			out = s.appendHeld(n, req.Path, out)
+		}
 	}
 	if res.Status < 300 {
 		out = remoteAnswer(n.Name, kind, out)
@@ -163,6 +174,15 @@ func (s *Server) forward(w http.ResponseWriter, ctx context.Context, n api.Node,
 	}
 	// The node's own Content-Type is never passed on: this machine decides
 	// what its answer is served as.
+	if kind == answerArtifact && res.Status == http.StatusOK {
+		if len(out) > attach.MaxSize {
+			http.Error(w, "artifact is too large", http.StatusBadGateway)
+			return
+		}
+		query, _ := url.ParseQuery(req.Query)
+		serveArtifact(w, res.FileName, out, query.Get("download") == "1")
+		return
+	}
 	if n, ok := attachmentNumber(req); ok && res.Status < 300 {
 		ext, _ := attach.Sniff(out)
 		serveAttachment(w, res.Status, "attachment-"+n+ext, out)
@@ -430,6 +450,7 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("POST /works/{id}/resume", s.resumeHandler)
 	mux.HandleFunc("POST /works/{id}/attachments", s.attachmentHandler)
 	mux.HandleFunc("GET /works/{id}/attachments/{n}", s.attachmentFileHandler)
+	mux.HandleFunc("GET /works/{id}/artifacts/{artifact}", s.artifactFileHandler)
 	mux.HandleFunc("POST /works/{id}/links", s.addLinkHandler)
 	mux.HandleFunc("DELETE /works/{id}/links/{n}", s.deleteLinkHandler)
 	mux.HandleFunc("PATCH /works/{id}/links/{n}", s.renameLinkHandler)
@@ -441,6 +462,7 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("GET /works/{id}/approvals", s.approvalsHandler)
 	mux.HandleFunc("POST /approvals/{id}", s.decideHandler)
 	mux.HandleFunc("POST /works/{id}/send", s.sendHandler)
+	mux.HandleFunc("POST /works/{id}/outbox/{message}", s.receiveHeld)
 	mux.HandleFunc("GET /works/{id}/outbox/{message}", s.nativeOutboxHandler)
 	mux.HandleFunc("DELETE /works/{id}/outbox/{message}", s.nativeOutboxHandler)
 	mux.HandleFunc("POST /works/{id}/keys", s.keysHandler)
@@ -494,7 +516,12 @@ func (s *Server) serveForMain(req api.NodeHTTP) api.NodeHTTPRes {
 	}
 	rec := &recorder{header: http.Header{}, status: http.StatusOK}
 	mux.ServeHTTP(rec, r)
-	return api.NodeHTTPRes{Status: rec.status, ContentType: rec.header.Get("Content-Type"), Body: rec.body.Bytes()}
+	res := api.NodeHTTPRes{Status: rec.status, ContentType: rec.header.Get("Content-Type"), Body: rec.body.Bytes()}
+	if strings.Contains(req.Path, "/artifacts/") && rec.status == http.StatusOK {
+		_, params, _ := mime.ParseMediaType(rec.header.Get("Content-Disposition"))
+		res.FileName = params["filename"]
+	}
+	return res
 }
 
 // recorder keeps a handler's answer.

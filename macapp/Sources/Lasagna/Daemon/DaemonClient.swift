@@ -74,6 +74,13 @@ struct NativeOutboxStatus: Decodable {
 
     var state: State
     var error: String?
+
+    /// Older daemons can store an uncertain delivery under "failed".
+    /// Offer a resend only for a failure known to precede submission.
+    var failureAllowsRetry: Bool {
+        guard state == .failed, let error else { return false }
+        return error.hasSuffix("This message was not sent.")
+    }
 }
 
 /// The daemon's HTTP API, with async/await.
@@ -113,7 +120,7 @@ final class DaemonClient: @unchecked Sendable {
         try await sendResponse(req).data
     }
 
-    private func sendResponse(_ req: URLRequest) async throws -> (data: Data, status: Int) {
+    private func sendResponse(_ req: URLRequest) async throws -> (data: Data, status: Int, mimeType: String?) {
         let data: Data
         let resp: URLResponse
         do {
@@ -126,7 +133,7 @@ final class DaemonClient: @unchecked Sendable {
             let msg = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             throw DaemonError.http(status, msg.isEmpty ? HTTPURLResponse.localizedString(forStatusCode: status) : msg)
         }
-        return (data, status)
+        return (data, status, resp.mimeType)
     }
 
     func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
@@ -287,7 +294,7 @@ final class DaemonClient: @unchecked Sendable {
             var agentSessionId: String?
             var queueIfBusy: Bool?
         }
-        let canQueue = agentSessionId.nonEmpty != nil && !SlashMenu.isCommand(text)
+        let canQueue = agentSessionId.nonEmpty != nil && !SlashMenu.isSlashCommand(text)
         let body = Send(text: text, enter: true, nativeChat: agentSessionId.map { _ in true },
                         agentSessionId: agentSessionId, queueIfBusy: canQueue ? true : nil)
         var req = request("POST", work(id) + "/send", body: try JSON.encoder.encode(body))
@@ -314,6 +321,12 @@ final class DaemonClient: @unchecked Sendable {
         return try JSON.decoder.decode(NativeOutboxStatus.self, from: await send(req))
     }
 
+    func nativeOutbox(_ id: String) async throws -> NativeOutboxPage {
+        var req = request("GET", work(id) + "/outbox")
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        return try JSON.decoder.decode(NativeOutboxPage.self, from: await send(req))
+    }
+
     func keys(_ id: String, _ keys: [String]) async throws {
         try await callNoResult("POST", work(id) + "/keys", ["keys": keys])
     }
@@ -330,6 +343,25 @@ final class DaemonClient: @unchecked Sendable {
         var q = [URLQueryItem(name: "limit", value: String(limit))]
         if let after, !after.isEmpty { q.append(URLQueryItem(name: "after", value: after)) }
         return try await get(work(id) + "/chat", query: q)
+    }
+
+    func chatArtifact(_ artifact: ChatArtifact, workID: String, download: Bool) async throws -> Data {
+        guard artifact.canFetch, download || artifact.canPreview else { throw URLError(.unsupportedURL) }
+        let query = download ? [URLQueryItem(name: "download", value: "1")] : []
+        let req = request("GET", work(workID) + "/artifacts/" + artifact.id, query: query)
+        let response = try await sendResponse(req)
+        guard response.status == 200, response.data.count == artifact.size,
+              download || response.mimeType == artifact.contentType else { throw URLError(.cannotDecodeContentData) }
+        return response.data
+    }
+
+    func chatPreview(_ id: String, url: URL) async throws -> URL {
+        struct Preview: Codable { var url: String }
+        let result: Preview = try await call("POST", work(id) + "/preview", Preview(url: url.absoluteString))
+        guard let preview = SafeURL.preview(result.url), preview.host?.lowercased() != "localhost" else {
+            throw URLError(.cannotParseResponse)
+        }
+        return preview
     }
 
     func prompt(_ id: String) async throws -> Prompt { try await get(work(id) + "/prompt") }

@@ -31,6 +31,14 @@ func codexStateDir(home string) string {
 	return filepath.Join(home, ".codex")
 }
 
+// GeneratedImageDir is the image store scoped to this Codex thread.
+func GeneratedImageDir(home, id string) string {
+	if dir := codexStateDir(home); sessionID.MatchString(id) && dir != "" {
+		return filepath.Join(dir, "generated_images", strings.ToLower(id))
+	}
+	return ""
+}
+
 // TranscriptPath finds the rollout for the given Codex thread. A thread that
 // has yet to write its first rollout returns an error matching fs.ErrNotExist.
 func TranscriptPath(home, id string) (string, error) {
@@ -209,6 +217,9 @@ func ChatRecord(line []byte) ([]api.ChatItem, *bool) {
 			return []api.ChatItem{item}, new(true)
 		}
 		return nil, new(true)
+	case "error":
+		item.Kind, item.Text = api.ChatNote, chat.TurnFailure(event.Message)
+		return []api.ChatItem{item}, new(false)
 	case "turn_aborted":
 		item.Kind, item.Text = api.ChatNote, "Turn interrupted"
 		return []api.ChatItem{item}, new(false)
@@ -348,4 +359,19 @@ func composerReady(screen string, followUp bool, cursorY int, raw string) bool {
 func composerRule(line string) bool {
 	line = strings.TrimSpace(line)
 	return len(line) >= 30 && strings.Trim(line, "─") == ""
+}
+
+// InterruptReadyANSI additionally requires the live working line, which
+// MessageReadyANSI permits but does not require for steering.
+func InterruptReadyANSI(screen string, cursorY int) bool {
+	if !MessageReadyANSI(screen, cursorY) {
+		return false
+	}
+	lines := strings.Split(chat.Strip(screen), "\n")
+	for i := cursorY - 2; i >= max(0, cursorY-8); i-- {
+		if workingLine.MatchString(strings.TrimSpace(lines[i])) {
+			return true
+		}
+	}
+	return false
 }

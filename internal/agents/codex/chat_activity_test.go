@@ -98,7 +98,12 @@ func TestChatActivity(t *testing.T) {
 		{
 			name:    "generated image",
 			payload: `{"type":"item_completed","item":{"type":"ImageGeneration","id":"image-1","status":"completed","saved_path":"/private/work/diagram.png","result":"SECRET_VALUE"}}`,
-			want:    api.ChatCall{ID: "artifact:image-1", Tool: "Image generation", Path: "diagram.png", Summary: "diagram.png", OK: true},
+			want:    api.ChatCall{ID: "artifact:image-1", Tool: "Image generation", Path: "diagram.png", Summary: "diagram.png", ArtifactPath: "/private/work/diagram.png", OK: true},
+		},
+		{
+			name:    "generated image using legacy event",
+			payload: `{"type":"image_generation_end","call_id":"image-2","status":"completed","saved_path":"/private/work/diagram.png","result":"SECRET_VALUE"}`,
+			want:    api.ChatCall{ID: "artifact:image-2", Tool: "Image generation", Path: "diagram.png", Summary: "diagram.png", ArtifactPath: "/private/work/diagram.png", OK: true},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -107,7 +112,7 @@ func TestChatActivity(t *testing.T) {
 			tc.want.At = at
 			want := []api.ChatItem{{Kind: api.ChatTools, At: at, Calls: []api.ChatCall{tc.want}, TookMS: tc.took}}
 			wire, err := json.Marshal(got)
-			if err != nil || strings.Contains(string(wire), "SECRET_VALUE") {
+			if err != nil || strings.Contains(string(wire), "SECRET_VALUE") || strings.Contains(string(wire), "/private/work/diagram.png") {
 				t.Fatal("unsafe activity fields")
 			}
 			if working != nil || !reflect.DeepEqual(got, want) {

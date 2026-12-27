@@ -13,6 +13,10 @@ func TestComposerVoiceAndCollapsedOutputWithDimmedHint(t *testing.T) {
 		"\x1b[0m❯ \x1b[2m" + hint + "\x1b[0m\n" +
 		"\x1b[2m──────────────────────────────────────────\n" +
 		"\x1b[0m  fixture · high · /tmp/work · Auto-review\n"
+	active := "◆ Running command — running (3s · esc to interrupt)\n└ (ctrl+alt+b to send to background)\n\n" + screen
+	if muse.InterruptReadyANSI(screen) || !muse.InterruptReadyANSI(active) || muse.InterruptReadyANSI(strings.Replace(active, hint, "draft", 1)) {
+		t.Fatal("unsafe interrupt affordance")
+	}
 	if !muse.ChatReadyANSI(screen) {
 		t.Fatal("expected the dimmed shell hint to be ready")
 	}
