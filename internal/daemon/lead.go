@@ -210,6 +210,10 @@ func (s *Server) leadCommand(w api.Work, legacy, prompt string) (string, []strin
 	for _, arg := range cmd.Args {
 		command += " " + shell.Quote(arg)
 	}
+	if w.Agent == string(agents.Codex) {
+		// Recovery inspects writable rollout files owned by the tmux pane PID.
+		command = "exec " + command
+	}
 	if w.Agent == string(agents.Muse) && runtime.GOOS == "darwin" {
 		command = museZshCommand(w.Folder, command)
 	}

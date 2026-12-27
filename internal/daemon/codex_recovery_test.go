@@ -23,6 +23,12 @@ func TestCodexMissingHooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Keep tmux's shell alive unless the launch command explicitly execs.
+	shell := filepath.Join(root, "launch-shell")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\nexec /bin/sh -c \"$2\n:\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", shell)
 	t.Setenv("CODEX_HOME", root)
 	day := filepath.Join(root, "sessions", "2026", "01", "01")
 	if err := os.MkdirAll(day, 0700); err != nil {
