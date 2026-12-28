@@ -23,6 +23,17 @@ enum Updater {
         }
     }
 
+    /// The daemon's works, waiting a few seconds for one that is restarting
+    /// (after an update or a reinstall). nil if it never answers.
+    static func localWorks(wait: Duration = .seconds(5)) async -> [Work]? {
+        let end = ContinuousClock.now + wait
+        while true {
+            if let works = try? await DaemonClient().works() { return works }
+            if ContinuousClock.now >= end { return nil }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+    }
+
     @MainActor static private(set) var relaunching = false
 
     @MainActor
@@ -51,7 +62,7 @@ enum Updater {
         guard bundle.pathExtension == "app",
               FileManager.default.fileExists(atPath: staged(beside: bundle).appendingPathComponent("Contents/Info.plist").path)
         else { return }
-        guard canQuitSilently(try? await DaemonClient().works()) else { return }
+        guard canQuitSilently(await localWorks()) else { return }
         relaunch()
     }
 
