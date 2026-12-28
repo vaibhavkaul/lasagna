@@ -28,6 +28,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/attach"
 	"github.com/vaibhavkaul/lasagna/internal/cloud"
+	"github.com/vaibhavkaul/lasagna/internal/cost"
 	"github.com/vaibhavkaul/lasagna/internal/links"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/store"
@@ -39,6 +40,7 @@ import (
 
 // Server is one node's daemon.
 type Server struct {
+	costs         cost.Reader // what each transcript's model calls cost
 	tunnels       sync.Map // local app lease key -> *portTunnel
 	tunnelStreams sync.Map // one-time nonce -> *tunnelStream
 	control       controlBroker
@@ -212,6 +214,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc, socket bo
 	s.planRoutes(mux, guard)
 	s.areaRoutes(mux, guard)
 	s.stageRoutes(mux, guard)
+	s.costRoutes(mux, guard)
 	s.deliveryRoutes(mux, guard)
 	s.updateRoutes(mux, guard)
 	s.machineRoutes(mux, guard)

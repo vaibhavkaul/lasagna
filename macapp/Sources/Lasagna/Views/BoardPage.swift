@@ -20,10 +20,19 @@ struct BoardPage: View {
             BoardTopBar(open: store.works.count, waiting: store.needsYouCount)
             switch store.workshopTab {
             case .setup: SetupPage()
+            case .cost: CostPage()
             default: board(columns: columns, waiting: waiting)
             }
         }
         .background(Palette.canvas)
+        .task {
+            // Costs grow as agents work; reading them again only reads
+            // what the transcripts gained.
+            while !Task.isCancelled {
+                await store.loadCosts()
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
         .sheet(item: $asking) { a in
             NeedsReasonSheet(asking: a)
         }
@@ -227,8 +236,18 @@ struct BoardCard: View {
                     Text(detail).font(.ui(size: 11.5)).foregroundStyle(Palette.muted).lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if let node = work.node, !node.isEmpty {
-                    Text(node).font(.ui(size: 10.5, design: .monospaced)).foregroundStyle(Palette.faint)
+                let node = work.node ?? ""
+                let usd = store.cost(of: work.id)?.usd ?? 0
+                if !node.isEmpty || usd >= 0.01 {
+                    HStack(spacing: 6) {
+                        if !node.isEmpty {
+                            Text(node).font(.ui(size: 10.5, design: .monospaced)).foregroundStyle(Palette.faint).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                        if usd >= 0.01 {
+                            Text(CostFormat.usd(usd)).font(.ui(size: 10.5, design: .monospaced)).foregroundStyle(Palette.faint)
+                        }
+                    }
                 }
             }
             .padding(10)

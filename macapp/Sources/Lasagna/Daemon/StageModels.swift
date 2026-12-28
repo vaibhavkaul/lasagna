@@ -153,5 +153,79 @@ enum WorkshopTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
     /// The tabs built so far; the rest show, greyed.
-    static let built: Set<WorkshopTab> = [.board, .setup]
+    static let built: Set<WorkshopTab> = [.board, .setup, .cost]
+}
+
+/// Tokens of one or more model calls.
+struct CostUsage: Codable, Hashable {
+    var input: Int64?
+    var output: Int64?
+    var cacheRead: Int64?
+    var cacheWrite5m: Int64?
+    var cacheWrite1h: Int64?
+
+    var cacheWrite: Int64 { (cacheWrite5m ?? 0) + (cacheWrite1h ?? 0) }
+}
+
+/// What one model cost.
+struct ModelCost: Codable, Hashable, Identifiable {
+    var id: String { model }
+    var model: String
+    var usd: Double
+    var calls: Int?
+    var usage: CostUsage?
+    var priced: Bool?
+}
+
+/// What one day cost.
+struct DayCost: Codable, Hashable {
+    var day: String
+    var usd: Double
+}
+
+/// What a work, or every work, has cost at API prices. work is set for one
+/// work's cost.
+struct CostSummary: Codable, Hashable {
+    var work: String?
+    var usd: Double = 0
+    var tokens: Int64?
+    var calls: Int?
+    var models: [ModelCost]?
+    var days: [DayCost]?
+}
+
+/// GET /costs.
+struct Costs: Codable, Hashable {
+    var works: [CostSummary]?
+    var total: CostSummary?
+}
+
+enum CostFormat {
+    /// "$0.42", "$12.30", "$1,204".
+    static func usd(_ v: Double) -> String {
+        if v >= 1000 {
+            return "$" + v.formatted(.number.precision(.fractionLength(0)))
+        }
+        return "$" + v.formatted(.number.precision(.fractionLength(2)))
+    }
+
+    /// "940", "12K", "3.4M", "1.2B".
+    static func tokens(_ n: Int64) -> String {
+        let d = Double(n)
+        switch d {
+        case 1e9...: return (d / 1e9).formatted(.number.precision(.fractionLength(0...1))) + "B"
+        case 1e6...: return (d / 1e6).formatted(.number.precision(.fractionLength(0...1))) + "M"
+        case 1e3...: return (d / 1e3).formatted(.number.precision(.fractionLength(0))) + "K"
+        default: return "\(n)"
+        }
+    }
+
+    /// "claude-opus-5-5" -> "Opus 5.5", "claude-sonnet-4-5-20250929" -> "Sonnet 4.5".
+    static func model(_ id: String) -> String {
+        var parts = id.split(separator: "-").map(String.init)
+        if parts.first == "claude" { parts.removeFirst() }
+        guard let family = parts.first, family.allSatisfy(\.isLetter) else { return id }
+        let version = parts.dropFirst().prefix { $0.count <= 2 && $0.allSatisfy(\.isNumber) }
+        return family.prefix(1).uppercased() + family.dropFirst() + (version.isEmpty ? "" : " " + version.joined(separator: "."))
+    }
 }

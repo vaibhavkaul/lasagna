@@ -517,6 +517,7 @@ final class DaemonClient: @unchecked Sendable {
     /// The Setup tab: what agents can check on their own, per repo.
     func setups() async throws -> Setups { try await get("/setups") }
     func setSetup(_ s: SetRepoSetupRequest) async throws -> Setups { try await call("PUT", "/setups", s) }
+    func costs() async throws -> Costs { try await get("/costs") }
 
     /// Sets a work's priority; nil clears it.
     func prioritizeWork(_ id: String, _ priority: Priority?) async throws -> Areas {

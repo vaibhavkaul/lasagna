@@ -44,6 +44,7 @@ struct TaskDetailPanel: View {
                             prSection
                             testSection(entry?.test)
                             nowSection
+                            TaskCostSection(work: work.id).padding(.top, 4)
                         }
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                         decisionsSection(entry?.decisions ?? [])

@@ -827,6 +827,8 @@ final class AppStore {
     /// Every task's place on the workshop board (AppStore+Board).
     var stages = TaskStages()
     var setups = Setups()
+    /// What each work's agents have cost, from GET /costs; nil until read.
+    var costs: Costs?
     /// The workshop's tab: Board, Projects, Setup, Capacity or Cost.
     var workshopTab = WorkshopTab.board
     /// The board has been opened since the app started in workshop mode.
