@@ -350,6 +350,27 @@ final class SnapshotTests: XCTestCase {
         }
     }
 
+    func testRenderMachineAgents() throws {
+        _ = NSApplication.shared
+        ThemeFixture.use("lasagna")
+        let box = try XCTUnwrap(SampleData.alDente.cloud)
+        var setup = try XCTUnwrap(box.machine)
+        setup.installedAgents = ["muse", "codex"]
+        setup.agent = "muse"
+        setup.signin.muse = SignIn(state: SignInState.signedIn)
+        setup.signin.codex = SignIn(state: SignInState.signedOut)
+        for live in [true, false] {
+            let view = MachineAgentsSection(name: "al-dente", box: box, setup: setup, connected: true, live: live)
+                .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Palette.canvas).environment(SampleData.cloudStore())
+            for dark in [true, false] {
+                let png = try render(view, size: CGSize(width: 600, height: 300), dark: dark)
+                XCTAssertGreaterThan(png.count, 5_000)
+                try keep(png, "cloud/agents-\(live ? "enabled" : "disabled")-\(dark ? "dark" : "light")")
+            }
+        }
+    }
+
     /// Cloud Lasagna machines: their pages in Settings > Machines, the
     /// sign-in cards, the New machine
     /// wizard's new steps, AWS's screens, the SSH host picker, and a
