@@ -10,9 +10,11 @@ struct DesktopTrialLink: View {
     @State private var trial = DesktopTrial()
     @State private var control = PreviewControl()
     @State private var expanded = false
+    @State private var showSetup = false
+    @State private var trusted = AXIsProcessTrusted()
 
     var body: some View {
-        DisclosureGroup("Window control · Experimental", isExpanded: $expanded) {
+        DisclosureGroup("Computer Use · Experimental", isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 8) {
                 if trial.connected {
                     HStack {
@@ -25,17 +27,29 @@ struct DesktopTrialLink: View {
                         try trial.perform(step)
                     }
                 } else {
-                    Text("Try a disposable test window, or choose the open Calculator window. Calculator needs macOS Accessibility access and shares button names only.")
+                    Text("The test window needs no permissions. The Calculator demo shares button names and positions without a screenshot.")
                         .font(Theme.meta).foregroundStyle(Palette.muted)
-                    HStack {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if trusted {
+                            Button("Calculator demo") {
+                                trusted = AXIsProcessTrusted()
+                                if trusted { trial.connectCalculator() } else { showSetup = true }
+                            }.buttonStyle(LasagnaButton())
+                        } else {
+                            Button("Enable Computer Use…") { showSetup = true }
+                                .buttonStyle(LasagnaButton(kind: .primary))
+                        }
                         Button("Test window") { trial.open() }.buttonStyle(LasagnaButton())
-                        Button("Calculator") { trial.connectCalculator() }.buttonStyle(LasagnaButton())
                     }
                     if let message = trial.error { Text(message).font(Theme.meta).foregroundStyle(Palette.warning) }
                 }
             }.padding(.top, 6)
         }
         .font(Theme.meta).padding(.horizontal, Theme.medium)
+        .sheet(isPresented: $showSetup, onDismiss: { trusted = AXIsProcessTrusted() }) { ComputerUseSetup() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            trusted = AXIsProcessTrusted()
+        }
         .onChange(of: expanded) { if !expanded { end() } }
         .onChange(of: trial.connected) { if !trial.connected { control.stop() } }
         .onDisappear { end() }

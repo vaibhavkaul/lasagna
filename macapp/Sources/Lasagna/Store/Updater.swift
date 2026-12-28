@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ServiceManagement
 
 /// `lasagna update` doesn't replace the app while it runs: it leaves the new
 /// one beside it, as .Lasagna-next.app (already checked), and the app swaps
@@ -35,7 +36,11 @@ enum Updater {
         alert.addButton(withTitle: "Keep Lasagna Open")
         let proceed = alert.addButton(withTitle: restarting ? "Restart Anyway" : "Quit Anyway")
         proceed.hasDestructiveAction = true
-        return alert.runModal() == .alertSecondButtonReturn
+        alert.informativeText += "\n\nTo review access, open Login Items & Extensions and find Lasagna under Allow in the Background."
+        alert.addButton(withTitle: "Open Login Items…")
+        let answer = alert.runModal()
+        if answer == .alertThirdButtonReturn { SMAppService.openSystemSettingsLoginItems() }
+        return answer == .alertSecondButtonReturn
     }
 
     /// An automatic handoff must never interrupt local work. Check after
