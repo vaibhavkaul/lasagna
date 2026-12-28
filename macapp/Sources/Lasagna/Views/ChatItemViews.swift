@@ -266,7 +266,6 @@ struct AssistantMessage: View {
         VStack(alignment: .leading, spacing: 4) {
             Markdown(MarkdownCache.content(item.markdown ?? ""))
                 .markdownTheme(.lasagna)
-                .textSelection(.enabled)
             Truncated(item: item)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

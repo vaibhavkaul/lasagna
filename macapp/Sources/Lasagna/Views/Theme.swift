@@ -366,11 +366,16 @@ extension MarkdownUI.Theme {
         }
         .strong { FontWeight(.semibold) }
         .link { ForegroundColor(Palette.primary) }
-        .heading1 { c in c.label.markdownMargin(top: 18, bottom: 8).markdownTextStyle { FontWeight(.semibold); FontSize(.em(1.3)) } }
-        .heading2 { c in c.label.markdownMargin(top: 16, bottom: 8).markdownTextStyle { FontWeight(.semibold); FontSize(.em(1.15)) } }
-        .heading3 { c in c.label.markdownMargin(top: 14, bottom: 6).markdownTextStyle { FontWeight(.semibold) } }
+        .heading1 { c in c.label.textSelection(.enabled).markdownMargin(top: 18, bottom: 8).markdownTextStyle { FontWeight(.semibold); FontSize(.em(1.3)) } }
+        .heading2 { c in c.label.textSelection(.enabled).markdownMargin(top: 16, bottom: 8).markdownTextStyle { FontWeight(.semibold); FontSize(.em(1.15)) } }
+        .heading3 { c in c.label.textSelection(.enabled).markdownMargin(top: 14, bottom: 6).markdownTextStyle { FontWeight(.semibold) } }
+        // Text is selectable block by block, not as a whole message: on macOS
+        // a selectable container takes clicks meant for buttons inside it,
+        // such as a code block's copy button. SwiftUI can't select across
+        // blocks either way.
         .paragraph { c in
             c.label
+                .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .relativeLineSpacing(.em(0.3))
                 .markdownMargin(top: 0, bottom: 12)
@@ -393,6 +398,7 @@ extension MarkdownUI.Theme {
         }
         .tableCell { c in
             c.label
+                .textSelection(.enabled)
                 .markdownTextStyle {
                     if c.row == 0 {
                         FontWeight(.semibold)

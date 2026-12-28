@@ -236,6 +236,7 @@ struct CodeBlockView: View {
     var body: some View {
         ScrollView(.horizontal) {
             configuration.label
+                .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .relativeLineSpacing(.em(0.25))
                 .markdownTextStyle {
