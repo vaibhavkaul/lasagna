@@ -17,6 +17,22 @@ final class ArtifactRendererTests: XCTestCase {
         XCTAssertEqual(kind("bundle.zip"), .unsupported)
         XCTAssertEqual(kind("drawing.svg"), .unsupported)
         XCTAssertEqual(kind("fake.png"), .unsupported)
+        XCTAssertEqual(kind("payload.bin"), .unsupported)
+    }
+
+    func testCommonSourceFilesPreviewAsInertTextWithGenericMIME() {
+        let names = [
+            "main.Go", "main.rS", "app.tS", "app.Tsx", "app.jS", "app.Jsx", "module.mJs",
+            "styles.Css", "settings.jSon", "main.pY", "main.rB", "Main.jAva", "main.C",
+            "main.cPp", "main.Swift", "query.sQl", "setup.sH", "config.Yaml", "config.yMl",
+            "config.tOml", "output.LoG", "data.xMl", "Main.Kt", "index.pHp", "Main.cS",
+            "App.vUe", "App.Svelte", "main.dArt", "DoCkErFiLe",
+        ]
+        for mime in ["application/octet-stream", "", "text/plain"] {
+            for name in names {
+                XCTAssertEqual(kind(name, mime: mime), .text, "\(name) with MIME '\(mime)'")
+            }
+        }
     }
 
     func testSpecificMIMETypeAndSourceAvailability() {
@@ -25,6 +41,10 @@ final class ArtifactRendererTests: XCTestCase {
         XCTAssertEqual(kind("file", mime: "application/pdf"), .pdf)
         XCTAssertEqual(kind("file", mime: "text/plain"), .text)
         XCTAssertEqual(kind("notes.md", mime: "application/zip"), .unsupported)
+        XCTAssertEqual(kind("main.go", mime: "image/png"), .image)
+        XCTAssertEqual(kind("app.tsx", mime: "application/zip"), .unsupported)
+        XCTAssertEqual(kind("data.xml", mime: "image/svg+xml"), .unsupported)
+        XCTAssertEqual(kind("Dockerfile", mime: "application/pdf"), .pdf)
         XCTAssertTrue(ArtifactKind.markdown.supportsSource)
         XCTAssertTrue(ArtifactKind.html.supportsSource)
         XCTAssertFalse(ArtifactKind.text.supportsSource)

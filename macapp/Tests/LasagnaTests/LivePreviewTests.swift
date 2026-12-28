@@ -2,6 +2,19 @@ import XCTest
 @testable import Lasagna
 
 final class LivePreviewTests: XCTestCase {
+    @MainActor func testExpiredPreviewCannotStartAfterWake() async throws {
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:51802/"))
+        let preview = LivePreview(url: url, key: String(repeating: "a", count: 48), live: true)
+        let browser = RemoteAppPreview(preview, deadline: .now - .seconds(1))
+        do {
+            try await browser.show()
+            XCTFail("An expired preview opened a WebView")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .timedOut)
+        }
+        XCTAssertNil(browser.web)
+    }
+
     @MainActor func testRemoteLinkUsesOnlyItsWorkInspector() throws {
         let store = SampleData.store(selected: "mini:w-92fa")
         let pane = WorkPane(popout: "mini:w-92fa")

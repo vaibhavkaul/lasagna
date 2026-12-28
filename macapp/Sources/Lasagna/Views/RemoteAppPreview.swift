@@ -141,15 +141,21 @@ private struct LiveSurface: NSViewRepresentable {
 @MainActor @Observable
 final class RemoteAppPreview: NSObject, WKNavigationDelegate, WKUIDelegate {
     private let preview: LivePreview
+    private let deadline: ContinuousClock.Instant
     private(set) var web: WKWebView?
     private(set) var ready = false
     private(set) var problem: String?
     @ObservationIgnored private var monitor: Task<Void, Never>?
+    @ObservationIgnored private var expiry: Task<Void, Never>?
     @ObservationIgnored private var closed = false
 
-    init(_ preview: LivePreview) { self.preview = preview }
+    init(_ preview: LivePreview, deadline: ContinuousClock.Instant = .now + .seconds(15 * 60)) {
+        self.preview = preview
+        self.deadline = deadline
+    }
 
     func show() async throws {
+        guard !closed, .now < deadline else { throw URLError(.timedOut) }
         let cookie = try preview.cookie()
         guard let port = preview.url.port, let store = WKContentRuleListStore.default() else { throw URLError(.cannotLoadFromNetwork) }
         let config = PreviewWebView.isolatedConfiguration()
@@ -167,11 +173,18 @@ final class RemoteAppPreview: NSObject, WKNavigationDelegate, WKUIDelegate {
         config.userContentController.add(rules)
         try? await store.removeContentRuleList(forIdentifier: identifier)
         await config.websiteDataStore.httpCookieStore.setCookie(cookie)
+        guard !closed, .now < deadline else { throw URLError(.timedOut) }
         let view = PreviewWebView(frame: .zero, configuration: config)
         view.allowsLinkPreview = false
         view.uiDelegate = self
         view.navigationDelegate = self
         web = view
+        // ContinuousClock counts Mac sleep even if the daemon watch is stalled.
+        expiry = Task { [weak self, deadline] in
+            do { try await Task.sleep(until: deadline, clock: .continuous) }
+            catch { return }
+            self?.ended()
+        }
         monitor = Task { [weak self, preview] in
             await preview.monitorOrRevoke(watch: true)
             if !Task.isCancelled { self?.ended() }
@@ -182,6 +195,7 @@ final class RemoteAppPreview: NSObject, WKNavigationDelegate, WKUIDelegate {
     func close() {
         guard !closed else { return }
         closed = true
+        expiry?.cancel()
         monitor?.cancel()
         web?.stopLoading()
         web?.uiDelegate = nil

@@ -183,7 +183,7 @@ func (s *Server) openDevelopmentService(w http.ResponseWriter, r *http.Request, 
 		reply(w, http.StatusOK, opened, err)
 		return
 	}
-	opened, err := s.openPreview(conn, req, target)
+	opened, err := s.openPreview(conn, req, target, time.Now)
 	w.Header().Set("Cache-Control", "no-store")
 	reply(w, http.StatusOK, opened, err)
 }
@@ -211,7 +211,7 @@ func (s *Server) callPreview(ctx context.Context, conn *nodeConn, req previewRPC
 	return out, err
 }
 
-func (s *Server) openPreview(conn *nodeConn, req previewRPC, target *url.URL) (previewRequest, error) {
+func (s *Server) openPreview(conn *nodeConn, req previewRPC, target *url.URL, now func() time.Time) (previewRequest, error) {
 	conn.mu.Lock()
 	if conn.previews >= 8 {
 		conn.mu.Unlock()
@@ -229,11 +229,24 @@ func (s *Server) openPreview(conn *nodeConn, req previewRPC, target *url.URL) (p
 		release()
 		return previewRequest{}, err
 	}
+	// Go's monotonic clock can pause during sleep. Also enforce a wall
+	// deadline, keeping the duration timeout if the clock moves backwards.
+	expires := now().Round(0).Add(previewLifetime)
 	ctx, cancel := context.WithTimeout(context.Background(), previewLifetime)
+	expired := func() bool {
+		if !now().Before(expires) {
+			cancel()
+		}
+		return ctx.Err() != nil
+	}
 	authority, key := ln.Addr().String(), randomHex(24)
 	slots := make(chan struct{}, 8)
 	srv := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if expired() {
+				http.NotFound(w, r)
+				return
+			}
 			if r.Host != authority {
 				http.Error(w, "unknown preview address", http.StatusMisdirectedRequest)
 				return
@@ -292,6 +305,11 @@ func (s *Server) openPreview(conn *nodeConn, req previewRPC, target *url.URL) (p
 			case <-r.Context().Done():
 				return
 			}
+			// A slot may have been queued across sleep.
+			if expired() {
+				http.NotFound(w, r)
+				return
+			}
 			if req.Live && r.Header.Get("Upgrade") != "" {
 				if r.Method != http.MethodGet || r.Header.Get("Origin") != "http://"+authority || !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 					http.NotFound(w, r)
@@ -303,6 +321,10 @@ func (s *Server) openPreview(conn *nodeConn, req previewRPC, target *url.URL) (p
 			request, done := context.WithTimeout(r.Context(), previewTimeout)
 			defer done()
 			res, err := s.callPreview(request, conn, rpc)
+			if expired() {
+				http.NotFound(w, r)
+				return
+			}
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusBadGateway)
 				if errors.Is(err, errPreviewGone) || errors.Is(err, ErrNodeOffline) {
@@ -330,11 +352,17 @@ func (s *Server) openPreview(conn *nodeConn, req previewRPC, target *url.URL) (p
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 	go func() {
-		select {
-		case <-ctx.Done():
-		case <-conn.done:
+		// Idle viewers and open WebSockets may have no new requests on wake.
+		check := time.NewTicker(time.Second)
+		defer check.Stop()
+		for !expired() {
+			select {
+			case <-ctx.Done():
+			case <-conn.done:
+				cancel()
+			case <-check.C:
+			}
 		}
-		cancel()
 		shutdown, done := context.WithTimeout(context.Background(), time.Second)
 		defer done()
 		if srv.Shutdown(shutdown) != nil {

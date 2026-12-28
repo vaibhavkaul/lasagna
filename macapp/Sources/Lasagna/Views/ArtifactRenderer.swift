@@ -9,6 +9,12 @@ import WebKit
 enum ArtifactKind: Equatable {
     case image, markdown, text, pdf, html, unsupported
 
+    private static let sourceExtensions: Set<String> = [
+        "c", "cpp", "cs", "css", "dart", "go", "java", "js", "json", "jsx", "kt", "log",
+        "mjs", "php", "py", "rb", "rs", "sh", "sql", "svelte", "swift", "toml", "ts",
+        "tsx", "vue", "xml", "yaml", "yml",
+    ]
+
     init(_ file: ChatArtifact) {
         let mime = file.contentType.split(separator: ";", maxSplits: 1).first?
             .trimmingCharacters(in: .whitespaces).lowercased()
@@ -23,7 +29,8 @@ enum ArtifactKind: Equatable {
             case "pdf": self = .pdf
             case "html", "htm": self = .html
             case "md", "markdown": self = .markdown
-            case "log", "yaml", "yml", "toml": self = .text
+            case _ where Self.sourceExtensions.contains(ext)
+                || (file.name as NSString).lastPathComponent.lowercased() == "dockerfile": self = .text
             default:
                 let type = UTType(filenameExtension: ext)
                 let plainText = type?.conforms(to: .text) == true && type?.conforms(to: .image) == false
