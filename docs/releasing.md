@@ -45,7 +45,7 @@ Leave updates on Stable when testing the transition to the intended stable relea
 
 ## What it does
 
-1. **Checks** that you're on `main` with a clean tree that matches `origin/main`, that the tag exists neither here nor on origin (nor as a release), that `gh` is signed in, that Go and Swift run, and that the version looks like `v1.2.3`, `v1.2.3.1` or `v1.2.3-beta.1`.
+1. **Checks** that you're on `main` (or on `v1` for a 1.x pre-release) with a clean tree that matches its origin branch, that the tag exists neither here nor on origin (nor as a release), that `gh` is signed in, that Go and Swift run, and that the version looks like `v1.2.3`, `v1.2.3.1` or `v1.2.3-beta.1`.
 2. **Tests:** `go vet ./...`, `go test ./...` and `swift test` in `macapp`. `--skip-tests` skips them, with a warning.
 3. **Builds** into a temp folder: `lasagna-{darwin,linux}-{arm64,amd64}` with `CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=<tag>"`, and `Lasagna.app.zip` with `macapp/scripts/bundle.sh <tag>` (the app's version is the tag without its `v`; see [Picking the version](#picking-the-version)). Then `checksums.txt`, `shasum -a 256` of all five.
 4. **Publishes:** pushes an annotated tag, creates a draft release with the six files, checks the uploaded sizes, downloads `checksums.txt` and `Lasagna.app.zip` back and runs `shasum -c`, and only then publishes the draft. A tag with a suffix (`v1.2.3-beta.1`) is published as a pre-release, which only the Beta update channel takes.

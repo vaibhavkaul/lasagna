@@ -126,13 +126,21 @@ go version >/dev/null 2>&1 || die "go is on PATH but doesn't run: $(go version 2
 swift --version >/dev/null 2>&1 || die "the Swift toolchain doesn't run: $(swift --version 2>&1 | head -1)"
 gh auth status >/dev/null 2>&1 || die "gh isn't signed in: run gh auth login (gh auth status says: $(gh auth status 2>&1 | tail -1))"
 
+# Releases come from main. 1.0 is built on the long-lived v1 branch, which
+# may release only 1.x pre-releases (v1.0.0-beta.1), so they reach just the
+# beta channel.
 branch="$(git symbolic-ref --quiet --short HEAD || echo '(detached)')"
-[ "$branch" = main ] || check_git "on $branch, not main"
+case "$branch" in
+    main) ;;
+    v1) [ "$prerelease" = 1 ] && [[ "$version" == 1.* ]] ||
+            check_git "v1 releases only 1.x pre-releases, like v1.0.0-beta.1" ;;
+    *) check_git "on $branch, not main or v1" ;;
+esac
 [ -z "$(git status --porcelain)" ] || check_git "the working tree has changes; commit or stash them"
-git fetch --quiet origin main --tags || die "can't fetch from origin"
+git fetch --quiet origin "$branch" --tags || die "can't fetch $branch from origin"
 head="$(git rev-parse HEAD)"
-[ "$head" = "$(git rev-parse origin/main)" ] ||
-    check_git "HEAD isn't origin/main ($(git rev-list --count origin/main..HEAD) ahead, $(git rev-list --count HEAD..origin/main) behind); pull or push first"
+[ "$head" = "$(git rev-parse "origin/$branch")" ] ||
+    check_git "HEAD isn't origin/$branch ($(git rev-list --count "origin/$branch..HEAD") ahead, $(git rev-list --count "HEAD..origin/$branch") behind); pull or push first"
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
     die "tag $tag already exists here"
 fi
