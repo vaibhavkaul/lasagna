@@ -46,6 +46,11 @@ func (f *fake) SetNeeds(id string, req api.SetNeeds) (api.TaskStages, error) {
 	return api.TaskStages{Stages: map[string]api.TaskStage{id: f.stage}}, nil
 }
 
+func (f *fake) SetHandoff(id string, req api.SetHandoff) (api.TaskStages, error) {
+	f.stage.Decisions, f.stage.Test = req.Decisions, req.Test
+	return api.TaskStages{Stages: map[string]api.TaskStage{id: f.stage}}, nil
+}
+
 func (f *fake) AgentMove(string, api.AgentMove) (api.AgentMoved, error) {
 	return api.AgentMoved{}, nil
 }
@@ -155,7 +160,7 @@ func TestTools(t *testing.T) {
 		names = append(names, tl.Name)
 	}
 	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || strings.Contains(got, "ticket_create") || strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") ||
-		!strings.Contains(got, "artifact_present") || !strings.Contains(got, "preview_control") || !strings.Contains(got, "task_stage") || !strings.Contains(got, "task_needs_you") || len(names) != 20 {
+		!strings.Contains(got, "artifact_present") || !strings.Contains(got, "preview_control") || !strings.Contains(got, "task_stage") || !strings.Contains(got, "task_needs_you") || !strings.Contains(got, "task_handoff") || len(names) != 21 {
 		t.Fatalf("tools = %s", got)
 	}
 	// The link tools tell the agent to link what it touches without being asked.

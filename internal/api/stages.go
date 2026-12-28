@@ -38,7 +38,30 @@ type TaskStage struct {
 	Reason string `json:"reason,omitempty"`
 	// NeedsSince is when it started waiting on you (unix seconds), or 0.
 	NeedsSince int64 `json:"needs_since,omitempty"`
+	// Decisions are the choices its agent made instead of asking, each
+	// one something you can change from the task's detail.
+	Decisions []TaskDecision `json:"decisions,omitempty"`
+	// Test says how to try it: where it runs, what to press, what to see.
+	Test string `json:"test,omitempty"`
 }
+
+// TaskDecision is one choice an agent made and why, with the option it
+// passed over, so you can pick the other one.
+type TaskDecision struct {
+	Decision string `json:"decision"`
+	Why      string `json:"why,omitempty"`
+}
+
+// SetHandoff is PUT /works/{id}/handoff: what the agent decided and how
+// to test it. Each call replaces both.
+type SetHandoff struct {
+	Decisions []TaskDecision `json:"decisions,omitempty"`
+	Test      string     `json:"test,omitempty"`
+}
+
+// MaxDecisions caps a hand-off's decisions; past it, the agent writes
+// down only the ones worth changing.
+const MaxDecisions = 12
 
 // TaskStages is GET /stages, and a "stages" event: every task that has a
 // stage, keyed by work id. A work with none hasn't joined the board.

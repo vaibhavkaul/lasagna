@@ -87,6 +87,37 @@ func (s *Server) NeedYou(id string, req api.SetNeeds) (api.TaskStages, error) {
 	return s.stagesChanged(), nil
 }
 
+// Handoff keeps what a task's agent decided and how to test it, shown in
+// the task's detail. Each call replaces both.
+func (s *Server) Handoff(id string, req api.SetHandoff) (api.TaskStages, error) {
+	test := strings.TrimSpace(req.Test)
+	var decisions []api.TaskDecision
+	for _, d := range req.Decisions {
+		d.Decision, d.Why = strings.TrimSpace(d.Decision), strings.TrimSpace(d.Why)
+		if d.Decision == "" {
+			return api.TaskStages{}, badRequest("each decision needs its decision")
+		}
+		decisions = append(decisions, d)
+	}
+	if len(decisions) > api.MaxDecisions {
+		return api.TaskStages{}, badRequest("write down at most 12 decisions: the ones worth changing")
+	}
+	if test == "" && len(decisions) == 0 {
+		return api.TaskStages{}, badRequest("say how to test it, or what you decided")
+	}
+	if err := s.knownWork(id); err != nil {
+		return api.TaskStages{}, err
+	}
+	ok, err := s.Store.SetHandoff(id, decisions, test)
+	if err != nil {
+		return api.TaskStages{}, err
+	}
+	if !ok {
+		return api.TaskStages{}, badRequest("the task isn't on the board yet; give it a stage first")
+	}
+	return s.stagesChanged(), nil
+}
+
 func (s *Server) stageRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("GET /stages", guard(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, s.TaskStages())
@@ -107,6 +138,14 @@ func (s *Server) stageRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) ht
 		out, err := s.NeedYou(r.PathValue("id"), req)
 		reply(w, http.StatusOK, out, err)
 	}))
+	mux.HandleFunc("PUT /works/{id}/handoff", guard(func(w http.ResponseWriter, r *http.Request) {
+		var req api.SetHandoff
+		if !decode(w, r, &req) {
+			return
+		}
+		out, err := s.Handoff(r.PathValue("id"), req)
+		reply(w, http.StatusOK, out, err)
+	}))
 }
 
 // workshopNote is what a task's agent is told in Software workshop mode.
@@ -117,6 +156,7 @@ This work is a task on the user's workshop board. Build rather than ask:
 - Move this task's card yourself with the lasagna ` + "`task_stage`" + ` tool: planning while you read and plan, queued once the plan is written, building while you build, verified when your own checks pass, testing when it's ready for the user to try (a PR, a preview, how to test it), and done after it merges.
 - Use your best judgement. When there is a choice, pick one, say what you picked and why in your hand-off, and keep going. Questions of taste never stop a task; rewriting is cheap.
 - Stop for the user with ` + "`task_needs_you`" + ` only for what you can't get past: kind setup when you built it but can't check it until a setup exists (a phone, test data, a login), kind blocked for missing access or secrets, or a step that can't be undone or reaches other people. Say exactly what you need in one sentence. Call it with no kind once you're past it.
+- Before you move it to testing, call ` + "`task_handoff`" + ` with how to test it (where it runs, what to press, what the user should see) and the decisions you made, each with why and the option you passed over. The user changes a decision from the board, and the task comes back to you with their note.
 - Never merge a PR yourself.
 `
 

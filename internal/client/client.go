@@ -218,6 +218,12 @@ func (c *Client) SetStage(id, stage string) (api.TaskStages, error) {
 	return t, c.do("PUT", "/works/"+url.PathEscape(id)+"/stage", api.SetStage{Stage: stage}, &t)
 }
 
+// SetHandoff keeps what a task's agent decided and how to test it.
+func (c *Client) SetHandoff(id string, req api.SetHandoff) (api.TaskStages, error) {
+	var t api.TaskStages
+	return t, c.do("PUT", "/works/"+url.PathEscape(id)+"/handoff", req, &t)
+}
+
 // SetNeeds stops a task for the user, or unblocks it with an empty kind.
 func (c *Client) SetNeeds(id string, req api.SetNeeds) (api.TaskStages, error) {
 	var t api.TaskStages

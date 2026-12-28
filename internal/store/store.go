@@ -249,6 +249,11 @@ func (s *Store) migrate() error {
 	if _, err := db.Exec(stagesSchema); err != nil {
 		return fmt.Errorf("creating the stages table: %w", err)
 	}
+	for _, c := range []string{"decisions", "test"} {
+		if err := addColumn(db, "work_stages", c, "TEXT NOT NULL DEFAULT ''"); err != nil {
+			return fmt.Errorf("adding task hand-offs: %w", err)
+		}
+	}
 	if err := s.moveLinks(); err != nil {
 		return fmt.Errorf("moving PR and ticket links: %w", err)
 	}

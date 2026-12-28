@@ -44,6 +44,7 @@ struct YourLasagnaSettings: View {
                             }
                         }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
 
                 group("New work") {
@@ -287,9 +288,10 @@ struct ModePreviewCard: View {
                 Text(about).font(.ui(size: 12.5)).foregroundStyle(Palette.muted)
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
             }
             .padding(14)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(on ? Palette.primary.opacity(0.08) : Palette.card,
                         in: RoundedRectangle(cornerRadius: Theme.r(14), style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.r(14), style: .continuous)

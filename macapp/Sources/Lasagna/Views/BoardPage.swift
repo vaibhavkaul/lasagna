@@ -19,24 +19,38 @@ struct BoardPage: View {
         VStack(spacing: 0) {
             BoardTopBar(open: store.works.count, waiting: store.needsYouCount)
             HStack(alignment: .top, spacing: 10) {
-                ScrollView(.horizontal) {
-                    HStack(alignment: .top, spacing: 10) {
-                        ForEach(BoardStage.allCases) { stage in
-                            BoardColumn(stage: stage, works: columns[stage] ?? [], ask: ask)
+                GeometryReader { geo in
+                    // Columns share the width; below 170 each the board
+                    // scrolls sideways instead of squeezing them.
+                    let n = CGFloat(BoardStage.allCases.count)
+                    let width = max(170, (geo.size.width - 10 * (n - 1)) / n)
+                    ScrollView(.horizontal) {
+                        HStack(alignment: .top, spacing: 10) {
+                            ForEach(BoardStage.allCases) { stage in
+                                BoardColumn(stage: stage, works: columns[stage] ?? [], ask: ask)
+                                    .frame(width: width)
+                            }
                         }
+                        .frame(height: geo.size.height)
                     }
-                    .padding(.bottom, 4)
+                    .scrollIndicators(.automatic)
                 }
-                .scrollIndicators(.automatic)
                 Rectangle()
                     .fill(Palette.border)
                     .frame(width: 1)
                     .padding(.horizontal, 4)
                 NeedsRail(groups: waiting)
-                    .frame(width: 300)
+                    .frame(width: 270)
             }
             .padding(14)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .overlay {
+                if let id = store.boardDetail, let w = store.work(id) {
+                    TaskDetailPanel(work: w, ask: ask)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: store.boardDetail)
         }
         .background(Palette.canvas)
         .sheet(item: $asking) { a in
@@ -70,6 +84,8 @@ struct BoardTopBar: View {
             Spacer(minLength: 8)
             let working = store.works.filter(\.isWorking).count
             Text("\(open) open · \(working) working")
+                .lineLimit(1)
+                .layoutPriority(-1)
                 .font(.ui(size: 12))
                 .foregroundStyle(Palette.muted)
             if waiting > 0 {
@@ -96,6 +112,7 @@ struct BoardTopBar: View {
 
     private func tab(_ title: String, active: Bool) -> some View {
         Text(title)
+            .lineLimit(1).fixedSize()
             .font(.ui(size: 12.5, weight: active ? .semibold : .regular))
             .foregroundStyle(active ? Palette.text : Palette.faint)
             .padding(.horizontal, 10).padding(.vertical, 5)
@@ -140,7 +157,6 @@ struct BoardColumn: View {
             .scrollIndicators(.never)
         }
         .padding(10)
-        .frame(width: stage == .building ? 260 : 220)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(targeted ? Palette.hover : Palette.sidebar, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(targeted ? stage.color : Palette.border, lineWidth: 1))
@@ -161,27 +177,36 @@ struct BoardCard: View {
 
     var body: some View {
         let area = store.areas.list.first { $0.id == store.areas.area(of: work.id) }
-        Button { store.select(work.id) } label: {
+        Button { store.boardDetail = work.id } label: {
             VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 6) {
-                    if let area {
-                        StatusDot(color: AreaColor.color(area.color), size: 6)
-                        Text(area.name).lineLimit(1).font(.ui(size: 11)).foregroundStyle(Palette.muted)
+                let priority = store.areas.priority(of: work.id)
+                // The pill only says something the column doesn't.
+                let pill = stage != .queued
+                if area != nil || priority != nil {
+                    HStack(spacing: 6) {
+                        if let area {
+                            StatusDot(color: AreaColor.color(area.color), size: 6)
+                            Text(area.name).lineLimit(1).font(.ui(size: 11)).foregroundStyle(Palette.muted)
+                        }
+                        if let priority {
+                            Text(priority.title).font(.ui(size: 10, weight: .semibold)).foregroundStyle(priority.color)
+                        }
+                        Spacer(minLength: 0)
+                        if pill { StatusPill(work: work) }
                     }
-                    if let p = store.areas.priority(of: work.id) {
-                        Text(p.title).font(.ui(size: 10, weight: .semibold)).foregroundStyle(p.color)
-                    }
-                    Spacer(minLength: 0)
-                    StatusPill(work: work)
                 }
-                Text(work.summary)
-                    .font(.ui(size: 13, weight: .medium))
-                    .foregroundStyle(Palette.text)
-                    .lineLimit(3)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(work.summary)
+                        .font(.ui(size: 13, weight: .medium))
+                        .foregroundStyle(Palette.text)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if pill && area == nil && priority == nil { StatusPill(work: work) }
+                }
                 if let detail = work.statusDetail, !detail.isEmpty {
                     Text(detail).font(.ui(size: 11.5)).foregroundStyle(Palette.muted).lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if let node = work.node, !node.isEmpty {
                     Text(node).font(.ui(size: 10.5, design: .monospaced)).foregroundStyle(Palette.faint)
@@ -211,7 +236,8 @@ struct TaskMenu: View {
     let ask: (String, NeedsKind) -> Void
 
     var body: some View {
-        Button("Open") { store.select(work.id) }
+        Button("Details") { store.boardDetail = work.id }
+        Button("Open Chat") { store.select(work.id) }
         Button("Open in New Window") { store.popOut(work.id) }
         Divider()
         Menu("Move to") {
@@ -298,7 +324,7 @@ struct NeedsCard: View {
                 Button("Unblock") { store.unblock(work.id) }
                     .buttonStyle(LasagnaButton(kind: .primary))
                     .help("It goes back to \(at.title)")
-                Button("Open") { store.select(work.id) }
+                Button("Details") { store.boardDetail = work.id }
                     .buttonStyle(LasagnaButton(kind: .quiet))
             }
         }

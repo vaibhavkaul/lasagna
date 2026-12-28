@@ -8,6 +8,16 @@ struct TaskStage: Codable, Hashable {
     var needs: String?
     var reason: String?
     var needsSince: Int64?
+    /// The choices its agent made instead of asking, from its hand-off.
+    var decisions: [TaskDecision]?
+    /// How to try it, from its hand-off.
+    var test: String?
+}
+
+/// One choice a task's agent made, and why.
+struct TaskDecision: Codable, Hashable {
+    var decision: String
+    var why: String?
 }
 
 /// Every task that has a stage, by work id.

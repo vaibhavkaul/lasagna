@@ -828,6 +828,8 @@ final class AppStore {
     var stages = TaskStages()
     /// The board has been opened since the app started in workshop mode.
     var boardShown = false
+    /// The task open in the board's detail panel.
+    var boardDetail: String?
     /// The area a new work starts in: the one last opened, by id; "" is
     /// Unsorted.
     var newWorkArea = ""

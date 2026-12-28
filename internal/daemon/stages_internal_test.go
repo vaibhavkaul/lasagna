@@ -50,6 +50,13 @@ func TestTaskStages(t *testing.T) {
 	if _, err := s.NeedYou("w-1", api.SetNeeds{Kind: api.NeedsBlocked, Reason: "Dropping a table can't be undone"}); err != nil {
 		t.Fatal(err)
 	}
+	handoff := api.SetHandoff{Test: "Open Limits and press Request", Decisions: []api.TaskDecision{{Decision: "One open request per business", Why: "Stops repeats. Other option: dedupe in support."}}}
+	if _, err := s.Handoff("w-1", handoff); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Handoff("w-1", api.SetHandoff{}); err == nil {
+		t.Fatal("an empty hand-off was kept")
+	}
 
 	db.Close()
 	if db, err = store.Open(path); err != nil {
@@ -57,7 +64,7 @@ func TestTaskStages(t *testing.T) {
 	}
 	defer db.Close()
 	s = &Server{Store: db, StateDir: t.TempDir()}
-	if st := s.TaskStages().Stages["w-1"]; st.Stage != api.TaskVerified || st.Needs != api.NeedsBlocked {
+	if st := s.TaskStages().Stages["w-1"]; st.Stage != api.TaskVerified || st.Needs != api.NeedsBlocked || st.Test != handoff.Test || len(st.Decisions) != 1 || st.Decisions[0] != handoff.Decisions[0] {
 		t.Fatalf("after a restart = %+v", st)
 	}
 	if got, _ = s.NeedYou("w-1", api.SetNeeds{}); got.Stages["w-1"].Needs != "" || got.Stages["w-1"].Stage != api.TaskVerified {

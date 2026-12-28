@@ -1,6 +1,10 @@
 package store
 
-import "github.com/vaibhavkaul/lasagna/internal/api"
+import (
+	"encoding/json"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+)
 
 // stagesSchema keeps each task's place on the workshop board, keyed by
 // work id like work_places (a joined machine's works included).
@@ -11,7 +15,9 @@ CREATE TABLE IF NOT EXISTS work_stages (
 	since       INTEGER NOT NULL DEFAULT 0,
 	needs       TEXT NOT NULL DEFAULT '',
 	reason      TEXT NOT NULL DEFAULT '',
-	needs_since INTEGER NOT NULL DEFAULT 0
+	needs_since INTEGER NOT NULL DEFAULT 0,
+	decisions   TEXT NOT NULL DEFAULT '',
+	test        TEXT NOT NULL DEFAULT ''
 );`
 
 // SetStage moves a task to a stage at time now, clearing its Needs you.
@@ -40,10 +46,29 @@ func (s *Store) SetNeeds(id, kind, reason string, now int64) (bool, error) {
 	return n > 0, err
 }
 
+// SetHandoff keeps what a task's agent decided and how to test it. It
+// reports false when the task has no stage.
+func (s *Store) SetHandoff(id string, decisions []api.TaskDecision, test string) (bool, error) {
+	raw := ""
+	if len(decisions) > 0 {
+		b, err := json.Marshal(decisions)
+		if err != nil {
+			return false, err
+		}
+		raw = string(b)
+	}
+	res, err := s.db.Exec(`UPDATE work_stages SET decisions = ?, test = ? WHERE work_id = ?`, raw, test, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // TaskStages is every task's stage.
 func (s *Store) TaskStages() (api.TaskStages, error) {
 	out := api.TaskStages{Stages: map[string]api.TaskStage{}}
-	rows, err := s.db.Query(`SELECT work_id, stage, since, needs, reason, needs_since FROM work_stages`)
+	rows, err := s.db.Query(`SELECT work_id, stage, since, needs, reason, needs_since, decisions, test FROM work_stages`)
 	if err != nil {
 		return out, err
 	}
@@ -51,8 +76,13 @@ func (s *Store) TaskStages() (api.TaskStages, error) {
 	for rows.Next() {
 		var id string
 		var t api.TaskStage
-		if err := rows.Scan(&id, &t.Stage, &t.Since, &t.Needs, &t.Reason, &t.NeedsSince); err != nil {
+		var decisions string
+		if err := rows.Scan(&id, &t.Stage, &t.Since, &t.Needs, &t.Reason, &t.NeedsSince, &decisions, &t.Test); err != nil {
 			return out, err
+		}
+		if decisions != "" {
+			// A row this build can't read keeps its stage.
+			_ = json.Unmarshal([]byte(decisions), &t.Decisions)
 		}
 		out.Stages[id] = t
 	}

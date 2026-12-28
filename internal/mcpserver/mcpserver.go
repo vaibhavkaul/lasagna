@@ -41,6 +41,7 @@ type Backend interface {
 	ControlStep(id string, req api.ControlAction) (api.ControlObservation, error)
 	SetStage(id, stage string) (api.TaskStages, error)
 	SetNeeds(id string, req api.SetNeeds) (api.TaskStages, error)
+	SetHandoff(id string, req api.SetHandoff) (api.TaskStages, error)
 }
 
 // View is what work_get returns: the work with paths made absolute, its
@@ -118,6 +119,16 @@ type stageIn struct {
 type needsIn struct {
 	Kind   string `json:"kind,omitempty" jsonschema:"setup, plan or blocked; leave it out once you're past it"`
 	Reason string `json:"reason,omitempty" jsonschema:"what you need, in one sentence the user can act on"`
+}
+
+type handoffIn struct {
+	HowToTest string       `json:"how_to_test,omitempty" jsonschema:"where it runs, what to press and what the user should see"`
+	Decisions []decisionIn `json:"decisions,omitempty" jsonschema:"the choices you made instead of asking, at most 12"`
+}
+
+type decisionIn struct {
+	Decision string `json:"decision" jsonschema:"what you picked, in one line"`
+	Why      string `json:"why,omitempty" jsonschema:"why, and the option you passed over"`
 }
 
 // ownStage is the calling task's entry from a reply carrying every task's.
@@ -295,6 +306,20 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 		Description: "Stop this task for the user, keeping its stage, only for what you can't get past yourself. kind setup: you built it but can't check it until a setup exists (a phone, test data, a login); say what setup. kind blocked: missing access or a secret, or a step that can't be undone or reaches other people. kind plan: only when the user asked to review this task's plan. Questions of taste never stop a task: decide, and write the decision down. Call it with no kind once you're past it."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in needsIn) (*mcp.CallToolResult, any, error) {
 			t, err := backend(ctx).SetNeeds(workID, api.SetNeeds{Kind: in.Kind, Reason: in.Reason})
+			if err != nil {
+				return nil, nil, err
+			}
+			return ownStage(t, workID)
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "task_handoff", Annotations: readOnly,
+		Description: "Hand this task over before you move it to testing: how_to_test says where it runs, what to press and what the user should see; decisions lists the choices you made instead of asking, each with why and the option you passed over. The user can change any decision from the board. Each call replaces the last."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in handoffIn) (*mcp.CallToolResult, any, error) {
+			req := api.SetHandoff{Test: in.HowToTest}
+			for _, d := range in.Decisions {
+				req.Decisions = append(req.Decisions, api.TaskDecision{Decision: d.Decision, Why: d.Why})
+			}
+			t, err := backend(ctx).SetHandoff(workID, req)
 			if err != nil {
 				return nil, nil, err
 			}

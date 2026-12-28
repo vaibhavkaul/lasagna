@@ -42,7 +42,7 @@ var allowedTools = []string{
 	"mcp__lasagna__box_grep",
 	"mcp__lasagna__ask_teammate",
 	"mcp__lasagna__task_stage",
-	"mcp__lasagna__task_needs_you",
+	"mcp__lasagna__task_needs_you", "mcp__lasagna__task_handoff",
 	// brigade's helpers: reading its roster and runs, and waiting on a run.
 	// Starting a run is left to Claude's own permission mode.
 	"mcp__brigade__agents",
