@@ -3175,7 +3175,8 @@ function History({ onClose }: any) {
   const [selected, select] = useState<Work | null>(null);
   const returnTo = useRef('');
   const open = (work: Work) => { returnTo.current = work.id; select(work); };
-  useEffect(() => {
+  // Restore focus before paint so a later click in Search keeps the caret.
+  useLayoutEffect(() => {
     if (!selected && returnTo.current) document.getElementById('completed-' + returnTo.current)?.focus();
   }, [selected]);
   if (selected) {
