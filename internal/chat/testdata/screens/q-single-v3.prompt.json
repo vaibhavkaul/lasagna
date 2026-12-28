@@ -1,0 +1,24 @@
+{
+  "kind": "question",
+  "prompt": "\"Tidy up\" for the two export PRs (#12 and #14): which of these do you mean?",
+  "options": [
+    {
+      "key": "1",
+      "label": "Drop the draft label",
+      "description": "Mark #12 and #14 ready for review. This notifies reviewers."
+    },
+    {
+      "key": "2",
+      "label": "Squash the fixup commits",
+      "description": "Rewrite each branch to one commit and force-push it."
+    },
+    {
+      "key": "3",
+      "label": "Update the descriptions",
+      "description": "Rewrite both PR descriptions to match what changed. Code stays as it is."
+    }
+  ],
+  "other": "4",
+  "seen": "457c949f76d48900",
+  "multi": false
+}

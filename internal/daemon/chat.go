@@ -702,6 +702,7 @@ func (s *Server) lookForPrompt(id string, gen int, not string, wait time.Duratio
 		}
 		if d != nil && d.Prompt.Seen != not {
 			s.showPrompt(id, &d.Prompt)
+			go s.watchPrompt(id, gen, d.Prompt.Seen)
 			return
 		}
 		if d == nil && not != "" {
@@ -712,6 +713,43 @@ func (s *Server) lookForPrompt(id string, gen int, not string, wait time.Duratio
 			return
 		}
 		time.Sleep(4 * screenPoll)
+	}
+}
+
+// promptWatch is how often a shown dialog's screen is looked at again.
+var promptWatch = time.Second
+
+// watchPrompt keeps looking at a work's screen while its dialog is shown,
+// and clears it (or shows the next) once the screen no longer has it: an
+// answer typed in the terminal, or one whose screen changed after
+// afterAnswer stopped looking, would otherwise leave the card up until the
+// work's status changes.
+func (s *Server) watchPrompt(id string, gen int, seen string) {
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return
+	}
+	for {
+		time.Sleep(promptWatch)
+		cs := s.chats()
+		cs.mu.Lock()
+		current := cs.gen[id] == gen && cs.shown[id] == seen
+		cs.mu.Unlock()
+		if !current {
+			return
+		}
+		d, _, err := s.readPrompt(w)
+		if err != nil {
+			return
+		}
+		if d == nil {
+			s.showPrompt(id, nil)
+			return
+		}
+		if d.Prompt.Seen != seen {
+			s.showPrompt(id, &d.Prompt)
+			seen = d.Prompt.Seen
+		}
 	}
 }
 
