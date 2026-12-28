@@ -2047,7 +2047,8 @@ final class AppStore {
         }
         WorkDisplayModes.shared.begin(w.id)
         mutate { $0.applyAnswer(w) }
-        select(w.id)
+        // From the board, a new task opens in its detail there.
+        if mainPage == .board { boardDetail = w.id } else { select(w.id) }
         return w
     }
 

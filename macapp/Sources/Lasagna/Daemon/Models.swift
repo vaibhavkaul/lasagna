@@ -832,6 +832,8 @@ struct CreateWork: Codable, Equatable {
     var area: String?
     /// Nil takes the execution machine's selected default.
     var agent: String?
+    /// Workshop: the agent stops in Needs you with its plan before building.
+    var reviewPlan: Bool?
 }
 
 /// Where a work's heavy commands run: a cloud machine at a provider. An

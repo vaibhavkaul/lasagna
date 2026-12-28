@@ -82,14 +82,14 @@ func TestJoinWorkshop(t *testing.T) {
 	defer db.Close()
 	s := &Server{Store: db, StateDir: t.TempDir()}
 	w := api.Work{ID: "w-1", Summary: "Sample task", Folder: t.TempDir()}
-	s.joinWorkshop(w)
+	s.joinWorkshop(w, false)
 	if _, ok := s.TaskStages().Stages["w-1"]; ok {
 		t.Fatal("a work joined the board outside workshop mode")
 	}
 	if err := setup.Save(s.StateDir, setup.Config{Use: setup.Use{Mode: api.UseWorkshop}}); err != nil {
 		t.Fatal(err)
 	}
-	s.joinWorkshop(w)
+	s.joinWorkshop(w, true)
 	if st := s.TaskStages().Stages["w-1"]; st.Stage != api.TaskPlanning {
 		t.Fatalf("stage = %+v", st)
 	}
@@ -97,7 +97,7 @@ func TestJoinWorkshop(t *testing.T) {
 		t.Fatal(err)
 	}
 	md, _ := os.ReadFile(filepath.Join(w.Folder, "CLAUDE.md"))
-	if !strings.Contains(string(md), "task_stage") || !strings.Contains(string(md), "Never merge") {
+	if !strings.Contains(string(md), "task_stage") || !strings.Contains(string(md), "Never merge") || !strings.Contains(string(md), "kind plan and a one-sentence") {
 		t.Fatalf("CLAUDE.md lacks the workshop note:\n%s", md)
 	}
 }

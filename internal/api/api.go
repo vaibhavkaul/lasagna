@@ -441,6 +441,9 @@ type CreateWork struct {
 	// Plain keeps the work dir's repos from the work's agent; unset
 	// follows Your Lasagna's Repos switch.
 	Plain *bool `json:"plain,omitempty"`
+	// ReviewPlan, in workshop mode, has the agent stop in Needs you with
+	// its plan before building.
+	ReviewPlan bool `json:"review_plan,omitempty"`
 }
 
 // OutputFolder is POST /works/{id}/output: a plain work's output folder,

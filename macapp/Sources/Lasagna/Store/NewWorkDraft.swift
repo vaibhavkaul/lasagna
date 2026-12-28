@@ -14,13 +14,17 @@ struct NewWorkRequest {
     var planMode: Bool
     var pair: String?
     var agent: String?
+    /// Workshop: the area it starts in, and stopping with its plan.
+    var area: String?
+    var reviewPlan = false
 
     /// The body of POST /works. With images the work is held until they
     /// are attached.
     var createWork: CreateWork {
         CreateWork(summary: summary, jiraSpace: jiraSpace.isEmpty ? nil : jiraSpace,
                    hold: images.isEmpty ? nil : true, node: node, helpers: helpers, buildBox: buildBox,
-                   planMode: planMode ? true : nil, pair: pair, agent: agent)
+                   planMode: planMode ? true : nil, pair: pair, area: area, agent: agent,
+                   reviewPlan: reviewPlan ? true : nil)
     }
 }
 
@@ -60,6 +64,14 @@ final class NewWorkDraft {
     var planMode = false
     /// The teammate to pair with, by login; "" is no one.
     var pair = ""
+    /// Software workshop: Add work's area, priority and review choices.
+    /// Review choices are off for each new task.
+    var workshop = false
+    var area = ""
+    var priority: Priority?
+    var reviewPlan = false
+    /// Review profiles to check it against, by login.
+    var reviewers: Set<String> = []
     /// Everyday work (Your Lasagna): no Plan mode, pair, helpers switch,
     /// build box or Jira space, which only Developer offers.
     var everyday = false
@@ -143,7 +155,17 @@ final class NewWorkDraft {
         error = nil
         defer { busy = false }
         do {
-            return try await store.create(request(buildBoxes: store.buildBoxes, forcePlan: forcePlan))
+            var req = request(buildBoxes: store.buildBoxes, forcePlan: forcePlan)
+            if workshop {
+                req.area = area.isEmpty ? nil : area
+                req.reviewPlan = reviewPlan
+            }
+            let made = try await store.create(req)
+            if workshop {
+                if let priority { store.setPriority(made.id, priority) }
+                for login in reviewers.sorted() { store.setReviewer(made.id, login, remove: false) }
+            }
+            return made
         } catch {
             self.error = error.localizedDescription
             return nil
@@ -156,6 +178,8 @@ final class NewWorkDraft {
         images = []
         pair = ""
         planMode = false
+        reviewPlan = false
+        reviewers = []
         error = nil
     }
 }

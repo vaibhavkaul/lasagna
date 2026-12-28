@@ -38,10 +38,11 @@ struct NewWorkSheet: View {
         @Bindable var draft = draft
         let developer = !store.use.isEveryday
         let claudeOptions = developer && draft.hasClaudeControls
+        let workshop = store.use.isWorkshop
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 LasagnaMark().accessibilityHidden(true)
-                Text("New work").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+                Text(workshop ? "Add work" : "New work").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
                     .accessibilityAddTraits(.isHeader)
             }
             TextField("Work description", text: $draft.summary,
@@ -80,11 +81,14 @@ struct NewWorkSheet: View {
                 if let h = draft.helpers ?? previewHelpers, h.tool("brigade")?.installed == true {
                     HelpersToggle(helpers: h, on: $draft.useHelpers)
                 }
-                PlanModeToggle(on: $draft.planMode)
-                if draft.node.isEmpty && store.hasTakePeople {
-                    PairPicker(login: $draft.pair)
+                if !workshop {
+                    PlanModeToggle(on: $draft.planMode)
+                    if draft.node.isEmpty && store.hasTakePeople {
+                        PairPicker(login: $draft.pair)
+                    }
                 }
             }
+            if workshop { WorkshopIntake(draft: draft) }
             DisclosureGroup("More options", isExpanded: $more) {
                 VStack(alignment: .leading, spacing: 12) {
                     saveIn
@@ -107,7 +111,7 @@ struct NewWorkSheet: View {
                 Button("Cancel") { dismiss() }
                     .buttonStyle(LasagnaButton())
                     .keyboardShortcut(.cancelAction)
-                Button(draft.busy ? (store.wakingMachines.contains(draft.node) ? "Waking…" : "Starting…") : "Start") { create() }
+                Button(draft.busy ? (store.wakingMachines.contains(draft.node) ? "Waking…" : "Starting…") : (workshop ? "Add and start" : "Start")) { create() }
                     .buttonStyle(LasagnaButton(kind: .primary))
                     .keyboardShortcut(.defaultAction)
                     .disabled(!draft.canCreate)
@@ -125,6 +129,8 @@ struct NewWorkSheet: View {
         .task(id: draft.node) { if developer { await loadHelpers() } }
         .onAppear {
             draft.everyday = !developer
+            draft.workshop = workshop
+            if workshop, store.areas.list.contains(where: { $0.id == store.newWorkArea }) { draft.area = store.newWorkArea }
             if developer {
                 draft.space = store.client.config.lastJiraSpace
                 // A Jira space makes a ticket: it shows rather than hides.
@@ -445,5 +451,105 @@ struct HelpersToggle: View {
         }
         .padding(10)
         .surface(Palette.canvas, radius: 10)
+    }
+}
+
+/// Add work in Software workshop: the area and priority it starts with,
+/// and the two review choices, both off unless picked for this task.
+struct WorkshopIntake: View {
+    @Environment(AppStore.self) private var store
+    @Bindable var draft: NewWorkDraft
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionLabel(text: "Area")
+                    Picker("Area", selection: $draft.area) {
+                        Text("Unsorted").tag("")
+                        ForEach(store.areas.list) { a in Text(a.name).tag(a.id) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionLabel(text: "Priority")
+                    HStack(spacing: 4) {
+                        ForEach(Priority.allCases) { p in
+                            let on = draft.priority == p
+                            Button { draft.priority = on ? nil : p } label: {
+                                Text(p.title)
+                                    .font(.ui(size: 12.5, weight: on ? .semibold : .regular))
+                                    .foregroundStyle(on ? p.color : Palette.muted)
+                                    .frame(width: 58, height: 26)
+                                    .background(on ? p.color.opacity(0.16) : Palette.canvas,
+                                                in: RoundedRectangle(cornerRadius: 7))
+                                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(on ? p.color.opacity(0.5) : Palette.border))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(on ? .isSelected : [])
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            review
+        }
+    }
+
+    private var review: some View {
+        let profiles = store.teammates.filter(\.hasProfile)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Review").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("Optional. Off by default.").font(.ui(size: 12)).foregroundStyle(Palette.muted)
+            }
+            HStack(alignment: .top, spacing: 10) {
+                Toggle("Let me review the plan", isOn: $draft.reviewPlan)
+                    .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Let me review the plan").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
+                    Text("Off: the agent plans and builds. On: the plan waits in Needs you until you say go.")
+                        .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Check it against review profiles").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
+                if profiles.isEmpty {
+                    Text("No review profiles yet. Build one from Review profiles in the sidebar.")
+                        .font(.ui(size: 12)).foregroundStyle(Palette.faint)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    FlowLayout(spacing: 6, lineSpacing: 6) {
+                        ForEach(profiles) { t in
+                            let on = draft.reviewers.contains(t.login)
+                            Button {
+                                if on { draft.reviewers.remove(t.login) } else { draft.reviewers.insert(t.login) }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: on ? "checkmark.square.fill" : "square")
+                                        .foregroundStyle(on ? Palette.primary : Palette.muted)
+                                    Text(t.name ?? t.login)
+                                }
+                                .font(.ui(size: 12))
+                                .foregroundStyle(Palette.text)
+                                .padding(.horizontal, 9).frame(height: 26)
+                                .background(on ? Palette.primary.opacity(0.12) : Palette.canvas, in: Capsule())
+                                .overlay(Capsule().strokeBorder(on ? Palette.primary.opacity(0.5) : Palette.border))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(on ? .isSelected : [])
+                        }
+                    }
+                    Text("None are picked for you. Picked profiles give their take on the plan and the changes in the chat.")
+                        .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surface(Palette.canvas, radius: 12)
     }
 }

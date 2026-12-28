@@ -160,15 +160,27 @@ This work is a task on the user's workshop board. Build rather than ask:
 - Never merge a PR yourself.
 `
 
+// planReviewNote is added for a task whose plan the user asked to review.
+const planReviewNote = `
+### The user reviews this plan
+
+The user asked to review this task's plan before you build. Once the plan is written, post it in the chat, then call ` + "`task_needs_you`" + ` with kind plan and a one-sentence summary of the plan as the reason. Don't build until they unblock it or answer; their answer changes the plan.
+`
+
 // joinWorkshop puts a new work on the board at Planning and tells its
-// agent how the workshop runs, when this machine is in workshop mode.
-// It never fails the work: a board that can't be written is left as is.
-func (s *Server) joinWorkshop(w api.Work) {
+// agent how the workshop runs, and to stop with its plan when reviewPlan,
+// when this machine is in workshop mode. It never fails the work: a board
+// that can't be written is left as is.
+func (s *Server) joinWorkshop(w api.Work, reviewPlan bool) {
 	cfg, err := setup.Load(s.StateDir)
 	if err != nil || useMode(cfg.Use.Mode) != api.UseWorkshop || s.Store == nil {
 		return
 	}
-	_ = os.WriteFile(filepath.Join(w.Folder, work.WorkshopNote), []byte(workshopNote), 0o644)
+	note := workshopNote
+	if reviewPlan {
+		note += planReviewNote
+	}
+	_ = os.WriteFile(filepath.Join(w.Folder, work.WorkshopNote), []byte(note), 0o644)
 	if s.Store.SetStage(w.ID, api.TaskPlanning, time.Now().Unix()) == nil {
 		s.stagesChanged()
 	}
