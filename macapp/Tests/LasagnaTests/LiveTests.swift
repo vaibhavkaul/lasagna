@@ -176,4 +176,14 @@ final class LiveTests: XCTestCase {
         XCTAssertTrue(ShipButton.canShip(w))
         XCTAssertFalse(ShipButton.canShip(SampleData.works[2]), "another machine's work")
     }
+
+    // A reload keeps only items heard while it loaded: an older page held
+    // from before must not land after the newest items.
+    func testReloadKeepsOnlyItemsHeardWhileLoading() {
+        let old = ChatItem(id: "old", kind: ChatKind.user, text: "scrolled to earlier")
+        let recent = ChatItem(id: "recent", kind: ChatKind.assistant, markdown: "in the page")
+        let heard = ChatItem(id: "heard", kind: ChatKind.assistant, markdown: "arrived during the load")
+        let kept = ChatThread.heardDuringLoad([old, recent, heard], held: ["old", "recent"], page: [recent])
+        XCTAssertEqual(kept.map(\.id), ["heard"])
+    }
 }

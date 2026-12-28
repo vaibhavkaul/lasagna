@@ -370,8 +370,11 @@ function useLive(enabled: boolean) {
     if (session !== undefined) {
       // Start collecting live items before requesting the initial page.
       setChats((c) => {
+        // Only items heard while it loads are kept: the ones held before
+        // (older pages, or from before a reconnect) would land after the
+        // newest ones once the page is merged under them.
         const current = c[id];
-        const thread = current?.session === session ? current : { items: [], cursor: '', session };
+        const thread = current?.session === session ? { ...current, items: [], cursor: '' } : { items: [], cursor: '', session };
         return { ...c, [id]: { ...thread, loaded: !session, error: undefined } };
       });
       if (!session) return;
