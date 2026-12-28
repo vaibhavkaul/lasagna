@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -460,6 +461,29 @@ func (s *Server) nodeEvent(n api.Node, nc *nodeConn, m api.NodeMsg) {
 		}
 	case viteHMRConnected, viteHMRReload, viteHMREnd:
 		nc.deliverViteNotice(m)
+	}
+}
+
+// clearNodeGitHubWarning updates the login report after an SSH sign-in probe.
+// Later login reports from the node still take precedence.
+func (s *Server) clearNodeGitHubWarning(nodeID string) {
+	h := s.hub()
+	h.mu.Lock()
+	changed := false
+	if nc := h.conns[nodeID]; nc != nil {
+		nc.mu.Lock()
+		if slices.Contains(nc.logins, githubLoggedOut) {
+			// Node list readers may still hold the previous report.
+			nc.logins = slices.DeleteFunc(slices.Clone(nc.logins), func(warning string) bool {
+				return warning == githubLoggedOut
+			})
+			changed = true
+		}
+		nc.mu.Unlock()
+	}
+	h.mu.Unlock()
+	if changed {
+		s.nodesChanged()
 	}
 }
 

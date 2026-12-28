@@ -1,13 +1,20 @@
 package daemon
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/cloud"
+	"github.com/vaibhavkaul/lasagna/internal/store"
 )
 
 func TestDeviceSignInPrompts(t *testing.T) {
@@ -107,6 +114,96 @@ func TestDeviceSignInRetryAfterUnreachableProbe(t *testing.T) {
 			got, _ := s.boxRecord(id)
 			if st := got.Machine.stage(api.StageSignIn); st.State != api.StageFailed || st.Error == "" {
 				t.Fatalf("sign-in stage isn't retryable: %+v", st)
+			}
+		})
+	}
+}
+
+func TestGitHubProbeUpdatesJoinedNodeWarning(t *testing.T) {
+	for _, tc := range []struct {
+		name, output string
+		hasNodeID    bool
+		exit         string
+		cleared      bool
+	}{
+		{name: "verified", output: "GH:yes:tester", hasNodeID: true, exit: "0", cleared: true},
+		{name: "verified by name", output: "GH:yes:tester", exit: "0", cleared: true},
+		{name: "signed out", output: "GH:no", hasNodeID: true, exit: "0"},
+		{name: "inconclusive", hasNodeID: true, exit: "0"},
+		{name: "failed SSH", output: "GH:yes:tester", hasNodeID: true, exit: "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			db, err := store.Open(filepath.Join(dir, "lasagna.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			events := make(chan api.Event, 5)
+			s := &Server{Store: db, StateDir: dir, subs: map[chan api.Event]struct{}{events: {}}}
+			t.Cleanup(func() {
+				nodeHubs.Delete(s)
+				buildBoxStates.Delete(s)
+			})
+			ssh := filepath.Join(dir, "ssh")
+			if err := os.WriteFile(ssh, []byte("#!/bin/sh\nprintf '%s\\n' \"$PROBE_OUTPUT\"\nexit \"$PROBE_EXIT\"\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(UseSSHProgram(ssh))
+			t.Setenv("PROBE_OUTPUT", tc.output)
+			t.Setenv("PROBE_EXIT", tc.exit)
+			const boxID = "sb-one"
+			s.box(boxID).login = cloud.SSHLogin{Host: "test.invalid", Expires: time.Now().Add(time.Hour)}
+			target := api.Node{ID: "n-one", Name: "crooked-pasta"}
+			other := api.Node{ID: "n-two", Name: "other-machine"}
+			warnings := []string{api.ClaudeLoggedOut, githubLoggedOut, "jira logged out"}
+			for _, n := range []api.Node{target, other} {
+				if err := db.AddNode(n, "token-"+n.ID, false, ""); err != nil {
+					t.Fatal(err)
+				}
+				s.hub().conns[n.ID] = &nodeConn{logins: slices.Clone(warnings)}
+			}
+			m := newMachineRecord(target.Name, 30, "muse")
+			if tc.hasNodeID {
+				m.NodeID = target.ID
+			}
+			s.saveBox(boxID, boxRecord{Role: api.RoleMachine, Machine: m})
+			previous := s.withLive(target)
+			if gh, _, _ := s.probeSignIn(context.Background(), nil, boxID); gh != tc.cleared {
+				t.Fatalf("probe GitHub success = %v, want %v", gh, tc.cleared)
+			}
+			want := warnings
+			if tc.cleared {
+				want = []string{api.ClaudeLoggedOut, "jira logged out"}
+			}
+			nodes, err := s.Nodes()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, n := range nodes {
+				expected := warnings
+				if n.ID == target.ID {
+					expected = want
+				}
+				if !slices.Equal(n.Logins, expected) {
+					t.Errorf("%s warnings = %v, want %v", n.Name, n.Logins, expected)
+				}
+			}
+			if !slices.Equal(previous.Logins, warnings) {
+				t.Errorf("previous warnings changed to %v", previous.Logins)
+			}
+			if tc.cleared && len(events) != 1 || !tc.cleared && len(events) != 0 {
+				t.Fatalf("emitted %d events after probe, want update = %v", len(events), tc.cleared)
+			}
+			if tc.cleared {
+				if ev := <-events; ev.Type != "nodes" {
+					t.Errorf("event = %+v, want nodes update", ev)
+				}
+				body, _ := json.Marshal(api.NodeInfo{Logins: warnings})
+				s.nodeEvent(target, s.hub().conns[target.ID], api.NodeMsg{Method: "logins", Body: body})
+				if got := s.withLive(target).Logins; !slices.Equal(got, warnings) {
+					t.Errorf("later node report = %v, want %v", got, warnings)
+				}
 			}
 		})
 	}

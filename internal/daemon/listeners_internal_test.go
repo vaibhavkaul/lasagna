@@ -54,3 +54,21 @@ func TestLocalListenerDetails(t *testing.T) {
 		t.Fatalf("detailed server listing: %+v", servers)
 	}
 }
+
+func TestServicePIDsExcludeAgentListenersButKeepTheirServers(t *testing.T) {
+	table := []byte(`10 1 /some path/codex
+11 10 lasagna
+12 10 node
+13 12 MainThread
+14 1 muse-bin-1.5.5
+15 14 python3
+16 1 claude
+17 1 agy
+18 1 node
+19 1 /usr/local/bin/node
+`)
+	got := servicePIDs([]int{10, 14, 16, 17, 19, 20}, table)
+	if !reflect.DeepEqual(got, []int{19, 12, 15, 13}) {
+		t.Fatalf("service PIDs = %v", got)
+	}
+}

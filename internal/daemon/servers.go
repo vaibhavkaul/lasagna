@@ -200,24 +200,47 @@ func (s *Server) sessionPIDs(session string) []int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	ps, err := exec.CommandContext(ctx, "ps", "-A", "-o", "pid=,ppid=").Output()
+	ps, err := exec.CommandContext(ctx, "ps", "-A", "-o", "pid=,ppid=,comm=").Output()
 	if err != nil {
-		return pids
+		return nil
 	}
+	return servicePIDs(pids, ps)
+}
+
+// Agent CLIs can listen on loopback for their own use. Traverse them to
+// find development servers they launch, but never auto-forward the agent
+// itself or treat its socket as a work preview.
+func servicePIDs(pids []int, out []byte) []int {
+	seen := make(map[int]bool, len(pids))
+	for _, pid := range pids {
+		seen[pid] = true
+	}
+	allowed := make(map[int]bool)
 	children := map[int][]int{}
-	sc := bufio.NewScanner(bytes.NewReader(ps))
+	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
-		if len(f) != 2 {
+		if len(f) < 3 {
 			continue
 		}
 		pid, err1 := strconv.Atoi(f[0])
 		ppid, err2 := strconv.Atoi(f[1])
-		if err1 == nil && err2 == nil {
-			children[ppid] = append(children[ppid], pid)
+		if err1 != nil || err2 != nil || pid <= 0 {
+			continue
 		}
+		children[ppid] = append(children[ppid], pid)
+		cmd := strings.ToLower(filepath.Base(strings.Join(f[2:], " ")))
+		switch cmd {
+		case "codex", "claude", "muse", "agy", "lasagna":
+			continue
+		}
+		allowed[pid] = !strings.HasPrefix(cmd, "muse-bin-")
 	}
+	var services []int
 	for i := 0; i < len(pids); i++ {
+		if allowed[pids[i]] {
+			services = append(services, pids[i])
+		}
 		for _, c := range children[pids[i]] {
 			if !seen[c] {
 				seen[c] = true
@@ -225,7 +248,7 @@ func (s *Server) sessionPIDs(session string) []int {
 			}
 		}
 	}
-	return pids
+	return services
 }
 
 // lsofPorts asks lsof which TCP ports the processes listen on. Without

@@ -553,15 +553,29 @@ func (s *Server) probeSignIn(ctx context.Context, p cloud.Provider, id string) (
 		"codex":  {State: deviceSignInState(out, "codex")},
 		"muse":   {State: deviceSignInState(out, "muse")},
 	}
-	s.updateMachine(id, func(m *machineRecord) {
+	var nodeID, nodeName string
+	updated := s.updateMachine(id, func(m *machineRecord) {
 		m.SignIn.GitHub = ghIn
+		nodeID, nodeName = m.NodeID, m.Name
 		for a, state := range states {
 			if rec.Machine.hasAgent(a) && m.hasAgent(a) && state.State != "" {
 				*agentSignIn(&m.SignIn, a) = state
 			}
 		}
 	})
-	return ghIn.State == api.SignInDone, states[agent].State == api.SignInDone, states[agent].State != ""
+	gh = ghIn.State == api.SignInDone
+	if gh && updated {
+		if nodeID == "" && s.Store != nil {
+			// Older machine records may only know the joined node's name.
+			if n, err := s.Store.FindNode(nodeName); err == nil && n.Name == nodeName {
+				nodeID = n.ID
+			}
+		}
+		if nodeID != "" {
+			s.clearNodeGitHubWarning(nodeID)
+		}
+	}
+	return gh, states[agent].State == api.SignInDone, states[agent].State != ""
 }
 
 // machineSignedIn is the Sign in stage: done once the box is signed in to
