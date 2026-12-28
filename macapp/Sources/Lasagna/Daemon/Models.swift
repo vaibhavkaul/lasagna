@@ -311,7 +311,7 @@ struct NodeUpdate: Codable, Hashable {
 /// What an event on GET /events is about.
 enum EventType: String, Codable {
     case snapshot, created, updated, removed, status, chat, box, prompt
-    case nodes, update, workflows, workflow, teammates, pair, notify, appearance, delivery, use, areas, voice, stages
+    case nodes, update, workflows, workflow, teammates, pair, notify, appearance, delivery, use, areas, voice, stages, setups
     /// A newer daemon's event, which the app skips.
     case unknown
 
@@ -355,6 +355,8 @@ struct Event: Codable {
     /// Every task's place on the workshop board, on a "stages" event and
     /// the snapshot.
     var stages: TaskStages?
+    /// What agents can check on their own, per repo.
+    var setups: Setups?
     /// The machine's speech-to-text, on a "voice" event.
     var voice: VoiceInfo?
 }

@@ -826,6 +826,9 @@ final class AppStore {
     var areas = Areas()
     /// Every task's place on the workshop board (AppStore+Board).
     var stages = TaskStages()
+    var setups = Setups()
+    /// The workshop's tab: Board, Projects, Setup, Capacity or Cost.
+    var workshopTab = WorkshopTab.board
     /// The board has been opened since the app started in workshop mode.
     var boardShown = false
     /// The task open in the board's detail panel.
@@ -1308,6 +1311,7 @@ final class AppStore {
         if ev.type == .teammates, let l = ev.teammates { applyTeammates(l) }
         if let a = ev.areas, ev.type == .areas || ev.type == .snapshot { applyAreas(a) }
         if let t = ev.stages, ev.type == .stages || ev.type == .snapshot { applyStages(t) }
+        if let s = ev.setups, ev.type == .setups || ev.type == .snapshot { setups = s }
         if ev.type == .pair, let id = ev.id, let p = ev.pair { applyPair(id, p) }
         if ev.type == .snapshot { Task { await loadTeammates() } }
         if ev.type == .notify, let n = ev.notice {

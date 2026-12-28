@@ -18,6 +18,18 @@ struct BoardPage: View {
         let waiting = store.needsYou()
         VStack(spacing: 0) {
             BoardTopBar(open: store.works.count, waiting: store.needsYouCount)
+            switch store.workshopTab {
+            case .setup: SetupPage()
+            default: board(columns: columns, waiting: waiting)
+            }
+        }
+        .background(Palette.canvas)
+        .sheet(item: $asking) { a in
+            NeedsReasonSheet(asking: a)
+        }
+    }
+
+    private func board(columns: [BoardStage: [Work]], waiting: [(kind: NeedsKind, works: [Work])]) -> some View {
             HStack(alignment: .top, spacing: 10) {
                 GeometryReader { geo in
                     // Columns share the width; below 170 each the board
@@ -51,11 +63,6 @@ struct BoardPage: View {
                 }
             }
             .animation(.easeOut(duration: 0.15), value: store.boardDetail)
-        }
-        .background(Palette.canvas)
-        .sheet(item: $asking) { a in
-            NeedsReasonSheet(asking: a)
-        }
     }
 
     private func ask(_ work: String, _ kind: NeedsKind) {
@@ -75,11 +82,7 @@ struct BoardTopBar: View {
                 .font(.ui(size: 14, weight: .bold))
                 .foregroundStyle(AreaColor.color("#f0883e"))
             HStack(spacing: 2) {
-                tab("Board", active: true)
-                tab("Projects", active: false)
-                tab("Setup", active: false)
-                tab("Capacity", active: false)
-                tab("Cost", active: false)
+                ForEach(WorkshopTab.allCases) { t in tab(t) }
             }
             Spacer(minLength: 8)
             let working = store.works.filter(\.isWorking).count
@@ -110,14 +113,30 @@ struct BoardTopBar: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Palette.border).frame(height: 1) }
     }
 
-    private func tab(_ title: String, active: Bool) -> some View {
-        Text(title)
+    private func tab(_ t: WorkshopTab) -> some View {
+        let active = store.workshopTab == t
+        let ready = WorkshopTab.built.contains(t)
+        return Button { store.workshopTab = t } label: {
+            HStack(spacing: 5) {
+                Text(t.title)
+                if t == .setup, store.setupWaiting > 0 {
+                    Text("\(store.setupWaiting)")
+                        .font(.ui(size: 10.5, weight: .bold))
+                        .foregroundStyle(Color.black.opacity(0.85))
+                        .padding(.horizontal, 5)
+                        .background(NeedsKind.amber, in: Capsule())
+                }
+            }
             .lineLimit(1).fixedSize()
             .font(.ui(size: 12.5, weight: active ? .semibold : .regular))
-            .foregroundStyle(active ? Palette.text : Palette.faint)
+            .foregroundStyle(active ? Palette.text : (ready ? Palette.muted : Palette.faint))
             .padding(.horizontal, 10).padding(.vertical, 5)
             .background(active ? Palette.selected : .clear, in: RoundedRectangle(cornerRadius: 6))
-            .help(active ? "" : "Coming in 1.0")
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!ready)
+        .help(ready ? "" : "Coming in 1.0")
     }
 }
 

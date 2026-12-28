@@ -17,7 +17,17 @@ CREATE TABLE IF NOT EXISTS work_stages (
 	reason      TEXT NOT NULL DEFAULT '',
 	needs_since INTEGER NOT NULL DEFAULT 0,
 	decisions   TEXT NOT NULL DEFAULT '',
-	test        TEXT NOT NULL DEFAULT ''
+	test        TEXT NOT NULL DEFAULT '',
+	setup_repo  TEXT NOT NULL DEFAULT '',
+	setup_check TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS repo_setups (
+	repo    TEXT NOT NULL,
+	check_  TEXT NOT NULL,
+	state   TEXT NOT NULL,
+	note    TEXT NOT NULL DEFAULT '',
+	updated INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (repo, check_)
 );`
 
 // SetStage moves a task to a stage at time now, clearing its Needs you.
@@ -26,19 +36,26 @@ func (s *Store) SetStage(id, stage string, now int64) error {
 	_, err := s.db.Exec(`INSERT INTO work_stages (work_id, stage, since) VALUES (?, ?, ?)
 		ON CONFLICT (work_id) DO UPDATE SET
 			since = CASE WHEN work_stages.stage = excluded.stage THEN work_stages.since ELSE excluded.since END,
-			stage = excluded.stage, needs = '', reason = '', needs_since = 0`, id, stage, now)
+			stage = excluded.stage, needs = '', reason = '', needs_since = 0,
+			setup_repo = '', setup_check = ''`, id, stage, now)
 	return err
 }
 
-// SetNeeds stops a task for you (kind and reason), or unblocks it (empty
-// kind), keeping its stage. It reports false when the task has no stage.
-func (s *Store) SetNeeds(id, kind, reason string, now int64) (bool, error) {
+// SetNeeds stops a task for you (kind and reason, and for a setup the
+// repo and check it waits on), or unblocks it (empty kind), keeping its
+// stage. It reports false when the task has no stage.
+func (s *Store) SetNeeds(id string, req api.SetNeeds, now int64) (bool, error) {
+	kind, reason, repo, check := req.Kind, req.Reason, req.Repo, req.Check
 	if kind == "" {
 		reason, now = "", 0
 	}
+	if kind != api.NeedsSetup {
+		repo, check = "", ""
+	}
 	res, err := s.db.Exec(`UPDATE work_stages SET needs = ?, reason = ?,
-		needs_since = CASE WHEN needs = ? AND ? != 0 THEN needs_since ELSE ? END
-		WHERE work_id = ?`, kind, reason, kind, now, now, id)
+		needs_since = CASE WHEN needs = ? AND ? != 0 THEN needs_since ELSE ? END,
+		setup_repo = ?, setup_check = ?
+		WHERE work_id = ?`, kind, reason, kind, now, now, repo, check, id)
 	if err != nil {
 		return false, err
 	}
@@ -68,7 +85,7 @@ func (s *Store) SetHandoff(id string, decisions []api.TaskDecision, test string)
 // TaskStages is every task's stage.
 func (s *Store) TaskStages() (api.TaskStages, error) {
 	out := api.TaskStages{Stages: map[string]api.TaskStage{}}
-	rows, err := s.db.Query(`SELECT work_id, stage, since, needs, reason, needs_since, decisions, test FROM work_stages`)
+	rows, err := s.db.Query(`SELECT work_id, stage, since, needs, reason, needs_since, decisions, test, setup_repo, setup_check FROM work_stages`)
 	if err != nil {
 		return out, err
 	}
@@ -77,7 +94,7 @@ func (s *Store) TaskStages() (api.TaskStages, error) {
 		var id string
 		var t api.TaskStage
 		var decisions string
-		if err := rows.Scan(&id, &t.Stage, &t.Since, &t.Needs, &t.Reason, &t.NeedsSince, &decisions, &t.Test); err != nil {
+		if err := rows.Scan(&id, &t.Stage, &t.Since, &t.Needs, &t.Reason, &t.NeedsSince, &decisions, &t.Test, &t.SetupRepo, &t.SetupCheck); err != nil {
 			return out, err
 		}
 		if decisions != "" {
@@ -85,6 +102,32 @@ func (s *Store) TaskStages() (api.TaskStages, error) {
 			_ = json.Unmarshal([]byte(decisions), &t.Decisions)
 		}
 		out.Stages[id] = t
+	}
+	return out, rows.Err()
+}
+
+// SetRepoSetup keeps one repo's check.
+func (s *Store) SetRepoSetup(r api.RepoSetup) error {
+	_, err := s.db.Exec(`INSERT INTO repo_setups (repo, check_, state, note, updated) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (repo, check_) DO UPDATE SET state = excluded.state, note = excluded.note, updated = excluded.updated`,
+		r.Repo, r.Check, r.State, r.Note, r.Updated)
+	return err
+}
+
+// RepoSetups is every repo's checks, by repo then check.
+func (s *Store) RepoSetups() ([]api.RepoSetup, error) {
+	rows, err := s.db.Query(`SELECT repo, check_, state, note, updated FROM repo_setups ORDER BY repo, check_`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []api.RepoSetup{}
+	for rows.Next() {
+		var r api.RepoSetup
+		if err := rows.Scan(&r.Repo, &r.Check, &r.State, &r.Note, &r.Updated); err != nil {
+			return out, err
+		}
+		out = append(out, r)
 	}
 	return out, rows.Err()
 }

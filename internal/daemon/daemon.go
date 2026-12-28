@@ -2029,7 +2029,7 @@ func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	if err := wsjson.Write(ctx, c, api.Event{Type: "snapshot", Works: works, Areas: new(s.Areas()), Stages: new(s.TaskStages())}); err != nil {
+	if err := wsjson.Write(ctx, c, api.Event{Type: "snapshot", Works: works, Areas: new(s.Areas()), Stages: new(s.TaskStages()), Setups: new(s.Setups())}); err != nil {
 		return
 	}
 	for {

@@ -77,7 +77,12 @@ func (s *Server) NeedYou(id string, req api.SetNeeds) (api.TaskStages, error) {
 	if err := s.knownWork(id); err != nil {
 		return api.TaskStages{}, err
 	}
-	ok, err := s.Store.SetNeeds(id, kind, reason, time.Now().Unix())
+	req.Kind, req.Reason = kind, reason
+	req.Repo, req.Check = strings.TrimSpace(req.Repo), strings.ToLower(strings.TrimSpace(req.Check))
+	if req.Check != "" && !slices.Contains(api.SetupChecks, req.Check) {
+		return api.TaskStages{}, badRequest("pick tests, ci, stack, data, logins, device or preview")
+	}
+	ok, err := s.Store.SetNeeds(id, req, time.Now().Unix())
 	if err != nil {
 		return api.TaskStages{}, err
 	}
@@ -118,6 +123,44 @@ func (s *Server) Handoff(id string, req api.SetHandoff) (api.TaskStages, error) 
 	return s.stagesChanged(), nil
 }
 
+// Setups is what agents can check on their own, per repo.
+func (s *Server) Setups() api.Setups {
+	if s.Store == nil {
+		return api.Setups{Setups: []api.RepoSetup{}}
+	}
+	list, err := s.Store.RepoSetups()
+	if err != nil {
+		return api.Setups{Setups: []api.RepoSetup{}}
+	}
+	return api.Setups{Setups: list}
+}
+
+// SetSetup keeps one repo's check, as an agent or the user reports it.
+func (s *Server) SetSetup(req api.SetRepoSetup) (api.Setups, error) {
+	r := api.RepoSetup{
+		Repo:    strings.TrimSpace(req.Repo),
+		Check:   strings.ToLower(strings.TrimSpace(req.Check)),
+		State:   strings.ToLower(strings.TrimSpace(req.State)),
+		Note:    strings.TrimSpace(req.Note),
+		Updated: time.Now().Unix(),
+	}
+	if r.Repo == "" {
+		return api.Setups{}, badRequest("name the repo")
+	}
+	if !slices.Contains(api.SetupChecks, r.Check) {
+		return api.Setups{}, badRequest("pick tests, ci, stack, data, logins, device or preview")
+	}
+	if !slices.Contains(api.SetupStates, r.State) {
+		return api.Setups{}, badRequest("pick ready, draft, missing or na")
+	}
+	if err := s.Store.SetRepoSetup(r); err != nil {
+		return api.Setups{}, err
+	}
+	out := s.Setups()
+	s.emit(api.Event{Type: "setups", Setups: &out})
+	return out, nil
+}
+
 func (s *Server) stageRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("GET /stages", guard(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, s.TaskStages())
@@ -136,6 +179,17 @@ func (s *Server) stageRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) ht
 			return
 		}
 		out, err := s.NeedYou(r.PathValue("id"), req)
+		reply(w, http.StatusOK, out, err)
+	}))
+	mux.HandleFunc("GET /setups", guard(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, s.Setups())
+	}))
+	mux.HandleFunc("PUT /setups", guard(func(w http.ResponseWriter, r *http.Request) {
+		var req api.SetRepoSetup
+		if !decode(w, r, &req) {
+			return
+		}
+		out, err := s.SetSetup(req)
 		reply(w, http.StatusOK, out, err)
 	}))
 	mux.HandleFunc("PUT /works/{id}/handoff", guard(func(w http.ResponseWriter, r *http.Request) {
@@ -157,6 +211,7 @@ This work is a task on the user's workshop board. Build rather than ask:
 - Use your best judgement. When there is a choice, pick one, say what you picked and why in your hand-off, and keep going. Questions of taste never stop a task; rewriting is cheap.
 - Stop for the user with ` + "`task_needs_you`" + ` only for what you can't get past: kind setup when you built it but can't check it until a setup exists (a phone, test data, a login), kind blocked for missing access or secrets, or a step that can't be undone or reaches other people. Say exactly what you need in one sentence. Call it with no kind once you're past it.
 - Before you move it to testing, call ` + "`task_handoff`" + ` with how to test it (where it runs, what to press, what the user should see) and the decisions you made, each with why and the option you passed over. The user changes a decision from the board, and the task comes back to you with their note.
+- Keep the Setup tab true with ` + "`repo_setup`" + `: for each repo you work in, report which checks agents can run there on their own (tests, ci, stack, data, logins, device, preview), as ready, draft (you made it; it waits on the user), missing, or na. When a task stops for a setup, pass the repo and check to ` + "`task_needs_you`" + `.
 - Never merge a PR yourself.
 `
 

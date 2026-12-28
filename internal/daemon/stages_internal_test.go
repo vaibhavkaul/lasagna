@@ -54,6 +54,15 @@ func TestTaskStages(t *testing.T) {
 	if _, err := s.Handoff("w-1", handoff); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.SetSetup(api.SetRepoSetup{Repo: "sample-app", Check: "device", State: "missing", Note: "No Android emulator"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetSetup(api.SetRepoSetup{Repo: "sample-app", Check: "phone", State: "ready"}); err == nil {
+		t.Fatal("an unknown check was kept")
+	}
+	if got, _ := s.NeedYou("w-1", api.SetNeeds{Kind: api.NeedsSetup, Reason: "No emulator", Repo: "sample-app", Check: "device"}); got.Stages["w-1"].SetupCheck != "device" {
+		t.Fatalf("setup it waits on = %+v", got.Stages["w-1"])
+	}
 	if _, err := s.Handoff("w-1", api.SetHandoff{}); err == nil {
 		t.Fatal("an empty hand-off was kept")
 	}
@@ -64,10 +73,13 @@ func TestTaskStages(t *testing.T) {
 	}
 	defer db.Close()
 	s = &Server{Store: db, StateDir: t.TempDir()}
-	if st := s.TaskStages().Stages["w-1"]; st.Stage != api.TaskVerified || st.Needs != api.NeedsBlocked || st.Test != handoff.Test || len(st.Decisions) != 1 || st.Decisions[0] != handoff.Decisions[0] {
+	if st := s.TaskStages().Stages["w-1"]; st.Stage != api.TaskVerified || st.Needs != api.NeedsSetup || st.Test != handoff.Test || len(st.Decisions) != 1 || st.Decisions[0] != handoff.Decisions[0] {
 		t.Fatalf("after a restart = %+v", st)
 	}
-	if got, _ = s.NeedYou("w-1", api.SetNeeds{}); got.Stages["w-1"].Needs != "" || got.Stages["w-1"].Stage != api.TaskVerified {
+	if list := s.Setups().Setups; len(list) != 1 || list[0].State != api.SetupMissing {
+		t.Fatalf("setups after a restart = %+v", list)
+	}
+	if got, _ = s.NeedYou("w-1", api.SetNeeds{}); got.Stages["w-1"].Needs != "" || got.Stages["w-1"].Stage != api.TaskVerified || got.Stages["w-1"].SetupRepo != "" {
 		t.Fatalf("after unblocking = %+v", got.Stages["w-1"])
 	}
 }

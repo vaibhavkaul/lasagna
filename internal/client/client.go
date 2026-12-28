@@ -224,6 +224,12 @@ func (c *Client) SetHandoff(id string, req api.SetHandoff) (api.TaskStages, erro
 	return t, c.do("PUT", "/works/"+url.PathEscape(id)+"/handoff", req, &t)
 }
 
+// SetSetup reports one repo's check for the Setup tab.
+func (c *Client) SetSetup(req api.SetRepoSetup) (api.Setups, error) {
+	var out api.Setups
+	return out, c.do("PUT", "/setups", req, &out)
+}
+
 // SetNeeds stops a task for the user, or unblocks it with an empty kind.
 func (c *Client) SetNeeds(id string, req api.SetNeeds) (api.TaskStages, error) {
 	var t api.TaskStages

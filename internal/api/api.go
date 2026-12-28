@@ -531,6 +531,7 @@ type Event struct {
 	// Stages is every task's place on the workshop board, on a "stages"
 	// event and the snapshot.
 	Stages *TaskStages `json:"stages,omitempty"`
+	Setups *Setups     `json:"setups,omitempty"`
 	// Voice is the machine's speech-to-text setup, on a "voice" event.
 	Voice *Voice `json:"voice,omitempty"`
 }

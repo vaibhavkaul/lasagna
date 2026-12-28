@@ -505,7 +505,7 @@ final class DaemonClient: @unchecked Sendable {
         try await call("PUT", work(id) + "/area", ["area": area, "before": before ?? ""])
     }
 
-    /// Sets a work's priority; nil clears it.
+    /// The workshop board: every task's stage, and moving or stopping one.
     func stages() async throws -> TaskStages { try await get("/stages") }
     func setStage(_ id: String, _ stage: BoardStage) async throws -> TaskStages {
         try await call("PUT", work(id) + "/stage", SetStageRequest(stage: stage.rawValue))
@@ -514,6 +514,11 @@ final class DaemonClient: @unchecked Sendable {
         try await call("PUT", work(id) + "/needs", SetNeedsRequest(kind: kind?.rawValue ?? "", reason: reason))
     }
 
+    /// The Setup tab: what agents can check on their own, per repo.
+    func setups() async throws -> Setups { try await get("/setups") }
+    func setSetup(_ s: SetRepoSetupRequest) async throws -> Setups { try await call("PUT", "/setups", s) }
+
+    /// Sets a work's priority; nil clears it.
     func prioritizeWork(_ id: String, _ priority: Priority?) async throws -> Areas {
         try await call("PUT", work(id) + "/priority", ["priority": priority?.rawValue ?? ""])
     }

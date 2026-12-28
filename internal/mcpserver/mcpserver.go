@@ -42,6 +42,7 @@ type Backend interface {
 	SetStage(id, stage string) (api.TaskStages, error)
 	SetNeeds(id string, req api.SetNeeds) (api.TaskStages, error)
 	SetHandoff(id string, req api.SetHandoff) (api.TaskStages, error)
+	SetSetup(req api.SetRepoSetup) (api.Setups, error)
 }
 
 // View is what work_get returns: the work with paths made absolute, its
@@ -119,6 +120,15 @@ type stageIn struct {
 type needsIn struct {
 	Kind   string `json:"kind,omitempty" jsonschema:"setup, plan or blocked; leave it out once you're past it"`
 	Reason string `json:"reason,omitempty" jsonschema:"what you need, in one sentence the user can act on"`
+	Repo   string `json:"repo,omitempty" jsonschema:"for kind setup: the repo the setup is for"`
+	Check  string `json:"check,omitempty" jsonschema:"for kind setup: tests, ci, stack, data, logins, device or preview"`
+}
+
+type setupIn struct {
+	Repo  string `json:"repo" jsonschema:"the repo's name, as in the work's repos"`
+	Check string `json:"check" jsonschema:"tests, ci, stack, data, logins, device or preview"`
+	State string `json:"state" jsonschema:"ready (agents use it), draft (you made it and it waits on the user), missing, or na (the repo doesn't need it)"`
+	Note  string `json:"note,omitempty" jsonschema:"how agents run it; for draft or missing, the one thing left for the user"`
 }
 
 type handoffIn struct {
@@ -305,7 +315,7 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{Name: "task_needs_you", Annotations: readOnly,
 		Description: "Stop this task for the user, keeping its stage, only for what you can't get past yourself. kind setup: you built it but can't check it until a setup exists (a phone, test data, a login); say what setup. kind blocked: missing access or a secret, or a step that can't be undone or reaches other people. kind plan: only when the user asked to review this task's plan. Questions of taste never stop a task: decide, and write the decision down. Call it with no kind once you're past it."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in needsIn) (*mcp.CallToolResult, any, error) {
-			t, err := backend(ctx).SetNeeds(workID, api.SetNeeds{Kind: in.Kind, Reason: in.Reason})
+			t, err := backend(ctx).SetNeeds(workID, api.SetNeeds{Kind: in.Kind, Reason: in.Reason, Repo: in.Repo, Check: in.Check})
 			if err != nil {
 				return nil, nil, err
 			}
@@ -324,6 +334,21 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 				return nil, nil, err
 			}
 			return ownStage(t, workID)
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "repo_setup", Annotations: readOnly,
+		Description: "Report what agents can check on their own in a repo, one check at a time, for the user's Setup tab: tests, ci, stack (a local stack), data (seeded test data), logins (test logins; never put credentials here), device (a phone or simulator), preview (a URL per PR). State ready when agents use it, draft when you made it and it waits on the user, missing, or na when the repo doesn't need it. Say how it runs, or what's left for the user, in the note."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in setupIn) (*mcp.CallToolResult, any, error) {
+			out, err := backend(ctx).SetSetup(api.SetRepoSetup{Repo: in.Repo, Check: in.Check, State: in.State, Note: in.Note})
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, r := range out.Setups {
+				if r.Repo == in.Repo && r.Check == in.Check {
+					return result(r)
+				}
+			}
+			return result(map[string]string{"repo": in.Repo})
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "output_folder", Annotations: readOnly,

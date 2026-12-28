@@ -43,6 +43,9 @@ type TaskStage struct {
 	Decisions []TaskDecision `json:"decisions,omitempty"`
 	// Test says how to try it: where it runs, what to press, what to see.
 	Test string `json:"test,omitempty"`
+	// SetupRepo and SetupCheck name the setup a Needs you: setup waits on.
+	SetupRepo  string `json:"setup_repo,omitempty"`
+	SetupCheck string `json:"setup_check,omitempty"`
 }
 
 // TaskDecision is one choice an agent made and why, with the option it
@@ -79,4 +82,59 @@ type SetStage struct {
 type SetNeeds struct {
 	Kind   string `json:"kind"`
 	Reason string `json:"reason,omitempty"`
+	// Repo and Check, for kind setup, name the setup it waits on.
+	Repo  string `json:"repo,omitempty"`
+	Check string `json:"check,omitempty"`
+}
+
+// Setups are what agents can check on their own, per repo: each is made
+// once and used by every later task in that repo. Checks, in the Setup
+// tab's order:
+const (
+	CheckTests   = "tests"   // unit tests that run
+	CheckCI      = "ci"      // CI on a PR
+	CheckStack   = "stack"   // a local stack to run it against
+	CheckData    = "data"    // test data, seeded
+	CheckLogins  = "logins"  // test logins (never held by Lasagna)
+	CheckDevice  = "device"  // a phone or simulator to drive
+	CheckPreview = "preview" // a preview URL per PR
+)
+
+// SetupChecks is every check, in order.
+var SetupChecks = []string{CheckTests, CheckCI, CheckStack, CheckData, CheckLogins, CheckDevice, CheckPreview}
+
+// A setup's state.
+const (
+	SetupReady   = "ready"   // agents use it
+	SetupDraft   = "draft"   // an agent made it; it waits on you
+	SetupMissing = "missing" // nothing yet
+	SetupNA      = "na"      // the repo doesn't need it
+)
+
+// SetupStates is every state.
+var SetupStates = []string{SetupReady, SetupDraft, SetupMissing, SetupNA}
+
+// RepoSetup is one check in one repo.
+type RepoSetup struct {
+	Repo  string `json:"repo"`
+	Check string `json:"check"`
+	State string `json:"state"`
+	// Note says how agents run it, or for a draft or a missing one, the
+	// one thing left for you.
+	Note string `json:"note,omitempty"`
+	// Updated is when it was last reported (unix seconds).
+	Updated int64 `json:"updated"`
+}
+
+// Setups is GET /setups and a "setups" event.
+type Setups struct {
+	Setups []RepoSetup `json:"setups"`
+}
+
+// SetRepoSetup is PUT /setups: one repo's check.
+type SetRepoSetup struct {
+	Repo  string `json:"repo"`
+	Check string `json:"check"`
+	State string `json:"state"`
+	Note  string `json:"note,omitempty"`
 }

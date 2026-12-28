@@ -51,6 +51,9 @@ extension AppStore {
         }
     }
 
+    /// Tasks stopped for a setup, for the Setup tab's badge.
+    var setupWaiting: Int { works.filter { needs($0.id)?.kind == .setup }.count }
+
     var needsYouCount: Int { works.filter { needs($0.id) != nil }.count }
 
     /// Moves a task to a stage, clearing its Needs you. Shown at once; the

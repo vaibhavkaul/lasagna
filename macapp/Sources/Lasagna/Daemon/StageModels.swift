@@ -12,6 +12,53 @@ struct TaskStage: Codable, Hashable {
     var decisions: [TaskDecision]?
     /// How to try it, from its hand-off.
     var test: String?
+    /// The setup a Needs you: setup waits on.
+    var setupRepo: String?
+    var setupCheck: String?
+}
+
+/// One check agents can run on their own, in one repo.
+struct RepoSetup: Codable, Hashable {
+    var repo: String
+    var check: String
+    var state: String
+    var note: String?
+    var updated: Int64?
+}
+
+/// GET /setups and the "setups" event.
+struct Setups: Codable, Hashable {
+    var setups: [RepoSetup]?
+}
+
+struct SetRepoSetupRequest: Codable {
+    var repo: String
+    var check: String
+    var state: String
+    var note: String?
+}
+
+/// The Setup tab's checks, in order.
+enum SetupCheck: String, CaseIterable, Identifiable {
+    case tests, ci, stack, data, logins, device, preview
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .tests: "Unit tests"
+        case .ci: "CI"
+        case .stack: "Local stack"
+        case .data: "Test data"
+        case .logins: "Test logins"
+        case .device: "Device"
+        case .preview: "Preview"
+        }
+    }
+}
+
+/// A setup's state.
+enum SetupState: String {
+    case ready, draft, missing, na
 }
 
 /// One choice a task's agent made, and why.
@@ -97,4 +144,14 @@ struct SetStageRequest: Encodable { var stage: String }
 struct SetNeedsRequest: Encodable {
     var kind: String
     var reason: String
+}
+
+/// The workshop's tabs.
+enum WorkshopTab: String, CaseIterable, Identifiable {
+    case board, projects, setup, capacity, cost
+
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+    /// The tabs built so far; the rest show, greyed.
+    static let built: Set<WorkshopTab> = [.board, .setup]
 }
