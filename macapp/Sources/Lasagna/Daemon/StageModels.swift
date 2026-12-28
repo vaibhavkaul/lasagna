@@ -153,7 +153,7 @@ enum WorkshopTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
     /// The tabs built so far; the rest show, greyed.
-    static let built: Set<WorkshopTab> = [.board, .setup, .cost]
+    static let built: Set<WorkshopTab> = [.board, .projects, .setup, .cost]
 }
 
 /// Tokens of one or more model calls.

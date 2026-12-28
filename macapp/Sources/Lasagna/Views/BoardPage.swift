@@ -21,6 +21,7 @@ struct BoardPage: View {
             switch store.workshopTab {
             case .setup: SetupPage()
             case .cost: CostPage()
+            case .projects: ProjectsPage()
             default: board(columns: columns, waiting: waiting)
             }
         }
