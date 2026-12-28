@@ -1854,6 +1854,10 @@ final class AppStore {
         run { try await self.client.keys(id, ["Escape"]) }
     }
 
+    func sendNow(_ id: String) {
+        run { try await self.client.sendNow(id) }
+    }
+
     /// A draft upload can finish before the work event reaches the composer.
     func attach(_ id: String, name: String, data: Data) async throws -> Attachment {
         guard work(id) != nil else { throw DaemonError.http(404, "The work is unavailable.") }

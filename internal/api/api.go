@@ -539,6 +539,10 @@ const (
 	// ChatApproved is one of Lasagna's approvals once answered after the
 	// agent's call stopped waiting, or approved by the user's setting.
 	ChatApproved = "approved"
+	// ChatWithdrawn was a queued message taken back from Claude's queue:
+	// edited, or sent as a turn of its own, which comes as a message of
+	// its own. Clients show nothing for it.
+	ChatWithdrawn = "withdrawn"
 )
 
 // ChatItem is one entry of a work's chat, read from its agent's transcript.
@@ -574,7 +578,13 @@ type ChatItem struct {
 	Pair *PairItem `json:"pair,omitempty"`
 	// Approved is an answered approval, on an approved item.
 	Approved *Approval `json:"approved,omitempty"`
+	// Queue is ChatQueued on a user message Claude hasn't taken yet, and
+	// empty once it took it.
+	Queue string `json:"queue,omitempty"`
 }
+
+// ChatQueued is a user message's Queue while Claude holds it.
+const ChatQueued = "queued"
 
 // MaxChatItem is the most one chat item takes, in bytes of JSON.
 const MaxChatItem = 64 << 10

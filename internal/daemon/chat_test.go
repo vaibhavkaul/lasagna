@@ -3,6 +3,7 @@ package daemon_test
 import (
 	"bytes"
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -356,5 +357,43 @@ func TestChatReadOnSubmit(t *testing.T) {
 	t.Logf("message in chat %v after its hook (%d items)", took.Round(time.Millisecond), len(ev.Items))
 	if took >= 600*time.Millisecond {
 		t.Fatalf("message read %v after its hook; want before chatLate", took)
+	}
+}
+
+// Send now presses Claude's ctrl+x ctrl+s only once its screen shows a
+// queued message.
+func TestSendNowWaitsForAQueuedMessage(t *testing.T) {
+	c, _ := start(t)
+	out := filepath.Join(t.TempDir(), "keys")
+	agent := "sh -c 'clear; echo working; sleep 2; printf \"  Queued · ctrl+x ctrl+s to send now\\n\"; stty raw -echo -ixon; head -c 2 | od -An -tx1 > " + out + "; sleep 300'"
+	w, err := c.Create(api.CreateWork{Summary: "busy", Command: agent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	leadRequest(t, c, "POST", "/works/"+w.ID+"/send-now", `{}`, 409)
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		req, _ := http.NewRequest("POST", c.Base+"/works/"+w.ID+"/send-now", strings.NewReader(`{}`))
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+		if res, err := http.DefaultClient.Do(req); err == nil {
+			res.Body.Close()
+			if res.StatusCode == 200 {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("send now never found the queued message")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	for {
+		if b, _ := os.ReadFile(out); strings.Join(strings.Fields(string(b)), " ") == "18 13" {
+			return
+		}
+		if time.Now().After(deadline) {
+			b, _ := os.ReadFile(out)
+			t.Fatalf("keys the agent got = %q, want ctrl+x ctrl+s", b)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }

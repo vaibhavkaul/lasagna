@@ -337,6 +337,11 @@ final class DaemonClient: @unchecked Sendable {
         try await callNoResult("POST", work(id) + "/keys", ["keys": keys])
     }
 
+    /// Has Claude take its queued messages now, as ctrl+x ctrl+s does.
+    func sendNow(_ id: String) async throws {
+        try await callNoResult("POST", work(id) + "/send-now", [String: String]())
+    }
+
     func attachmentImage(_ id: String, file: Attachment) async throws -> Data {
         guard file.n > 0 else { throw URLError(.badURL) }
         let req = request("GET", work(id) + "/attachments/" + String(file.n))

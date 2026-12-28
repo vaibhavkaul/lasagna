@@ -5,9 +5,12 @@ package chat
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -59,6 +62,18 @@ type Parser struct {
 	// and waits the run a wait call waits on, by its tool_use id.
 	helpers map[string]callRef
 	waits   map[string]string
+	// queued is Claude's queue of messages for later, oldest first, and
+	// absorbed the queue commands Claude took mid-turn, whose
+	// queued_command attachment is then already shown.
+	queued   []queuedMsg
+	absorbed map[string]bool
+}
+
+// queuedMsg is one message in Claude's queue. e is its item, nil for one
+// that isn't the user's (a task notification, another session's message).
+type queuedMsg struct {
+	content string
+	e       *entry
 }
 
 type entry struct {
@@ -78,7 +93,8 @@ type callRef struct {
 // NewParser returns a parser with nothing read yet.
 func NewParser() *Parser {
 	return &Parser{calls: map[string]callRef{}, questions: map[string][]*entry{}, changed: map[*entry]bool{},
-		agents: map[string]api.ChatAgent{}, helpers: map[string]callRef{}, waits: map[string]string{}}
+		agents: map[string]api.ChatAgent{}, helpers: map[string]callRef{}, waits: map[string]string{},
+		absorbed: map[string]bool{}}
 }
 
 // NewAgentParser returns a parser for a subagent's own transcript.
@@ -107,6 +123,23 @@ type line struct {
 	// ToolUseResult is what Claude Code kept of a tool's result: for a file
 	// edit, its patch.
 	ToolUseResult json.RawMessage `json:"toolUseResult"`
+	// Operation, Content, Reason and CommandUUID are a queue-operation
+	// line's: a message typed while Claude works, queued or taken.
+	Operation   string `json:"operation"`
+	Content     string `json:"content"`
+	Reason      string `json:"reason"`
+	CommandUUID string `json:"commandUuid"`
+	// Attachment is an attachment line's. A queued_command one is a
+	// queued message Claude took mid-turn: its only record as a message.
+	Attachment struct {
+		Type        string `json:"type"`
+		Prompt      string `json:"prompt"`
+		CommandMode string `json:"commandMode"`
+		SourceUUID  string `json:"source_uuid"`
+		Origin      struct {
+			Kind string `json:"kind"`
+		} `json:"origin"`
+	} `json:"attachment"`
 }
 
 type block struct {
@@ -125,7 +158,19 @@ type block struct {
 // are skipped.
 func (p *Parser) Line(b []byte) {
 	var l line
-	if json.Unmarshal(b, &l) != nil || l.UUID == "" {
+	if json.Unmarshal(b, &l) != nil {
+		return
+	}
+	// Queue lines have no uuid, and Claude writes them for the main
+	// conversation only.
+	if l.Type == "queue-operation" {
+		if !p.sidechain {
+			at, _ := time.Parse(time.RFC3339Nano, l.Timestamp)
+			p.queue(l, at)
+		}
+		return
+	}
+	if l.UUID == "" {
 		return
 	}
 	// A subagent's own lines belong to the call that started it, which is
@@ -151,7 +196,84 @@ func (p *Parser) Line(b []byte) {
 		p.assistant(l, at)
 	case "user":
 		p.user(l, at)
+	case "attachment":
+		p.taken(l, at)
 	}
+}
+
+// queue follows Claude's queue of messages typed while it works. A queued
+// message shows as a user message marked queued, where it was typed. Taken
+// mid-turn it stays there as an ordinary message. Taken back, or sent as a
+// turn of its own (whose user line comes next), it is withdrawn.
+func (p *Parser) queue(l line, at time.Time) {
+	switch l.Operation {
+	case "enqueue":
+		m := queuedMsg{content: l.Content}
+		text := strings.TrimSpace(pastedTag.ReplaceAllString(l.Content, ""))
+		// Task notifications and messages from other sessions are queued
+		// too, as tags: not the user's words.
+		if text != "" && !strings.HasPrefix(text, "<") {
+			sum := sha256.Sum256([]byte(l.Timestamp + "\x00" + l.Content))
+			p.open = nil
+			m.e = p.add(&entry{item: api.ChatItem{ID: "queued-" + hex.EncodeToString(sum[:8]), Kind: api.ChatUser, At: stamp(at),
+				Text: text, Queue: api.ChatQueued}})
+		}
+		p.queued = append(p.queued, m)
+	case "dequeue":
+		// The oldest goes in as a turn of its own, with a user line.
+		if len(p.queued) > 0 {
+			p.settle(p.queued[0].e, api.ChatWithdrawn)
+			p.queued = p.queued[1:]
+		}
+	case "popAll", "clear":
+		for _, m := range p.queued {
+			p.settle(m.e, api.ChatWithdrawn)
+		}
+		p.queued = nil
+	default:
+		for i, m := range p.queued {
+			if m.content != l.Content {
+				continue
+			}
+			p.queued = slices.Delete(p.queued, i, i+1)
+			if l.Reason == "absorbed_mid_turn" {
+				p.settle(m.e, "")
+				if l.CommandUUID != "" {
+					p.absorbed[l.CommandUUID] = true
+				}
+			} else {
+				p.settle(m.e, api.ChatWithdrawn)
+			}
+			return
+		}
+	}
+}
+
+func (p *Parser) settle(e *entry, queue string) {
+	if e == nil {
+		return
+	}
+	if queue == api.ChatWithdrawn {
+		e.item.Kind, queue = api.ChatWithdrawn, ""
+	}
+	e.item.Queue = queue
+	p.changed[e] = true
+}
+
+// taken shows a message Claude took mid-turn that no queue line showed
+// already, such as one from before Claude wrote queue lines.
+func (p *Parser) taken(l line, at time.Time) {
+	a := l.Attachment
+	if a.Type != "queued_command" || a.CommandMode != "prompt" || (a.Origin.Kind != "" && a.Origin.Kind != "human") ||
+		p.absorbed[a.SourceUUID] {
+		return
+	}
+	text := strings.TrimSpace(pastedTag.ReplaceAllString(a.Prompt, ""))
+	if text == "" || strings.HasPrefix(text, "<") {
+		return
+	}
+	p.open = nil
+	p.add(&entry{item: api.ChatItem{ID: l.UUID, Kind: api.ChatUser, At: stamp(at), Text: text}})
 }
 
 func (p *Parser) add(e *entry) *entry {

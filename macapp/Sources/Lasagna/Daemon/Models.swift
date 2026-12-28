@@ -402,6 +402,8 @@ struct ChatItem: Codable, Hashable, Identifiable {
     var pair: PairItem?
     /// An answered approval, on an approved item.
     var approved: Approval?
+    /// "queued" on a user message Claude holds until its current step ends.
+    var queue: String?
 }
 
 struct ChatCall: Codable, Hashable {
