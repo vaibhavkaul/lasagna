@@ -38,7 +38,7 @@
 
 ### Codex and Muse follow-ups
 
-Chat sends follow-ups to a ready composer. Codex can accept a message during a turn and hold it for the next tool call. If the terminal has a draft or is waiting for setup or approval, Lasagna holds the message for that conversation. **Queued** messages can be cancelled until Lasagna hands them to the agent. If delivery is unconfirmed, check Terminal before sending again.
+Chat sends follow-ups to a ready composer. Codex can accept a message during a turn and hold it for the next tool call. If the terminal has a draft or is waiting for setup or approval, Lasagna holds the message for that conversation. **Queued** messages can be cancelled until Lasagna hands them to the agent. If delivery is unconfirmed, check Terminal before sending again. A message Claude holds while it works shows as **Queued** where you sent it. **Send now** has Claude take it right away, as ctrl+x ctrl+s does in its terminal: Claude moves a long-running command to the background to read it.
 
 Type `/` to see common commands for the current agent. Send a command when the agent is idle. Supported results and menus appear above the composer. Commands never wait in the message queue.
 

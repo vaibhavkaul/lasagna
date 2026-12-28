@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -784,4 +785,44 @@ func (s *Server) showPrompt(id string, p *api.Prompt) {
 	}
 	cs.mu.Unlock()
 	s.emit(api.Event{Type: "prompt", ID: id, Prompt: p})
+}
+
+// sendNowHint is Claude Code's line under a queued message, from 2.1.358:
+// "Queued · ctrl+x ctrl+s to send now".
+var sendNowHint = regexp.MustCompile(`(?i)queued\s*·\s*ctrl\+x ctrl\+s to send now`)
+
+// sendNowHandler is POST /works/{id}/send-now: Claude takes the messages
+// it has queued now, as its terminal's ctrl+x ctrl+s does, instead of
+// after its current step. Claude moves a long-running command to the
+// background to take them. It answers 409 when nothing shows as queued.
+func (s *Server) sendNowHandler(rw http.ResponseWriter, r *http.Request) {
+	w, err := s.Store.Get(r.PathValue("id"))
+	if err != nil {
+		http.Error(rw, "no such work", http.StatusNotFound)
+		return
+	}
+	if w.Agent != "" && w.Agent != "claude" {
+		reply(rw, 0, nil, badRequest("Only Claude can take a queued message now."))
+		return
+	}
+	pane, err := s.agentPane(w)
+	if err != nil {
+		reply(rw, 0, nil, err)
+		return
+	}
+	f, err := s.capture(pane)
+	if err != nil {
+		reply(rw, 0, nil, err)
+		return
+	}
+	if !sendNowHint.MatchString(strings.Join(f.Text, "\n")) {
+		reply(rw, 0, nil, conflict("Claude has nothing queued to send now."))
+		return
+	}
+	if _, err := s.Tmux.Run("send-keys", "-t", pane, "C-x", "C-s"); err != nil {
+		reply(rw, 0, nil, err)
+		return
+	}
+	s.chatNewsSoon(w.ID)
+	reply(rw, http.StatusOK, map[string]bool{"ok": true}, nil)
 }

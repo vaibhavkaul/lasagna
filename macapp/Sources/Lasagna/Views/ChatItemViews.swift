@@ -110,11 +110,29 @@ struct UserBubble: View {
             Spacer(minLength: 120)
             VStack(alignment: .trailing, spacing: 6) {
                 UserMessageContent(text: item.text ?? "", work: work, images: item.images)
+                    .opacity(queued ? 0.6 : 1)
                 Truncated(item: item)
+                if queued {
+                    // As Claude's terminal offers it: take it now, moving a
+                    // long command to the background, not after this step.
+                    HStack(spacing: 8) {
+                        Text("Queued")
+                            .font(Theme.meta)
+                            .foregroundStyle(Palette.muted)
+                        Button("Send now") { store.sendNow(work.id) }
+                            .buttonStyle(LasagnaButton(kind: .secondary))
+                            .controlSize(.small)
+                            .disabled(work.isOffline)
+                            .help("Claude takes it now instead of after its current step")
+                    }
+                    .accessibilityIdentifier("queued-message")
+                }
             }
         }
         .padding(.top, 6)
     }
+
+    private var queued: Bool { item.queue == "queued" }
 }
 
 /// Messages sent from the composer that the transcript doesn't show yet,

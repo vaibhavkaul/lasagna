@@ -986,9 +986,15 @@ const ChatItem = memo(function ChatItem({ it, now, bx, w, nativeTools = w?.agent
           {it.images > 0 && <div class="imgs" role="img" aria-label={plural(it.images, 'attached image', 'attached images')}>
             {Array.from({ length: it.images }).map((_, i) => <span key={i} aria-hidden="true">▧</span>)}
           </div>}
-          <ChatAttachmentMessage work={w} message={it.text || ''} />
+          <div style={it.queue === 'queued' ? 'opacity:.6' : undefined}><ChatAttachmentMessage work={w} message={it.text || ''} /></div>
           {it.truncated && <div class="faint small" style="text-align:right">{CUT_SHORT}</div>}
           {delivered && <div class="native-echo-status small muted" role="status">Delivered</div>}
+          {it.queue === 'queued' && w && <div class="native-echo-status small muted" role="status">
+            Queued{' '}
+            {/* As Claude's terminal offers it: take it now, not after the current step. */}
+            <button class="btn" disabled={!!w.offline} title="Claude takes it now instead of after its current step"
+              onClick={() => api(wpath(w.id) + '/send-now', { method: 'POST', body: {} }).catch(fail)}>Send now</button>
+          </div>}
         </div></div>
       );
     case 'assistant': return <AssistantItem it={it} w={w} tms={tms} loopback={bx.loopback} />;

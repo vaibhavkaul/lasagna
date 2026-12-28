@@ -347,3 +347,42 @@ func TestClaudePresentedVersion(t *testing.T) {
 		t.Fatalf("version = %+v", got)
 	}
 }
+
+// Messages typed while Claude works: shown queued where typed, kept when
+// Claude takes them mid-turn (whose attachment then adds nothing), and
+// withdrawn when one goes in as a turn of its own (its user line shows it).
+// A mid-turn message with no queue line shows from its attachment.
+func TestParserQueuedMessages(t *testing.T) {
+	const transcript = `{"type":"queue-operation","operation":"enqueue","timestamp":"2026-01-02T10:00:00Z","content":"rename the export"}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-01-02T10:00:01Z","content":"<task-notification>done</task-notification>"}
+{"type":"queue-operation","operation":"dequeue","timestamp":"2026-01-02T10:00:02Z"}
+{"type":"user","uuid":"u1","timestamp":"2026-01-02T10:00:02Z","message":{"role":"user","content":"rename the export"}}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-01-02T10:01:00Z","content":"also update the docs"}
+`
+	p := chat.NewParser()
+	for _, l := range strings.SplitAfter(transcript, "\n") {
+		p.Line([]byte(l))
+	}
+	kinds := func(items []api.ChatItem) (out []string) {
+		for _, it := range items {
+			out = append(out, it.Kind+":"+it.Queue+":"+it.Text)
+		}
+		return out
+	}
+	got := strings.Join(kinds(p.Items()), " | ")
+	if want := "withdrawn::rename the export | user::rename the export | user:queued:also update the docs"; got != want {
+		t.Fatalf("while queued:\n got %s\nwant %s", got, want)
+	}
+	const later = `{"type":"queue-operation","operation":"remove","timestamp":"2026-01-02T10:01:05Z","content":"also update the docs","reason":"absorbed_mid_turn","commandUuid":"c1"}
+{"type":"attachment","uuid":"a1","timestamp":"2026-01-02T10:01:05Z","attachment":{"type":"queued_command","prompt":"also update the docs","source_uuid":"c1","commandMode":"prompt","origin":{"kind":"human"}}}
+{"type":"attachment","uuid":"a2","timestamp":"2026-01-02T10:02:00Z","attachment":{"type":"queued_command","prompt":"and the changelog","source_uuid":"c2","commandMode":"prompt","origin":{"kind":"human"}}}
+{"type":"attachment","uuid":"a3","timestamp":"2026-01-02T10:02:01Z","attachment":{"type":"queued_command","prompt":"<task-notification>x</task-notification>","commandMode":"task-notification"}}
+`
+	for _, l := range strings.SplitAfter(later, "\n") {
+		p.Line([]byte(l))
+	}
+	got = strings.Join(kinds(p.Items()), " | ")
+	if want := "withdrawn::rename the export | user::rename the export | user::also update the docs | user::and the changelog"; got != want {
+		t.Fatalf("once taken:\n got %s\nwant %s", got, want)
+	}
+}
