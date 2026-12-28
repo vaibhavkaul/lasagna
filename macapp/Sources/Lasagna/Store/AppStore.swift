@@ -167,6 +167,13 @@ struct ChatThread: Equatable {
         return nativeTurn?.working ?? (work.activity == "active")
     }
 
+    /// The live items a reload keeps: those that arrived while it loaded
+    /// (not held before it started) and aren't in the page it got.
+    static func heardDuringLoad(_ live: [ChatItem], held: Set<String>, page: [ChatItem]) -> [ChatItem] {
+        let inPage = Set(page.map(\.id))
+        return live.filter { !held.contains($0.id) && !inPage.contains($0.id) }
+    }
+
     /// Puts new older rows in front. An overlapping page can also advance
     /// an already visible tool without moving the row.
     mutating func prepend(_ page: ChatPage) {
@@ -1512,14 +1519,17 @@ final class AppStore {
             return
         }
         if work(id)?.hasClaudeControls == false || core.chats[id]?.loaded == true { return }
+        // What the chat held before this load: older pages scrolled to, and
+        // items from before a reconnect. Only items heard while it loads go
+        // back in; the rest would land after the newest ones.
+        let held = Set((state.chats[id]?.items ?? []).map(\.id))
         do {
             let page = try await client.chat(id)
             var t = ChatThread()
             t.items = page.items
             t.cursor = page.cursor.isEmpty ? nil : page.cursor
             t.loaded = true
-            // Items heard while it loaded.
-            if let live = state.chats[id] { t.merge(live.items) }
+            if let live = state.chats[id] { t.merge(ChatThread.heardDuringLoad(live.items, held: held, page: page.items)) }
             state.chats[id] = t
         } catch {
             var t = state.chats[id] ?? ChatThread()
