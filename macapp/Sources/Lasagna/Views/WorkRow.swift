@@ -13,7 +13,17 @@ struct WorkRow: View {
     var cloud: CloudWorkLine?
     /// Your Lasagna's Branches switch: off leaves the branch out.
     var branches = true
+    /// Its priority, shown as a chip; nil shows none.
+    var priority: Priority?
+    /// Its area, shown when the sidebar groups by priority.
+    var area: RowArea?
     @State private var hovering = false
+
+    /// A work's area as its row shows it.
+    struct RowArea: Equatable {
+        var name: String
+        var color: String
+    }
 
     /// A work's cloud machine as its row shows it.
     struct CloudWorkLine: Equatable {
@@ -67,6 +77,9 @@ struct WorkRow: View {
                         .rotationEffect(.degrees(45))
                         .help("Pinned")
                 }
+                if let priority {
+                    PriorityChip(priority: priority)
+                }
                 if let c = cloud, c.asleep || c.waking {
                     CloudSleepPill(waking: c.waking)
                 } else {
@@ -96,6 +109,12 @@ struct WorkRow: View {
                     ProviderChip(provider: c.provider, small: true)
                 }
                 Spacer(minLength: 0)
+                if let area {
+                    Text(area.name)
+                        .font(.ui(size: 11, weight: .semibold))
+                        .foregroundStyle(AreaColor.color(area.color))
+                        .lineLimit(1)
+                }
                 Text(AgentChoice.shortName(for: work.agentID))
                     .font(.ui(size: 11, weight: .semibold))
                     .foregroundStyle(selectedText ?? Palette.muted)
@@ -120,6 +139,11 @@ struct WorkRow: View {
                 Bevel()
             } else if selected {
                 RoundedRectangle(cornerRadius: Theme.r(10), style: .continuous).strokeBorder(Palette.border)
+            }
+        }
+        .overlay(alignment: .leading) {
+            if let area {
+                Capsule().fill(AreaColor.color(area.color)).frame(width: 3).padding(.vertical, 10).padding(.leading, 2)
             }
         }
         .opacity(work.isOffline && !(cloud?.asleep ?? false) ? 0.6 : 1)
@@ -243,5 +267,22 @@ struct CloudSleepPill: View {
             }
         }
         .foregroundStyle(waking ? Palette.warning : Palette.faint)
+    }
+}
+
+/// A work's priority as a small coloured chip: Now, Next or Later.
+struct PriorityChip: View {
+    let priority: Priority
+
+    var body: some View {
+        Text(priority.title)
+            .font(.ui(size: 10, weight: .bold))
+            .foregroundStyle(priority.color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(priority.color.opacity(0.15), in: Capsule())
+            .fixedSize()
+            .help("Priority: \(priority.title)")
+            .accessibilityLabel("Priority \(priority.title)")
     }
 }

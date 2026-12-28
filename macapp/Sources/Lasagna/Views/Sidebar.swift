@@ -140,6 +140,9 @@ struct SidebarRow: View {
     let id: String
     let selected: Bool
     let inWindow: Bool
+    /// The sidebar groups by priority: show the work's area, not its
+    /// priority chip.
+    var byPriority = false
 
     var body: some View {
         let slot = store.slot(id)
@@ -155,7 +158,9 @@ struct SidebarRow: View {
 
     private func row(_ w: Work) -> some View {
             WorkRow(work: w, lastActive: store.slot(id).lastActiveUntracked, selected: selected, inWindow: inWindow,
-                    cloud: WorkRow.cloudLine(w, store: store), branches: store.use.show.branches)
+                    cloud: WorkRow.cloudLine(w, store: store), branches: store.use.show.branches,
+                    priority: byPriority ? nil : store.areas.priority(of: w.id),
+                    area: byPriority ? rowArea(w.id) : nil)
                 .onTapGesture {
                     // ⌘-click opens it in a window of its own;
                     // one already in its own window comes forward.
@@ -168,6 +173,13 @@ struct SidebarRow: View {
                 .help(store.asleepMachine(for: w) != nil ? "\(w.node ?? "Its machine") is asleep: sending it a message wakes it"
                       : w.isOffline ? "\(w.node ?? "That machine") is offline" : "")
                 .contextMenu { WorkMenu(work: w) }
+    }
+}
+
+extension SidebarRow {
+    private func rowArea(_ id: String) -> WorkRow.RowArea? {
+        let a = store.areas.area(of: id)
+        return store.areas.list.first { $0.id == a }.map { WorkRow.RowArea(name: $0.name, color: $0.color) }
     }
 }
 
@@ -214,6 +226,7 @@ struct WorkMenu: View {
             ReviewMenuItems(work: work)
         }
         Divider()
+        PriorityMenuItems(work: work)
         AreaMenuItems(work: work)
         Divider()
         MoveMenuItems(work: work)

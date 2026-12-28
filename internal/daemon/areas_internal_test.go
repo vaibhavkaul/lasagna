@@ -8,8 +8,9 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/store"
 )
 
-// Works are placed in areas and ordered there; a deleted area's works go
-// to Unsorted; and the areas outlive the daemon.
+// Works are placed in areas and ordered there, and keep their priority
+// when moved; a deleted area's works go to Unsorted; and the areas
+// outlive the daemon.
 func TestWorkAreas(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lasagna.db")
 	db, err := store.Open(path)
@@ -48,6 +49,18 @@ func TestWorkAreas(t *testing.T) {
 	if o := order(); o[0] != "w-3" || o[1] != "w-1" || o[2] != "w-2" {
 		t.Fatalf("order = %v", o)
 	}
+	if _, err := s.PrioritizeWork("w-2", "soon"); err == nil {
+		t.Fatal("a priority not on the list was taken")
+	}
+	if _, err := s.PrioritizeWork("w-2", "now"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PlaceWork("w-2", api.PlaceWork{Area: area, Before: "w-3"}); err != nil {
+		t.Fatal(err)
+	}
+	if p := s.Areas().Places["w-2"]; p.Priority != "now" || p.Position != 1 {
+		t.Fatalf("w-2 after moving = %+v", p)
+	}
 
 	db.Close()
 	if db, err = store.Open(path); err != nil {
@@ -55,8 +68,8 @@ func TestWorkAreas(t *testing.T) {
 	}
 	defer db.Close()
 	s = &Server{Store: db, StateDir: t.TempDir()}
-	if o := order(); o[0] != "w-3" || o[2] != "w-2" {
-		t.Fatalf("after a restart, order = %v", o)
+	if o := order(); o[0] != "w-2" || o[1] != "w-3" || s.Areas().Places["w-2"].Priority != "now" {
+		t.Fatalf("after a restart, order = %v, places = %+v", o, s.Areas().Places)
 	}
 	if _, err := s.DeleteArea(area); err != nil {
 		t.Fatal(err)

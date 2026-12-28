@@ -27,6 +27,14 @@ CREATE TABLE IF NOT EXISTS work_places (
 	position INTEGER NOT NULL DEFAULT 0
 );`
 
+// PrioritizeWork sets a work's priority (empty clears it), keeping its
+// place.
+func (s *Store) PrioritizeWork(id, priority string) error {
+	_, err := s.db.Exec(`INSERT INTO work_places (work_id, priority) VALUES (?, ?)
+		ON CONFLICT (work_id) DO UPDATE SET priority = excluded.priority`, id, priority)
+	return err
+}
+
 // ErrNoArea means no area has that id.
 var ErrNoArea = errors.New("no such area")
 
@@ -46,7 +54,7 @@ func (s *Store) Areas() (api.Areas, error) {
 		out.Areas = append(out.Areas, a)
 	}
 	rows.Close()
-	rows, err = s.db.Query(`SELECT work_id, area, position FROM work_places`)
+	rows, err = s.db.Query(`SELECT work_id, area, position, priority FROM work_places`)
 	if err != nil {
 		return out, err
 	}
@@ -54,7 +62,7 @@ func (s *Store) Areas() (api.Areas, error) {
 	for rows.Next() {
 		var id string
 		var p api.Place
-		if err := rows.Scan(&id, &p.Area, &p.Position); err != nil {
+		if err := rows.Scan(&id, &p.Area, &p.Position, &p.Priority); err != nil {
 			return out, err
 		}
 		out.Places[id] = p
