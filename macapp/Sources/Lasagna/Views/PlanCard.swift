@@ -114,7 +114,6 @@ struct PlanCard: View {
         ScrollView {
             Markdown(MarkdownCache.content(planText))
                 .markdownTheme(.lasagna)
-                .textSelection(.enabled)
                 .environment(\.openURL, SafeURL.action)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
