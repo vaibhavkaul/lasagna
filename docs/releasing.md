@@ -10,6 +10,24 @@ scripts/release.sh v0.3.15 --dry-run          # builds and checks everything, pu
 
 The release notes are the GitHub release's body, which the Mac app's update window shows, so write them for users. Empty notes stop the run.
 
+## Picking the version
+
+- **New feature:** bump the middle number. v0.9.2 becomes v0.10.0.
+- **Improvement to something already released:** bump the third number. v0.9.1 becomes v0.9.2.
+- **Bug fixes only:** add or bump a fourth number. v0.9.1 becomes v0.9.1.1, then v0.9.1.2.
+
+v0.9.1.1 comes after v0.9.1 and before v0.9.2. The Mac app's Info.plist keeps the full version in `CFBundleVersion`, which the app shows and compares, and only the first three numbers in `CFBundleShortVersionString`, as macOS expects. Lasagna before v0.9.1 can't read a fourth number, so it isn't offered a bug-fix release until v0.9.1 or later is installed.
+
+Test builds go one step above the newest release with a suffix, such as `0.9.1.1-test1` after v0.9.1. A suffix sorts before its plain version, so a test build labelled with the current release's version would be offered a "downgrade".
+
+## Links to the latest release
+
+These always point at the newest published release (not drafts or pre-releases), so nothing needs changing after a release:
+
+- Mac app: https://github.com/vaibhavkaul/lasagna/releases/latest/download/Lasagna.app.zip
+- Any other asset: `https://github.com/vaibhavkaul/lasagna/releases/latest/download/<asset>`, which `install.sh` uses
+- Release page: https://github.com/vaibhavkaul/lasagna/releases/latest
+
 ## Local release candidates
 
 From the branch under test, give the candidate its intended stable target and a positive candidate number:
@@ -27,9 +45,9 @@ Leave updates on Stable when testing the transition to the intended stable relea
 
 ## What it does
 
-1. **Checks** that you're on `main` with a clean tree that matches `origin/main`, that the tag exists neither here nor on origin (nor as a release), that `gh` is signed in, that Go and Swift run, and that the version looks like `v1.2.3` or `v1.2.3-beta.1`.
+1. **Checks** that you're on `main` with a clean tree that matches `origin/main`, that the tag exists neither here nor on origin (nor as a release), that `gh` is signed in, that Go and Swift run, and that the version looks like `v1.2.3`, `v1.2.3.1` or `v1.2.3-beta.1`.
 2. **Tests:** `go vet ./...`, `go test ./...` and `swift test` in `macapp`. `--skip-tests` skips them, with a warning.
-3. **Builds** into a temp folder: `lasagna-{darwin,linux}-{arm64,amd64}` with `CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=<tag>"`, and `Lasagna.app.zip` with `macapp/scripts/bundle.sh <tag>` (the app's version is the tag without its `v`). Then `checksums.txt`, `shasum -a 256` of all five.
+3. **Builds** into a temp folder: `lasagna-{darwin,linux}-{arm64,amd64}` with `CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=<tag>"`, and `Lasagna.app.zip` with `macapp/scripts/bundle.sh <tag>` (the app's version is the tag without its `v`; see [Picking the version](#picking-the-version)). Then `checksums.txt`, `shasum -a 256` of all five.
 4. **Publishes:** pushes an annotated tag, creates a draft release with the six files, checks the uploaded sizes, downloads `checksums.txt` and `Lasagna.app.zip` back and runs `shasum -c`, and only then publishes the draft. A tag with a suffix (`v1.2.3-beta.1`) is published as a pre-release, which only the Beta update channel takes.
 5. **Says** where the release is and, if this Mac's daemon is running, asks it to look for updates (the same as **Check Now**; it installs only if you turned automatic installs on). `--no-update-check` skips that.
 

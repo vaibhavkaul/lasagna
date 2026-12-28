@@ -128,12 +128,14 @@ func Pick(rs []Release, channel string) (Release, bool) {
 }
 
 // Parse reads a version like v1.2.3 (the v is optional), with or without a
-// pre-release suffix (v1.2.3-beta.1). A two-part version such as tmux's
-// 3.4 reads as 3.4.0. ok is false for anything else, such as "dev".
-func Parse(v string) (parts [3]int, ok bool) {
+// pre-release suffix (v1.2.3-beta.1). A fourth number is a bug-fix release
+// of v1.2.3: v1.2.3.1 comes after v1.2.3 and before v1.2.4. A two-part
+// version such as tmux's 3.4 reads as 3.4.0. ok is false for anything
+// else, such as "dev".
+func Parse(v string) (parts [4]int, ok bool) {
 	v, _ = split(v)
 	fields := strings.Split(v, ".")
-	if len(fields) != 2 && len(fields) != 3 {
+	if len(fields) < 2 || len(fields) > 4 {
 		return parts, false
 	}
 	for i, f := range fields {
