@@ -269,6 +269,16 @@ func (s *Server) superviseTransport(ctx context.Context, p cloud.Provider, id st
 			t.setUp(false, "")
 			return
 		}
+		if p.Name() == "aws" && login.ProxyCommand == "" {
+			// Direct EC2 SSH may have lost access when this Mac's public IP
+			// changed. The next refreshSSH call updates the ingress rule.
+			b := s.box(id)
+			b.mu.Lock()
+			if b.login == login {
+				b.login.Expires = time.Time{}
+			}
+			b.mu.Unlock()
+		}
 		msg := "the connection ended"
 		if err != nil {
 			msg = err.Error()
@@ -315,13 +325,13 @@ func (b *tailBuffer) String() string {
 // the session (to be tried again) rather than leaving it dead.
 func ForwardArgs(config, alias, remote, local string) []string {
 	return []string{"-F", config, "-N", "-T", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
-		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "StreamLocalBindUnlink=yes",
+		"-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "StreamLocalBindUnlink=yes",
 		"-R", remote + ":" + local, alias}
 }
 
 // RelayArgs is ssh's arguments for a machine's relay session.
 func RelayArgs(config, alias string) []string {
-	return []string{"-F", config, "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15",
+	return []string{"-F", config, "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15",
 		"-o", "ServerAliveCountMax=3", alias, cloud.RelayCommand}
 }
 

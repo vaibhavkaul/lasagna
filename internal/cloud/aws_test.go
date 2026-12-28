@@ -282,6 +282,48 @@ func TestAWSMachines(t *testing.T) {
 	}
 }
 
+func TestAWSDirectSSHAfterVPNDisconnect(t *testing.T) {
+	const key = "lasagna-al-dente-abc123"
+	inst := xmlInstance("i-0b", "t3.small", "running", map[string]string{
+		Label: "1", LabelName: "al-dente", awsTagKey: key, awsTagSG: "sg-test",
+	})
+	var changes []string
+	a := stubAWS(t, func(action string, form url.Values) (int, string) {
+		switch action {
+		case "DescribeInstances":
+			return 200, `<DescribeInstancesResponse><reservationSet><item><instancesSet>` + inst + `</instancesSet></item></reservationSet></DescribeInstancesResponse>`
+		case "DescribeSecurityGroups":
+			return 200, `<DescribeSecurityGroupsResponse><securityGroupInfo><item><groupId>sg-test</groupId>
+				<ipPermissions><item><fromPort>22</fromPort><ipRanges>
+				<item><cidrIp>192.0.2.1/32</cidrIp><description>` + awsRuleNote + `</description></item>
+				<item><cidrIp>192.0.2.2/32</cidrIp><description>other rule</description></item>
+				</ipRanges></item></ipPermissions></item></securityGroupInfo></DescribeSecurityGroupsResponse>`
+		case "AuthorizeSecurityGroupIngress", "RevokeSecurityGroupIngress":
+			const perm = "IpPermissions.1."
+			if form.Get("GroupId") != "sg-test" || form.Get(perm+"IpProtocol") != "tcp" ||
+				form.Get(perm+"FromPort") != "22" || form.Get(perm+"ToPort") != "22" ||
+				form.Has(perm+"IpRanges.2.CidrIp") {
+				t.Errorf("unexpected SSH rule change: %v", form)
+			}
+			changes = append(changes, action+" "+form.Get(perm+"IpRanges.1.CidrIp"))
+			return 200, "<Response/>"
+		default:
+			t.Fatalf("unexpected action %s", action)
+			return 400, ""
+		}
+	})
+	a.PublicIP = func(context.Context) (string, error) { return "198.51.100.5", nil }
+	if err := os.WriteFile(filepath.Join(a.KeyDir, key), []byte("sample"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.SSH(t.Context(), "i-0b"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(changes, ", "); got != "AuthorizeSecurityGroupIngress 198.51.100.5/32, RevokeSecurityGroupIngress 192.0.2.1/32" {
+		t.Fatalf("expected just the new Mac address followed by removal of Lasagna's old rule, got %s", got)
+	}
+}
+
 // When AWS keeps the key pair after the instance is terminated, Delete
 // says so but still removes the private key and the security group.
 func TestAWSDeleteKeyPairFails(t *testing.T) {

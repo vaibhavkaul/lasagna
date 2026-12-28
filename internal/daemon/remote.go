@@ -348,7 +348,7 @@ func (s *Server) remoteLoop(ctx context.Context, r setup.Remote) {
 		log.Printf("main %s: connecting without encryption: this machine joined before Lasagna encrypted node connections; join again with a new invite (`lasagna node invite --name %s` on the main)", r.Main, r.Name)
 	}
 	for {
-		err := s.remoteOnce(ctx, r)
+		err := s.remoteOnce(ctx, r, pingEvery, writeTimeout)
 		connected := s.setRemote(false, "")
 		if ctx.Err() != nil {
 			return
@@ -380,7 +380,7 @@ func (s *Server) remoteLoop(ctx context.Context, r setup.Remote) {
 
 // remoteOnce makes one connection to the main and serves its requests until
 // it drops.
-func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
+func (s *Server) remoteOnce(ctx context.Context, r setup.Remote, interval, timeout time.Duration) error {
 	c, err := s.dialMain(ctx, r)
 	if err != nil {
 		return err
@@ -394,20 +394,24 @@ func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
 	s.setRemote(true, "")
 	s.setMainConn(c)
 	defer s.setMainConn(nil)
-	pctx, stop := context.WithCancel(ctx)
+	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	// A VPN change can leave the old SSH forward open on this end even
+	// after the Mac has replaced it. Cancel the read so remoteLoop dials
+	// the new socket instead of waiting for the old sshd to time out.
+	go pingWebSocket(ctx, stop, c, interval, timeout)
 	// The main asks for its works' chat with "events.chat"; a main that
 	// never asks never gets it.
 	chatOn := make(chan struct{})
 	var chatOnce sync.Once
-	go s.pushWorks(pctx, c, chatOn)
-	go s.watchLogins(pctx, c)
+	go s.pushWorks(ctx, c, chatOn)
+	go s.watchLogins(ctx, c)
 	if r.CA != "" {
-		go s.keepNodeCert(pctx, r)
+		go s.keepNodeCert(ctx, r)
 	}
-	terms := newTerms(pctx, s, c)
+	terms := newTerms(ctx, s, c)
 	defer terms.closeAll()
-	vite := nodeViteFeeds{server: s, conn: c, ctx: pctx, active: map[string]context.CancelFunc{}}
+	vite := nodeViteFeeds{server: s, conn: c, ctx: ctx, active: map[string]context.CancelFunc{}}
 	for {
 		var m api.NodeMsg
 		if err := wsjson.Read(ctx, c, &m); err != nil {
@@ -447,9 +451,9 @@ func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
 			var body any
 			var err error
 			if m.Method == "tunnel.open" {
-				err = s.connectTunnel(pctx, r, m.Body)
+				err = s.connectTunnel(ctx, r, m.Body)
 			} else {
-				body, err = s.serveMain(pctx, m.Method, m.Body, r.Name)
+				body, err = s.serveMain(ctx, m.Method, m.Body, r.Name)
 			}
 			if err != nil {
 				res.Error = err.Error()
