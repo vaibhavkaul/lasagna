@@ -3454,7 +3454,9 @@ function Main({ onLogout }: { onLogout: () => void }) {
   useEffect(() => { if (sheet?.kind === 'new') refreshMachines(); }, [sheet?.kind]);
   // The address names the shown work; the history entry's state (a phone's
   // works list or work) stays as it was.
-  useEffect(() => { history.replaceState(history.state, '', location.pathname + (sel ? workHash(sel) : '')); }, [sel]);
+  // Commit the URL with the view. A post-paint effect can overwrite the
+  // next hash change before the browser delivers its hashchange event.
+  useLayoutEffect(() => { history.replaceState(history.state, '', location.pathname + (sel ? workHash(sel) : '')); }, [sel]);
   useEffect(() => {
     const on = () => {
       const id = workFromHash(location.hash);

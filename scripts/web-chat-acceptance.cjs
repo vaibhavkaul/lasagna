@@ -234,10 +234,22 @@ async function check(browser, agent, width) {
     await draftPreviews.getByRole('link', { name: 'spec.pdf', exact: true }).waitFor();
     assert.equal(uploads.at(-1), 'spec.pdf');
     assert.equal(await composer.inputValue(), 'An edited draft');
-    await page.evaluate(() => { location.hash = 'work=other'; });
-    await page.waitForFunction(() => document.querySelector('#composer')?.value === '');
-    await draftPreviews.waitFor({ state: 'detached' });
-    await page.evaluate(() => { location.hash = 'work=fixture'; });
+    // Navigate back on the first frame of the other work, before a delayed
+    // URL update can overwrite the new hash. Check isolation in that frame.
+    await page.evaluate(() => {
+      const switched = new MutationObserver(() => {
+        if (document.querySelector('#composer')?.value !== '') return;
+        switched.disconnect();
+        requestAnimationFrame(() => {
+          window.draftWasHidden = !document.querySelector('.draft-attachments');
+          location.hash = 'work=fixture';
+        });
+      });
+      switched.observe(document.body, { childList: true, subtree: true });
+      location.hash = 'work=other';
+    });
+    await page.waitForFunction(() => window.draftWasHidden !== undefined);
+    assert.equal(await page.evaluate(() => window.draftWasHidden), true);
     await waitForImage(draftPreviews, png.name);
     assert.equal(await composer.inputValue(), 'An edited draft');
     await page.reload();
