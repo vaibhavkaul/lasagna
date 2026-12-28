@@ -228,7 +228,7 @@ struct UpdateProgressView: View {
                         .foregroundStyle(Palette.muted)
                         .monospacedDigit()
                 }
-                Label("Your agents keep running; only the app and daemon restart.", systemImage: "info.circle")
+                Label("Lasagna checks for local sessions before restarting the app.", systemImage: "info.circle")
                     .font(.ui(size: 12))
                     .foregroundStyle(Palette.text2)
                 Spacer(minLength: 0)
@@ -381,7 +381,7 @@ struct UpdatedMachinesView: View {
                 Text(allDone ? "Lasagna \(version) is installed everywhere" : "Lasagna \(version) is installed on this Mac")
                     .font(.ui(size: 15, weight: .bold))
                     .foregroundStyle(Palette.text)
-                Text(allDone ? "All your machines are up to date." : "Update your other machines to match; their agents keep running too.")
+                Text(allDone ? "All your machines are up to date." : "Update your other machines to match.")
                     .font(.ui(size: 13))
                     .foregroundStyle(Palette.text2)
                 MachinesStatus(nodes: store.nodes, behind: behind, target: version)
@@ -516,7 +516,7 @@ struct UpdateSettingsSection: View {
                 .confirmationDialog("Go back to Lasagna \(prev)?", isPresented: $confirmRevert) {
                     Button("Revert to \(prev)") { u.revert() }
                 } message: {
-                    Text("It reinstalls \(prev) the same way as an update. Your agents keep running.")
+                    Text("It reinstalls \(prev) and restarts the app.")
                 }
             }
         }
@@ -538,7 +538,7 @@ struct UpdateFootRow: View {
     var body: some View {
         let u = store.updates
         if let v = u.staged {
-            FootRow(symbol: "arrow.clockwise.circle.fill", title: "Restart to update", help: "Install Lasagna \(v) and relaunch; agents keep running") {
+            FootRow(symbol: "arrow.clockwise.circle.fill", title: "Restart to update", help: "Install Lasagna \(v) and relaunch") {
                 Text(v).foregroundStyle(Palette.primary)
             } action: { u.install() }
         } else if let v = u.latest, u.status?.notice == true {

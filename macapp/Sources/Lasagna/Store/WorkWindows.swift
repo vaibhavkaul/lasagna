@@ -15,6 +15,41 @@ final class WorkPane {
     private let modes: WorkDisplayModes
     var editingSummary = false
     var showDetails: Bool
+    private(set) var artifactWorkID: String?
+    private(set) var selectedArtifact: ChatArtifact?
+
+    private(set) var liveTarget: URL?
+
+    func openLivePreview(for id: String, target: URL) {
+        guard (popout == nil || popout == id), let safe = SafeURL.preview(target.absoluteString),
+              var components = URLComponents(url: safe, resolvingAgainstBaseURL: false) else { return }
+        components.query = nil
+        components.fragment = nil
+        openArtifacts(for: id)
+        liveTarget = components.url
+    }
+
+    func openArtifacts(for id: String, file: ChatArtifact? = nil) {
+        guard popout == nil || popout == id else { return }
+        artifactWorkID = id
+        liveTarget = nil
+        selectedArtifact = file
+    }
+
+    func closeArtifacts() {
+        liveTarget = nil
+        artifactWorkID = nil
+        selectedArtifact = nil
+    }
+
+    func toggleDetails(for id: String) {
+        if artifactWorkID == id {
+            closeArtifacts()
+            showDetails = true
+        } else {
+            showDetails.toggle()
+        }
+    }
 
     init(popout: String? = nil, showDetails: Bool = true, modes: WorkDisplayModes? = nil) {
         self.popout = popout

@@ -65,7 +65,9 @@ async function check(browser, width, side) {
   await page.getByText('Earlier question').waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await search.inputValue(), 'investigate');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'completed-one');
   await search.fill('');
+  assert.equal(await search.inputValue(), '');
   await page.locator('.completed-filters button').filter({ hasText: 'Has PR' }).click();
   await list.getByText('Ship retries').click();
   assert.equal(await page.locator('.completed-links a').count(), 3);

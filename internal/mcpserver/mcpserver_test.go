@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,19 +16,36 @@ import (
 )
 
 type fake struct {
-	w     api.Work
-	spun  []api.CreateWork
-	looks []api.BoxLook
+	w             api.Work
+	spun          []api.CreateWork
+	looks         []api.BoxLook
+	presentations []artifactCall
+	control       []api.ControlAction
+	controlWork   string
 	// pair is the login pairing on the work; asked the questions put to
 	// them.
 	pair  string
 	asked []api.AskPair
 }
 
+type artifactCall struct {
+	workID string
+	req    api.PresentArtifact
+}
+
 func (f *fake) AddRepo(string, string) (api.Work, error) { return f.w, nil }
 
 func (f *fake) AgentMove(string, api.AgentMove) (api.AgentMoved, error) {
 	return api.AgentMoved{}, nil
+}
+
+func (f *fake) ControlStep(id string, action api.ControlAction) (api.ControlObservation, error) {
+	f.controlWork = id
+	f.control = append(f.control, action)
+	return api.ControlObservation{
+		ControlView: api.ControlView{Message: "Observed preview", Width: 100, Height: 100},
+		Screenshot:  []byte("image payload"),
+	}, nil
 }
 
 func (f *fake) AskTeammate(_ string, req api.AskPair) (api.PairItem, error) {
@@ -79,6 +97,11 @@ func (f *fake) AddLink(_ string, req api.AddLink) (api.Work, error) {
 	return f.w, nil
 }
 
+func (f *fake) PresentArtifact(workID string, req api.PresentArtifact) (api.ChatArtifact, error) {
+	f.presentations = append(f.presentations, artifactCall{workID: workID, req: req})
+	return api.ChatArtifact{ID: "d02035c9e36a4749ab802b068de04093", URL: req.URL, Title: req.Title}, nil
+}
+
 func (f *fake) LinkPR(_ string, u string) (api.Work, error) {
 	f.w.LinkedPRs = append(f.w.LinkedPRs, api.PR{URL: u})
 	return f.w, nil
@@ -120,7 +143,8 @@ func TestTools(t *testing.T) {
 	for _, tl := range tools.Tools {
 		names = append(names, tl.Name)
 	}
-	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || strings.Contains(got, "ticket_create") || strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") || len(names) != 16 {
+	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || strings.Contains(got, "ticket_create") || strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") ||
+		!strings.Contains(got, "artifact_present") || !strings.Contains(got, "preview_control") || len(names) != 18 {
 		t.Fatalf("tools = %s", got)
 	}
 	// The link tools tell the agent to link what it touches without being asked.
@@ -129,6 +153,12 @@ func TestTools(t *testing.T) {
 		case "pr_link", "ticket_link", "link_add":
 			if !strings.Contains(tl.Description, "without being asked") || !strings.Contains(tl.Description, "already") {
 				t.Fatalf("%s description doesn't ask for unprompted, harmless linking: %q", tl.Name, tl.Description)
+			}
+		case "artifact_present":
+			for _, want := range []string{"Static file previews disable scripts", "explicit HTTP port", "Markdown link", "link_add for reference docs"} {
+				if !strings.Contains(tl.Description, want) {
+					t.Errorf("artifact_present description lacks %q: %q", want, tl.Description)
+				}
 			}
 		}
 	}
@@ -159,6 +189,46 @@ func TestTools(t *testing.T) {
 		t.Fatalf("work_get lacks the link: %s", out)
 	}
 
+	file := api.PresentArtifact{Path: "/state/work/w-1/demo/index.html", Title: "Login demo"}
+	url := api.PresentArtifact{URL: "http://localhost:5173/demo"}
+	for _, req := range []api.PresentArtifact{file, url} {
+		args := map[string]any{"title": req.Title}
+		if req.Path != "" {
+			args["path"] = req.Path
+		} else {
+			args["url"] = req.URL
+		}
+		var artifact api.ChatArtifact
+		if err := json.Unmarshal([]byte(call(t, cs, "artifact_present", args)), &artifact); err != nil ||
+			artifact.ID == "" || artifact.Title != req.Title || artifact.URL != req.URL {
+			t.Fatalf("artifact_present returned %+v, %v", artifact, err)
+		}
+	}
+	if len(f.presentations) != 2 || f.presentations[0] != (artifactCall{workID: "w-1", req: file}) ||
+		f.presentations[1] != (artifactCall{workID: "w-1", req: url}) {
+		t.Fatalf("artifact_present sent %+v", f.presentations)
+	}
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"neither", map[string]any{"title": "Missing target"}},
+		{"both", map[string]any{"path": file.Path, "url": url.URL}},
+		{"blank", map[string]any{"path": " \t"}},
+		{"malformed", map[string]any{"path": 1}},
+		{"work override", map[string]any{"path": file.Path, "work_id": "w-2"}},
+	} {
+		t.Run("artifact_present "+tc.name, func(t *testing.T) {
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "artifact_present", Arguments: tc.args})
+			if err == nil && !res.IsError {
+				t.Errorf("artifact_present accepted %+v", tc.args)
+			}
+			if len(f.presentations) != 2 {
+				t.Errorf("artifact_present sent %+v", f.presentations[2:])
+			}
+		})
+	}
+
 	// work_create spins off a queued child of this work.
 	call(t, cs, "work_create", map[string]any{"summary": "Audit the other roles", "handoff": "Start with infra/iam.tf", "copy_attachments": []string{"shot.png"}})
 	if len(f.spun) != 1 || f.spun[0].ParentID != "w-1" || f.spun[0].Queue || f.spun[0].Handoff != "Start with infra/iam.tf" || f.spun[0].CopyAttachments[0] != "shot.png" {
@@ -179,7 +249,7 @@ func TestTools(t *testing.T) {
 	// plan mode doesn't ask for them; ones that act elsewhere aren't. The
 	// box tools pass the agent's arguments through; a refusal is a tool
 	// error.
-	writes := map[string]bool{"work_create": true, "work_move": true, "repo_add": true}
+	writes := map[string]bool{"work_create": true, "work_move": true, "repo_add": true, "artifact_present": true, "preview_control": true}
 	for _, tl := range tools.Tools {
 		ro := tl.Annotations != nil && tl.Annotations.ReadOnlyHint
 		if ro == writes[tl.Name] {
@@ -199,6 +269,42 @@ func TestTools(t *testing.T) {
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "box_read", Arguments: map[string]any{"path": "../secrets"}})
 	if err != nil || !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "outside") {
 		t.Fatalf("escape = %+v %v", res, err)
+	}
+}
+
+func TestPreviewControlImageResult(t *testing.T) {
+	f := &fake{}
+	ctx := t.Context()
+	st, ct := mcp.NewInMemoryTransports()
+	s, err := New(func(context.Context) Backend { return f }, "work-with-preview").Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "preview_control", Arguments: map[string]any{"action": "observe"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError || len(res.Content) != 2 {
+		t.Fatalf("preview_control result = %+v", res)
+	}
+	if f.controlWork != "work-with-preview" || len(f.control) != 1 || f.control[0].Action != "observe" {
+		t.Fatalf("backend calls = %q %+v", f.controlWork, f.control)
+	}
+	if view := res.Content[0].(*mcp.TextContent).Text; strings.Contains(view, "screenshot") || !strings.Contains(view, "Observed preview") {
+		t.Fatalf("preview_control text = %s", view)
+	}
+	if img, ok := res.Content[1].(*mcp.ImageContent); !ok || img.MIMEType != "image/png" || !bytes.Equal(img.Data, []byte("image payload")) {
+		t.Fatal("preview_control didn't return image content")
+	}
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil || bytes.Contains(raw, []byte("screenshot")) {
+		t.Fatalf("preview_control structured content = %s, %v", raw, err)
 	}
 }
 

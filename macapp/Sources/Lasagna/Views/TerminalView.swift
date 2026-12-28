@@ -80,7 +80,8 @@ struct TerminalPane: View {
             } else {
                 TerminalRepresentable(client: store.client, workID: work.id, remote: work.isRemote,
                                       ended: $ended, scrolledBack: $scrolledBack,
-                                      look: Palette.terminal, dark: scheme == .dark)
+                                      look: Palette.terminal, dark: scheme == .dark,
+                                      openLink: { store.openWorkLink($0, for: work) })
                     .id(work.id)
                     .padding(10)
             }
@@ -144,10 +145,13 @@ struct TerminalRepresentable: NSViewRepresentable {
     var look: TerminalLook = .lasagna
     var dark = false
 
+    let openLink: (String) -> Void
+
     func makeCoordinator() -> ScreenStream {
         let stream = ScreenStream(client: client, workID: workID, remote: remote) { why in
             DispatchQueue.main.async { ended = why }
         }
+        stream.onOpenLink = openLink
         stream.onScrolled = { back in
             DispatchQueue.main.async { if scrolledBack != back { scrolledBack = back } }
         }
@@ -356,8 +360,10 @@ final class ScreenStream: NSObject, TerminalViewDelegate {
         return NSPasteboard.general.string(forType: .string).map { Data($0.utf8) }
     }
 
+    var onOpenLink: ((String) -> Void)?
+
     func requestOpenLink(source: SwiftTerm.TerminalView, link: String, params: [String: String]) {
-        SafeURL.open(link)
+        onOpenLink?(link)
     }
 
     func setTerminalTitle(source: SwiftTerm.TerminalView, title: String) {}

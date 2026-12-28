@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 enum SettingsPane: String, CaseIterable, Identifiable {
@@ -47,7 +48,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .agents:
             "default agent availability install sign in login Claude Code Muse Codex Antigravity helper models Brigade"
         case .general:
-            "startup launch login items daemon reopen work windows keyboard shortcuts hotkeys notifications alerts software updates"
+            "startup launch login items background activity daemon reopen work windows keyboard shortcuts hotkeys notifications alerts software updates"
         case .appearance:
             "theme color light dark system swatch"
         case .voice:
@@ -181,6 +182,12 @@ struct GeneralSettings: View {
                 }
                 if let loginError { ErrorText(loginError) }
                 Toggle("Start Lasagna's daemon when the app opens", isOn: $settings.startDaemon)
+                LabeledContent {
+                    Button("Open Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+                } label: {
+                    Text("Background activity")
+                    Text("To keep local sessions running after you quit, allow Lasagna in the background under Login Items & Extensions. You can also leave Lasagna open and close its window.")
+                }
                 Toggle(isOn: $settings.reopenWorkWindows) {
                     Text("Reopen work windows at launch")
                     Text("Works you opened in their own window come back where they were.")

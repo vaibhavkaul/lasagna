@@ -2,7 +2,7 @@
 
 ## How machines connect to your main Mac
 
-Your main Mac runs the Lasagna daemon. Other machines (nodes) join it: other Macs and Linux machines on your network, and cloud machines Lasagna makes or reaches over SSH. A node always dials out to the main, and the main sends it requests over that one connection.
+Your main Mac runs the Lasagna daemon. Other machines (nodes) join it: other Macs and Linux machines on your network, and cloud machines Lasagna makes or reaches over SSH. A node dials out to the main for control requests. Each forwarded TCP connection uses a separate authenticated stream over the same route.
 
 ### What is trusted
 
@@ -17,7 +17,9 @@ Your main Mac runs the Lasagna daemon. Other machines (nodes) join it: other Mac
 - **Connecting.** The main requires the node's client certificate, checks it was issued by its authority and is the node's current one, and also checks the node's token. Both must name the same node.
 - **Renewing.** A connected node asks for a new certificate, signed in with its current one, when less than 10 days are left. A node offline until its certificate ends has to join again (cloud machines do this by themselves).
 - **Revoking.** `lasagna node remove <name>`, destroying a cloud machine, or the same machine joining again makes the main refuse that node's certificate and token straight away.
-- **What a node can reach.** Nodes reach a listener that serves only joining, connecting and renewing. Never the rest of the daemon's API. It takes at most 64 connections at once, and a cloud relay carries at most 32 streams.
+- **What a node can reach.** Nodes reach a listener that serves joining, connecting, renewing and single-use streams for port forwards requested by the main. Never the rest of the daemon's API. It takes at most 64 connections at once, and a cloud relay carries at most 32 streams.
+- **Port forwarding.** While open, the Mac app automatically binds a separate TCP port on `127.0.0.1` for each eligible service in active remote work, including work in the background. Discovery is limited to the work’s processes listening on `127.0.0.1` or `::1` on ports 1024 through 65535. The node checks the work, loopback listener, process ID and accepted socket before relaying traffic. The main accepts a return stream only from the current joined node with the single-use key it issued for that connection. Disconnecting the node or missing the Mac app heartbeat for 12 seconds invalidates the forward.
+- **Local access.** Any process that can reach the Mac’s loopback port can send traffic, including writes. Lasagna passes the bytes through unchanged. It does not authenticate local clients, filter browser requests or enforce the API’s access rules. Keep the server’s own authentication enabled for sensitive data. A local development proxy that listens on the network can expose the forwarded service to others.
 - **Cloud machines.** The way back from the box (an `ssh -R` forward, or `lasagna relay` over the SSH session) ends at a unix socket in the main's state folder. On the box it listens on a unix socket in `~/.lasagna` (a 0700 folder), so other users there can't reach it. Where the box's sshd won't forward a unix socket, the forward uses the loopback port 7434 instead, which other users on a shared box can reach or take first. The certificate checks above are what keep that safe.
 - **Machines on your network.** A node joins and connects over TLS on the same port as the web UI. The port tells TLS from plain HTTP by the first byte.
 

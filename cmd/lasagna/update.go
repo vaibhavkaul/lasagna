@@ -100,7 +100,7 @@ func updatePaths(exe string) selfupdate.Paths {
 }
 
 // doUpdate installs the latest release on this machine's channel over this
-// binary and restarts the daemon on it. Agents keep running. The release is
+// binary and restarts an existing daemon on it. The release is
 // downloaded and checked in full before anything is replaced.
 func doUpdate(o updateOpts, r *reporter) error {
 	unlock, err := updateLock(config.Home())
@@ -221,29 +221,26 @@ func doUpdate(o updateOpts, r *reporter) error {
 		}
 	}
 
-	r.event(selfupdate.Event{Stage: selfupdate.StageRestarting, Version: tag, Message: "Restarting the daemon; agents keep running"})
+	r.event(selfupdate.Event{Stage: selfupdate.StageRestarting, Version: tag, Message: "Checking for a daemon to restart"})
 	stopped, err := uninstall.StopDaemon(config.Home())
 	if err != nil {
 		return fmt.Errorf("stopping the daemon: %w", err)
 	}
-	restarted := false
 	if stopped {
-		// The new daemon reads the same database and socket, and finds the
-		// works' sessions where the old one left them.
 		if _, err := ensureDaemon(); err != nil {
 			return err
 		}
-		restarted = true
 	}
 
 	msg := fmt.Sprintf("lasagna %s.", tag)
 	if !o.restartOnly {
 		msg = fmt.Sprintf("lasagna %s -> %s.", version, tag)
 	}
-	if restarted {
+	if stopped {
 		msg += " Daemon restarted."
+	} else {
+		msg += " Skipped daemon restart."
 	}
-	msg += " Agents untouched."
 	if r.json {
 		if res.AppWaiting {
 			r.event(selfupdate.Event{Stage: selfupdate.StageRelaunch, Version: tag, Message: "Lasagna.app waits beside the running app"})

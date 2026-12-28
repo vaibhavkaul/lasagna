@@ -5,15 +5,17 @@ struct ChatItemView: View {
     @Environment(AppStore.self) private var store
     let item: ChatItem
     let work: Work
+    var repeated: Set<String>?
+    @Environment(WorkPane.self) private var injectedPane: WorkPane?
 
     var body: some View {
         let _ = RenderCount.hit("ChatItemView")
         VStack(alignment: .leading, spacing: 8) {
             content
-            ChatArtifacts(artifacts: item.artifacts)
+            ChatArtifacts(artifacts: item.artifacts?.filter { repeated?.contains($0.id) != true })
         }
         .environment(\.chatArtifactWorkID, work.id)
-        .environment(\.openURL, store.chatOpenURL(work.id))
+        .environment(\.openURL, store.chatOpenURL(work.id, files: item.artifacts, pane: injectedPane ?? store.main))
     }
 
     @ViewBuilder
@@ -24,7 +26,12 @@ struct ChatItemView: View {
             AssistantMessage(item: item)
                 .overlay(alignment: .topTrailing) { MessageTakeButton(item: item, work: work) }
                 .contextMenu { MessageTakeItems(item: item, work: work) }
-        case ChatKind.tools: ToolGroup(item: item, native: work.agentID == "codex" || work.agentID == "muse")
+        case ChatKind.tools:
+            // A successful presentation is already represented by its card.
+            if item.calls?.count != 1 || item.calls?.first?.tool != "mcp__lasagna__artifact_present"
+                || item.artifacts?.contains(where: \.canShow) != true {
+                ToolGroup(item: item, native: work.agentID == "codex" || work.agentID == "muse")
+            }
         case ChatKind.question: QuestionItem(item: item)
         case ChatKind.note: NoteItem(item: item)
         case ChatKind.workflow:
@@ -42,7 +49,7 @@ struct ChatItemView: View {
     /// Whether the item draws anything: a newer daemon's kinds, and cards
     /// missing what they show, don't.
     static func draws(_ item: ChatItem) -> Bool {
-        if item.artifacts?.contains(where: \.canFetch) == true { return true }
+        if item.artifacts?.contains(where: \.canShow) == true { return true }
         return switch item.kind {
         case ChatKind.user, ChatKind.assistant, ChatKind.tools, ChatKind.question, ChatKind.note: true
         case ChatKind.workflow: item.workflow != nil

@@ -369,7 +369,11 @@ func mcpActivity(running bool, payload json.RawMessage) (api.ChatCall, int64) {
 		tool = "mcp__" + event.Server + "__" + event.Tool
 	}
 	call := newActivity(tool, "mcp", event.ID, running)
-	call.Detail = chat.ActivitySection("Parameters", chat.ActivityParameters(event.Arguments))
+	if tool == chat.ArtifactPresentationTool {
+		call.Presentation = chat.ArtifactPresentation(tool, event.Arguments)
+	} else {
+		call.Detail = chat.ActivitySection("Parameters", chat.ActivityParameters(event.Arguments))
+	}
 	if running {
 		return call, 0
 	}
@@ -396,6 +400,12 @@ func mcpActivity(running bool, payload json.RawMessage) (api.ChatCall, int64) {
 		rawResult = result.Success
 	}
 	if len(result.Error) == 0 {
+		if call.OK {
+			call.PresentedVersion = chat.ArtifactPresentedVersion(tool, rawResult)
+		}
+		if tool == chat.ArtifactPresentationTool {
+			return call, event.Duration.milliseconds()
+		}
 		detail, links := chat.ActivityMCPResult(rawResult)
 		label := "Result"
 		if !call.OK {

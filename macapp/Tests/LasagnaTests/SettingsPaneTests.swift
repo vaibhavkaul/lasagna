@@ -21,6 +21,7 @@ final class SettingsPaneTests: XCTestCase {
         XCTAssertEqual(SettingsPane.matching("  "), SettingsPane.allCases)
         XCTAssertEqual(SettingsPane.matching("APPEAR"), [.appearance])
         XCTAssertEqual(SettingsPane.matching("keyboard shortcuts"), [.general])
+        XCTAssertEqual(SettingsPane.matching("background activity"), [.general])
         XCTAssertEqual(SettingsPane.matching("phone"), [.connections])
         XCTAssertEqual(SettingsPane.matching("model"), [.agents, .voice])
         XCTAssertEqual(SettingsPane.matching("claude model"), [.agents])

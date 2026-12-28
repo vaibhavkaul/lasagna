@@ -120,6 +120,23 @@ final class ExtrasTests: XCTestCase {
 
     /// `lasagna update --json` events move the window through Downloading
     /// (bytes of bytes), Verifying, Installing and Relaunching.
+    func testRelaunchNeedsKnownIdleLocalMachine() {
+        XCTAssertFalse(Updater.canQuitSilently(nil))
+        XCTAssertTrue(Updater.canQuitSilently([]))
+        var w = Work(id: "a", summary: "Review", status: Status.running)
+        w.node = "remote"
+        let remote = w
+        w.node = nil
+        for status in [Status.running, Status.idle, Status.working, Status.starting, Status.needsInput, "unknown"] {
+            w.status = status
+            XCTAssertFalse(Updater.canQuitSilently([remote, w]), status)
+        }
+        for status in [Status.ended, Status.completed, Status.queued] {
+            w.status = status
+            XCTAssertTrue(Updater.canQuitSilently([remote, w]), status)
+        }
+    }
+
     func testUpdateProgressFromEvents() throws {
         let lines = [
             #"{"stage":"checking","message":"stable"}"#,

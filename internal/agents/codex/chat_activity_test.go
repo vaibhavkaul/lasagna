@@ -122,6 +122,28 @@ func TestChatActivity(t *testing.T) {
 	}
 }
 
+func TestCodexArtifactPresentationFromCompletedMCPCall(t *testing.T) {
+	const destination = "https://example.org/brief"
+	for _, payload := range []string{
+		`{"type":"item_completed","item":{"type":"McpToolCall","id":"present","server":"lasagna","tool":"artifact_present","arguments":{"url":"` + destination + `","title":"Project brief"},"status":"completed","result":{}}}`,
+		`{"type":"mcp_tool_call_end","call_id":"present","invocation":{"server":"lasagna","tool":"artifact_present","arguments":"{\"url\":\"` + destination + `\",\"title\":\"Project brief\"}"},"result":{"Ok":{}}}`,
+	} {
+		items := ChatLine([]byte(`{"type":"event_msg","payload":` + payload + `}`))
+		if len(items) != 1 || len(items[0].Calls) != 1 {
+			t.Fatalf("items = %+v", items)
+		}
+		call := items[0].Calls[0]
+		want := api.PresentArtifact{URL: destination, Title: "Project brief"}
+		if !call.OK || call.Running || call.Presentation == nil || *call.Presentation != want {
+			t.Fatalf("completed call = %+v, presentation = %+v", call, call.Presentation)
+		}
+		wire, err := json.Marshal(items)
+		if err != nil || strings.Contains(string(wire), destination) || strings.Contains(string(wire), want.Title) {
+			t.Fatalf("private presentation sent to Chat: %s, %v", wire, err)
+		}
+	}
+}
+
 func TestChatIgnoresPrivateActivityRecords(t *testing.T) {
 	for _, line := range []string{
 		`{"type":"response_item","payload":{"type":"function_call_output","output":"SECRET_VALUE"}}`,
@@ -200,5 +222,23 @@ func TestCodexAsyncInquiryStaysOffChatWire(t *testing.T) {
 	wire, err := json.Marshal(items)
 	if err != nil || strings.Contains(string(wire), "Choose a format") {
 		t.Fatal("inquiry copied to general Chat wire")
+	}
+}
+
+func TestCodexPresentedVersion(t *testing.T) {
+	text, _ := json.Marshal(`{"id":"abc","revision":7,"title":"private"}`)
+	result := `{"content":[{"type":"text","text":` + string(text) + `}]}`
+	for _, payload := range []string{
+		`{"type":"item_completed","item":{"type":"McpToolCall","id":"p","server":"lasagna","tool":"artifact_present","status":"completed","result":` + result + `}}`,
+		`{"type":"mcp_tool_call_end","call_id":"p","invocation":{"server":"lasagna","tool":"artifact_present"},"result":{"Ok":` + result + `}}`,
+	} {
+		items := ChatLine([]byte(`{"type":"event_msg","payload":` + payload + `}`))
+		if len(items) != 1 || len(items[0].Calls) != 1 {
+			t.Fatalf("items = %+v", items)
+		}
+		got := items[0].Calls[0].PresentedVersion
+		if got == nil || *got != (api.ChatArtifact{ID: "abc", Revision: 7}) {
+			t.Fatalf("version = %+v", got)
+		}
 	}
 }

@@ -267,8 +267,14 @@ struct WorkHeader: View, Equatable {
                 IconButton(symbol: "iphone", help: "Open on Phone…") { store.sheet = .phone(work.id) }
             }
             if store.use.show.results {
-                IconButton(symbol: "sidebar.right", help: "Details (⌥⌘0)", active: pane.showDetails) {
-                    pane.showDetails.toggle()
+                IconButton(symbol: "sidebar.right", help: "Details (⌥⌘0)",
+                           active: pane.showDetails && pane.artifactWorkID != work.id) {
+                    pane.toggleDetails(for: work.id)
+                }
+            } else if !narrow {
+                IconButton(symbol: "doc.on.doc", help: "Show Artifacts", active: pane.artifactWorkID == work.id) {
+                    if pane.artifactWorkID == work.id { pane.closeArtifacts() }
+                    else { pane.openArtifacts(for: work.id) }
                 }
             }
             if !narrow && pane.isPopout {
@@ -279,6 +285,7 @@ struct WorkHeader: View, Equatable {
                 }
             }
             Menu {
+                Button("Show Artifacts") { pane.openArtifacts(for: work.id) }
                 if narrow {
                     Text([AgentChoice.name(for: work.agentID), work.node, work.activityLabel].compactMap { $0 }.joined(separator: " · "))
                     Button("Open on Phone…") { store.sheet = .phone(work.id) }
@@ -419,7 +426,9 @@ struct ChatView: View {
                         // One view per row, so the stack can build only
                         // the rows on screen.
                         ForEach(shown) { item in
-                            ChatRow(item: item, work: work, changes: store.use.showsChanges(work) ? layout.changes(for: item.id) : nil)
+                            ChatRow(item: item, work: work,
+                                    changes: store.use.showsChanges(work) ? layout.changes(for: item.id) : nil,
+                                    repeated: layout.repeated[item.id])
                                 .equatable()
                                 .id(item.id)
                         }
@@ -567,19 +576,20 @@ struct ChatRow: View, Equatable {
     let item: ChatItem
     let work: Work
     let changes: [FileChange]?
+    var repeated: Set<String>?
 
     /// Rows show the work's id, machine, folder and whether it's offline,
     /// never its status: the work starting or finishing a turn doesn't
     /// redraw every row.
     static func == (a: ChatRow, b: ChatRow) -> Bool {
-        a.item == b.item && a.changes == b.changes && a.work.id == b.work.id && a.work.node == b.work.node
+        a.item == b.item && a.repeated == b.repeated && a.changes == b.changes && a.work.id == b.work.id && a.work.node == b.work.node
             && a.work.offline == b.work.offline && a.work.folder == b.work.folder
             && (a.item.kind != ChatKind.user || a.work.attachments == b.work.attachments)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            ChatItemView(item: item, work: work)
+            ChatItemView(item: item, work: work, repeated: repeated)
             if let changes {
                 ChangesCard(changes: changes, work: work)
             }
@@ -611,6 +621,10 @@ final class ChatRows {
 
     /// A turn's changed files, by the id of its last item.
     func changes(for id: String) -> [FileChange]? { cached.changes[id] }
+
+    // A successful artifact_present call often precedes a Markdown link
+    // to the same file. Keep the link and draw the card once in that turn.
+    private(set) var repeated: [String: Set<String>] = [:]
 
     private var lastStart: (id: String, index: Int)?
 
@@ -648,6 +662,21 @@ final class ChatRows {
             let tail = StoreState.turnChanges(items, from: start)
             for i in start..<items.count where tail[items[i].id] != nil { ends.append((i, items[i].id)) }
             changes.merge(tail) { _, new in new }
+        }
+
+        if start == 0 { repeated.removeAll(keepingCapacity: true) }
+        var presented = Set<String>()
+        for item in items[start...] {
+            if item.kind == ChatKind.user { presented.removeAll(keepingCapacity: true) }
+            if item.kind == ChatKind.tools, let files = item.artifacts {
+                presented.formUnion(files.map(\.id))
+            } else if item.kind == ChatKind.assistant {
+                if let files = item.artifacts, !presented.isEmpty {
+                    repeated[item.id] = presented.intersection(files.map(\.id))
+                } else if !repeated.isEmpty {
+                    repeated[item.id] = nil
+                }
+            }
         }
 
         // Before start nothing changed, so what was known still holds.

@@ -764,14 +764,18 @@ var (
 // keepAlive pings c until ctx ends, and cancels when a ping goes
 // unanswered.
 func keepAlive(ctx context.Context, cancel context.CancelFunc, c *websocket.Conn) {
-	t := time.NewTicker(pingEvery)
+	pingWebSocket(ctx, cancel, c, pingEvery, writeTimeout)
+}
+
+func pingWebSocket(ctx context.Context, cancel context.CancelFunc, c *websocket.Conn, interval, timeout time.Duration) {
+	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			pctx, done := context.WithTimeout(ctx, writeTimeout)
+			pctx, done := context.WithTimeout(ctx, timeout)
 			err := c.Ping(pctx)
 			done()
 			if err != nil {

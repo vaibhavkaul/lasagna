@@ -690,6 +690,9 @@ final class AppStore {
     var sidebarWidth = PaneWidth.sidebar.load() {
         didSet { PaneWidth.sidebar.save(sidebarWidth) }
     }
+    var artifactWidth = PaneWidth.artifacts.load() {
+        didSet { PaneWidth.artifacts.save(artifactWidth) }
+    }
     var detailsWidth = PaneWidth.details.load() {
         didSet { PaneWidth.details.save(detailsWidth) }
     }
@@ -712,6 +715,7 @@ final class AppStore {
     /// Settings > Workspace, as the daemon last said.
     var use = UseInfo.initial
     let agentSettings = AgentSettingsStatus()
+    let portForwards: PortForwards
     /// The machine's speech-to-text (Settings > Voice); nil until asked.
     var voice: VoiceInfo?
     /// The first-run question was put off until the app opens again.
@@ -865,6 +869,7 @@ final class AppStore {
 
     init(client: DaemonClient = DaemonClient()) {
         self.client = client
+        self.portForwards = PortForwards(client: client)
         self.updates = UpdateController(client: client)
     }
     @ObservationIgnored private var events: EventStream?
@@ -942,6 +947,7 @@ final class AppStore {
     /// Brings every slot and list in step with the state.
     private func syncAll() {
         revision &+= 1
+        if connection == .live { portForwards.reconcile(core.works) }
         syncOrder()
         let byID = Dictionary(core.works.map { ($0.id, $0) }) { a, _ in a }
         for (id, s) in slots {
@@ -993,6 +999,7 @@ final class AppStore {
         guard let id else { return syncAll() }
         switch ev.type {
         case .status:
+            if connection == .live { portForwards.reconcile(core.works) }
             // A status doesn't move a work in the sidebar: only its entry
             // and the waiting list can change.
             guard let w = core.works.first(where: { $0.id == id }),
@@ -1006,6 +1013,7 @@ final class AppStore {
                 syncThread(id, slot: s)
             }
         case .created, .updated:
+            if connection == .live { portForwards.reconcile(core.works) }
             syncOrder()
             if let s = slots[id] {
                 let w = core.works.first { $0.id == id }
@@ -1048,6 +1056,7 @@ final class AppStore {
                 await DaemonLauncher.waitForDaemon(tries: 25)
             }
             connect()
+            await Updater.finishStagedUpdate()
         }
     }
 
@@ -1111,6 +1120,8 @@ final class AppStore {
                 Task { @MainActor in
                     self?.client = c
                     self?.updates.client = c
+                    self?.portForwards.replaceClient(c)
+                    if let self, self.connection == .live { self.portForwards.reconcile(self.core.works) }
                 }
                 return c
             },
@@ -1177,6 +1188,7 @@ final class AppStore {
             }
         case .down:
             reconcileTask?.cancel()
+            portForwards.stopAll()
             Task {
                 do {
                     try await client.health()
@@ -1186,6 +1198,7 @@ final class AppStore {
             }
         case .connecting:
             reconcileTask?.cancel()
+            portForwards.stopAll()
         }
     }
 

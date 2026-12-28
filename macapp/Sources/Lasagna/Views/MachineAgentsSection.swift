@@ -72,6 +72,11 @@ struct MachineAgentsSection: View {
             }
         }
 
+        var buttonKind: LasagnaButton.Kind {
+            if case .install = self { return .primary }
+            return .secondary
+        }
+
         var endpointAction: String {
             switch self {
             case .refresh: "refresh"
@@ -99,13 +104,13 @@ struct MachineAgentsSection: View {
                 ErrorText(failure.message)
             }
             ForEach(RemoteMachineAgent.allCases) { agent in
-                Palette.border.frame(height: 1).accessibilityHidden(true)
                 row(agent)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .surface()
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .surface()
         .task(id: connected) {
             guard live, connected, setup.installedAgents == nil, !checkedOnOpen else { return }
             checkedOnOpen = true
@@ -117,7 +122,8 @@ struct MachineAgentsSection: View {
         let status = MachineAgentStatus(agent, setup: setup, connected: connected)
         let isDefault = agent == setup.selectedAgent
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
+                AgentSwatch(agentID: agent.id)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(agent.name).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
@@ -163,7 +169,7 @@ struct MachineAgentsSection: View {
         Button(busy == operation ? pending : title) {
             Task { await perform(operation) }
         }
-        .buttonStyle(LasagnaButton())
+        .buttonStyle(LasagnaButton(kind: operation.buttonKind))
         .fixedSize()
         .disabled(!live || !connected || busy != nil)
     }

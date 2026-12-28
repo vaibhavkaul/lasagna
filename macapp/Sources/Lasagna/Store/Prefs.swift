@@ -10,6 +10,7 @@ struct PaneWidth: Equatable {
     let max: Double
 
     static let sidebar = PaneWidth(key: "sidebarWidth", standard: 300, min: 220, max: 440)
+    static let artifacts = PaneWidth(key: "artifactWidth", standard: 540, min: 340, max: 1100)
     static let details = PaneWidth(key: "detailsWidth", standard: 280, min: 220, max: 480)
 
     /// Keep the user's preferred widths for larger windows. At the main

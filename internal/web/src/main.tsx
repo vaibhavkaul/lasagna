@@ -3175,7 +3175,8 @@ function History({ onClose }: any) {
   const [selected, select] = useState<Work | null>(null);
   const returnTo = useRef('');
   const open = (work: Work) => { returnTo.current = work.id; select(work); };
-  useEffect(() => {
+  // Restore focus before paint so a later click in Search keeps the caret.
+  useLayoutEffect(() => {
     if (!selected && returnTo.current) document.getElementById('completed-' + returnTo.current)?.focus();
   }, [selected]);
   if (selected) {
@@ -3453,7 +3454,9 @@ function Main({ onLogout }: { onLogout: () => void }) {
   useEffect(() => { if (sheet?.kind === 'new') refreshMachines(); }, [sheet?.kind]);
   // The address names the shown work; the history entry's state (a phone's
   // works list or work) stays as it was.
-  useEffect(() => { history.replaceState(history.state, '', location.pathname + (sel ? workHash(sel) : '')); }, [sel]);
+  // Commit the URL with the view. A post-paint effect can overwrite the
+  // next hash change before the browser delivers its hashchange event.
+  useLayoutEffect(() => { history.replaceState(history.state, '', location.pathname + (sel ? workHash(sel) : '')); }, [sel]);
   useEffect(() => {
     const on = () => {
       const id = workFromHash(location.hash);

@@ -201,6 +201,7 @@ func (p *Parser) assistant(l line, at time.Time) {
 			}
 			g := p.open
 			call := api.ChatCall{ID: b.ID, Tool: b.Name, Summary: Summary(b.Name, b.Input), Running: true, At: stamp(at), Path: editPath(b.Name, b.Input)}
+			call.Presentation = ArtifactPresentation(b.Name, b.Input)
 			if a, ok := p.agents[b.ID]; ok {
 				call.Agent = &a
 				delete(p.agents, b.ID)
@@ -351,6 +352,9 @@ func (p *Parser) result(b block, kept json.RawMessage, at time.Time) {
 	}
 	c := &ref.e.item.Calls[ref.n]
 	c.OK, c.Running = !b.IsError, false
+	if c.OK {
+		c.PresentedVersion = claudeArtifactPresentedVersion(c.Tool, b.Content)
+	}
 	if c.Helper != nil || p.waits[b.ToolUseID] != "" {
 		p.helperResult(ref, b, at)
 	}
@@ -525,6 +529,9 @@ const summaryLen = 120
 // Summary is a tool call's main input on one line, cut to 120 characters:
 // a command, a path, a pattern or a query.
 func Summary(tool string, input json.RawMessage) string {
+	if tool == ArtifactPresentationTool {
+		return ""
+	}
 	var in map[string]any
 	_ = json.Unmarshal(input, &in)
 	str := func(k string) string { s, _ := in[k].(string); return s }

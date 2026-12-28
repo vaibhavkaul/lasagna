@@ -66,7 +66,7 @@ func TestLaunchAndResume(t *testing.T) {
 		Prompt:            "--resume is part of the prompt",
 	}
 	encoded, _ := json.Marshal(lasagna)
-	override := `mcp_servers.lasagna={command=` + string(encoded) + `,args=["mcp"],env_vars=["LASAGNA_WORK","LASAGNA_HOOK_SOCKET"]}`
+	override := `mcp_servers.lasagna={command=` + string(encoded) + `,args=["mcp"],env_vars=["LASAGNA_WORK","LASAGNA_HOOK_SOCKET","LASAGNA_LAUNCH_ID"]}`
 	command, err := driver.Launch(t.Context(), start)
 	if err != nil {
 		t.Fatal(err)

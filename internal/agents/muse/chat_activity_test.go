@@ -62,6 +62,35 @@ func TestMuseActivitiesInRetainedFrame(t *testing.T) {
 	}
 }
 
+func TestMuseArtifactPresentationFromToolInputAndCompletion(t *testing.T) {
+	const path = "/private/work/brief.html"
+	const args = `{"path":"` + path + `","title":"Project brief"}`
+	const input = `{"kind":"run","event":{"kind":"assistant_tool_calls_committed","tool_calls":[{"name":"mcp__lasagna__artifact_present","call_id":"present","args":` + args + `}]}}`
+	const terminal = `{"kind":"tool_batch_effect","record":{"kind":"terminal","effect_id":"effect","call_id":"present","tool_name":"mcp__lasagna__artifact_present","arguments":` + args + `,"outcome":{"kind":"completed","task_completion":{"kind":"complete","value":{"isError":false}}}}}`
+	for _, tc := range []struct {
+		kind, payload string
+		ok            bool
+	}{
+		{"runtime.session", input, false},
+		{"tool_batch.effect.terminal", terminal, true},
+		{"tool_batch.effect.terminal", strings.Replace(terminal, `"isError":false`, `"isError":true`, 1), false},
+	} {
+		items, _ := muse.ChatRecord([]byte(activityRecord(tc.kind, tc.payload)))
+		if len(items) != 1 || len(items[0].Calls) != 1 {
+			t.Fatalf("%s items = %+v", tc.kind, items)
+		}
+		call := items[0].Calls[0]
+		want := api.PresentArtifact{Path: path, Title: "Project brief"}
+		if call.OK != tc.ok || call.Running || call.Presentation == nil || *call.Presentation != want || call.ActivityInputID != "input:present" {
+			t.Fatalf("%s call = %+v, presentation = %+v", tc.kind, call, call.Presentation)
+		}
+		wire, err := json.Marshal(items)
+		if err != nil || strings.Contains(string(wire), path) || strings.Contains(string(wire), want.Title) {
+			t.Fatalf("private presentation sent to Chat: %s, %v", wire, err)
+		}
+	}
+}
+
 func TestMuseIgnoresUnknownToolRecords(t *testing.T) {
 	const valid = `{"kind":"tool_batch_effect","record":{"kind":"started","effect_id":"effect-1","tool_name":"bash"}}`
 	const terminal = `{"kind":"tool_batch_effect","record":{"kind":"terminal","effect_id":"effect-1","tool_name":"bash","outcome":{"kind":"completed","task_completion":{"kind":"unknown"}}}}`
@@ -223,5 +252,30 @@ func TestMuseBackgroundTaskLifecycle(t *testing.T) {
 		if err != nil || strings.Contains(string(wire), "internal-only") || strings.Contains(string(wire), "session_id") {
 			t.Fatal("private task fields escaped into the transcript")
 		}
+	}
+}
+
+func TestMusePresentedVersion(t *testing.T) {
+	text, _ := json.Marshal(`{"id":"abc","revision":7,"title":"private"}`)
+	payload := `{"kind":"tool_batch_effect","record":{"kind":"terminal","effect_id":"p","call_id":"input","tool_name":"mcp__lasagna__artifact_present","outcome":{"kind":"completed","task_completion":{"kind":"complete","value":{"content":[{"type":"text","text":` + string(text) + `}]}}}}}`
+	items, _ := muse.ChatRecord([]byte(activityRecord("tool_batch.effect.terminal", payload)))
+	if len(items) != 1 || len(items[0].Calls) != 1 {
+		t.Fatalf("items = %+v", items)
+	}
+	got := items[0].Calls[0].PresentedVersion
+	if got == nil || *got != (api.ChatArtifact{ID: "abc", Revision: 7}) {
+		t.Fatalf("version = %+v", got)
+	}
+}
+
+func TestMuseArtifactVersionOnSeparateTaskStream(t *testing.T) {
+	const data = `{"kind":"task","task_id":"present-task","event":{"kind":"output","final_result":true,"chunk":"{\"id\":\"abc\",\"revision\":2}"}}`
+	items := muse.ChatLine([]byte(activityRecord("runtime.session", data)))
+	if len(items) != 1 || len(items[0].Calls) != 1 {
+		t.Fatalf("missing task result: %+v", items)
+	}
+	call := items[0].Calls[0]
+	if call.ID != "task:present-task" || call.PresentedVersion == nil || call.PresentedVersion.Revision != 2 {
+		t.Fatalf("wrong reference: %+v", call)
 	}
 }

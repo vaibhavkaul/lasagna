@@ -462,6 +462,15 @@ struct ChatCall: Codable, Hashable {
     var date: Date? { ChatItem.parse(at) }
 }
 
+struct ArtifactIndex: Decodable {
+    var artifacts: [ChatArtifact]
+    var truncated: Bool
+}
+
+struct ArtifactHistory: Decodable {
+    var versions: [ChatArtifact]
+}
+
 struct ChatArtifact: Codable, Hashable, Identifiable {
     static let maxBytes = 20 * 1024 * 1024
     private static let previewTypes: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp"]
@@ -471,9 +480,42 @@ struct ChatArtifact: Codable, Hashable, Identifiable {
     var contentType: String
     var size: Int
 
+    var title: String?
+    var url: String?
+    var revision: Int?
+    var savedAt: String?
+    var savedOnly: Bool?
+    var sourceSession: String?
+
+    var savedDate: Date? { ChatItem.parse(savedAt) }
+
+    var liveFile: Self {
+        var file = self
+        file.revision = nil
+        file.savedAt = nil
+        return file
+    }
+
+    var displayName: String { title.nonEmpty ?? name }
+
+    var webLink: URL? {
+        guard let url, let link = SafeURL.web(url), link.user == nil, link.password == nil,
+              !SafeURL.isLoopback(link) || SafeURL.preview(url) != nil else { return nil }
+        return link
+    }
+
+    var canShow: Bool { canFetch || webLink != nil }
+
+    static func match(_ link: URL, in files: [ChatArtifact]) -> ChatArtifact? {
+        guard link.scheme == nil || link.isFileURL || link.scheme == "sandbox",
+              link.host?.isEmpty != false, link.query == nil, link.fragment == nil else { return nil }
+        let matches = files.filter { $0.canFetch && $0.name == link.lastPathComponent }
+        return matches.count == 1 ? matches.first : nil
+    }
+
     var canFetch: Bool {
-        id.utf8.count == 32 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
-            && (0...Self.maxBytes).contains(size)
+        url == nil && id.utf8.count == 32 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+            && (0...Self.maxBytes).contains(size) && revision.map { $0 > 0 } != false
     }
 
     var canPreview: Bool { canFetch && Self.previewTypes.contains(contentType) }
@@ -564,6 +606,16 @@ struct NativeInteraction: Decodable, Equatable {
     var interruptReply: Reply? {
         guard state == "working" else { return nil }
         return reply(action: Self.interruptAction)
+    }
+
+    /// Keep task controls close to the composer. Actual prompts and the
+    /// selected Muse task still need their title, body and response area.
+    var compactBackground: String? {
+        guard kind.nonEmpty == nil, title.nonEmpty == nil, body.nonEmpty == nil,
+              input.nonEmpty == nil, promptActions.allSatisfy({
+                  ["jobs", "stop-jobs", "select-task"].contains($0.key)
+              }) else { return nil }
+        return background.nonEmpty
     }
 
     var statusOnly: String? {
@@ -939,6 +991,8 @@ struct OutputFile: Codable, Hashable {
 /// Something a work runs at a web address: named by its agent, or found
 /// listening in its processes.
 struct WorkServer: Codable, Hashable {
+    var command: String?
+    var folder: String?
     var name: String
     var url: String
     var up: Bool

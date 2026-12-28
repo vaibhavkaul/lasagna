@@ -3,7 +3,7 @@ import { useState } from 'preact/hooks';
 import { enc, wpath } from './common';
 import { isLoopbackURL, localChatLinks, remoteLoopbackHint } from './logic';
 
-export type ChatArtifact = { id: string; name: string; content_type: string; size: number };
+export type ChatArtifact = { id: string; revision?: number; title?: string; url?: string; name: string; content_type: string; size: number };
 export type WorkAttachment = { n: number; name: string; path: string; size: number };
 export type AttachmentWork = { id: string; folder?: string; node?: string; offline?: boolean; attachments?: WorkAttachment[] };
 
@@ -90,13 +90,29 @@ export function ChatArtifacts({ work, artifacts }: { work?: string; artifacts?: 
   if (!work || !artifacts?.length) return null;
   return <ul class="chat-artifacts" aria-label="Artifacts">
     {artifacts.map(artifact => {
-      const href = wpath(work) + '/artifacts/' + enc(artifact.id);
+      if (artifact.url !== undefined) {
+        // Only the Mac client can verify a work's loopback listener.
+        let url: URL;
+        try { url = new URL(artifact.url); } catch { return null; }
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+        return <li key={artifact.id} class="surface">
+          <div class="artifact-file">
+            {isLoopbackURL(url.href)
+              ? <span title={remoteLoopbackHint}>{url.href}</span>
+              : <a href={url.href} target="_blank" rel="noopener noreferrer">{artifact.title || url.href}</a>}
+            <span class="muted small">{isLoopbackURL(url.href) ? 'Open in Lasagna on Mac' : url.host}</span>
+          </div>
+        </li>;
+      }
+      const revision = artifact.revision;
+      const saved = revision !== undefined && Number.isSafeInteger(revision) && revision > 0;
+      const href = wpath(work) + '/artifacts/' + enc(artifact.id) + (saved ? '/versions/' + revision : '');
       const image = imageFormats.has(artifact.content_type);
-      return <li key={artifact.id} class="surface">
+      return <li key={href} class="surface">
         {image && <img src={href} alt={artifact.name} loading="lazy" decoding="async" />}
         <div class="artifact-file">
-          <a href={href} download={artifact.name} aria-label={'Download ' + artifact.name}>{artifact.name}</a>
-          <span class="muted small">{size(artifact.size)}</span>
+          <a href={href} download={artifact.name} aria-label={'Download ' + artifact.name}>{artifact.title || artifact.name}</a>
+          <span class="muted small">{saved && `Version ${revision} · `}{size(artifact.size)}</span>
         </div>
       </li>;
     })}

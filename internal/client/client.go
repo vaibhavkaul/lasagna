@@ -31,6 +31,8 @@ type Client struct {
 	HTTP *http.Client
 	// ctx, set by WithContext, bounds every call.
 	ctx context.Context
+	// controlLaunch is sent only to the local socket's preview control route.
+	controlLaunch string
 }
 
 // DefaultTimeout bounds a call whose context has no deadline of its own,
@@ -105,6 +107,10 @@ func (c *Client) doLong(method, path string, body any, out any) error {
 }
 
 func (c *Client) call(long bool, method, path string, body any, out any) error {
+	return c.callWithHeaders(long, method, path, body, out, nil)
+}
+
+func (c *Client) callWithHeaders(long bool, method, path string, body any, out any, headers http.Header) error {
 	ctx, cancel := c.context(long)
 	defer cancel()
 	var r io.Reader
@@ -121,6 +127,9 @@ func (c *Client) call(long bool, method, path string, body any, out any) error {
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Content-Type", "application/json")
+	for key, values := range headers {
+		req.Header[key] = values
+	}
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return err
@@ -225,6 +234,12 @@ func (c *Client) LinkTicket(id string, req api.LinkTicket) (api.Work, error) {
 func (c *Client) AddLink(id string, req api.AddLink) (api.Work, error) {
 	var w api.Work
 	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/links", req, &w)
+}
+
+// PresentArtifact records a file or web address for this work's Artifacts pane.
+func (c *Client) PresentArtifact(id string, req api.PresentArtifact) (api.ChatArtifact, error) {
+	var artifact api.ChatArtifact
+	return artifact, c.do("POST", "/works/"+url.PathEscape(id)+"/artifacts", req, &artifact)
 }
 
 // LinkPR adds an existing pull request to a work by its address.

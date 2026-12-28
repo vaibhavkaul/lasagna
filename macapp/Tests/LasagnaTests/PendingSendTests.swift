@@ -382,6 +382,36 @@ final class PendingSendTests: XCTestCase {
         XCTAssertFalse(untrusted.canFetch)
     }
 
+    func testArtifactIndexAndStaticPreviewAreSeparateFromSource() async throws {
+        let s = store(status: 404)
+        let id = String(repeating: "a", count: 32)
+        let wire = #"{"artifacts":[{"id":"\#(id)","name":"index.html","title":"Home","content_type":"application/octet-stream","size":4}],"truncated":false}"#
+        StubDaemon.onArtifact = { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer sample")
+            switch request.url?.path {
+            case "/works/test/artifacts": return (200, wire, "application/json")
+            case "/works/test/artifacts/" + id + "/static": return (200, "passive", "application/octet-stream")
+            case "/works/test/artifacts/" + id: return (200, "raw file", "application/octet-stream")
+            default: return (404, "", "text/plain")
+            }
+        }
+        defer { StubDaemon.onArtifact = nil }
+        let index = try await s.client.artifactIndex("test")
+        let file = try XCTUnwrap(index.artifacts.first)
+        XCTAssertEqual(file.displayName, "Home")
+        let html = try await s.client.artifactPreview(file, workID: "test", html: true)
+        let raw = try await s.client.artifactPreview(file, workID: "test", html: false)
+        XCTAssertEqual(html, Data("passive".utf8))
+        XCTAssertEqual(raw, Data("raw file".utf8))
+        StubDaemon.onArtifact = { _ in (200, "<script>run()</script>", "text/html") }
+        do {
+            _ = try await s.client.artifactPreview(file, workID: "test", html: true)
+            XCTFail("Accepted an unexpected response type")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .cannotDecodeContentData)
+        }
+    }
+
     func testNativeSlashCommandKeepsFailedDraftAndStaysInChat() throws {
         let work = Work(id: "command-\(UUID())", summary: "Native command", status: Status.running, agent: "codex",
                         agentSessionId: "first", nativeChat: true)

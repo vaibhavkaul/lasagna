@@ -72,9 +72,8 @@ const usage = `lasagna
                                            join this machine to a main; it keeps a connection open
   lasagna app                              open the Mac app (~/Applications/Lasagna.app)
   lasagna update [--force] [--revert] [--json]
-                                           install the latest release and restart the daemon on
-                                           it; agents keep running. --revert goes back to the
-                                           version the last update replaced
+                                           install the latest release and restart the daemon.
+                                           --revert restores the previous version
 
 for scripts and agents (the UI does all of this for you):
   lasagna work new "<summary>" [--agent ID] [--jira SPACE] [--command CMD] [--queue] [--plan] [--handoff-file F] [--parent ID] [--node NAME] [--pair LOGIN]

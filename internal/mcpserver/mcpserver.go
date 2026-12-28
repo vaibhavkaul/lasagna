@@ -31,12 +31,14 @@ type Backend interface {
 	RemoveServer(id, key string) ([]api.WorkServer, error)
 	LinkTicket(id string, req api.LinkTicket) (api.Work, error)
 	AddLink(id string, req api.AddLink) (api.Work, error)
+	PresentArtifact(id string, req api.PresentArtifact) (api.ChatArtifact, error)
 	LinkPR(id, url string) (api.Work, error)
 	Create(req api.CreateWork) (api.Work, error)
 	List() ([]api.Work, error)
 	BoxLook(id string, req api.BoxLook) (api.BoxLooked, error)
 	AskTeammate(id string, req api.AskPair) (api.PairItem, error)
 	AgentMove(id string, req api.AgentMove) (api.AgentMoved, error)
+	ControlStep(id string, req api.ControlAction) (api.ControlObservation, error)
 }
 
 // View is what work_get returns: the work with paths made absolute, its
@@ -116,7 +118,7 @@ type outputIn struct {
 }
 
 type serverIn struct {
-	Name string `json:"name" jsonschema:"a short name for what runs there, such as Billing frontend"`
+	Name string `json:"name" jsonschema:"a short name describing the service and version when relevant, such as Orders API v2 or Checkout frontend"`
 	URL  string `json:"url" jsonschema:"its web address, such as http://localhost:5173"`
 }
 
@@ -155,6 +157,12 @@ type linkIn struct {
 	URL   string `json:"url" jsonschema:"the doc's web address"`
 	Title string `json:"title,omitempty" jsonschema:"what to call it; empty names it from the address"`
 	Kind  string `json:"kind,omitempty" jsonschema:"artifact, wiki, doc or link; empty works it out from the address"`
+}
+
+type artifactIn struct {
+	Path  string `json:"path,omitempty" jsonschema:"the finished file in this work's scratch or output folder"`
+	URL   string `json:"url,omitempty" jsonschema:"an HTTP(S) address without a query string or fragment; for localhost use HTTP and an explicit port"`
+	Title string `json:"title,omitempty" jsonschema:"a short display title for the artifact"`
 }
 
 type moveIn struct {
@@ -206,6 +214,7 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 	// Claude Code runs them without asking, even in plan mode, where it
 	// otherwise asks before every other tool however it's allowed.
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
+	addPreviewControl(s, backend, workID)
 
 	mcp.AddTool(s, &mcp.Tool{Name: "work_get", Annotations: readOnly,
 		Description: "This piece of work: its summary, linked tickets (with Jira status), the repos it touches (worktree path, branch, PRs with CI and review state), its docs (artifacts, wiki pages and other links), the screenshots attached to it, and the work dir's repos."},
@@ -318,6 +327,19 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 			return result(w.Links)
 		})
 
+	mcp.AddTool(s, &mcp.Tool{Name: "artifact_present",
+		Description: "Show a finished file or web address in this work's Artifacts pane. Give exactly one of path or url. For a static site, pass the HTML entry point with relative CSS and raster images. Static file previews disable scripts. Use clean HTTP(S) URLs without query strings or fragments. Localhost requires a listener owned by this work and an explicit HTTP port. For a remote app such as Vite, bind only to 127.0.0.1 in this work, present its http://127.0.0.1:PORT/ URL and keep the process running. Do not expose a public port. The private Mac preview supports same-origin GET assets and Vite reloads. Keep secrets out and keep the preview private to the work. Include a Markdown link to the same file or URL in your answer. Use link_add for reference docs."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in artifactIn) (*mcp.CallToolResult, any, error) {
+			if (in.Path != "" && in.URL != "") || (strings.TrimSpace(in.Path) == "" && strings.TrimSpace(in.URL) == "") {
+				return nil, nil, errors.New("give exactly one non-empty path or url")
+			}
+			artifact, err := backend(ctx).PresentArtifact(workID, api.PresentArtifact{Path: in.Path, URL: in.URL, Title: in.Title})
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(artifact)
+		})
+
 	mcp.AddTool(s, &mcp.Tool{Name: "work_create",
 		Description: "Spin off a separate piece of work from this one: it shows in the user's list of works as its own work, with this work as its parent. Use it when the user asks to split off, queue or hand off something. Give a clear summary and a self-contained handoff (what's known, files, links, open questions), since its agent starts without this conversation. Its agent starts at once; pass queue: true only when the user asked to queue it or start it later. copy_attachments names this work's images to copy into it."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in createIn) (*mcp.CallToolResult, any, error) {
@@ -411,10 +433,11 @@ func Run(ctx context.Context) error {
 	if workID == "" || socket == "" {
 		return errors.New("lasagna mcp runs inside a work: LASAGNA_WORK and LASAGNA_HOOK_SOCKET are not set")
 	}
-	c := client.Socket(socket)
-	if id := os.Getenv("MUSE_SESSION_ID"); id != "" && os.Getenv("LASAGNA_LAUNCH_ID") != "" {
+	launch := os.Getenv("LASAGNA_LAUNCH_ID")
+	c := client.Socket(socket).WithAgentLaunch(launch)
+	if id := os.Getenv("MUSE_SESSION_ID"); id != "" && launch != "" {
 		report, cancel := context.WithTimeout(ctx, time.Second)
-		_ = c.WithContext(report).Hook(api.Hook{Work: workID, LaunchID: os.Getenv("LASAGNA_LAUNCH_ID"), Event: "agent-muse", Payload: map[string]any{"session_id": id}})
+		_ = c.WithContext(report).Hook(api.Hook{Work: workID, LaunchID: launch, Event: "agent-muse", Payload: map[string]any{"session_id": id}})
 		cancel()
 	}
 	return New(func(ctx context.Context) Backend { return c.WithContext(ctx) }, workID).Run(ctx, &mcp.StdioTransport{})

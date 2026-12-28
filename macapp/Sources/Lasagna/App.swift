@@ -57,12 +57,29 @@ struct LasagnaApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var stoppingForwards = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if !stoppingForwards && !Updater.relaunching {
+            let works = store?.connection == .live ? store?.works : nil
+            guard Updater.confirmQuit(works: works, restarting: false) else { return .terminateCancel }
+        }
+        guard let store, !store.portForwards.active.isEmpty else { return .terminateNow }
+        if !stoppingForwards {
+            stoppingForwards = true
+            Task { @MainActor in
+                await store.portForwards.stopAllAndWait()
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+        }
+        return .terminateLater
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Run as a regular app with a Dock icon and menu bar even when
         // started straight from the binary.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
-        Updater.finishStagedUpdate()
     }
 
     /// Quitting closes the pop-outs; they stay saved to reopen next time.
@@ -194,7 +211,16 @@ struct LasagnaCommands: Commands {
             Button(store.sidebarCollapsed ? "Show Sidebar" : "Hide Sidebar") { store.toggleSidebar() }
                 .keyboardShortcut("s", modifiers: [.command, .control])
                 .disabled(pane.isPopout)
-            Button(pane.showDetails ? "Hide Details" : "Show Details") { pane.showDetails.toggle() }
+            let artifacts = current != nil && pane.artifactWorkID == current?.id
+            Button(artifacts ? "Close Artifacts" : "Show Artifacts") {
+                if let current {
+                    if artifacts { pane.closeArtifacts() } else { pane.openArtifacts(for: current.id) }
+                }
+            }
+            .disabled(current == nil)
+            Button(pane.showDetails && !artifacts ? "Hide Details" : "Show Details") {
+                if let current { pane.toggleDetails(for: current.id) }
+            }
                 .keyboardShortcut("0", modifiers: [.command, .option])
                 .disabled(!store.use.show.results || (!pane.isPopout && store.mainPage != .work))
             Divider()
@@ -265,7 +291,7 @@ struct RootView: View {
             OfflineView()
         } else {
             GeometryReader { geometry in
-                let showRight = store.showDetails && store.use.show.results && store.selected != nil && store.mainPage == .work
+                let showRight = store.main.artifactWorkID != store.selected?.id && store.showDetails && store.use.show.results && store.selected != nil && store.mainPage == .work
                 // Keep both navigation columns accessible without changing the saved sidebar width.
                 let sidebar = store.mainPage != .work ? min(store.sidebarWidth, max(PaneWidth.sidebar.min, geometry.size.width - 660)) : store.sidebarWidth
                 let sizes = PaneWidth.fitting(window: geometry.size.width,
@@ -302,14 +328,8 @@ struct RootView: View {
                 WorkflowsPage()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let w = store.selected {
-                WorkView(work: w)
+                WorkArea(work: w, pane: store.main, detailsWidth: right)
                     .id(w.id)
-                if store.showDetails && store.use.show.results {
-                    ResizeHandle(width: $store.detailsWidth, pane: .details, direction: -1)
-                    RightPanel(work: w)
-                        .equatable()
-                        .frame(width: right)
-                }
             } else {
                 EmptyNote(symbol: "square.stack.3d.up", title: "No work open",
                           detail: "Pick one on the left, or start one with ⌘N.")

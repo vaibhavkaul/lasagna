@@ -47,7 +47,7 @@ async function check(browser, agent, width) {
     let fail = true;
     let push;
     const screenshot = { id: 'fixture-screenshot', name: 'Screenshot.png', content_type: 'image/png', size: 68 };
-    const report = { id: 'fixture-report', name: 'Report.pdf', content_type: 'application/pdf', size: 1200 };
+    const report = { id: 'fixture-report', revision: 2, name: 'Report.pdf', content_type: 'application/pdf', size: 1200 };
     const vector = { id: 'fixture-vector', name: 'Untrusted.svg', content_type: 'image/svg+xml', size: 42 };
     const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2WUkAAAAASUVORK5CYII=', 'base64');
     await page.route('**/*', async route => {
@@ -109,7 +109,7 @@ async function check(browser, agent, width) {
       if (pathname === '/works/fixture/artifacts/' + screenshot.id) {
         return route.fulfill({ body: pngBytes, contentType: 'image/png' });
       }
-      if (pathname === '/works/fixture/artifacts/' + report.id) {
+      if (pathname === '/works/fixture/artifacts/' + report.id + '/versions/2') {
         return route.fulfill({ body: '%PDF fixture', contentType: 'application/pdf',
           headers: { 'Content-Disposition': 'attachment; filename="Report.pdf"' } });
       }
@@ -234,10 +234,22 @@ async function check(browser, agent, width) {
     await draftPreviews.getByRole('link', { name: 'spec.pdf', exact: true }).waitFor();
     assert.equal(uploads.at(-1), 'spec.pdf');
     assert.equal(await composer.inputValue(), 'An edited draft');
-    await page.evaluate(() => { location.hash = 'work=other'; });
-    await page.waitForFunction(() => document.querySelector('#composer')?.value === '');
-    await draftPreviews.waitFor({ state: 'detached' });
-    await page.evaluate(() => { location.hash = 'work=fixture'; });
+    // Navigate back on the first frame of the other work, before a delayed
+    // URL update can overwrite the new hash. Check isolation in that frame.
+    await page.evaluate(() => {
+      const switched = new MutationObserver(() => {
+        if (document.querySelector('#composer')?.value !== '') return;
+        switched.disconnect();
+        requestAnimationFrame(() => {
+          window.draftWasHidden = !document.querySelector('.draft-attachments');
+          location.hash = 'work=fixture';
+        });
+      });
+      switched.observe(document.body, { childList: true, subtree: true });
+      location.hash = 'work=other';
+    });
+    await page.waitForFunction(() => window.draftWasHidden !== undefined);
+    assert.equal(await page.evaluate(() => window.draftWasHidden), true);
     await waitForImage(draftPreviews, png.name);
     assert.equal(await composer.inputValue(), 'An edited draft');
     await page.reload();
@@ -464,6 +476,7 @@ async function check(browser, agent, width) {
       assert.equal(await page.getByRole('link', { name: 'http://127.0.0.1:5173/ui' }).getAttribute('href'), 'http://127.0.0.1:5173/ui');
       const file = page.getByRole('link', { name: 'Download Report.pdf' });
       assert.equal(await file.getAttribute('download'), 'Report.pdf');
+      assert.equal(await file.getAttribute('href'), '/works/fixture/artifacts/fixture-report/versions/2');
       const downloading = page.waitForEvent('download');
       await file.click();
       assert.equal((await downloading).suggestedFilename(), 'Report.pdf');
@@ -525,12 +538,20 @@ async function check(browser, agent, width) {
 
       push({ ...chat, items: [{ id: 'session:14:0', kind: 'assistant',
         markdown: 'Preview at `localhost:3000/demo` or https://localhost:4000/demo. [Alternate address](http://127.0.0.23:9000/). Ignore http://localhost.invalid:80.',
-        artifacts: [screenshot, vector],
+        artifacts: [screenshot, vector,
+          { id: 'demo', title: 'City guide', url: 'https://example.org/demo' },
+          { id: 'local', title: 'Local demo', url: 'http://localhost:8123/' },
+          { id: 'bad', title: 'Invalid demo', url: 'javascript:alert(1)' }],
       }] });
       await page.getByRole('link', { name: 'localhost:3000/demo', exact: true }).waitFor();
       await page.getByRole('link', { name: 'https://localhost:4000/demo', exact: true }).waitFor();
       await page.getByRole('link', { name: 'Alternate address', exact: true }).waitFor();
       assert.equal(await page.getByRole('link', { name: /localhost\.invalid/ }).count(), 0);
+      const shared = page.getByRole('link', { name: 'City guide', exact: true });
+      assert.equal(await shared.getAttribute('href'), 'https://example.org/demo');
+      assert.equal(await shared.getAttribute('download'), null);
+      assert.equal(await page.locator('.chat-artifacts a[href*="8123"], .chat-artifacts a[href^="javascript:"]').count(), 0);
+      await page.getByText('Open in Lasagna on Mac', { exact: true }).waitFor();
       const image = page.getByRole('img', { name: 'Screenshot.png' });
       await image.scrollIntoViewIfNeeded();
       await image.evaluate(el => el.decode());

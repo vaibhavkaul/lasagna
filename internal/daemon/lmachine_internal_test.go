@@ -84,11 +84,97 @@ func TestMachineStagesResumeAfterTheDoneOnes(t *testing.T) {
 func TestForwardArgs(t *testing.T) {
 	args := ForwardArgs("/tmp/cfg", "lasagna-box-x", "/home/u/.lasagna/main.sock", "/tmp/nodes.sock")
 	if !slices.Contains(args, "/home/u/.lasagna/main.sock:/tmp/nodes.sock") || !slices.Contains(args, "ExitOnForwardFailure=yes") ||
-		!slices.Contains(args, "-N") || args[len(args)-1] != "lasagna-box-x" {
+		!slices.Contains(args, "ConnectTimeout=15") || !slices.Contains(args, "-N") || args[len(args)-1] != "lasagna-box-x" {
 		t.Fatalf("args = %v", args)
 	}
-	if r := RelayArgs("/tmp/cfg", "lasagna-box-x"); r[len(r)-1] != cloud.RelayCommand || slices.Contains(r, "-R") {
+	if r := RelayArgs("/tmp/cfg", "lasagna-box-x"); r[len(r)-1] != cloud.RelayCommand || slices.Contains(r, "-R") ||
+		!slices.Contains(r, "ConnectTimeout=15") {
 		t.Fatalf("relay args = %v", r)
+	}
+}
+
+type transportTestProvider struct {
+	cloud.Provider
+	name     string
+	login    cloud.SSHLogin
+	kick     chan<- struct{}
+	cancel   context.CancelFunc
+	gets     int
+	sshCalls int
+}
+
+func (p *transportTestProvider) Name() string { return p.name }
+
+func (p *transportTestProvider) Get(_ context.Context, id string) (cloud.Machine, error) {
+	p.gets++
+	if p.gets > 2 {
+		return cloud.Machine{}, cloud.ErrNotFound
+	}
+	if p.cancel != nil {
+		p.cancel()
+	}
+	p.kick <- struct{}{}
+	return cloud.Machine{ID: id, State: cloud.Running}, nil
+}
+
+func (p *transportTestProvider) SSH(context.Context, string) (cloud.SSHLogin, error) {
+	p.sshCalls++
+	login := p.login
+	login.Expires = time.Now().Add(time.Hour)
+	return login, nil
+}
+
+func TestTransportRefreshOnReconnect(t *testing.T) {
+	ssh := filepath.Join(t.TempDir(), "ssh")
+	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nexit 255\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(UseSSHProgram(ssh))
+
+	for _, tc := range []struct {
+		name           string
+		provider       string
+		proxy          string
+		forward        bool
+		stop           bool
+		wantExtraLogin int
+	}{
+		{name: "AWS direct", provider: "aws", forward: true, wantExtraLogin: 1},
+		{name: "AWS Session Manager", provider: "aws", proxy: "aws ssm start-session", forward: true},
+		{name: "SSH host", provider: cloud.SSHProviderName, forward: true},
+		{name: "Daytona relay", provider: "daytona"},
+		{name: "intentional stop", provider: "aws", forward: true, stop: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &Server{StateDir: t.TempDir()}
+			const id = "box-1"
+			m := newMachineRecord("test-machine", 30, "")
+			m.Home = "/home/test"
+			s.saveBox(id, boxRecord{Provider: tc.provider, Role: api.RoleMachine, Machine: m})
+			state := s.transportFor(id)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			p := &transportTestProvider{
+				name: tc.provider,
+				login: cloud.SSHLogin{Host: "192.0.2.1", Port: 22, User: "test", ProxyCommand: tc.proxy,
+					ReverseForward: tc.forward},
+				kick: state.kick,
+			}
+			if tc.stop {
+				p.cancel = cancel
+			}
+			if err := s.refreshSSH(ctx, p, id); err != nil {
+				t.Fatal(err)
+			}
+			initial := s.boxLogin(id)
+			s.superviseTransport(ctx, p, id, state)
+			if want := 1 + tc.wantExtraLogin; p.sshCalls != want {
+				t.Fatalf("provider SSH calls = %d, want %d", p.sshCalls, want)
+			}
+			if got := s.boxLogin(id); tc.wantExtraLogin == 0 && got != initial {
+				t.Errorf("cached login changed: got %+v, want %+v", got, initial)
+			}
+		})
 	}
 }
 

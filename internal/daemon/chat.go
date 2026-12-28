@@ -190,7 +190,7 @@ func (s *Server) chatNews(id string) {
 	if fresh && len(changed) > freshTail {
 		changed = changed[len(changed)-freshTail:]
 	}
-	s.emit(api.Event{Type: "chat", ID: id, Items: chatArtifacts(w, s.markRoutes(id, changed))})
+	s.emit(api.Event{Type: "chat", ID: id, Items: s.chatArtifacts(w, s.markRoutes(id, changed))})
 }
 
 // chatLate is how long after a hook the transcript is read again: Claude
@@ -299,10 +299,10 @@ func (s *Server) chatHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(changed) > 0 && !fresh {
 		// Read here first: the other clients hear of it too.
-		s.emit(api.Event{Type: "chat", ID: wk.ID, Items: chatArtifacts(wk, s.markRoutes(wk.ID, changed))})
+		s.emit(api.Event{Type: "chat", ID: wk.ID, Items: s.chatArtifacts(wk, s.markRoutes(wk.ID, changed))})
 	}
 	page := chat.Page(s.withApprovals(wk.ID, s.withPairItems(wk.ID, s.withPreReviews(wk.ID, s.withRuns(wk.ID, s.markRoutes(wk.ID, all))))), r.URL.Query().Get("after"), limit)
-	page.Items = chatArtifacts(wk, page.Items)
+	page.Items = s.chatArtifacts(wk, page.Items)
 	writeJSON(w, http.StatusOK, page)
 }
 

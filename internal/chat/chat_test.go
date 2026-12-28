@@ -16,6 +16,28 @@ import (
 
 var update = flag.Bool("update", false, "rewrite the golden files")
 
+func TestClaudeArtifactPresentationRetainedAfterResult(t *testing.T) {
+	const path = "/private/work/brief.html"
+	const transcript = `{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"tool_use","id":"present","name":"mcp__lasagna__artifact_present","input":{"path":"` + path + `","title":"Project brief"}},{"type":"tool_use","id":"other","name":"mcp__other__artifact_present","input":{"path":"another.html","title":"Ignore"}}]}}
+{"type":"user","uuid":"u1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"present","content":"Presented"},{"type":"tool_result","tool_use_id":"other","content":"Finished"}]}}`
+	items := chat.Parse(strings.NewReader(transcript))
+	if len(items) != 1 || len(items[0].Calls) != 2 {
+		t.Fatalf("items = %+v", items)
+	}
+	call := items[0].Calls[0]
+	want := api.PresentArtifact{Path: path, Title: "Project brief"}
+	if !call.OK || call.Running || call.Presentation == nil || *call.Presentation != want {
+		t.Fatalf("completed call = %+v, presentation = %+v", call, call.Presentation)
+	}
+	if items[0].Calls[1].Presentation != nil {
+		t.Fatal("another server's tool supplied a presentation")
+	}
+	wire, err := json.Marshal(items)
+	if err != nil || bytes.Contains(wire, []byte(path)) || bytes.Contains(wire, []byte(want.Title)) {
+		t.Fatalf("private presentation sent to Chat: %s, %v", wire, err)
+	}
+}
+
 // Each testdata/*.jsonl is a real transcript, trimmed and anonymised, and
 // its .golden.json the items it reads as. testdata/*/session.jsonl are
 // made-up sessions with their subagents beside them.
@@ -309,5 +331,19 @@ func TestPastedContentIsTheUsersTurn(t *testing.T) {
 	items := chat.Parse(strings.NewReader(line + "\n"))
 	if len(items) != 1 || items[0].Kind != api.ChatUser || !strings.HasPrefix(items[0].Text, "Before this PR opens") || strings.Contains(items[0].Text, "pasted_content") {
 		t.Fatalf("items = %+v", items)
+	}
+}
+
+func TestClaudePresentedVersion(t *testing.T) {
+	content, _ := json.Marshal(`{"id":"abc","revision":7,"title":"private"}`)
+	transcript := `{"type":"assistant","uuid":"a","message":{"role":"assistant","content":[{"type":"tool_use","id":"p","name":"mcp__lasagna__artifact_present","input":{"path":"brief.html"}}]}}
+{"type":"user","uuid":"u","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"p","content":` + string(content) + `}]}}`
+	items := chat.Parse(strings.NewReader(transcript))
+	if len(items) != 1 || len(items[0].Calls) != 1 {
+		t.Fatalf("items = %+v", items)
+	}
+	got := items[0].Calls[0].PresentedVersion
+	if got == nil || *got != (api.ChatArtifact{ID: "abc", Revision: 7}) {
+		t.Fatalf("version = %+v", got)
 	}
 }

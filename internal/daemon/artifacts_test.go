@@ -27,7 +27,11 @@ func writeArtifactFixture(t *testing.T, path string, data []byte) {
 
 func fetchArtifact(t *testing.T, base, token, work, id, query string) (int, http.Header, []byte) {
 	t.Helper()
-	addr := base + "/works/" + url.PathEscape(work) + "/artifacts/" + url.PathEscape(id) + query
+	addr := base + "/works/" + url.PathEscape(work) + "/artifacts"
+	if id != "" {
+		addr += "/" + url.PathEscape(id)
+	}
+	addr += query
 	req, err := http.NewRequest(http.MethodGet, addr, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -162,7 +166,7 @@ func TestGeneratedArtifactThroughJoinedMachine(t *testing.T) {
 	if _, err := node.Store.Insert(api.Work{ID: "w1", Summary: "Report", Folder: folder}); err != nil {
 		t.Fatal(err)
 	}
-	html := []byte("<html><script>alert(1)</script></html>")
+	html := []byte("<html><h1>Test report</h1><script>alert(1)</script></html>")
 	writeArtifactFixture(t, filepath.Join(folder, "report.html"), html)
 	transcript := filepath.Join(t.TempDir(), "chat.jsonl")
 	writeArtifactFixture(t, transcript, []byte(`{"type":"assistant","uuid":"assistant-1","message":{"id":"message-1","content":[{"type":"text","text":"[Report](report.html)"}]}}
@@ -181,4 +185,105 @@ func TestGeneratedArtifactThroughJoinedMachine(t *testing.T) {
 	artifact := page.Items[0].Artifacts[0]
 	status, header, body := fetchArtifact(t, c.Base, c.Token, "mini:w1", artifact.ID, "")
 	assertArtifact(t, status, header, body, html, "report.html", "application/octet-stream", "attachment")
+
+	status, _, body = fetchArtifact(t, c.Base, c.Token, "mini:w1", "", "")
+	if status != http.StatusOK || !bytes.Contains(body, []byte(artifact.ID)) {
+		t.Fatalf("joined index %d %s", status, body)
+	}
+	status, header, body = fetchArtifact(t, c.Base, c.Token, "mini:w1", artifact.ID, "/static")
+	if status != http.StatusOK || !bytes.Contains(body, []byte("Test report")) || bytes.Contains(body, []byte("alert")) || header.Get("Content-Type") != "application/octet-stream" {
+		t.Fatalf("joined static preview %d %s", status, body)
+	}
+	status, body = mutateArtifactVersion(t, c.Base, c.Token, "mini:w1", artifact.ID, "", http.MethodPost)
+	var saved api.ChatArtifact
+	if status != http.StatusOK || json.Unmarshal(body, &saved) != nil || saved.Revision != 1 || saved.ID != artifact.ID {
+		t.Fatalf("joined save %d %s", status, body)
+	}
+	if err := os.Remove(filepath.Join(folder, "report.html")); err != nil {
+		t.Fatal(err)
+	}
+	status, header, body = fetchArtifact(t, c.Base, c.Token, "mini:w1", artifact.ID, "/versions/1")
+	assertArtifact(t, status, header, body, html, "report.html", "application/octet-stream", "attachment")
+	status, _, body = fetchArtifact(t, c.Base, c.Token, "mini:w1", artifact.ID, "/versions/1/static")
+	if status != http.StatusOK || !bytes.Contains(body, []byte("Test report")) || bytes.Contains(body, []byte("alert")) {
+		t.Fatalf("joined saved static preview %d %s", status, body)
+	}
+	status, body = mutateArtifactVersion(t, c.Base, c.Token, "mini:w1", artifact.ID, "/1", http.MethodDelete)
+	if status != http.StatusNoContent {
+		t.Fatalf("joined delete %d %s", status, body)
+	}
+}
+
+func TestPresentArtifactAndStaticPreview(t *testing.T) {
+	c, _, s := startServer(t)
+	folder := t.TempDir()
+	for _, id := range []string{"w1", "w2"} {
+		if _, err := s.Store.Insert(api.Work{ID: id, Summary: "Demo", Folder: folder}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	html := []byte(`<html><link rel="stylesheet" href="app.css"><h1>Demo</h1><img src="hero.png"><script>runMe()</script></html>`)
+	path := filepath.Join(folder, "index.html")
+	writeArtifactFixture(t, path, html)
+	writeArtifactFixture(t, filepath.Join(folder, "app.css"), []byte("h1{color:blue}"))
+	writeArtifactFixture(t, filepath.Join(folder, "hero.png"), pngBytes(t))
+	writeArtifactFixture(t, filepath.Join(folder, "private.txt"), []byte("never presented"))
+	for _, req := range []api.PresentArtifact{
+		{}, {Path: "../index.html"}, {Path: "index.html", URL: "https://example.org"}, {Path: "index.html", Title: "bad\nlabel"},
+		{URL: "file:///etc/passwd"}, {URL: "javascript:alert(1)"}, {URL: "https://user:pass@example.com"}, {URL: "http://localhost:80"},
+		{URL: "https://example.org/?token=secret"}, {URL: "https://example.org/#secret"},
+	} {
+		if _, err := c.PresentArtifact("w1", req); err == nil {
+			t.Fatalf("accepted %+v", req)
+		}
+	}
+	file, err := c.PresentArtifact("w1", api.PresentArtifact{Path: "index.html", Title: "Draft"})
+	if err != nil || file.Name != "index.html" || file.Title != "Draft" || len(file.ID) != 32 {
+		t.Fatal(file, err)
+	}
+	for _, raw := range []string{"https://example.org/demo", "http://localhost:8123/demo/"} {
+		link, err := c.PresentArtifact("w1", api.PresentArtifact{URL: raw, Title: "Open demo"})
+		if err != nil || link.URL != raw {
+			t.Fatal(link, err)
+		}
+		if status, _, _ := fetchArtifact(t, c.Base, c.Token, "w1", link.ID, ""); status != 404 {
+			t.Fatalf("URL served as file: %d", status)
+		}
+	}
+	if _, err = c.PresentArtifact("w1", api.PresentArtifact{Path: path, Title: "Homepage"}); err != nil {
+		t.Fatal(err)
+	}
+	status, _, b := fetchArtifact(t, c.Base, c.Token, "w1", "", "")
+	var index struct{ Artifacts []api.ChatArtifact }
+	if status != 200 || json.Unmarshal(b, &index) != nil || len(index.Artifacts) != 3 || index.Artifacts[0].ID != file.ID || index.Artifacts[0].Title != "Homepage" || bytes.Contains(b, []byte(folder)) {
+		t.Fatalf("index %d %s", status, b)
+	}
+	for _, id := range []string{"", file.ID} {
+		suffix := ""
+		if id != "" {
+			suffix = "/static"
+		}
+		if status, _, _ := fetchArtifact(t, c.Base, "", "w1", id, suffix); status != 401 {
+			t.Fatalf("unauthenticated %d", status)
+		}
+	}
+	status, h, b := fetchArtifact(t, c.Base, c.Token, "w1", file.ID, "/static")
+	if status != 200 || !bytes.Contains(b, []byte("color:blue")) || !bytes.Contains(b, []byte("data:image/png;base64,")) || bytes.Contains(b, []byte("runMe")) {
+		t.Fatalf("static %d %s", status, b)
+	}
+	assertArtifact(t, status, h, b, b, "index.html", "application/octet-stream", "attachment")
+	status, h, b = fetchArtifact(t, c.Base, c.Token, "w1", file.ID, "")
+	assertArtifact(t, status, h, b, html, "index.html", "application/octet-stream", "attachment")
+	if status, _, _ := fetchArtifact(t, c.Base, c.Token, "w2", file.ID, "/static"); status != 404 {
+		t.Fatalf("other work %d", status)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(folder, "private.txt"), path); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, _ := fetchArtifact(t, c.Base, c.Token, "w1", file.ID, "/static"); status != 404 {
+		t.Fatalf("replaced path %d", status)
+	}
 }

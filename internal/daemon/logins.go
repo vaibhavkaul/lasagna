@@ -47,6 +47,7 @@ func (e loginErr) Error() string { return string(e) }
 const (
 	errNotInstalled = loginErr("not installed")
 	errTimedOut     = loginErr("timed out")
+	githubLoggedOut = "gh logged out"
 )
 
 // LoginProblems checks Claude Code's and gh's logins with run, as setup
@@ -63,7 +64,7 @@ func LoginProblems(run LoginRunner) []string {
 		}
 	}
 	if _, err := run("gh", "auth", "status"); err != nil && err != errNotInstalled && err != errTimedOut {
-		out = append(out, "gh logged out")
+		out = append(out, githubLoggedOut)
 	}
 	return out
 }

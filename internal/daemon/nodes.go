@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -66,11 +67,14 @@ type nodeConn struct {
 	version string
 	logins  []string
 	// features are what the node said it can do in its hello.
-	features []string
-	mu       sync.Mutex
-	seq      int
-	pending  map[string]chan api.NodeMsg
-	previews int // loopback previews tied to this connection
+	features    []string
+	mu          sync.Mutex
+	seq         int
+	pending     map[string]chan api.NodeMsg
+	previews    int           // loopback previews tied to this connection
+	forwards    int           // background port forwards have their own budget
+	tunnelSlots chan struct{} // shared across forwards, leaving room for relay control traffic
+	viteFeeds   map[string]viteFeed
 	// streams are the terminal streams open on the node, by stream id.
 	streams map[string]chan api.TermMsg
 	// done closes when the connection ends.
@@ -455,6 +459,31 @@ func (s *Server) nodeEvent(n api.Node, nc *nodeConn, m api.NodeMsg) {
 			}
 			nc.deliver(t, m.Method == "term.end")
 		}
+	case viteHMRConnected, viteHMRReload, viteHMREnd:
+		nc.deliverViteNotice(m)
+	}
+}
+
+// clearNodeGitHubWarning updates the login report after an SSH sign-in probe.
+// Later login reports from the node still take precedence.
+func (s *Server) clearNodeGitHubWarning(nodeID string) {
+	h := s.hub()
+	h.mu.Lock()
+	changed := false
+	if nc := h.conns[nodeID]; nc != nil {
+		nc.mu.Lock()
+		if slices.Contains(nc.logins, githubLoggedOut) {
+			// Node list readers may still hold the previous report.
+			nc.logins = slices.DeleteFunc(slices.Clone(nc.logins), func(warning string) bool {
+				return warning == githubLoggedOut
+			})
+			changed = true
+		}
+		nc.mu.Unlock()
+	}
+	h.mu.Unlock()
+	if changed {
+		s.nodesChanged()
 	}
 }
 
