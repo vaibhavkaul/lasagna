@@ -56,7 +56,7 @@ type TaskDecision struct {
 // to test it. Each call replaces both.
 type SetHandoff struct {
 	Decisions []TaskDecision `json:"decisions,omitempty"`
-	Test      string     `json:"test,omitempty"`
+	Test      string         `json:"test,omitempty"`
 }
 
 // MaxDecisions caps a hand-off's decisions; past it, the agent writes
