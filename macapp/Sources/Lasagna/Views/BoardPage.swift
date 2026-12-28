@@ -22,6 +22,7 @@ struct BoardPage: View {
             case .setup: SetupPage()
             case .cost: CostPage()
             case .projects: ProjectsPage()
+            case .capacity: CapacityPage()
             default: board(columns: columns, waiting: waiting)
             }
         }
