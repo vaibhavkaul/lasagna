@@ -6,7 +6,6 @@ import SwiftUI
 struct PreviewControls: View {
     @Environment(AppStore.self) private var store
     let work: Work
-    let kind: String
     let name: String
     let target: String
     let control: PreviewControl
@@ -26,7 +25,7 @@ struct PreviewControls: View {
         VStack(alignment: .leading, spacing: 6) {
             if control.active {
                 HStack {
-                    Label("\(agent) · This Mac", systemImage: "hand.raised")
+                    Label("\(agent) · Browser preview", systemImage: "hand.raised")
                         .font(Theme.meta).foregroundStyle(Palette.warning)
                     Spacer(minLength: 0)
                     Button("Take over") { control.stop("You have control.") }
@@ -53,7 +52,7 @@ struct PreviewControls: View {
                         .font(Theme.meta).foregroundStyle(Palette.muted)
                 }
             } else if confirming {
-                Text("Allow \(agent) to request control of \(name) on this Mac for up to 5 minutes?")
+                Text("Allow \(agent) to request actions in the browser preview of \(name) for up to 5 minutes?")
                     .font(.ui(size: 13, weight: .semibold))
                 Text("Review each action before it runs. Sharing a view sends its visible content to the agent and its provider. Avoid sensitive data. Take over or press ⇧⌘. to stop.")
                     .foregroundStyle(Palette.muted).font(Theme.meta)
@@ -61,12 +60,12 @@ struct PreviewControls: View {
                     Button("Cancel") { confirming = false }.buttonStyle(LasagnaButton())
                     Button("Allow requests") {
                         confirming = false
-                        control.start(store.client, work: work, target: target, kind: kind)
+                        control.start(store.client, work: work, target: target)
                     }.buttonStyle(LasagnaButton(kind: .primary)).disabled(!work.canControlPreview)
                 }
             } else {
                 if work.canControlPreview {
-                    Button(kind == "browser" ? "Allow browser control…" : "Allow window control…") {
+                    Button("Allow browser control…") {
                         confirming = true
                     }.buttonStyle(LasagnaButton())
                 }

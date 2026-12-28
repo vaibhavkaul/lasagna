@@ -1,5 +1,4 @@
 import AppKit
-import ApplicationServices
 import ServiceManagement
 import SwiftUI
 
@@ -49,7 +48,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .agents:
             "default agent availability install sign in login Claude Code Muse Codex Antigravity helper models Brigade"
         case .general:
-            "startup launch login items background activity computer use control accessibility calculator permissions daemon reopen work windows keyboard shortcuts hotkeys notifications alerts software updates"
+            "startup launch login items background activity daemon reopen work windows keyboard shortcuts hotkeys notifications alerts software updates"
         case .appearance:
             "theme color light dark system swatch"
         case .voice:
@@ -161,8 +160,6 @@ struct SettingsView: View {
 struct GeneralSettings: View {
     @Environment(AppStore.self) private var store
     @State private var loginItem = LoginItem.isOn
-    @State private var showComputerUse = false
-    @State private var trusted = AXIsProcessTrusted()
     @State private var loginError: String?
     @State private var hotKeyTaken = false
     @State private var newWorkHotKeyTaken = false
@@ -194,19 +191,6 @@ struct GeneralSettings: View {
                 Toggle(isOn: $settings.reopenWorkWindows) {
                     Text("Reopen work windows at launch")
                     Text("Works you opened in their own window come back where they were.")
-                }
-            }
-            Section("Computer Use · Experimental") {
-                LabeledContent {
-                    Button(trusted ? "Review Access…" : "Enable Computer Use…") { showComputerUse = true }
-                        .buttonStyle(LasagnaButton(kind: trusted ? .secondary : .primary))
-                } label: {
-                    Text("Accessibility on this Mac")
-                    Text(trusted ? "Accessibility allowed. Each action still needs approval." : "Optional for the Calculator demo. Browser previews and the test window work without it.")
-                }
-                .sheet(isPresented: $showComputerUse, onDismiss: { trusted = AXIsProcessTrusted() }) { ComputerUseSetup() }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    trusted = AXIsProcessTrusted()
                 }
             }
             Section("Keyboard shortcuts") {

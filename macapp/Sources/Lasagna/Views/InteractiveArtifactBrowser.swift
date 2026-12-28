@@ -39,7 +39,7 @@ struct InteractiveArtifactBrowser: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             if let result { Text(result).font(Theme.meta).foregroundStyle(Palette.muted).padding(.top, 6) }
-            PreviewControls(work: work, kind: "browser", name: file.displayName,
+            PreviewControls(work: work, name: file.displayName,
                             target: "\(file.id):\(file.revision ?? 0):\(browser.identity)", control: control) { step in
                 try await browser.perform(step)
             }.padding(10).disabled(!browser.ready && !control.active)

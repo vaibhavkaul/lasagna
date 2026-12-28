@@ -40,13 +40,13 @@ func (s *Server) controlOpenHandler(w http.ResponseWriter, r *http.Request) {
 	if !decodeControl(w, r, 4096, &req) {
 		return
 	}
-	if (req.Kind != "browser" && req.Kind != "desktop") ||
+	if req.Kind != "browser" ||
 		len(req.Target) > 512 || strings.TrimSpace(req.Target) == "" || strings.ContainsFunc(req.Target, unicode.IsControl) {
-		reply(w, 0, nil, badRequest("Select a local browser or desktop test window."))
+		reply(w, 0, nil, badRequest("Select a local browser preview."))
 		return
 	}
-	// The Mac app binds this opaque selection to the new grant and carries
-	// out authorized steps within it. Target and kind are never sent to a lead.
+	// The Mac app binds this opaque browser selection to the new grant and
+	// carries out authorized steps within it. Target and kind stay local.
 	grant, err := s.openControl(r.Context(), r.PathValue("id"))
 	reply(w, http.StatusOK, grant, err)
 }

@@ -49,6 +49,12 @@ final class PreviewControlTests: XCTestCase {
                             agent: "codex", agentSessionId: "native-session")
     private let observe = PreviewStep(id: "observe", action: "observe")
 
+    func testGrantRequestEncodesBrowserScope() throws {
+        let data = try JSONEncoder().encode(PreviewRequest(target: "artifact:2:instance"))
+        let request = try JSONDecoder().decode([String: String].self, from: data)
+        XCTAssertEqual(request, ["kind": "browser", "target": "artifact:2:instance"])
+    }
+
     func testGrantRequiresAnActiveLocalAgentConversation() async {
         var remote = work
         remote.node = "remote"
@@ -65,7 +71,7 @@ final class PreviewControlTests: XCTestCase {
 
         for blocked in [remote, offline, ended, missingSession, unsupported] {
             XCTAssertFalse(blocked.canControlPreview)
-            control.start(client, work: blocked, target: "fixture", kind: "browser")
+            control.start(client, work: blocked, target: "fixture")
             XCTAssertFalse(control.active)
             XCTAssertNil(control.pending)
             XCTAssertNotNil(control.notice)
@@ -205,7 +211,7 @@ final class PreviewControlTests: XCTestCase {
 
     private func start(_ client: PreviewConnectionProbe) -> PreviewControl {
         let control = PreviewControl()
-        control.start(client, work: work, target: "fixture", kind: "browser")
+        control.start(client, work: work, target: "fixture")
         return control
     }
 

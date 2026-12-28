@@ -297,6 +297,22 @@ func TestControlHTTPRestrictsMacAndSocketRoutes(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&g); err != nil || g.Grant == "" || rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("open grant failed: %v", err)
 	}
+	pending, err := s.beginControlStep(t.Context(), controlTestWork, controlTestLaunch, api.ControlAction{Action: "observe"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{
+		`{"kind":"desktop","target":"preview"}`,
+		`{"kind":"other","target":"preview"}`,
+		`{"kind":"","target":"preview"}`,
+		`{"target":"preview"}`,
+	} {
+		check(server, loopback, bearer, prefix+"open", body, http.StatusBadRequest)
+		poll, err := s.pollControl(t.Context(), controlTestWork, g.Grant)
+		if err != nil || poll.Step == nil || poll.Step.ID != pending.step.ID {
+			t.Fatalf("poll after rejecting %s = %+v, %v", body, poll.Step, err)
+		}
+	}
 }
 
 func TestControlResultRejectsScreenshotForMutation(t *testing.T) {

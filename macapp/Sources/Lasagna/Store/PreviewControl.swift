@@ -44,7 +44,10 @@ struct PreviewResult: Codable {
 
 struct PreviewGrant: Codable, Equatable { let grant: String }
 struct PreviewPoll: Decodable { var step: PreviewStep? }
-struct PreviewRequest: Encodable { let kind: String; let target: String }
+struct PreviewRequest: Encodable {
+    let kind = "browser"
+    let target: String
+}
 
 protocol PreviewConnection: AnyObject {
     func openPreview(_ work: String, _ request: PreviewRequest) async throws -> PreviewGrant
@@ -84,7 +87,7 @@ final class PreviewControl {
     @ObservationIgnored private var end = ContinuousClock.now
     @ObservationIgnored private var reviewNumber = 0
 
-    func start(_ client: PreviewConnection, work: Work, target: String, kind: String) {
+    func start(_ client: PreviewConnection, work: Work, target: String) {
         guard !active, work.canControlPreview else {
             if !active { notice = "A running local agent session is required." }
             return
@@ -97,7 +100,7 @@ final class PreviewControl {
         let token = generation
         polling = Task { [weak self] in
             do {
-                let grant = try await client.openPreview(work.id, PreviewRequest(kind: kind, target: target))
+                let grant = try await client.openPreview(work.id, PreviewRequest(target: target))
                 guard self?.generation == token else { await client.closePreview(work.id, grant); return }
                 self?.session = (client, work.id, grant)
                 self?.lastContact = .now

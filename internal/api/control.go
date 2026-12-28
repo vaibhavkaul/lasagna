@@ -3,16 +3,17 @@ package api
 // ControlLaunchHeader binds a Unix-socket step to the current agent launch.
 const ControlLaunchHeader = "X-Lasagna-Agent-Launch"
 
+// ControlOpen identifies the local Mac app's selected browser preview.
 type ControlOpen struct {
 	Target string `json:"target"`
-	Kind   string `json:"kind"`
+	Kind   string `json:"kind"` // Must be "browser".
 }
 
 type ControlGrant struct {
 	Grant string `json:"grant"`
 }
 
-// ControlAction is one requested action in the Mac app's selected surface.
+// ControlAction is one requested action in the Mac app's selected browser preview.
 type ControlAction struct {
 	Action string  `json:"action" jsonschema:"observe, click, type, or scroll"`
 	X      *int    `json:"x,omitempty" jsonschema:"horizontal viewport coordinate for click or type, or optional scroll anchor"`

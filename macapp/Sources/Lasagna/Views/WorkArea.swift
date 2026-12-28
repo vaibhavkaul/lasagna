@@ -142,10 +142,6 @@ struct ArtifactList: View {
             .font(Theme.meta)
             .foregroundStyle(Palette.muted)
             .padding(Theme.medium)
-            if work.canControlPreview {
-                DesktopTrialLink(work: work)
-                    .padding(.horizontal, Theme.medium)
-            }
             if fallback {
                 Text(work.isOffline ? offlineNote(hasCache: !cached.isEmpty) :
                         "Couldn’t refresh artifacts. Showing previously loaded files.")

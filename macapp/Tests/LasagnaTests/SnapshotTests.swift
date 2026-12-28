@@ -350,19 +350,6 @@ final class SnapshotTests: XCTestCase {
         }
     }
 
-    func testRenderComputerUseSetup() throws {
-        _ = NSApplication.shared
-        ThemeFixture.use("lasagna")
-        for allowed in [false, true] {
-            let view = ComputerUseSetup(check: { allowed })
-            for dark in [true, false] {
-                let png = try render(view, size: CGSize(width: 500, height: 540), dark: dark)
-                XCTAssertGreaterThan(png.count, 10_000)
-                try keep(png, "computer-use/\(allowed ? "allowed" : "required")-\(dark ? "dark" : "light")")
-            }
-        }
-    }
-
     func testRenderMachineAgents() throws {
         _ = NSApplication.shared
         ThemeFixture.use("lasagna")

@@ -12,7 +12,7 @@ import (
 func addPreviewControl(s *mcp.Server, backend func(context.Context) Backend, id string) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "preview_control",
-		Description: "Request one test step in this work's local Mac browser preview or selected desktop test window. " +
+		Description: "Request one test step in this work's selected browser preview in the local Mac app. " +
 			"The user must enable control in the Mac app and approve every step. Start with observe to get viewport dimensions and targets. " +
 			"Use click or type with viewport x/y, type with single-line replacement text, and scroll with a signed vertical pixel delta. " +
 			"Observe can return an image. Stop when access is denied or ends.",
