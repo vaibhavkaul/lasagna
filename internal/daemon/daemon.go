@@ -41,8 +41,8 @@ import (
 // Server is one node's daemon.
 type Server struct {
 	costs         cost.Reader // what each transcript's model calls cost
-	tunnels       sync.Map // local app lease key -> *portTunnel
-	tunnelStreams sync.Map // one-time nonce -> *tunnelStream
+	tunnels       sync.Map    // local app lease key -> *portTunnel
+	tunnelStreams sync.Map    // one-time nonce -> *tunnelStream
 	control       controlBroker
 	guardSeen     sync.Map // work ID -> launch key of the last observed native repository guard
 	activity      sync.Map // work ID -> display-only terminal activity
