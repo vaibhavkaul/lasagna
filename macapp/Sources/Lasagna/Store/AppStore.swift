@@ -637,7 +637,7 @@ final class WorkSlot {
 }
 
 enum MainPage: Equatable {
-    case work, workflows, teammates, machines, settings, completed
+    case work, workflows, teammates, machines, settings, completed, board
 
     var title: String {
         switch self {
@@ -647,6 +647,7 @@ enum MainPage: Equatable {
         case .machines: "Machines"
         case .settings: "Settings"
         case .completed: "Completed"
+        case .board: "Board"
         }
     }
 }
@@ -823,6 +824,10 @@ final class AppStore {
 
     /// The sidebar's areas and where each work is (AppStore+Areas).
     var areas = Areas()
+    /// Every task's place on the workshop board (AppStore+Board).
+    var stages = TaskStages()
+    /// The board has been opened since the app started in workshop mode.
+    var boardShown = false
     /// The area a new work starts in: the one last opened, by id; "" is
     /// Unsorted.
     var newWorkArea = ""
@@ -889,6 +894,13 @@ final class AppStore {
     @ObservationIgnored private var launched = false
     /// Opens the main window again after it was closed; set by the window.
     @ObservationIgnored var openMainWindow: (() -> Void)?
+    /// Opens the workshop board.
+    func openBoard() {
+        boardShown = true
+        visit(.board)
+        bringForward()
+    }
+
     func openSettings() {
         visit(.settings)
         bringForward()
@@ -1155,12 +1167,13 @@ final class AppStore {
     /// Reads Workspace settings from the daemon. One from before the setting has
     /// none, and the app stays as it was.
     func loadUse() async {
-        if let u = try? await client.use() { use = u }
+        if let u = try? await client.use() { use = u; showBoardIfWorkshop() }
     }
 
     /// Changes Workspace settings; every UI on the machine follows.
     func setUse(mode: String? = nil, show: UseShow? = nil, folder: String? = nil, codeFolder: String? = nil) async throws {
         use = try await client.setUse(mode: mode, show: show, folder: folder, codeFolder: codeFolder)
+        if mode == UseInfo.workshop { openBoard() }
     }
 
     /// Changes the machine's look; every UI on it follows.
@@ -1292,12 +1305,13 @@ final class AppStore {
         if ev.type == .workflows, let l = ev.workflows { applyWorkflows(l) }
         if ev.type == .teammates, let l = ev.teammates { applyTeammates(l) }
         if let a = ev.areas, ev.type == .areas || ev.type == .snapshot { applyAreas(a) }
+        if let t = ev.stages, ev.type == .stages || ev.type == .snapshot { applyStages(t) }
         if ev.type == .pair, let id = ev.id, let p = ev.pair { applyPair(id, p) }
         if ev.type == .snapshot { Task { await loadTeammates() } }
         if ev.type == .notify, let n = ev.notice {
             notifier?.post(n, workTitle: n.work.flatMap { work($0)?.summary }, front: front, settings: settings)
         }
-        if ev.type == .use, let u = ev.use { use = u }
+        if ev.type == .use, let u = ev.use { use = u; showBoardIfWorkshop() }
         if ev.type == .voice, let v = ev.voice { voice = v }
         if ev.type == .appearance, let a = ev.appearance {
             ThemeStore.shared.apply(a)

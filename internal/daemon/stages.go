@@ -2,12 +2,16 @@ package daemon
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/store"
+	"github.com/vaibhavkaul/lasagna/internal/work"
 )
 
 // TaskStages is every task's place on the workshop board. A read that
@@ -103,4 +107,29 @@ func (s *Server) stageRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) ht
 		out, err := s.NeedYou(r.PathValue("id"), req)
 		reply(w, http.StatusOK, out, err)
 	}))
+}
+
+// workshopNote is what a task's agent is told in Software workshop mode.
+const workshopNote = `## Software workshop
+
+This work is a task on the user's workshop board. Build rather than ask:
+
+- Move this task's card yourself with the lasagna ` + "`task_stage`" + ` tool: planning while you read and plan, queued once the plan is written, building while you build, verified when your own checks pass, testing when it's ready for the user to try (a PR, a preview, how to test it), and done after it merges.
+- Use your best judgement. When there is a choice, pick one, say what you picked and why in your hand-off, and keep going. Questions of taste never stop a task; rewriting is cheap.
+- Stop for the user with ` + "`task_needs_you`" + ` only for what you can't get past: kind setup when you built it but can't check it until a setup exists (a phone, test data, a login), kind blocked for missing access or secrets, or a step that can't be undone or reaches other people. Say exactly what you need in one sentence. Call it with no kind once you're past it.
+- Never merge a PR yourself.
+`
+
+// joinWorkshop puts a new work on the board at Planning and tells its
+// agent how the workshop runs, when this machine is in workshop mode.
+// It never fails the work: a board that can't be written is left as is.
+func (s *Server) joinWorkshop(w api.Work) {
+	cfg, err := setup.Load(s.StateDir)
+	if err != nil || useMode(cfg.Use.Mode) != api.UseWorkshop || s.Store == nil {
+		return
+	}
+	_ = os.WriteFile(filepath.Join(w.Folder, work.WorkshopNote), []byte(workshopNote), 0o644)
+	if s.Store.SetStage(w.ID, api.TaskPlanning, time.Now().Unix()) == nil {
+		s.stagesChanged()
+	}
 }

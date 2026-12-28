@@ -12,6 +12,7 @@ struct YourLasagnaSettings: View {
     static let modes: [(id: String, symbol: String, about: String)] = [
         (UseInfo.everyday, "doc.text.magnifyingglass", "Research, docs, tickets and answers. Code tools stay out of the way."),
         (UseInfo.developer, "chevron.left.forwardslash.chevron.right", "Everything: repos, code changes, pull requests, branches and the terminal."),
+        (UseInfo.workshop, "rectangle.split.3x1", "Developer, with a board: agents pick up tasks, decide and build, and stop only for what they can't get past."),
     ]
 
     private static let switches: [(key: WritableKeyPath<UseShow, Bool>, title: String, symbol: String, about: String)] = [
@@ -46,7 +47,7 @@ struct YourLasagnaSettings: View {
                 }
 
                 group("New work") {
-                    if use.mode == UseInfo.developer || use.show.repos {
+                    if use.mode == UseInfo.developer || use.isWorkshop || use.show.repos {
                         folderRow("Code folder", path: use.codeFolder, action: chooseCodeFolder)
                         rule
                     }

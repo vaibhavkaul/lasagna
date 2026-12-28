@@ -1,0 +1,340 @@
+import SwiftUI
+
+/// Software workshop: every open task as a card in its stage's column,
+/// and Needs you pulled out of the line on the right.
+struct BoardPage: View {
+    @Environment(AppStore.self) private var store
+    /// The task and kind being stopped for you, while its reason is typed.
+    @State private var asking: Asking?
+
+    struct Asking: Identifiable {
+        var id: String { work + kind.rawValue }
+        var work: String
+        var kind: NeedsKind
+    }
+
+    var body: some View {
+        let columns = store.boardColumns()
+        let waiting = store.needsYou()
+        VStack(spacing: 0) {
+            BoardTopBar(open: store.works.count, waiting: store.needsYouCount)
+            HStack(alignment: .top, spacing: 10) {
+                ScrollView(.horizontal) {
+                    HStack(alignment: .top, spacing: 10) {
+                        ForEach(BoardStage.allCases) { stage in
+                            BoardColumn(stage: stage, works: columns[stage] ?? [], ask: ask)
+                        }
+                    }
+                    .padding(.bottom, 4)
+                }
+                .scrollIndicators(.automatic)
+                Rectangle()
+                    .fill(Palette.border)
+                    .frame(width: 1)
+                    .padding(.horizontal, 4)
+                NeedsRail(groups: waiting)
+                    .frame(width: 300)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .background(Palette.canvas)
+        .sheet(item: $asking) { a in
+            NeedsReasonSheet(asking: a)
+        }
+    }
+
+    private func ask(_ work: String, _ kind: NeedsKind) {
+        asking = Asking(work: work, kind: kind)
+    }
+}
+
+/// The board's top bar: the mode, what's open, Needs you, and Add work.
+struct BoardTopBar: View {
+    @Environment(AppStore.self) private var store
+    let open: Int
+    let waiting: Int
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Text("Software workshop")
+                .font(.ui(size: 14, weight: .bold))
+                .foregroundStyle(AreaColor.color("#f0883e"))
+            HStack(spacing: 2) {
+                tab("Board", active: true)
+                tab("Projects", active: false)
+                tab("Setup", active: false)
+                tab("Capacity", active: false)
+                tab("Cost", active: false)
+            }
+            Spacer(minLength: 8)
+            let working = store.works.filter(\.isWorking).count
+            Text("\(open) open · \(working) working")
+                .font(.ui(size: 12))
+                .foregroundStyle(Palette.muted)
+            if waiting > 0 {
+                HStack(spacing: 6) {
+                    StatusDot(color: NeedsKind.amber, size: 7)
+                    Text("Needs you \(waiting)").font(.ui(size: 12, weight: .semibold))
+                }
+                .foregroundStyle(NeedsKind.amber)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(NeedsKind.amber.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+            }
+            Button("Works") { store.select(store.works.first?.id) }
+                .buttonStyle(LasagnaButton(kind: .quiet))
+                .help("The list of works and the chat")
+            Button("+ Add work") { store.sheet = .newWork }
+                .buttonStyle(LasagnaButton(kind: .primary))
+        }
+        .padding(.leading, 84)
+        .padding(.trailing, 16)
+        .frame(height: Theme.topBar)
+        .background(Palette.sidebar)
+        .overlay(alignment: .bottom) { Rectangle().fill(Palette.border).frame(height: 1) }
+    }
+
+    private func tab(_ title: String, active: Bool) -> some View {
+        Text(title)
+            .font(.ui(size: 12.5, weight: active ? .semibold : .regular))
+            .foregroundStyle(active ? Palette.text : Palette.faint)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(active ? Palette.selected : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .help(active ? "" : "Coming in 1.0")
+    }
+}
+
+/// One stage's column. Dropping a card here moves the task.
+struct BoardColumn: View {
+    @Environment(AppStore.self) private var store
+    let stage: BoardStage
+    let works: [Work]
+    let ask: (String, NeedsKind) -> Void
+    @State private var targeted = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                StatusDot(color: stage.color, size: 8)
+                Text(stage.title).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("\(works.count)").font(.ui(size: 12)).foregroundStyle(Palette.faint)
+                Spacer(minLength: 0)
+            }
+            if let note = stage.note {
+                Text(note).font(.ui(size: 11)).foregroundStyle(Palette.faint)
+            }
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    ForEach(works) { w in
+                        BoardCard(work: w, stage: stage, ask: ask)
+                    }
+                    if stage == .done && store.completedCount > 0 {
+                        Button("\(store.completedCount) completed") { store.openCompleted() }
+                            .buttonStyle(.link)
+                            .font(.ui(size: 12))
+                            .padding(.top, 4)
+                    }
+                }
+                .padding(.bottom, 8)
+            }
+            .scrollIndicators(.never)
+        }
+        .padding(10)
+        .frame(width: stage == .building ? 260 : 220)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(targeted ? Palette.hover : Palette.sidebar, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(targeted ? stage.color : Palette.border, lineWidth: 1))
+        .dropDestination(for: String.self) { ids, _ in
+            for id in ids where store.work(id) != nil { store.moveTask(id, to: stage) }
+            return !ids.isEmpty
+        } isTargeted: { targeted = $0 }
+    }
+}
+
+/// A task's card: its area, summary and what its agent is doing.
+struct BoardCard: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+    let stage: BoardStage
+    let ask: (String, NeedsKind) -> Void
+    @State private var hover = false
+
+    var body: some View {
+        let area = store.areas.list.first { $0.id == store.areas.area(of: work.id) }
+        Button { store.select(work.id) } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 6) {
+                    if let area {
+                        StatusDot(color: AreaColor.color(area.color), size: 6)
+                        Text(area.name).lineLimit(1).font(.ui(size: 11)).foregroundStyle(Palette.muted)
+                    }
+                    if let p = store.areas.priority(of: work.id) {
+                        Text(p.title).font(.ui(size: 10, weight: .semibold)).foregroundStyle(p.color)
+                    }
+                    Spacer(minLength: 0)
+                    StatusPill(work: work)
+                }
+                Text(work.summary)
+                    .font(.ui(size: 13, weight: .medium))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let detail = work.statusDetail, !detail.isEmpty {
+                    Text(detail).font(.ui(size: 11.5)).foregroundStyle(Palette.muted).lineLimit(2)
+                }
+                if let node = work.node, !node.isEmpty {
+                    Text(node).font(.ui(size: 10.5, design: .monospaced)).foregroundStyle(Palette.faint)
+                }
+            }
+            .padding(10)
+            .background(hover ? Palette.hover : Palette.card, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.border, lineWidth: 1))
+            .opacity(stage == .done ? 0.7 : 1)
+            .contentShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .draggable(work.id) {
+            Text(work.summary).font(.ui(size: 12)).padding(8)
+                .background(Palette.card, in: RoundedRectangle(cornerRadius: 8))
+        }
+        .contextMenu { TaskMenu(work: work, ask: ask) }
+        .help(work.summary)
+    }
+}
+
+/// A task's right-click menu on the board.
+struct TaskMenu: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+    let ask: (String, NeedsKind) -> Void
+
+    var body: some View {
+        Button("Open") { store.select(work.id) }
+        Button("Open in New Window") { store.popOut(work.id) }
+        Divider()
+        Menu("Move to") {
+            ForEach(BoardStage.allCases) { s in
+                Button(s.title) { store.moveTask(work.id, to: s) }
+                    .disabled(store.needs(work.id) == nil && store.boardStage(work) == s)
+            }
+        }
+        if store.needs(work.id) != nil {
+            Button("Unblock") { store.unblock(work.id) }
+        } else {
+            Menu("Needs you") {
+                ForEach(NeedsKind.allCases) { k in
+                    Button(k.menuTitle) { ask(work.id, k) }
+                }
+            }
+        }
+    }
+}
+
+/// Needs you, out of the line: everything waiting on you, grouped.
+struct NeedsRail: View {
+    @Environment(AppStore.self) private var store
+    let groups: [(kind: NeedsKind, works: [Work])]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                StatusDot(color: NeedsKind.amber, size: 9)
+                Text("Needs you").font(.ui(size: 14, weight: .bold)).foregroundStyle(NeedsKind.amber)
+                Text("\(groups.reduce(0) { $0 + $1.works.count })").foregroundStyle(NeedsKind.amber.opacity(0.8))
+                Spacer(minLength: 0)
+            }
+            Text("Out of the line. Each goes back to the stage it stopped at.")
+                .font(.ui(size: 11.5)).foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    if groups.isEmpty {
+                        Text("Nothing waits on you. Agents stop here only for what they can't get past: a setup to check their work, a plan you asked to review, or access and steps that can't be undone.")
+                            .font(.ui(size: 12)).foregroundStyle(Palette.faint)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 6)
+                    }
+                    ForEach(groups, id: \.kind) { g in
+                        Text(g.kind.title.uppercased())
+                            .font(.ui(size: 10.5, weight: .semibold))
+                            .foregroundStyle(NeedsKind.amber)
+                            .padding(.top, 6)
+                        ForEach(g.works) { w in NeedsCard(work: w) }
+                    }
+                }
+            }
+            .scrollIndicators(.never)
+        }
+        .padding(12)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(NeedsKind.amber.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(NeedsKind.amber.opacity(0.35), lineWidth: 1))
+    }
+}
+
+/// A task waiting on you: what it needs, where it stopped, and Unblock.
+struct NeedsCard: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+
+    var body: some View {
+        let at = store.boardStage(work)
+        VStack(alignment: .leading, spacing: 7) {
+            Text(work.summary).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(2)
+            if let reason = store.needs(work.id)?.reason, !reason.isEmpty {
+                Text(reason).font(.ui(size: 12)).foregroundStyle(Palette.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 6) {
+                Text("Stopped at").font(.ui(size: 11)).foregroundStyle(Palette.muted)
+                Text(at.title).font(.ui(size: 11, weight: .semibold)).foregroundStyle(at.color)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(at.color.opacity(0.15), in: Capsule())
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 6) {
+                Button("Unblock") { store.unblock(work.id) }
+                    .buttonStyle(LasagnaButton(kind: .primary))
+                    .help("It goes back to \(at.title)")
+                Button("Open") { store.select(work.id) }
+                    .buttonStyle(LasagnaButton(kind: .quiet))
+            }
+        }
+        .padding(10)
+        .background(NeedsKind.amber.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(NeedsKind.amber.opacity(0.5), lineWidth: 1))
+        .contextMenu { TaskMenu(work: work, ask: { _, _ in }) }
+    }
+}
+
+/// Asks what a task needs before stopping it for you.
+struct NeedsReasonSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let asking: BoardPage.Asking
+    @State private var reason = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(asking.kind.title).font(.ui(size: 15, weight: .semibold))
+            Text(asking.kind.prompt).font(.ui(size: 12)).foregroundStyle(Palette.muted)
+            TextField("In one sentence", text: $reason, axis: .vertical)
+                .lineLimit(2...4)
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Stop for me") {
+                    store.stopForYou(asking.work, kind: asking.kind, reason: reason.trimmingCharacters(in: .whitespacesAndNewlines))
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+    }
+}

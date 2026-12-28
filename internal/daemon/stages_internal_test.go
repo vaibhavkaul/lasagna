@@ -1,11 +1,15 @@
 package daemon
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/store"
+	"github.com/vaibhavkaul/lasagna/internal/work"
 )
 
 // A task joins the board with a stage, stops for you without leaving it,
@@ -58,5 +62,35 @@ func TestTaskStages(t *testing.T) {
 	}
 	if got, _ = s.NeedYou("w-1", api.SetNeeds{}); got.Stages["w-1"].Needs != "" || got.Stages["w-1"].Stage != api.TaskVerified {
 		t.Fatalf("after unblocking = %+v", got.Stages["w-1"])
+	}
+}
+
+// In workshop mode a new work joins the board at Planning and its agent is
+// told how the workshop runs; in other modes nothing changes.
+func TestJoinWorkshop(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "lasagna.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := &Server{Store: db, StateDir: t.TempDir()}
+	w := api.Work{ID: "w-1", Summary: "Sample task", Folder: t.TempDir()}
+	s.joinWorkshop(w)
+	if _, ok := s.TaskStages().Stages["w-1"]; ok {
+		t.Fatal("a work joined the board outside workshop mode")
+	}
+	if err := setup.Save(s.StateDir, setup.Config{Use: setup.Use{Mode: api.UseWorkshop}}); err != nil {
+		t.Fatal(err)
+	}
+	s.joinWorkshop(w)
+	if st := s.TaskStages().Stages["w-1"]; st.Stage != api.TaskPlanning {
+		t.Fatalf("stage = %+v", st)
+	}
+	if err := work.WriteClaudeMD(w); err != nil {
+		t.Fatal(err)
+	}
+	md, _ := os.ReadFile(filepath.Join(w.Folder, "CLAUDE.md"))
+	if !strings.Contains(string(md), "task_stage") || !strings.Contains(string(md), "Never merge") {
+		t.Fatalf("CLAUDE.md lacks the workshop note:\n%s", md)
 	}
 }

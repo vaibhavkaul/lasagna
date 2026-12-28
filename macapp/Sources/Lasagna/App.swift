@@ -303,6 +303,8 @@ struct RootView: View {
     @ViewBuilder private var content: some View {
         if store.daemonDown && store.mainPage != .machines && store.mainPage != .settings {
             OfflineView()
+        } else if store.mainPage == .board {
+            BoardPage()
         } else {
             GeometryReader { geometry in
                 let showRight = store.main.artifactWorkID != store.selected?.id && store.showDetails && store.use.show.results && store.selected != nil && store.mainPage == .work

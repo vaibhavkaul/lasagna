@@ -681,6 +681,7 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	if err != nil {
 		return fail(err)
 	}
+	s.joinWorkshop(w)
 	if err := work.WriteClaudeMD(w); err != nil {
 		return fail(err)
 	}

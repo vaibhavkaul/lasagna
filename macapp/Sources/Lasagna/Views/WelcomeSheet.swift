@@ -36,7 +36,7 @@ struct WelcomeSheet: View {
                 Text("How will you use Lasagna?").font(.ui(size: 18, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 HStack(alignment: .top, spacing: 12) {
-                    ForEach(YourLasagnaSettings.modes, id: \.id) { m in
+                    ForEach(YourLasagnaSettings.modes.filter { $0.id != UseInfo.workshop }, id: \.id) { m in
                         ModeCard(title: UseInfo.title(m.id), symbol: m.symbol, about: m.about, on: false) {
                             if m.id == UseInfo.developer {
                                 error = nil

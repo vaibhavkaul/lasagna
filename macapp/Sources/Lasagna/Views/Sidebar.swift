@@ -99,6 +99,11 @@ struct Sidebar: View {
             Rectangle().fill(Palette.border).frame(height: 1)
             VStack(spacing: 1) {
                 UpdateFootRow()
+                if store.use.isWorkshop {
+                    FootRow(symbol: "rectangle.split.3x1", title: "Board", help: "The workshop board", active: store.mainPage == .board) {
+                        Text(store.needsYouCount == 0 ? "" : "Needs you \(store.needsYouCount)").foregroundStyle(NeedsKind.amber)
+                    } action: { store.openBoard() }
+                }
                 FootRow(symbol: "checkmark.circle", title: "Completed", help: "Completed works", active: store.mainPage == .completed) {
                     Text("\(store.completedCount)").foregroundStyle(Palette.faint)
                 } action: { store.openCompleted() }

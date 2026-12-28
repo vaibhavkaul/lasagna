@@ -818,6 +818,9 @@ type Appearance struct {
 const (
 	UseEveryday  = "everyday"
 	UseDeveloper = "developer"
+	// UseWorkshop is Developer with the workshop board: agents pick up
+	// tasks, decide and build, and stop only for what they can't get past.
+	UseWorkshop = "workshop"
 )
 
 // Use is GET /use, Settings > Your Lasagna: the mode, the switches for

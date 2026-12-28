@@ -506,6 +506,14 @@ final class DaemonClient: @unchecked Sendable {
     }
 
     /// Sets a work's priority; nil clears it.
+    func stages() async throws -> TaskStages { try await get("/stages") }
+    func setStage(_ id: String, _ stage: BoardStage) async throws -> TaskStages {
+        try await call("PUT", work(id) + "/stage", SetStageRequest(stage: stage.rawValue))
+    }
+    func setNeeds(_ id: String, _ kind: NeedsKind?, reason: String) async throws -> TaskStages {
+        try await call("PUT", work(id) + "/needs", SetNeedsRequest(kind: kind?.rawValue ?? "", reason: reason))
+    }
+
     func prioritizeWork(_ id: String, _ priority: Priority?) async throws -> Areas {
         try await call("PUT", work(id) + "/priority", ["priority": priority?.rawValue ?? ""])
     }

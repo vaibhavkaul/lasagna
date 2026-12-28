@@ -179,11 +179,15 @@ const ReviewersNote = "reviewers.md"
 // on it, and how to ask them, while someone does.
 const PairNote = "pairing.md"
 
+// WorkshopNote is the file in a work's folder that tells its agent how the
+// workshop runs, for works made in Software workshop mode.
+const WorkshopNote = "workshop.md"
+
 // WriteClaudeMD writes the selected agent's instruction file into the work's
 // folder, with the helpers and reviewers notes when the work has them.
 func WriteClaudeMD(w api.Work) error {
 	md := ClaudeMD(w)
-	for _, f := range []string{MovedNote, HelpersNote, ReviewersNote, PairNote} {
+	for _, f := range []string{MovedNote, HelpersNote, ReviewersNote, PairNote, WorkshopNote} {
 		if note, err := os.ReadFile(filepath.Join(w.Folder, f)); err == nil && len(note) > 0 {
 			md += "\n" + string(note)
 		}

@@ -23,6 +23,7 @@ import (
 var usePresets = map[string]api.UseShow{
 	api.UseEveryday:  {Results: true, Terminal: true},
 	api.UseDeveloper: {Results: true, Repos: true, Changes: true, PRs: true, Branches: true, Terminal: true},
+	api.UseWorkshop:  {Results: true, Repos: true, Changes: true, PRs: true, Branches: true, Terminal: true},
 }
 
 // useKinds are the kinds of work New work suggests in each mode.
@@ -34,7 +35,12 @@ var useKinds = map[string][]api.WorkKind{
 		{Label: "Draft tickets", Prompt: "Draft tickets for "},
 	},
 	api.UseDeveloper: {},
+	api.UseWorkshop:  {},
 }
+
+// codeMode reports whether a mode works in code, like Developer: its save
+// location follows the code folder, and it asks for one.
+func codeMode(m string) bool { return m == api.UseDeveloper || m == api.UseWorkshop }
 
 // showKeys are the switches by their names in the config.
 func showKeys(s *api.UseShow) map[string]*bool {
@@ -54,7 +60,7 @@ func useMode(m string) string {
 // The save location follows the code folder in Developer mode unless
 // explicitly overridden. This is separate from the agent's scratch space.
 func defaultUseFolder(cfg setup.Config) string {
-	if code := expandHome(cfg.Workdir); useMode(cfg.Use.Mode) == api.UseDeveloper && code != "" {
+	if code := expandHome(cfg.Workdir); codeMode(useMode(cfg.Use.Mode)) && code != "" {
 		return filepath.Clean(code)
 	}
 	home, _ := os.UserHomeDir()
@@ -81,7 +87,7 @@ func useOf(cfg setup.Config) api.Use {
 	if cfg.Workdir == "" {
 		out.CodeSuggest = suggestCodeFolder()
 	}
-	if mode == api.UseDeveloper && cfg.Workdir == "" {
+	if codeMode(mode) && cfg.Workdir == "" {
 		out.Ask = api.UseAskCode
 		if u.Mode == "" {
 			out.Ask = api.UseAskMode
@@ -109,7 +115,7 @@ func applyUse(cfg *setup.Config, req api.SetUse) error {
 	}
 	if req.Mode != "" {
 		if _, ok := usePresets[req.Mode]; !ok {
-			return badRequestf("unknown mode %q: everyday or developer", req.Mode)
+			return badRequestf("unknown mode %q: everyday, developer or workshop", req.Mode)
 		}
 		u.Mode, u.Show = req.Mode, nil
 	}
@@ -184,7 +190,7 @@ func (s *Server) newOutputFolder(summary string) (string, error) {
 		return "", fmt.Errorf("could not read the configured output location: %w", err)
 	}
 	root := useOf(cfg).Folder
-	if cfg.Use.Folder == "" && useMode(cfg.Use.Mode) == api.UseDeveloper && cfg.Workdir != "" {
+	if cfg.Use.Folder == "" && codeMode(useMode(cfg.Use.Mode)) && cfg.Workdir != "" {
 		var err error
 		root, err = existingCodeFolder(cfg.Workdir)
 		if err != nil {
