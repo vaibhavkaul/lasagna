@@ -16,7 +16,10 @@ enum Updater {
     // macOS may terminate the app's entire process coalition on quit when
     // background activity is disabled. Even detached tmux panes can belong
     // to it. Never equate an unavailable daemon with an empty session list.
-    static func canQuitSilently(_ works: [Work]?) -> Bool {
+    // Once Lasagna is allowed to run in the background (its login item is
+    // on), macOS leaves them running, so there's nothing to warn about.
+    static func canQuitSilently(_ works: [Work]?, allowedInBackground: Bool = LoginItem.isOn) -> Bool {
+        if allowedInBackground { return true }
         guard let works else { return false }
         return !works.contains { work in
             !work.isRemote && ![Status.ended, Status.completed, Status.queued].contains(work.status)
