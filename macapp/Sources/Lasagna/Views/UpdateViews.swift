@@ -455,7 +455,7 @@ struct AboutView: View {
         VStack(spacing: 10) {
             AppIcon(size: 96)
             Text("Lasagna").font(.ui(size: 20, weight: .bold)).foregroundStyle(Palette.text)
-            Text("Version \(UpdateCheck.appVersion) (\(UpdateCheck.appBuild))")
+            Text("Version \(UpdateCheck.appVersion)")
                 .font(.ui(size: 12))
                 .foregroundStyle(Palette.muted)
                 .textSelection(.enabled)

@@ -1,0 +1,17 @@
+[38;5;248m✻ Cogitated for 51s · done 8:29 AM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mtidy up the export PRs.[39m
+
+[49m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1mAsk [0m[38;5;248m· [39mTidy up
+
+  [2m│ [0m"Tidy up" for the two export PRs (#12 and #14): which of these do you mean?
+  [38;5;153m❯ [38;5;248m1. [38;5;153mDrop the draft label[39m
+       [38;5;248mMark #12 and #14 ready for review. This notifies reviewers.[39m
+[38;5;248m    2. [39mSquash the fixup commits
+       [38;5;248mRewrite each branch to one commit and force-push it.[39m
+[38;5;248m    3. [39mUpdate the descriptions
+       [38;5;248mRewrite both PR descriptions to match what changed. Code stays as it is.[39m
+[38;5;248m    4. Type something else[39m
+
+[38;5;248m  ↑/↓ to navigate · enter to select · esc to cancel[39m

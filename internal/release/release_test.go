@@ -25,6 +25,9 @@ func TestNewer(t *testing.T) {
 		{"v0.8.1-rc.10", "v0.8.1-rc.2", true, true},
 		{"3.4", "3.3", true, true},
 		{"0.17.9", "0.18", false, true},
+		{"v0.9.1.1", "v0.9.1", true, true},
+		{"v0.9.1.10", "v0.9.1.2", true, true},
+		{"v0.9.1.3", "v0.9.2", false, true},
 	} {
 		newer, ok := Newer(tc.a, tc.b)
 		if newer != tc.newer || ok != tc.ok {

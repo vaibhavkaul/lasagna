@@ -4,7 +4,9 @@
 #   macapp/scripts/bundle.sh v0.2.0 [out-dir]
 #
 # The version is the release tag, with or without its "v" (v0.2.0 and 0.2.0
-# both make CFBundleShortVersionString 0.2.0); scripts/release.sh and the
+# both make 0.2.0). CFBundleVersion holds all of it, which is what the app
+# shows and compares; CFBundleShortVersionString holds only the first three
+# numbers, as macOS expects (v0.9.1.2 gives 0.9.1). scripts/release.sh and the
 # release workflow pass the tag as is. The app and its zip land in out-dir
 # (default macapp/dist). Ad-hoc signing needs no certificate: an app fetched
 # with curl isn't quarantined, so Gatekeeper doesn't ask.
@@ -12,6 +14,7 @@ set -eu
 
 tag="${1:-v0.0.0-dev}"
 version="${tag#v}"
+short="$(echo "${version%%-*}" | cut -d. -f1-3)"
 here="$(cd "$(dirname "$0")/.." && pwd)"
 out="${2:-$here/dist}"
 mkdir -p "$out"
@@ -60,7 +63,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>CFBundleIdentifier</key><string>com.github.vaibhavkaul.lasagna</string>
     <key>CFBundleExecutable</key><string>Lasagna</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>$version</string>
+    <key>CFBundleShortVersionString</key><string>$short</string>
     <key>CFBundleVersion</key><string>$version</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>

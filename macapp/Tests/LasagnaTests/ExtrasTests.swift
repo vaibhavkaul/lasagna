@@ -116,24 +116,28 @@ final class ExtrasTests: XCTestCase {
         XCTAssertFalse(UpdateCheck.newer("v0.1.12", than: "0.1.12"))
         XCTAssertFalse(UpdateCheck.newer("v0.1.11", than: "0.1.12"))
         XCTAssertFalse(UpdateCheck.newer("v0.2.0", than: "dev"), "a dev build is never offered an update")
+        XCTAssertTrue(UpdateCheck.newer("v0.9.1.1", than: "0.9.1"))
+        XCTAssertTrue(UpdateCheck.newer("v0.9.1.10", than: "0.9.1.2"))
+        XCTAssertFalse(UpdateCheck.newer("v0.9.1.3", than: "0.9.2"))
     }
 
     /// `lasagna update --json` events move the window through Downloading
     /// (bytes of bytes), Verifying, Installing and Relaunching.
     func testRelaunchNeedsKnownIdleLocalMachine() {
-        XCTAssertFalse(Updater.canQuitSilently(nil))
-        XCTAssertTrue(Updater.canQuitSilently([]))
+        XCTAssertFalse(Updater.canQuitSilently(nil, allowedInBackground: false))
+        XCTAssertTrue(Updater.canQuitSilently([], allowedInBackground: false))
+        XCTAssertTrue(Updater.canQuitSilently(nil, allowedInBackground: true), "allowed in the background, quitting stops nothing")
         var w = Work(id: "a", summary: "Review", status: Status.running)
         w.node = "remote"
         let remote = w
         w.node = nil
         for status in [Status.running, Status.idle, Status.working, Status.starting, Status.needsInput, "unknown"] {
             w.status = status
-            XCTAssertFalse(Updater.canQuitSilently([remote, w]), status)
+            XCTAssertFalse(Updater.canQuitSilently([remote, w], allowedInBackground: false), status)
         }
         for status in [Status.ended, Status.completed, Status.queued] {
             w.status = status
-            XCTAssertTrue(Updater.canQuitSilently([remote, w]), status)
+            XCTAssertTrue(Updater.canQuitSilently([remote, w], allowedInBackground: false), status)
         }
     }
 

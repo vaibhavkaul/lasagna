@@ -5,14 +5,15 @@ import Foundation
 /// engine. With --json it reports each stage on a line of its own, which
 /// the update window shows as it goes.
 enum UpdateCheck {
-    /// A version's numbers ("v1.2.3", "1.2.3" or "v1.2.3-beta.1"), or nil
-    /// when it isn't one.
+    /// A version's numbers ("v1.2.3", "1.2.3", "v1.2.3.1" or "v1.2.3-beta.1"),
+    /// always four of them (v1.2.3 is 1.2.3.0), or nil when it isn't one. A
+    /// fourth number is a bug-fix release: v1.2.3.1 comes before v1.2.4.
     static func parse(_ v: String) -> [Int]? {
         let s = v.hasPrefix("v") ? String(v.dropFirst()) : v
         let core = s.split(separator: "-", maxSplits: 1).first.map(String.init) ?? s
-        let parts = core.split(separator: ".").map { Int($0) }
-        guard parts.count == 3, parts.allSatisfy({ $0 != nil }) else { return nil }
-        return parts.map { $0! }
+        let parts = core.split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
+        guard parts.count == 3 || parts.count == 4, parts.allSatisfy({ ($0 ?? -1) >= 0 }) else { return nil }
+        return parts.map { $0! } + (parts.count == 3 ? [0] : [])
     }
 
     private static func suffix(_ v: String) -> String {
@@ -32,11 +33,10 @@ enum UpdateCheck {
         return sa.compare(sb, options: .numeric) == .orderedDescending
     }
 
+    /// The app's full version. bundle.sh writes it to CFBundleVersion, since
+    /// macOS wants only three numbers in CFBundleShortVersionString and a
+    /// bug-fix release has four.
     static var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-    }
-
-    static var appBuild: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
     }
 

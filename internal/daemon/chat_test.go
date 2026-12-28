@@ -276,6 +276,35 @@ func TestPromptAnswer(t *testing.T) {
 	}
 }
 
+// A dialog answered in the terminal leaves the screen with no hook to say
+// so: the clients' card is cleared all the same.
+func TestPromptClearedWhenTheScreenMovesOn(t *testing.T) {
+	c, sock := start(t)
+	fixture, err := filepath.Abs("../chat/testdata/screens/q-single-v3.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := "sh -c 'clear; cat " + fixture + "; sleep 3; clear; sleep 300'"
+	w, err := c.Create(api.CreateWork{Summary: "asks", Command: agent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	events := listen(t, ctx, c)
+	if err := hook.Send(ctx, sock, w.ID, "PreToolUse",
+		strings.NewReader(`{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion"}`)); err != nil {
+		t.Fatal(err)
+	}
+	isPrompt := func(ev api.Event) bool { return ev.Type == "prompt" && ev.ID == w.ID }
+	if ev := nextEvent(t, ctx, events, "the question", isPrompt); ev.Prompt == nil || ev.Prompt.Kind != api.PromptQuestion {
+		t.Fatalf("prompt event = %+v", ev)
+	}
+	if ev := nextEvent(t, ctx, events, "the question cleared", isPrompt); ev.Prompt != nil {
+		t.Fatalf("prompt event after the screen moved on = %+v", ev)
+	}
+}
+
 // The user's message shows soon after it goes in: on UserPromptSubmit the
 // transcript is read at once and again shortly after, so a line Claude
 // writes just after the hook arrives well before chatLate or chatPoll.

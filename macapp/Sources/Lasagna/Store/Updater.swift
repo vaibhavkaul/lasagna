@@ -16,10 +16,24 @@ enum Updater {
     // macOS may terminate the app's entire process coalition on quit when
     // background activity is disabled. Even detached tmux panes can belong
     // to it. Never equate an unavailable daemon with an empty session list.
-    static func canQuitSilently(_ works: [Work]?) -> Bool {
+    // Once Lasagna is allowed to run in the background (its login item is
+    // on), macOS leaves them running, so there's nothing to warn about.
+    static func canQuitSilently(_ works: [Work]?, allowedInBackground: Bool = LoginItem.isOn) -> Bool {
+        if allowedInBackground { return true }
         guard let works else { return false }
         return !works.contains { work in
             !work.isRemote && ![Status.ended, Status.completed, Status.queued].contains(work.status)
+        }
+    }
+
+    /// The daemon's works, waiting a few seconds for one that is restarting
+    /// (after an update or a reinstall). nil if it never answers.
+    static func localWorks(wait: Duration = .seconds(5)) async -> [Work]? {
+        let end = ContinuousClock.now + wait
+        while true {
+            if let works = try? await DaemonClient().works() { return works }
+            if ContinuousClock.now >= end { return nil }
+            try? await Task.sleep(for: .milliseconds(250))
         }
     }
 
@@ -51,7 +65,7 @@ enum Updater {
         guard bundle.pathExtension == "app",
               FileManager.default.fileExists(atPath: staged(beside: bundle).appendingPathComponent("Contents/Info.plist").path)
         else { return }
-        guard canQuitSilently(try? await DaemonClient().works()) else { return }
+        guard canQuitSilently(await localWorks()) else { return }
         relaunch()
     }
 

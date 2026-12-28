@@ -60,10 +60,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var stoppingForwards = false
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if !stoppingForwards && !Updater.relaunching {
-            let works = store?.connection == .live ? store?.works : nil
-            guard Updater.confirmQuit(works: works, restarting: false) else { return .terminateCancel }
+        if stoppingForwards || Updater.relaunching { return stopForwards(sender) }
+        if store?.connection == .live, let works = store?.works {
+            return Updater.confirmQuit(works: works, restarting: false) ? stopForwards(sender) : .terminateCancel
         }
+        // Not connected, usually because the daemon has just restarted: ask
+        // it directly before warning that local sessions couldn't be checked.
+        Task { @MainActor in
+            let works = await Updater.localWorks()
+            guard Updater.confirmQuit(works: works, restarting: false) else {
+                sender.reply(toApplicationShouldTerminate: false)
+                return
+            }
+            if self.stopForwards(sender) == .terminateNow { sender.reply(toApplicationShouldTerminate: true) }
+        }
+        return .terminateLater
+    }
+
+    @MainActor private func stopForwards(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let store, !store.portForwards.active.isEmpty else { return .terminateNow }
         if !stoppingForwards {
             stoppingForwards = true

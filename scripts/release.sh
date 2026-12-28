@@ -87,8 +87,8 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$tag" ] || usage 1
 if [ -n "$rc" ]; then
-    [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-        die "--rc needs a stable target like v1.2.3"
+    [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] ||
+        die "--rc needs a stable target like v1.2.3 or v1.2.3.1"
     tag="${tag}-rc.${rc}"
 fi
 
@@ -108,8 +108,8 @@ check_git() {
 }
 
 say "Checking $tag"
-[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] ||
-    die "$tag isn't a version like v1.2.3 or v1.2.3-beta.1"
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.]+)?$ ]] ||
+    die "$tag isn't a version like v1.2.3, v1.2.3.1 or v1.2.3-beta.1"
 version="${tag#v}"
 prerelease=0
 case "$version" in *-*) prerelease=1 ;; esac
@@ -200,7 +200,7 @@ done
 
 say "Building Lasagna.app"
 macapp/scripts/bundle.sh "$tag" "$dist"
-plist_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$dist/Lasagna.app/Contents/Info.plist")"
+plist_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$dist/Lasagna.app/Contents/Info.plist")"
 [ "$plist_version" = "$version" ] ||
     die "Lasagna.app says version $plist_version, expected $version"
 

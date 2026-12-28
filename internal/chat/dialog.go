@@ -47,13 +47,16 @@ var (
 	// The permission footer: "Esc to cancel · Tab to amend" on older
 	// Claude Code, "Tab to amend · ctrl+x r to report unwanted prompt · Esc
 	// to cancel" from 2.1.339.
-	escFooter = regexp.MustCompile(`^\s*(?:[^·]+ · )*Esc to cancel(?: · |\s*$)`)
+	// 2.1.358 writes the keys in lower case: "esc to cancel".
+	escFooter = regexp.MustCompile(`^\s*(?:[^·]+ · )*(?i:Esc to cancel)(?: · |\s*$)`)
 	// The question footer. Older Claude Code starts it with "Enter to
 	// select · " (and "-- INSERT -- · " while the free-text row is open);
 	// 2.1.339 on puts the keys in another order: "↑/↓ to navigate · ←/→ to
 	// switch · Enter to select", "Space to toggle" on a multi-select and
-	// "Enter to submit" while the free-text row is open.
-	selectFooter = regexp.MustCompile(`^\s*(?:-- INSERT -- · )?(?:[^·]+ · )*(?:Enter to select|Space to toggle|Enter to submit)(?: · |\s*$)`)
+	// "Enter to submit" while the free-text row is open. 2.1.358 writes
+	// them in lower case: "↑/↓ to navigate · enter to select · esc to
+	// cancel".
+	selectFooter = regexp.MustCompile(`^\s*(?:-- INSERT -- · )?(?:[^·]+ · )*(?i:Enter to select|Space to toggle|Enter to submit)(?: · |\s*$)`)
 	// The tab bar of a dialog of several questions, which stays up on its
 	// last step, "Review your answers": "←  ☐ Color  ✔ Submit  →" on older
 	// Claude Code, "Ask  Color ✔   Fruit   Submit" from 2.1.339.
@@ -329,7 +332,7 @@ func readQuestion(lines []string) *Dialog {
 		prompt = "Ready to submit your answers? " + strings.Join(q, " · ")
 	}
 	d := &Dialog{Prompt: api.Prompt{Kind: api.PromptQuestion, Prompt: prompt}}
-	d.TextOpen = footer < len(lines) && (strings.Contains(lines[footer], "-- INSERT --") || strings.Contains(lines[footer], "Enter to submit"))
+	d.TextOpen = footer < len(lines) && (strings.Contains(lines[footer], "-- INSERT --") || strings.Contains(strings.ToLower(lines[footer]), "enter to submit"))
 	for i, r := range all {
 		if i == chat {
 			continue
@@ -379,7 +382,7 @@ var (
 	planHead     = regexp.MustCompile(`^\s*Here is Claude's plan:\s*$`)
 	planQuestion = regexp.MustCompile(`^\s*Would you like to proceed\?\s*$`)
 	planFeedback = regexp.MustCompile(`^(Tell Claude what to change|No, keep planning)`)
-	planFooter   = regexp.MustCompile(`^\s*(ctrl\+g to edit|Esc to|shift\+tab to approve)`)
+	planFooter   = regexp.MustCompile(`^\s*(?i:ctrl\+g to edit|Esc to|shift\+tab to approve)`)
 )
 
 func readPlan(lines []string) *Dialog {

@@ -30,7 +30,7 @@ macOS 14 or later · Git · tmux 3.4 or later · At least one supported agent CL
 curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
 ```
 
-The [latest release](https://github.com/vaibhavkaul/lasagna/releases/latest) includes the Mac app and CLI. GitHub features require [GitHub CLI](https://cli.github.com/).
+The [latest release](https://github.com/vaibhavkaul/lasagna/releases/latest) includes the Mac app and CLI. To get only the Mac app, download [Lasagna.app.zip](https://github.com/vaibhavkaul/lasagna/releases/latest/download/Lasagna.app.zip). GitHub features require [GitHub CLI](https://cli.github.com/).
 
 [Setup and troubleshooting](docs/install-and-onboarding.md#setup) · [Build from source](#build-from-source)
 
