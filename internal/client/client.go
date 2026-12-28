@@ -212,6 +212,18 @@ func (c *Client) SetSummary(id, summary string) (api.Work, error) {
 	return w, c.do("PATCH", "/works/"+url.PathEscape(id), api.Patch{Summary: summary}, &w)
 }
 
+// SetStage moves a task to a stage on the workshop board.
+func (c *Client) SetStage(id, stage string) (api.TaskStages, error) {
+	var t api.TaskStages
+	return t, c.do("PUT", "/works/"+url.PathEscape(id)+"/stage", api.SetStage{Stage: stage}, &t)
+}
+
+// SetNeeds stops a task for the user, or unblocks it with an empty kind.
+func (c *Client) SetNeeds(id string, req api.SetNeeds) (api.TaskStages, error) {
+	var t api.TaskStages
+	return t, c.do("PUT", "/works/"+url.PathEscape(id)+"/needs", req, &t)
+}
+
 // OutputFolder makes a plain work's output folder, or returns it.
 func (c *Client) OutputFolder(id, name string) (api.Work, error) {
 	var w api.Work

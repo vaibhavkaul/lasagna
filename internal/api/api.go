@@ -525,6 +525,9 @@ type Event struct {
 	// Areas is the sidebar's areas and where each work is, on an "areas"
 	// event and the snapshot.
 	Areas *Areas `json:"areas,omitempty"`
+	// Stages is every task's place on the workshop board, on a "stages"
+	// event and the snapshot.
+	Stages *TaskStages `json:"stages,omitempty"`
 	// Voice is the machine's speech-to-text setup, on a "voice" event.
 	Voice *Voice `json:"voice,omitempty"`
 }

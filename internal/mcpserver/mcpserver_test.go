@@ -26,6 +26,7 @@ type fake struct {
 	// them.
 	pair  string
 	asked []api.AskPair
+	stage api.TaskStage
 }
 
 type artifactCall struct {
@@ -34,6 +35,16 @@ type artifactCall struct {
 }
 
 func (f *fake) AddRepo(string, string) (api.Work, error) { return f.w, nil }
+
+func (f *fake) SetStage(id, stage string) (api.TaskStages, error) {
+	f.stage = api.TaskStage{Stage: stage}
+	return api.TaskStages{Stages: map[string]api.TaskStage{id: f.stage}}, nil
+}
+
+func (f *fake) SetNeeds(id string, req api.SetNeeds) (api.TaskStages, error) {
+	f.stage.Needs, f.stage.Reason = req.Kind, req.Reason
+	return api.TaskStages{Stages: map[string]api.TaskStage{id: f.stage}}, nil
+}
 
 func (f *fake) AgentMove(string, api.AgentMove) (api.AgentMoved, error) {
 	return api.AgentMoved{}, nil
@@ -144,7 +155,7 @@ func TestTools(t *testing.T) {
 		names = append(names, tl.Name)
 	}
 	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || strings.Contains(got, "ticket_create") || strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") ||
-		!strings.Contains(got, "artifact_present") || !strings.Contains(got, "preview_control") || len(names) != 18 {
+		!strings.Contains(got, "artifact_present") || !strings.Contains(got, "preview_control") || !strings.Contains(got, "task_stage") || !strings.Contains(got, "task_needs_you") || len(names) != 20 {
 		t.Fatalf("tools = %s", got)
 	}
 	// The link tools tell the agent to link what it touches without being asked.
@@ -170,6 +181,10 @@ func TestTools(t *testing.T) {
 	if v.Summary != "Fix login" || v.Tickets[0].Key != "B2B-1" || v.Repos[0].Worktree != "/state/work/w-1/tb" ||
 		v.Attachments[0].Path != "/state/work/w-1/attachments/1-shot.png" || v.WorkdirRepos[0].Name != "tb" {
 		t.Fatalf("work_get = %+v", v)
+	}
+	call(t, cs, "task_stage", map[string]any{"stage": "building"})
+	if out := call(t, cs, "task_needs_you", map[string]any{"kind": "setup", "reason": "Needs a phone"}); !strings.Contains(out, `"stage": "building"`) || !strings.Contains(out, `"needs": "setup"`) {
+		t.Fatalf("task_needs_you = %s", out)
 	}
 	if out := call(t, cs, "attachments_list", nil); !strings.Contains(out, "/state/work/w-1/attachments/1-shot.png") {
 		t.Fatalf("attachments_list = %s", out)

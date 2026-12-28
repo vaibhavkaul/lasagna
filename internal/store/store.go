@@ -246,6 +246,9 @@ func (s *Store) migrate() error {
 	if err := addColumn(db, "work_places", "priority", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return fmt.Errorf("adding work priorities: %w", err)
 	}
+	if _, err := db.Exec(stagesSchema); err != nil {
+		return fmt.Errorf("creating the stages table: %w", err)
+	}
 	if err := s.moveLinks(); err != nil {
 		return fmt.Errorf("moving PR and ticket links: %w", err)
 	}

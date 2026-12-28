@@ -1,0 +1,62 @@
+package daemon
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/store"
+)
+
+// A task joins the board with a stage, stops for you without leaving it,
+// goes on when moved, and keeps its place across a restart.
+func TestTaskStages(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lasagna.db")
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{Store: db, StateDir: t.TempDir()}
+	if _, err := db.Insert(api.Work{ID: "w-1", Summary: "Sample task", Status: api.StatusIdle}); err != nil {
+		t.Fatal(err)
+	}
+	blocked := api.SetNeeds{Kind: api.NeedsSetup, Reason: "Needs a phone signed in as a test business"}
+	if _, err := s.NeedYou("w-1", blocked); err == nil {
+		t.Fatal("a task with no stage stopped for you")
+	}
+	if _, err := s.StageTask("w-1", "shipping"); err == nil {
+		t.Fatal("a stage not on the list was taken")
+	}
+	if _, err := s.StageTask("w-9", api.TaskBuilding); err == nil {
+		t.Fatal("a work that doesn't exist got a stage")
+	}
+	if _, err := s.StageTask("w-1", api.TaskBuilding); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.NeedYou("w-1", blocked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := got.Stages["w-1"]; st.Stage != api.TaskBuilding || st.Needs != api.NeedsSetup || st.Reason != blocked.Reason || st.NeedsSince == 0 {
+		t.Fatalf("after stopping = %+v", st)
+	}
+	if got, _ = s.StageTask("w-1", api.TaskVerified); got.Stages["w-1"].Needs != "" {
+		t.Fatalf("moving on kept Needs you: %+v", got.Stages["w-1"])
+	}
+	if _, err := s.NeedYou("w-1", api.SetNeeds{Kind: api.NeedsBlocked, Reason: "Dropping a table can't be undone"}); err != nil {
+		t.Fatal(err)
+	}
+
+	db.Close()
+	if db, err = store.Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s = &Server{Store: db, StateDir: t.TempDir()}
+	if st := s.TaskStages().Stages["w-1"]; st.Stage != api.TaskVerified || st.Needs != api.NeedsBlocked {
+		t.Fatalf("after a restart = %+v", st)
+	}
+	if got, _ = s.NeedYou("w-1", api.SetNeeds{}); got.Stages["w-1"].Needs != "" || got.Stages["w-1"].Stage != api.TaskVerified {
+		t.Fatalf("after unblocking = %+v", got.Stages["w-1"])
+	}
+}

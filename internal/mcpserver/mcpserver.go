@@ -39,6 +39,8 @@ type Backend interface {
 	AskTeammate(id string, req api.AskPair) (api.PairItem, error)
 	AgentMove(id string, req api.AgentMove) (api.AgentMoved, error)
 	ControlStep(id string, req api.ControlAction) (api.ControlObservation, error)
+	SetStage(id, stage string) (api.TaskStages, error)
+	SetNeeds(id string, req api.SetNeeds) (api.TaskStages, error)
 }
 
 // View is what work_get returns: the work with paths made absolute, its
@@ -108,6 +110,20 @@ func result(v any) (*mcp.CallToolResult, any, error) {
 }
 
 type empty struct{}
+
+type stageIn struct {
+	Stage string `json:"stage" jsonschema:"planning, queued, building, verified, testing or done"`
+}
+
+type needsIn struct {
+	Kind   string `json:"kind,omitempty" jsonschema:"setup, plan or blocked; leave it out once you're past it"`
+	Reason string `json:"reason,omitempty" jsonschema:"what you need, in one sentence the user can act on"`
+}
+
+// ownStage is the calling task's entry from a reply carrying every task's.
+func ownStage(t api.TaskStages, id string) (*mcp.CallToolResult, any, error) {
+	return result(t.Stages[id])
+}
 
 type summaryIn struct {
 	Summary string `json:"summary" jsonschema:"the new one-line summary of the work"`
@@ -263,6 +279,26 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 				return nil, nil, err
 			}
 			return result(map[string]string{"summary": w.Summary})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "task_stage", Annotations: readOnly,
+		Description: "Move this task to its stage on the workshop board as you go: planning while you read and plan, queued when the plan is written, building, verified once your own checks pass, testing when it's ready for the user to try, done after it merges. Moving on clears a Needs you."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in stageIn) (*mcp.CallToolResult, any, error) {
+			t, err := backend(ctx).SetStage(workID, in.Stage)
+			if err != nil {
+				return nil, nil, err
+			}
+			return ownStage(t, workID)
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "task_needs_you", Annotations: readOnly,
+		Description: "Stop this task for the user, keeping its stage, only for what you can't get past yourself. kind setup: you built it but can't check it until a setup exists (a phone, test data, a login); say what setup. kind blocked: missing access or a secret, or a step that can't be undone or reaches other people. kind plan: only when the user asked to review this task's plan. Questions of taste never stop a task: decide, and write the decision down. Call it with no kind once you're past it."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in needsIn) (*mcp.CallToolResult, any, error) {
+			t, err := backend(ctx).SetNeeds(workID, api.SetNeeds{Kind: in.Kind, Reason: in.Reason})
+			if err != nil {
+				return nil, nil, err
+			}
+			return ownStage(t, workID)
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "output_folder", Annotations: readOnly,

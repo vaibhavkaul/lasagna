@@ -211,6 +211,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc, socket bo
 	s.pairRoutes(mux, guard)
 	s.planRoutes(mux, guard)
 	s.areaRoutes(mux, guard)
+	s.stageRoutes(mux, guard)
 	s.deliveryRoutes(mux, guard)
 	s.updateRoutes(mux, guard)
 	s.machineRoutes(mux, guard)
@@ -2027,7 +2028,7 @@ func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	if err := wsjson.Write(ctx, c, api.Event{Type: "snapshot", Works: works, Areas: new(s.Areas())}); err != nil {
+	if err := wsjson.Write(ctx, c, api.Event{Type: "snapshot", Works: works, Areas: new(s.Areas()), Stages: new(s.TaskStages())}); err != nil {
 		return
 	}
 	for {
