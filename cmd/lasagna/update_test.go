@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -14,6 +15,41 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/release"
 	"github.com/vaibhavkaul/lasagna/internal/selfupdate"
 )
+
+func TestUpdateRestartOnlyWithoutDaemon(t *testing.T) {
+	t.Setenv("LASAGNA_HOME", t.TempDir())
+	var out bytes.Buffer
+	opts := updateOpts{restartOnly: true}
+	want := fmt.Sprintf("lasagna %s. Skipped daemon restart.", version)
+	if err := doUpdate(opts, &reporter{out: &out}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(out.String()); got != want {
+		t.Errorf("text output = %q, want %q", got, want)
+	}
+
+	out.Reset()
+	opts.json = true
+	if err := doUpdate(opts, &reporter{out: &out, json: true}); err != nil {
+		t.Fatal(err)
+	}
+	decoder := json.NewDecoder(&out)
+	for _, want := range []selfupdate.Event{
+		{Stage: selfupdate.StageRestarting, Version: version, Message: "Checking for a daemon to restart"},
+		{Stage: selfupdate.StageDone, Version: version, Message: want},
+	} {
+		var got selfupdate.Event
+		if err := decoder.Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("event = %+v, want %+v", got, want)
+		}
+	}
+	if decoder.More() {
+		t.Error("unexpected additional update event")
+	}
+}
 
 // `lasagna update --download-only --json` against a fake release server:
 // one JSON event per line, checking the channel, downloading with byte

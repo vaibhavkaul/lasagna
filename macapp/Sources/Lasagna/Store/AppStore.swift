@@ -1056,6 +1056,7 @@ final class AppStore {
                 await DaemonLauncher.waitForDaemon(tries: 25)
             }
             connect()
+            await Updater.finishStagedUpdate()
         }
     }
 

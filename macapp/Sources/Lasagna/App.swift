@@ -60,6 +60,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var stoppingForwards = false
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if !stoppingForwards && !Updater.relaunching {
+            let works = store?.connection == .live ? store?.works : nil
+            guard Updater.confirmQuit(works: works, restarting: false) else { return .terminateCancel }
+        }
         guard let store, !store.portForwards.active.isEmpty else { return .terminateNow }
         if !stoppingForwards {
             stoppingForwards = true
@@ -76,7 +80,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // started straight from the binary.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
-        Updater.finishStagedUpdate()
     }
 
     /// Quitting closes the pop-outs; they stay saved to reopen next time.

@@ -12,13 +12,41 @@ enum Updater {
         bundle.deletingLastPathComponent().appendingPathComponent(stagedName)
     }
 
-    /// If an update is staged beside this app, hands over to it: see
-    /// relaunch.
-    static func finishStagedUpdate() {
+    // macOS may terminate the app's entire process coalition on quit when
+    // background activity is disabled. Even detached tmux panes can belong
+    // to it. Never equate an unavailable daemon with an empty session list.
+    static func canQuitSilently(_ works: [Work]?) -> Bool {
+        guard let works else { return false }
+        return !works.contains { work in
+            !work.isRemote && ![Status.ended, Status.completed, Status.queued].contains(work.status)
+        }
+    }
+
+    @MainActor static private(set) var relaunching = false
+
+    @MainActor
+    static func confirmQuit(works: [Work]?, restarting: Bool) -> Bool {
+        if canQuitSilently(works) { return true }
+        let alert = NSAlert()
+        alert.messageText = works == nil ? "Lasagna could not check for local sessions."
+            : "Local sessions may stop if Lasagna quits."
+        alert.informativeText = "When background activity is disabled, macOS can stop agents and servers on this Mac. "
+            + (restarting ? "You can leave the update ready for later." : "Close the window to keep Lasagna running.")
+        alert.addButton(withTitle: "Keep Lasagna Open")
+        let proceed = alert.addButton(withTitle: restarting ? "Restart Anyway" : "Quit Anyway")
+        proceed.hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    /// An automatic handoff must never interrupt local work. Check after
+    /// daemon startup, before relying on the UI's first event snapshot.
+    @MainActor
+    static func finishStagedUpdate() async {
         let bundle = Bundle.main.bundleURL
         guard bundle.pathExtension == "app",
               FileManager.default.fileExists(atPath: staged(beside: bundle).appendingPathComponent("Contents/Info.plist").path)
         else { return }
+        guard canQuitSilently(try? await DaemonClient().works()) else { return }
         relaunch()
     }
 
@@ -39,6 +67,7 @@ enum Updater {
 
     /// Quits and opens the app again, after swapping in an update staged
     /// beside it.
+    @MainActor
     static func relaunch() {
         let bundle = Bundle.main.bundleURL
         guard bundle.pathExtension == "app" else { return }
@@ -52,6 +81,7 @@ enum Updater {
         } catch {
             return
         }
+        relaunching = true
         NSApp.terminate(nil)
     }
 }

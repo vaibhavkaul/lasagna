@@ -38,7 +38,7 @@ The [latest release](https://github.com/vaibhavkaul/lasagna/releases/latest) inc
 
 **✨ Inside Lasagna**
 
-Each task, called a *work*, has its own folder and tmux session. Agents keep running when the Mac app closes. From the first test run to the final review, the conversation, code changes and pull requests stay together.
+Each task, called a *work*, has its own folder and tmux session. You can close the main window and leave agents running in the menu bar. From the first test run to the final review, the conversation, code changes and pull requests stay together.
 
 ## Coding agents
 

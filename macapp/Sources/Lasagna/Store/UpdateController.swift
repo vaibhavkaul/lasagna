@@ -222,6 +222,14 @@ final class UpdateController {
                 return
             }
             guard case .working(var p) = phase else { return }
+            // The CLI has already restarted the daemon. Re-read its address
+            // and check for work started while the update was downloading.
+            let works = try? await DaemonClient().works()
+            guard Updater.confirmQuit(works: works, restarting: true) else {
+                phase = .idle
+                closeWindow?()
+                return
+            }
             p.step = .relaunching
             phase = .working(p)
             UserDefaults.standard.set(from, forKey: Self.updatedFromKey)
