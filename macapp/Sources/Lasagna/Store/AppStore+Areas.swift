@@ -96,10 +96,26 @@ extension AppStore {
         run { self.applyAreas(try await self.client.placeWork(id, area: area, before: before)) }
     }
 
+    /// Sets a work's priority (nil clears it). Shown at once; the daemon's
+    /// answer agrees.
+    func setPriority(_ id: String, _ p: Priority?) {
+        guard areas.priority(of: id) != p else { return }
+        var place = areas.place(id)
+        place.priority = p?.rawValue
+        if areas.places == nil { areas.places = [:] }
+        areas.places?[id] = place
+        run { self.applyAreas(try await self.client.prioritizeWork(id, p)) }
+    }
+
     /// The sidebar's groups below the pinned works: Unsorted first, then
     /// the areas, each with its works' ids in order.
     var areaGroups: [AreaGroup] {
         areas.groups(Array(sidebarIDs.dropFirst(pinnedIDs.count)))
+    }
+
+    /// The same works grouped by priority: Now, Next, Later, Backlog.
+    var priorityGroups: [AreaGroup] {
+        areas.priorityGroups(Array(sidebarIDs.dropFirst(pinnedIDs.count)))
     }
 }
 

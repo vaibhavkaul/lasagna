@@ -14,19 +14,31 @@ struct AreaList: View {
     /// The list's frames, kept out of observation: a layout pass
     /// doesn't redraw the list.
     @State private var frames = DropFrames()
+    /// Group the works by priority (Now, Next, Later) instead of by area.
+    @AppStorage("sidebarByPriority") private var byPriority = false
     let pageOpen: Bool
 
     var body: some View {
         let spot = store.dropSpot
         let dragging = store.dragOverList
         VStack(spacing: 10) {
-            ForEach(store.areaGroups) { g in
-                VStack(spacing: 4) {
-                    if spot == DropSpot(kind: .area, area: g.id), !g.id.isEmpty { DropLine() }
-                    if let e = store.areaEditor, e.id == g.id, !g.id.isEmpty {
-                        AreaEditor(editing: e).id(e)
-                    } else if !g.id.isEmpty || !g.ids.isEmpty || (dragging && store.draggingWork != nil) {
-                        AreaBox(areaID: g.id, ids: g.ids, pageOpen: pageOpen)
+            GroupingSwitch(byPriority: $byPriority)
+            if byPriority {
+                ForEach(store.priorityGroups) { g in
+                    // Backlog shows only when it has works, or for a drop.
+                    if g.id != "p:" || !g.ids.isEmpty || (dragging && store.draggingWork != nil) {
+                        PriorityBox(groupID: g.id, ids: g.ids, pageOpen: pageOpen)
+                    }
+                }
+            } else {
+                ForEach(store.areaGroups) { g in
+                    VStack(spacing: 4) {
+                        if spot == DropSpot(kind: .area, area: g.id), !g.id.isEmpty { DropLine() }
+                        if let e = store.areaEditor, e.id == g.id, !g.id.isEmpty {
+                            AreaEditor(editing: e).id(e)
+                        } else if !g.id.isEmpty || !g.ids.isEmpty || (dragging && store.draggingWork != nil) {
+                            AreaBox(areaID: g.id, ids: g.ids, pageOpen: pageOpen)
+                        }
                     }
                 }
             }
@@ -150,6 +162,131 @@ struct AreaBox: View {
             .opacity(store.dragOverList && store.draggingWork == id ? 0.35 : 1)
             .onDrag { store.dragItem(work: id) }
             .dropFrame(.tile(id), area: areaID)
+    }
+}
+
+/// Switches the sidebar between grouping works by area and by priority.
+struct GroupingSwitch: View {
+    @Binding var byPriority: Bool
+
+    var body: some View {
+        HStack(spacing: 2) {
+            option("By area", on: !byPriority) { byPriority = false }
+            option("By priority", on: byPriority) { byPriority = true }
+        }
+        .padding(2)
+        .background(Palette.hover, in: Capsule())
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Group works")
+    }
+
+    private func option(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.ui(size: 12, weight: on ? .semibold : .regular))
+                .foregroundStyle(on ? Palette.text : Palette.muted)
+                .padding(.horizontal, 10)
+                .frame(height: 24)
+                .background(on ? Palette.sidebar : .clear, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// One priority's box when the sidebar groups by priority: Now, Next,
+/// Later, or Backlog (no priority). Its works keep the areas' order and show their
+/// area. Drop a work on it to give the work that priority.
+struct PriorityBox: View {
+    @Environment(AppStore.self) private var store
+    /// The groups that are folded, comma separated. Later starts folded.
+    @AppStorage("priorityCollapsed") private var folded = "p:later"
+    let groupID: String
+    let ids: [String]
+    let pageOpen: Bool
+
+    var body: some View {
+        let priority = Priority.of(group: groupID) ?? nil
+        let color = priority?.color ?? AreaColor.color("#8b8b90")
+        let title = priority?.title ?? "Backlog"
+        let collapsed = folded.split(separator: ",").contains(Substring(groupID))
+        let over = store.dropSpot?.kind == .work && store.dropSpot?.area == groupID
+        VStack(alignment: .leading, spacing: 2) {
+            Button { toggle(collapsed) } label: {
+                HStack(spacing: 8) {
+                    Text(title)
+                        .font(.ui(size: 13, weight: .semibold))
+                        .foregroundStyle(priority == nil ? Palette.muted : color)
+                    Text("\(ids.count)")
+                        .font(.ui(size: 12))
+                        .foregroundStyle(Palette.faint)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.down")
+                        .font(.ui(size: 10, weight: .semibold))
+                        .foregroundStyle(Palette.faint)
+                        .rotationEffect(.degrees(collapsed ? -90 : 0))
+                }
+                .padding(.horizontal, 8)
+                .frame(minHeight: 32)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(title), \(ids.count) works")
+            .dropFrame(.header, area: groupID)
+            if !collapsed {
+                ForEach(ids, id: \.self) { id in tile(id) }
+                if ids.isEmpty {
+                    Text(priority == .now ? "Drag here what you're doing now" : "Drag work here")
+                        .font(.ui(size: 12))
+                        .foregroundStyle(Palette.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                        .padding(.horizontal, 6)
+                        .padding(.bottom, 4)
+                }
+            }
+        }
+        .padding(EdgeInsets(top: 4, leading: 4, bottom: 6, trailing: 4))
+        .background(color.opacity(over ? 0.16 : 0.08), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(color.opacity(over ? 0.6 : 0.25)))
+        .dropFrame(.box, area: groupID)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+
+    private func toggle(_ collapsed: Bool) {
+        var list = folded.split(separator: ",").map(String.init).filter { $0 != groupID }
+        if !collapsed { list.append(groupID) }
+        folded = list.joined(separator: ",")
+    }
+
+    private func tile(_ id: String) -> some View {
+        let inWindow = store.isPoppedOut(id)
+        return SidebarRow(id: id, selected: !inWindow && id == store.selectedID && !pageOpen, inWindow: inWindow, byPriority: true)
+            .opacity(store.dragOverList && store.draggingWork == id ? 0.35 : 1)
+            .onDrag { store.dragItem(work: id) }
+            .dropFrame(.tile(id), area: groupID)
+    }
+}
+
+/// "Priority" in a work's right-click menu: Now, Next, Later, or Backlog.
+struct PriorityMenuItems: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+
+    var body: some View {
+        let current = store.areas.priority(of: work.id)
+        Menu("Priority") {
+            ForEach(Priority.allCases) { p in
+                Toggle(p.title, isOn: Binding(get: { current == p }, set: { _ in store.setPriority(work.id, p) }))
+            }
+            Divider()
+            Button("Backlog") { store.setPriority(work.id, nil) }
+                .disabled(current == nil)
+        }
     }
 }
 
@@ -301,7 +438,18 @@ struct SidebarDrop: DropDelegate {
                 case .newArea:
                     if let work { store.openAreaEditor(work: work) }
                 case .work:
-                    if let work { store.placeWork(work, area: s.area, before: s.before) }
+                    guard let work else { return }
+                    if let p = Priority.of(group: s.area) {
+                        // Grouped by priority: the box it's dropped on.
+                        store.setPriority(work, p)
+                        return
+                    }
+                    store.placeWork(work, area: s.area, before: s.before)
+                    // Dropped among works of another priority: it takes
+                    // theirs, so it stays where it was dropped.
+                    if let b = s.before, b != work, store.areas.priority(of: b) != store.areas.priority(of: work) {
+                        store.setPriority(work, store.areas.priority(of: b))
+                    }
                 }
             }
         }

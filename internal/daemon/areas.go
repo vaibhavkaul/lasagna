@@ -167,6 +167,26 @@ func (s *Server) PlaceWork(id string, req api.PlaceWork) (api.Areas, error) {
 	return s.areasChanged(), nil
 }
 
+// PrioritizeWork sets a work's priority: now, next, later, or empty to
+// clear it.
+func (s *Server) PrioritizeWork(id, priority string) (api.Areas, error) {
+	priority = strings.ToLower(strings.TrimSpace(priority))
+	if priority != "" && !slices.Contains(api.Priorities, priority) {
+		return api.Areas{}, badRequest("pick now, next or later")
+	}
+	works, err := s.AllWorks()
+	if err != nil {
+		return api.Areas{}, err
+	}
+	if !slices.ContainsFunc(works, func(w api.Work) bool { return w.ID == id }) {
+		return api.Areas{}, store.ErrNotFound
+	}
+	if err := s.Store.PrioritizeWork(id, priority); err != nil {
+		return api.Areas{}, err
+	}
+	return s.areasChanged(), nil
+}
+
 // placeNew puts a work just made last in the area it was made in, if that
 // area is still there.
 func (s *Server) placeNew(id, area string) {
@@ -213,6 +233,14 @@ func (s *Server) areaRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) htt
 			return
 		}
 		out, err := s.PlaceWork(r.PathValue("id"), req)
+		reply(w, http.StatusOK, out, err)
+	}))
+	mux.HandleFunc("PUT /works/{id}/priority", guard(func(w http.ResponseWriter, r *http.Request) {
+		var req api.SetPriority
+		if !decode(w, r, &req) {
+			return
+		}
+		out, err := s.PrioritizeWork(r.PathValue("id"), req.Priority)
 		reply(w, http.StatusOK, out, err)
 	}))
 }

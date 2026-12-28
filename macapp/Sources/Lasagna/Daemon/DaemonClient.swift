@@ -505,6 +505,11 @@ final class DaemonClient: @unchecked Sendable {
         try await call("PUT", work(id) + "/area", ["area": area, "before": before ?? ""])
     }
 
+    /// Sets a work's priority; nil clears it.
+    func prioritizeWork(_ id: String, _ priority: Priority?) async throws -> Areas {
+        try await call("PUT", work(id) + "/priority", ["priority": priority?.rawValue ?? ""])
+    }
+
     func setPinned(_ id: String, _ pinned: Bool) async throws -> Work {
         try await call("PATCH", work(id), ["pinned": pinned])
     }

@@ -16,11 +16,28 @@ type Area struct {
 	Collapsed bool   `json:"collapsed,omitempty"`
 }
 
-// Place is where a work is: its area (empty is Unsorted) and its position
-// in it.
+// Place is where a work is: its area (empty is Unsorted), its position
+// in it, and its priority (empty when it has none).
 type Place struct {
 	Area     string `json:"area,omitempty"`
 	Position int    `json:"position,omitempty"`
+	Priority string `json:"priority,omitempty"`
+}
+
+// Priorities a work can have, most urgent first.
+const (
+	PriorityNow   = "now"
+	PriorityNext  = "next"
+	PriorityLater = "later"
+)
+
+// Priorities is every priority, most urgent first.
+var Priorities = []string{PriorityNow, PriorityNext, PriorityLater}
+
+// SetPriority is PUT /works/{id}/priority: now, next, later, or empty to
+// clear it.
+type SetPriority struct {
+	Priority string `json:"priority"`
 }
 
 // Areas is GET /areas, and an "areas" event: the areas in order, and the
