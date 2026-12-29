@@ -14,6 +14,8 @@ struct TaskDetailPanel: View {
     @State private var editing: Int?
     @State private var note = ""
     @State private var sent: String?
+    /// Live: the agent's conversation as it works, in place of the details.
+    @State private var live = false
 
     var body: some View {
         let stage = store.boardStage(work)
@@ -30,6 +32,12 @@ struct TaskDetailPanel: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                 StageStrip(current: stage)
+                Picker("", selection: $live) {
+                    Text("Details").tag(false)
+                    Text(work.isWorking ? "Live ●" : "Live").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .help("Watch the agent work: what it reads, runs and says, as it happens")
                 if let needs = store.needs(work.id) { needsBanner(needs, stage: stage) }
                 if let sent {
                     Text(sent)
@@ -39,6 +47,13 @@ struct TaskDetailPanel: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Palette.success.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
                 }
+                if live {
+                    ChatView(work: work)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.border, lineWidth: 1))
+                        .task(id: work.id) { await store.opened(work.id) }
+                } else {
                 ScrollView {
                     HStack(alignment: .top, spacing: 20) {
                         VStack(alignment: .leading, spacing: 16) {
@@ -58,6 +73,7 @@ struct TaskDetailPanel: View {
                     .padding(.bottom, 8)
                 }
                 .scrollIndicators(.automatic)
+                }
                 footer(stage)
             }
             .padding(.horizontal, 24).padding(.vertical, 18)
