@@ -204,4 +204,12 @@ final class DecodingTests: XCTestCase {
         XCTAssertEqual(DaemonClient(config: c).request("GET", "/works/mini:w-1/chat").url?.absoluteString,
                        "http://127.0.0.1:7500/works/mini:w-1/chat")
     }
+
+    func testBoxLog() throws {
+        let json = #"{"command":"./gradlew test","started":1767000000,"running":true,"text":"> Task :test\n3 tests completed"}"#
+        let log = try JSON.decoder.decode(BoxLog.self, from: Data(json.utf8))
+        XCTAssertEqual(log.command, "./gradlew test")
+        XCTAssertEqual(log.running, true)
+        XCTAssertNil(log.exit)
+    }
 }

@@ -21,9 +21,13 @@ struct BoxRunView: View {
     @State private var log: BoxLog?
 
     var body: some View {
-        Group {
+        // Always a view, even before the first read, so the task runs.
+        VStack(alignment: .leading, spacing: 0) {
             if let log, let command = log.command {
                 if full { detail(log, command) } else { line(log, command) }
+            } else if full {
+                Text(log == nil ? "Reading…" : "Nothing has run on it yet")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.faint)
             }
         }
         .task(id: work) {
