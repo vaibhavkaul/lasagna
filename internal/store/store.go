@@ -254,6 +254,9 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("adding task hand-offs: %w", err)
 		}
 	}
+	if _, err := db.Exec(intakesSchema); err != nil {
+		return fmt.Errorf("creating the intakes table: %w", err)
+	}
 	if err := s.moveLinks(); err != nil {
 		return fmt.Errorf("moving PR and ticket links: %w", err)
 	}

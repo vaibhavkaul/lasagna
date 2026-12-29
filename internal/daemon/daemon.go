@@ -40,9 +40,11 @@ import (
 
 // Server is one node's daemon.
 type Server struct {
-	costs         cost.Reader // what each transcript's model calls cost
-	tunnels       sync.Map    // local app lease key -> *portTunnel
-	tunnelStreams sync.Map    // one-time nonce -> *tunnelStream
+	costs cost.Reader // what each transcript's model calls cost
+	// intakeClaude runs the intake agent; nil runs Claude Code.
+	intakeClaude  func(ctx context.Context, args []string, stdin []byte) ([]byte, error)
+	tunnels       sync.Map // local app lease key -> *portTunnel
+	tunnelStreams sync.Map // one-time nonce -> *tunnelStream
 	control       controlBroker
 	guardSeen     sync.Map // work ID -> launch key of the last observed native repository guard
 	activity      sync.Map // work ID -> display-only terminal activity
@@ -215,6 +217,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc, socket bo
 	s.areaRoutes(mux, guard)
 	s.stageRoutes(mux, guard)
 	s.costRoutes(mux, guard)
+	s.intakeRoutes(mux, guard)
 	s.deliveryRoutes(mux, guard)
 	s.updateRoutes(mux, guard)
 	s.machineRoutes(mux, guard)
@@ -684,7 +687,9 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	if err != nil {
 		return fail(err)
 	}
-	s.joinWorkshop(w, req.ReviewPlan)
+	if req.Workshop {
+		s.joinWorkshop(w, req.ReviewPlan)
+	}
 	if err := work.WriteClaudeMD(w); err != nil {
 		return fail(err)
 	}
@@ -2032,7 +2037,7 @@ func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	if err := wsjson.Write(ctx, c, api.Event{Type: "snapshot", Works: works, Areas: new(s.Areas()), Stages: new(s.TaskStages()), Setups: new(s.Setups())}); err != nil {
+	if err := wsjson.Write(ctx, c, api.Event{Type: "snapshot", Works: works, Areas: new(s.Areas()), Stages: new(s.TaskStages()), Setups: new(s.Setups()), Intakes: new(s.Intakes())}); err != nil {
 		return
 	}
 	for {

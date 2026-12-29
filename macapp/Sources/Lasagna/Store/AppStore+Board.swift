@@ -10,13 +10,6 @@ extension AppStore {
         if let t = try? await client.stages() { applyStages(t) }
     }
 
-    /// Opens the board once when the app starts, or is switched, in
-    /// workshop mode.
-    func showBoardIfWorkshop() {
-        guard use.isWorkshop, !boardShown, mainPage == .work, selectedID == nil else { return }
-        openBoard()
-    }
-
     /// A task's column: the stage it was given, else one worked out from
     /// what it is doing, so works from before the board still show.
     func boardStage(_ w: Work) -> BoardStage {
@@ -32,10 +25,14 @@ extension AppStore {
         return (k, t.reason ?? "")
     }
 
+    /// The works in the workshop: the ones intake let in, which have a
+    /// stage. Your own works stay off the board.
+    var workshopWorks: [Work] { works.filter { stages.of($0.id) != nil } }
+
     /// The board's columns: each stage's works, Needs you left out.
     func boardColumns() -> [BoardStage: [Work]] {
         var out: [BoardStage: [Work]] = [:]
-        for w in works where needs(w.id) == nil {
+        for w in workshopWorks where needs(w.id) == nil {
             out[boardStage(w), default: []].append(w)
         }
         return out

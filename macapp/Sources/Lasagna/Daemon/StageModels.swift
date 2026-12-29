@@ -229,3 +229,43 @@ enum CostFormat {
         return family.prefix(1).uppercased() + family.dropFirst() + (version.isEmpty ? "" : " " + version.joined(separator: "."))
     }
 }
+
+/// One thing intake wants before the workshop takes a task, and what it
+/// suggests.
+struct IntakeGap: Codable, Hashable {
+    var what: String
+    var suggestion: String?
+}
+
+/// A task's trip through intake (GET /intakes, the "intakes" event), by
+/// the work you sent.
+struct Intake: Codable, Hashable {
+    var state: String
+    var note: String?
+    var title: String?
+    var brief: String?
+    var missing: [IntakeGap]?
+    var error: String?
+    /// The work the workshop builds it in, once accepted.
+    var workshopId: String?
+    var reviewPlan: Bool?
+    var submitted: Int64?
+    var updated: Int64?
+
+    var phase: IntakePhase { IntakePhase(rawValue: state) ?? .failed }
+}
+
+enum IntakePhase: String {
+    case reviewing, returned, accepted, failed
+}
+
+struct Intakes: Codable, Hashable {
+    var intakes: [String: Intake]?
+
+    func of(_ id: String) -> Intake? { intakes?[id] }
+}
+
+struct SendToIntakeRequest: Codable {
+    var note: String?
+    var reviewPlan: Bool?
+}

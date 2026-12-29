@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
-	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/store"
 	"github.com/vaibhavkaul/lasagna/internal/work"
 )
@@ -223,12 +222,11 @@ The user asked to review this task's plan before you build. Once the plan is wri
 `
 
 // joinWorkshop puts a new work on the board at Planning and tells its
-// agent how the workshop runs, and to stop with its plan when reviewPlan,
-// when this machine is in workshop mode. It never fails the work: a board
-// that can't be written is left as is.
+// agent how the workshop runs, and to stop with its plan when reviewPlan.
+// Intake calls it for the work it makes for an accepted task. It never
+// fails the work: a board that can't be written is left as is.
 func (s *Server) joinWorkshop(w api.Work, reviewPlan bool) {
-	cfg, err := setup.Load(s.StateDir)
-	if err != nil || useMode(cfg.Use.Mode) != api.UseWorkshop || s.Store == nil {
+	if s.Store == nil {
 		return
 	}
 	note := workshopNote

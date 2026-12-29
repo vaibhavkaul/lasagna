@@ -447,6 +447,8 @@ enum SheetKind: Identifiable, Equatable {
     case move(String, String)
     /// Open on Phone, for a work or for Lasagna as a whole.
     case phone(String?)
+    /// Sending a work to the workshop, through intake.
+    case intake(String)
 
     var id: String {
         switch self {
@@ -459,6 +461,7 @@ enum SheetKind: Identifiable, Equatable {
         case .ship(let id): return "ship-" + id
         case .move(let id, let machine): return "move-" + id + "-" + machine
         case .phone(let id): return "phone-" + (id ?? "")
+        case .intake(let id): return "intake-" + id
         }
     }
 }
@@ -827,12 +830,12 @@ final class AppStore {
     /// Every task's place on the workshop board (AppStore+Board).
     var stages = TaskStages()
     var setups = Setups()
+    /// Every task sent to intake (AppStore+Intake).
+    var intakes = Intakes()
     /// What each work's agents have cost, from GET /costs; nil until read.
     var costs: Costs?
     /// The workshop's tab: Board, Projects, Setup, Capacity or Cost.
     var workshopTab = WorkshopTab.board
-    /// The board has been opened since the app started in workshop mode.
-    var boardShown = false
     /// The task open in the board's detail panel.
     var boardDetail: String?
     /// The area a new work starts in: the one last opened, by id; "" is
@@ -903,7 +906,6 @@ final class AppStore {
     @ObservationIgnored var openMainWindow: (() -> Void)?
     /// Opens the workshop board.
     func openBoard() {
-        boardShown = true
         visit(.board)
         bringForward()
     }
@@ -1174,13 +1176,12 @@ final class AppStore {
     /// Reads Workspace settings from the daemon. One from before the setting has
     /// none, and the app stays as it was.
     func loadUse() async {
-        if let u = try? await client.use() { use = u; showBoardIfWorkshop() }
+        if let u = try? await client.use() { use = u }
     }
 
     /// Changes Workspace settings; every UI on the machine follows.
     func setUse(mode: String? = nil, show: UseShow? = nil, folder: String? = nil, codeFolder: String? = nil) async throws {
         use = try await client.setUse(mode: mode, show: show, folder: folder, codeFolder: codeFolder)
-        if mode == UseInfo.workshop { openBoard() }
     }
 
     /// Changes the machine's look; every UI on it follows.
@@ -1314,12 +1315,13 @@ final class AppStore {
         if let a = ev.areas, ev.type == .areas || ev.type == .snapshot { applyAreas(a) }
         if let t = ev.stages, ev.type == .stages || ev.type == .snapshot { applyStages(t) }
         if let s = ev.setups, ev.type == .setups || ev.type == .snapshot { setups = s }
+        if let i = ev.intakes, ev.type == .intakes || ev.type == .snapshot, i != intakes { intakes = i }
         if ev.type == .pair, let id = ev.id, let p = ev.pair { applyPair(id, p) }
         if ev.type == .snapshot { Task { await loadTeammates() } }
         if ev.type == .notify, let n = ev.notice {
             notifier?.post(n, workTitle: n.work.flatMap { work($0)?.summary }, front: front, settings: settings)
         }
-        if ev.type == .use, let u = ev.use { use = u; showBoardIfWorkshop() }
+        if ev.type == .use, let u = ev.use { use = u }
         if ev.type == .voice, let v = ev.voice { voice = v }
         if ev.type == .appearance, let a = ev.appearance {
             ThemeStore.shared.apply(a)

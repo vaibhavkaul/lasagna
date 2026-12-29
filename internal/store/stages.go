@@ -131,3 +131,9 @@ func (s *Store) RepoSetups() ([]api.RepoSetup, error) {
 	}
 	return out, rows.Err()
 }
+
+// ForgetStage takes a task off the board.
+func (s *Store) ForgetStage(id string) error {
+	_, err := s.db.Exec(`DELETE FROM work_stages WHERE work_id = ?`, id)
+	return err
+}

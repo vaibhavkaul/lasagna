@@ -14,7 +14,7 @@ extension AppStore {
     func projects() -> [ProjectModel] {
         var byArea: [String: [Work]] = [:]
         for w in works {
-            byArea[areas.area(of: w.id) ?? "", default: []].append(w)
+            byArea[areas.area(of: w.id), default: []].append(w)
         }
         var out = areas.list.map { a in
             ProjectModel(id: a.id, name: a.name, color: AreaColor.color(a.color), works: byArea[a.id] ?? [])

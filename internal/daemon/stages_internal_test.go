@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
-	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/store"
 	"github.com/vaibhavkaul/lasagna/internal/work"
 )
@@ -84,8 +83,8 @@ func TestTaskStages(t *testing.T) {
 	}
 }
 
-// In workshop mode a new work joins the board at Planning and its agent is
-// told how the workshop runs; in other modes nothing changes.
+// A work intake accepts joins the board at Planning and its agent is told
+// how the workshop runs.
 func TestJoinWorkshop(t *testing.T) {
 	db, err := store.Open(filepath.Join(t.TempDir(), "lasagna.db"))
 	if err != nil {
@@ -94,13 +93,6 @@ func TestJoinWorkshop(t *testing.T) {
 	defer db.Close()
 	s := &Server{Store: db, StateDir: t.TempDir()}
 	w := api.Work{ID: "w-1", Summary: "Sample task", Folder: t.TempDir()}
-	s.joinWorkshop(w, false)
-	if _, ok := s.TaskStages().Stages["w-1"]; ok {
-		t.Fatal("a work joined the board outside workshop mode")
-	}
-	if err := setup.Save(s.StateDir, setup.Config{Use: setup.Use{Mode: api.UseWorkshop}}); err != nil {
-		t.Fatal(err)
-	}
 	s.joinWorkshop(w, true)
 	if st := s.TaskStages().Stages["w-1"]; st.Stage != api.TaskPlanning {
 		t.Fatalf("stage = %+v", st)

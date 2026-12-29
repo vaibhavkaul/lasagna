@@ -99,7 +99,7 @@ struct Sidebar: View {
             Rectangle().fill(Palette.border).frame(height: 1)
             VStack(spacing: 1) {
                 UpdateFootRow()
-                if store.use.isWorkshop {
+                if !store.use.isEveryday {
                     FootRow(symbol: "rectangle.split.3x1", title: "Board", help: "The workshop board", active: store.mainPage == .board) {
                         Text(store.needsYouCount == 0 ? "" : "Needs you \(store.needsYouCount)").foregroundStyle(NeedsKind.amber)
                     } action: { store.openBoard() }
@@ -229,6 +229,10 @@ struct WorkMenu: View {
             Menu("Get a review profile's take") { TakeMenuItems(work: work) }
             PairMenuItems(work: work)
             ReviewMenuItems(work: work)
+        }
+        if !work.isRemote && store.stages.of(work.id) == nil {
+            Divider()
+            IntakeMenuItems(work: work)
         }
         Divider()
         PriorityMenuItems(work: work)

@@ -72,7 +72,9 @@ struct WorkKind: Codable, Equatable, Hashable {
 
 extension UseInfo {
     var isEveryday: Bool { mode == Self.everyday }
-    var isWorkshop: Bool { mode == Self.workshop }
+    /// The mode as Settings shows it. Workshop was a mode before the
+    /// workshop became something you send a task to; it is Developer now.
+    var shownMode: String { mode == Self.workshop ? Self.developer : mode }
 }
 
 extension Work {

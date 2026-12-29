@@ -441,8 +441,11 @@ type CreateWork struct {
 	// Plain keeps the work dir's repos from the work's agent; unset
 	// follows Your Lasagna's Repos switch.
 	Plain *bool `json:"plain,omitempty"`
-	// ReviewPlan, in workshop mode, has the agent stop in Needs you with
-	// its plan before building.
+	// Workshop puts the work on the workshop board at Planning. Intake
+	// sets it on the work it makes for an accepted task.
+	Workshop bool `json:"workshop,omitempty"`
+	// ReviewPlan, for a workshop work, has the agent stop in Needs you
+	// with its plan before building.
 	ReviewPlan bool `json:"review_plan,omitempty"`
 }
 
@@ -532,6 +535,9 @@ type Event struct {
 	// event and the snapshot.
 	Stages *TaskStages `json:"stages,omitempty"`
 	Setups *Setups     `json:"setups,omitempty"`
+	// Intakes is every task sent to intake, on an "intakes" event and in
+	// the snapshot.
+	Intakes *Intakes `json:"intakes,omitempty"`
 	// Voice is the machine's speech-to-text setup, on a "voice" event.
 	Voice *Voice `json:"voice,omitempty"`
 }

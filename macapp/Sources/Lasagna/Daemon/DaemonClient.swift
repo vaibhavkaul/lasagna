@@ -519,6 +519,15 @@ final class DaemonClient: @unchecked Sendable {
     func setSetup(_ s: SetRepoSetupRequest) async throws -> Setups { try await call("PUT", "/setups", s) }
     func costs() async throws -> Costs { try await get("/costs") }
 
+    /// Intake: sending a task to the workshop, and taking it back.
+    func intakes() async throws -> Intakes { try await get("/intakes") }
+    func sendToIntake(_ id: String, note: String, reviewPlan: Bool) async throws -> Intakes {
+        try await call("POST", work(id) + "/intake", SendToIntakeRequest(note: note.isEmpty ? nil : note, reviewPlan: reviewPlan ? true : nil))
+    }
+    func takeBack(_ id: String) async throws -> Intakes {
+        try await JSON.decoder.decode(Intakes.self, from: send(request("DELETE", work(id) + "/intake")))
+    }
+
     /// Sets a work's priority; nil clears it.
     func prioritizeWork(_ id: String, _ priority: Priority?) async throws -> Areas {
         try await call("PUT", work(id) + "/priority", ["priority": priority?.rawValue ?? ""])

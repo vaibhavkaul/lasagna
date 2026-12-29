@@ -17,7 +17,7 @@ struct BoardPage: View {
         let columns = store.boardColumns()
         let waiting = store.needsYou()
         VStack(spacing: 0) {
-            BoardTopBar(open: store.works.count, waiting: store.needsYouCount)
+            BoardTopBar(open: store.workshopWorks.count, waiting: store.needsYouCount)
             switch store.workshopTab {
             case .setup: SetupPage()
             case .cost: CostPage()
@@ -62,8 +62,12 @@ struct BoardPage: View {
                     .fill(Palette.border)
                     .frame(width: 1)
                     .padding(.horizontal, 4)
-                NeedsRail(groups: waiting)
-                    .frame(width: 270)
+                VStack(spacing: 10) {
+                    let intake = store.atIntake()
+                    if !intake.isEmpty { IntakeRail(items: intake) }
+                    NeedsRail(groups: waiting)
+                }
+                .frame(width: 270)
             }
             .padding(14)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -96,7 +100,7 @@ struct BoardTopBar: View {
                 ForEach(WorkshopTab.allCases) { t in tab(t) }
             }
             Spacer(minLength: 8)
-            let working = store.works.filter(\.isWorking).count
+            let working = store.workshopWorks.filter(\.isWorking).count
             Text("\(open) open · \(working) working")
                 .lineLimit(1)
                 .layoutPriority(-1)
@@ -114,7 +118,7 @@ struct BoardTopBar: View {
             Button("Works") { store.select(store.works.first?.id) }
                 .buttonStyle(LasagnaButton(kind: .quiet))
                 .help("The list of works and the chat")
-            Button("+ Add work") { store.sheet = .newWork }
+            Button("+ New work") { store.sheet = .newWork }
                 .buttonStyle(LasagnaButton(kind: .primary))
         }
         .padding(.leading, 84)

@@ -12,7 +12,6 @@ struct YourLasagnaSettings: View {
     static let modes: [(id: String, symbol: String, about: String)] = [
         (UseInfo.everyday, "doc.text.magnifyingglass", "Works in areas with priorities, one chat at a time. Research, docs, tickets and answers; code tools stay out of the way."),
         (UseInfo.developer, "chevron.left.forwardslash.chevron.right", "Everything for a hands-on day: repos, code changes, pull requests, branches and the terminal. Agents work when you ask."),
-        (UseInfo.workshop, "rectangle.split.3x1", "Agents pick up work, decide, build, check it and hand you something to try. A board shows every stage; they stop only for what they can't get past."),
     ]
 
     private static let switches: [(key: WritableKeyPath<UseShow, Bool>, title: String, symbol: String, about: String)] = [
@@ -38,8 +37,8 @@ struct YourLasagnaSettings: View {
                     }
                     HStack(alignment: .top, spacing: 14) {
                         ForEach(Self.modes, id: \.id) { mode in
-                            ModePreviewCard(mode: mode.id, about: mode.about, on: use.mode == mode.id) {
-                                guard use.mode != mode.id else { return }
+                            ModePreviewCard(mode: mode.id, about: mode.about, on: use.shownMode == mode.id) {
+                                guard use.shownMode != mode.id else { return }
                                 save { try await store.setUse(mode: mode.id) }
                             }
                         }
@@ -48,7 +47,7 @@ struct YourLasagnaSettings: View {
                 }
 
                 group("New work") {
-                    if use.mode == UseInfo.developer || use.isWorkshop || use.show.repos {
+                    if use.shownMode == UseInfo.developer || use.show.repos {
                         folderRow("Code folder", path: use.codeFolder, action: chooseCodeFolder)
                         rule
                     }
@@ -306,8 +305,6 @@ struct ModePreviewCard: View {
 
     @ViewBuilder private var preview: some View {
         switch mode {
-        case UseInfo.workshop:
-            columns([("#b083f0", 2), ("#8b8b90", 3), ("#4c8dff", 4), ("#3fb950", 2), ("#39c5cf", 2)], fill: 0.27)
         case UseInfo.everyday:
             HStack(spacing: 6) {
                 sidebar(["#3a3a3e", "#f0883e55", "#3a3a3e", "#4c8dff55", "#3a3a3e", "#3a3a3e"])
