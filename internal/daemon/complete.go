@@ -94,6 +94,10 @@ func (s *Server) complete(id string, discard bool, trash []string) (_ api.Work, 
 	if err := s.Store.MarkCompleted(id, time.Now().Unix()); err != nil {
 		return w, nil, trashErr, err
 	}
+	// A workshop task that is completed is done, and no longer waits on you.
+	if _, ok := s.TaskStages().Stages[id]; ok && s.Store.SetStage(id, api.TaskDone, time.Now().Unix()) == nil {
+		s.stagesChanged()
+	}
 	s.forgetWork(id)
 	w, err = s.Store.Get(id)
 	return w, nil, trashErr, err
