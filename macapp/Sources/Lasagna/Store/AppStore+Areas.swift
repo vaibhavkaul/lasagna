@@ -19,14 +19,10 @@ extension AppStore {
         if let a = try? await client.areas() { applyAreas(a) }
     }
 
-    /// Makes an area, moving a work in when given. New work starts there
-    /// next.
+    /// Makes an area, moving a work in when given.
     func newArea(name: String, color: String, work: String?) {
         run {
-            let before = Set(self.areas.list.map(\.id))
-            let a = try await self.client.newArea(NewAreaRequest(name: name, color: color, work: work))
-            self.applyAreas(a)
-            if let made = a.list.first(where: { !before.contains($0.id) }) { self.newWorkArea = made.id }
+            self.applyAreas(try await self.client.newArea(NewAreaRequest(name: name, color: color, work: work)))
         }
     }
 

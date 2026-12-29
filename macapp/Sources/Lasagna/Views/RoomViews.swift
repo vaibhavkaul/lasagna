@@ -242,6 +242,7 @@ struct RoomPage: View {
                 }
                 BenchCueView()
                 if let p = room.project {
+                    if store.needs(p.id)?.kind == .plan || subs.contains(where: { $0.isProposed && !$0.isLinked }) { PlanGate(work: p, subtasks: subs) }
                     if subs.isEmpty {
                         Text("No plan yet. Its agent is working out which PRs it takes. They show here, and nothing is built until you agree.")
                             .font(.ui(size: 13)).foregroundStyle(Palette.muted)
@@ -252,7 +253,6 @@ struct RoomPage: View {
                             PlanLegend(subtasks: subs)
                         }
                     }
-                    if store.needs(p.id)?.kind == .plan || subs.contains(where: { $0.isProposed && !$0.isLinked }) { PlanGate(work: p, subtasks: subs) }
                 }
                 layout {
                     VStack(alignment: .leading, spacing: 16) {
@@ -293,7 +293,7 @@ struct RoomPage: View {
 }
 
 /// The plan's one stop: agree to all of it, just its first PR, or say what
-/// to change. Above it, what it will look like and the choices in it.
+/// to change. Under it, what it will look like and the choices in it.
 struct PlanGate: View {
     @Environment(AppStore.self) private var store
     let work: Work
@@ -309,6 +309,24 @@ struct PlanGate: View {
         let now = store.startsNow(subtasks)
         let choices = store.stages.of(work.id)?.decisions ?? []
         VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(proposed.count == 1 ? "1 PR proposed" : "\(proposed.count) PRs proposed")
+                        .font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
+                    Text(startLine(now, proposed)).font(.ui(size: 12.5)).foregroundStyle(Palette.text2).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                if !changing {
+                    Button("Change something…") { changing = true }.buttonStyle(LasagnaButton(kind: .quiet))
+                    if proposed.count > 1, let first = now.first {
+                        Button("Only \(first.key), then show me") { agree([first.key]) }.buttonStyle(LasagnaButton()).disabled(busy)
+                    }
+                    Button(busy ? "Starting…" : "Agree and start") { agree([]) }.buttonStyle(LasagnaButton(kind: .primary))
+                        .disabled(busy || proposed.isEmpty)
+                }
+            }
+            if changing { SendBackField(work: work, opening: "Change the plan: ", stage: .planning) { changing = false } }
+            if let error { ErrorText(error) }
             if hasSketch || !choices.isEmpty {
                 HStack(alignment: .top, spacing: 20) {
                     if hasSketch { Demo(work: work).frame(maxWidth: 520).frame(height: 300) }
@@ -332,24 +350,6 @@ struct PlanGate: View {
                     }
                 }
             }
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(proposed.count == 1 ? "1 PR proposed" : "\(proposed.count) PRs proposed")
-                        .font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
-                    Text(startLine(now, proposed)).font(.ui(size: 12.5)).foregroundStyle(Palette.text2).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-                if !changing {
-                    Button("Change something…") { changing = true }.buttonStyle(LasagnaButton(kind: .quiet))
-                    if proposed.count > 1, let first = now.first {
-                        Button("Only \(first.key), then show me") { agree([first.key]) }.buttonStyle(LasagnaButton()).disabled(busy)
-                    }
-                    Button(busy ? "Starting…" : "Agree and start") { agree([]) }.buttonStyle(LasagnaButton(kind: .primary))
-                        .disabled(busy || proposed.isEmpty)
-                }
-            }
-            if changing { SendBackField(work: work, opening: "Change the plan: ", stage: .planning) { changing = false } }
-            if let error { ErrorText(error) }
         }
         .padding(16)
         .surface(NeedsKind.amber.opacity(0.08), radius: 10, stroke: NeedsKind.amber.opacity(0.5))

@@ -13,7 +13,7 @@ import { Machines, Settings, Welcome, onVoiceEvent } from './settings';
 import { WorkflowsSheet, WorkflowCard } from './workflows';
 import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, takeBlocker, Avatar, possessive, profileOf, profilesOf } from './teammates';
 import * as Look from './theme';
-import { AreaList, areaMenuItems, newWorkArea, noteOpened, openAreaEditor, setAreas } from './areas';
+import { AreaList, areaMenuItems, openAreaEditor, setAreas } from './areas';
 import * as Use from './use';
 import { workFromHash, workFromLocation, workHash, keepDestination, settingsFromLocation } from './route';
 import { ApprovalBar, ApprovalCard, ApproveBadge, MovingCard } from './approvals';
@@ -2827,7 +2827,6 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
           plan_mode: claude && planMode || undefined,
           pair: claude && !node && pair ? pair : undefined,
           build_box: m ? boxRef(m) : undefined,
-          area: newWorkArea(),
         } });
         made.current = w.id;
       }
@@ -3645,8 +3644,6 @@ function Main({ onLogout }: { onLogout: () => void }) {
     api(wpath(w.id) + '/diff').then(setDiff).catch(() => setDiff(null));
   }, [w?.id, w?.status]);
 
-  // New work starts in the area of the work last opened.
-  useEffect(() => { if (sel) noteOpened(sel); }, [sel]);
   const pick = (id: string) => {
     // A phone going from the list to a work leaves a history entry for the
     // list, so back returns to it.

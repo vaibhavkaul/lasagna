@@ -195,11 +195,24 @@ func (s *Server) PrioritizeWork(id, priority string) (api.Areas, error) {
 }
 
 // placeNew puts a work just made last in the area it was made in, if that
-// area is still there.
-func (s *Server) placeNew(id, area string) {
-	if area != "" && id != "" {
-		_, _ = s.PlaceWork(id, api.PlaceWork{Area: area})
+// area is still there, and gives it the priority it was made with.
+func (s *Server) placeNew(id string, req api.CreateWork) {
+	if id == "" {
+		return
 	}
+	if req.Area != "" {
+		_, _ = s.PlaceWork(id, api.PlaceWork{Area: req.Area})
+	}
+	if req.Priority != "" {
+		_, _ = s.PrioritizeWork(id, req.Priority)
+	}
+}
+
+// placeLike starts a task made from another in that one's area and at its
+// priority.
+func (s *Server) placeLike(id, parent string) {
+	p := s.Areas().Places[parent]
+	s.placeNew(id, api.CreateWork{Area: p.Area, Priority: p.Priority})
 }
 
 func (s *Server) areaRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http.HandlerFunc) {

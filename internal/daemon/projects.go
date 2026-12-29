@@ -167,14 +167,14 @@ func (s *Server) startSubtask(parent api.Work, project api.Project, t api.Subtas
 	}
 	_ = s.Store.SetSubtaskNote(parent.ID, t.Key, note)
 	child, err := s.CreateWork(api.CreateWork{Summary: t.Title, ParentID: parent.ID,
-		Handoff: s.subtaskHandoff(parent, project, t, brief), Area: s.Areas().Places[parent.ID].Area,
-		Workshop: true, Queue: len(waiting) > 0})
+		Handoff: s.subtaskHandoff(parent, project, t, brief), Workshop: true, Queue: len(waiting) > 0})
 	if err != nil {
 		_ = s.Store.SetSubtaskNote(parent.ID, t.Key, "Couldn't start: "+err.Error())
 		s.projectsChanged()
 		return err
 	}
 	_ = s.Store.SetSubtaskWork(parent.ID, t.Key, child.ID)
+	s.placeLike(child.ID, parent.ID)
 	if len(waiting) > 0 && s.Store.SetStage(child.ID, api.TaskQueued, time.Now().Unix()) == nil {
 		s.stagesChanged()
 	}

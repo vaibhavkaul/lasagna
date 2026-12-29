@@ -86,7 +86,9 @@ extension AppStore {
                 brief += "\n\nYou are building version \(n) of \(versions). Other agents build the others now, and the user picks by looking. Take a clearly different approach from the obvious one"
                     + (n == 1 ? " only where it helps: yours is the straightforward version." : ", and say in one line what makes yours different.")
             }
-            let w = try await client.create(CreateWork(summary: versions > 1 ? "\(short) (version \(n))" : short, area: area.isEmpty ? nil : area, handoff: brief, workshop: true, project: project ? true : nil))
+            var req = CreateWork(summary: versions > 1 ? "\(short) (version \(n))" : short, area: area.isEmpty ? nil : area, handoff: brief, workshop: true, project: project ? true : nil)
+            req.place(byPriority: UserDefaults.standard.bool(forKey: "sidebarByPriority"))
+            let w = try await client.create(req)
             WorkDisplayModes.shared.begin(w.id)
             mutate { $0.applyAnswer(w) }
         }

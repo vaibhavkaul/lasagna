@@ -164,11 +164,11 @@ func (s *Server) forward(w http.ResponseWriter, ctx context.Context, n api.Node,
 			var wk api.Work
 			if json.Unmarshal(out, &wk) == nil && wk.ID != "" {
 				s.keepNodeWork(n, wk)
-				// A work made there starts in the area it was made in,
-				// which only this machine knows.
+				// A work made there starts in the area and at the priority
+				// it was made with, which only this machine knows.
 				var made api.CreateWork
-				if req.Method == http.MethodPost && req.Path == "/works" && json.Unmarshal(req.Body, &made) == nil && made.Area != "" {
-					s.placeNew(wk.ID, made.Area)
+				if req.Method == http.MethodPost && req.Path == "/works" && json.Unmarshal(req.Body, &made) == nil {
+					s.placeNew(wk.ID, made)
 				}
 			}
 		}

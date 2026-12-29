@@ -130,10 +130,11 @@ func (s *Server) runIntake(w api.Work, in api.Intake) {
 		handoff := "The workshop's intake agent accepted that work and wrote this brief from its summary, chat, tickets and repos. " +
 			"You are a fresh agent: the developer keeps working there with their own agent. Build from the brief.\n\n" + in.Brief
 		child, err := s.CreateWork(api.CreateWork{Summary: in.Title, ParentID: w.ID, Handoff: handoff,
-			Area: s.Areas().Places[w.ID].Area, Workshop: true, ReviewPlan: in.ReviewPlan, Project: ans.Project})
+			Workshop: true, ReviewPlan: in.ReviewPlan, Project: ans.Project})
 		if err != nil {
 			in.State, in.Error = api.IntakeFailed, "accepted, but the workshop task couldn't start: "+err.Error()
 		} else {
+			s.placeLike(child.ID, w.ID)
 			in.State, in.WorkshopID = api.IntakeAccepted, child.ID
 		}
 	}

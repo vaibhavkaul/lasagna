@@ -50,11 +50,6 @@ export function areaOf(a: Areas, id: string): string {
   return a.areas.some((ar) => ar.id === x) ? x : '';
 }
 
-// The area new work starts in: the one last opened.
-let newArea = '';
-export const noteOpened = (id: string) => { newArea = areaOf(areasNow.get(), id); };
-export const newWorkArea = () => (areasNow.get().areas.some((a) => a.id === newArea) ? newArea : undefined);
-
 // The first colour no area uses yet.
 export function nextColor(areas: Area[]): string {
   const used = areas.map((a) => a.color);
@@ -76,15 +71,7 @@ const call = (path: string, method: string, body?: any) => api(path, { method, b
 export const placeWork = (id: string, area: string, before?: string) => call(wpath(id) + '/area', 'PUT', { area, before: before || '' });
 const editArea = (id: string, body: any) => call('/areas/' + encodeURIComponent(id), 'PATCH', body);
 const deleteArea = (id: string) => call('/areas/' + encodeURIComponent(id), 'DELETE');
-async function newAreaFor(name: string, color: string, work?: string) {
-  const before = areasNow.get().areas.map((a) => a.id);
-  try {
-    const a = await api('/areas', { method: 'POST', body: { name, color, work } });
-    setAreas(a);
-    const made = (a.areas || []).find((x: Area) => !before.includes(x.id));
-    if (made) newArea = made.id;
-  } catch (e) { fail(e); }
-}
+const newAreaFor = (name: string, color: string, work?: string) => call('/areas', 'POST', { name, color, work });
 function moveArea(id: string, before: string) {
   const ids = areasNow.get().areas.map((a) => a.id).filter((x) => x !== id);
   const i = before ? ids.indexOf(before) : -1;
@@ -186,7 +173,7 @@ export function AreaList({ works, waiting, row }: { works: Work[]; waiting: (w: 
                 return row(w, dnd, cls);
               })}
               {!shut && ar && !g.works.length && (
-                <button class="area-empty" onClick={() => { newArea = ar.id; }}>Drag a task here, or start a new task while this area is open</button>
+                <div class="area-empty">Drag a task here</div>
               )}
               {!shut && same(spot, last) && <div class="drop-line end" />}
             </section>

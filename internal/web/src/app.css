@@ -207,7 +207,7 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
 .area-chev { color: var(--faint); flex: none; transition: transform .12s ease; }
 .area-chev.shut { transform: rotate(-90deg); }
 .area-more { width: 32px; height: 32px; font-size: 10px; letter-spacing: 1px; }
-.area-empty { margin: 0 6px 4px; padding: 12px; border: 1px dashed color-mix(in srgb, var(--ac) 25%, transparent); border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.area-empty { margin: 0 6px 4px; padding: 12px; border: 1px dashed color-mix(in srgb, var(--ac) 25%, transparent); border-radius: 8px; color: var(--muted); font-size: 12px; }
 .drop-line { height: 2px; border-radius: 2px; background: #4c8dff; }
 .drop-line.end { margin: 0 10px 2px; }
 .area-new-drop { display: flex; align-items: center; justify-content: center; min-height: 44px; border-radius: 12px; border: 1px dashed #4c8dff; color: var(--text2); font-size: 13px; }

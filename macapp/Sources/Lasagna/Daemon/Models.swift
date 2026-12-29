@@ -847,6 +847,14 @@ struct CreateWork: Codable, Equatable {
     var workshop: Bool?
     /// Gives it a room of its own: it proposes PRs before any is built.
     var project: Bool?
+    /// The priority it starts at; nil is the Backlog.
+    var priority: String?
+
+    /// Puts it where new work goes in the sidebar's view: Now by priority,
+    /// Unsorted by area.
+    mutating func place(byPriority: Bool) {
+        if byPriority, priority == nil { priority = Priority.now.rawValue }
+    }
 }
 
 /// Where a work's heavy commands run: a cloud machine at a provider. An
