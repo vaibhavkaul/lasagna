@@ -59,7 +59,7 @@ func (s *Server) RemoveServer(id, key string) ([]api.WorkServer, error) {
 		return nil, err
 	}
 	if !ok {
-		return nil, badRequestf("this work has no server %q", key)
+		return nil, badRequestf("this task has no server %q", key)
 	}
 	return s.Servers(id)
 }

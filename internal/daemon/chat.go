@@ -798,7 +798,7 @@ var sendNowHint = regexp.MustCompile(`(?i)queued\s*·\s*ctrl\+x ctrl\+s to send 
 func (s *Server) sendNowHandler(rw http.ResponseWriter, r *http.Request) {
 	w, err := s.Store.Get(r.PathValue("id"))
 	if err != nil {
-		http.Error(rw, "no such work", http.StatusNotFound)
+		http.Error(rw, "no such task", http.StatusNotFound)
 		return
 	}
 	if w.Agent != "" && w.Agent != "claude" {

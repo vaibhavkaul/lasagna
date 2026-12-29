@@ -15,7 +15,7 @@ import (
 )
 
 // ErrUnsaved is Complete refusing a work that holds work no remote has.
-var ErrUnsaved = errors.New("the work holds changes that aren't saved anywhere else")
+var ErrUnsaved = errors.New("the task holds changes that aren't saved anywhere else")
 
 // Unsaved lists what completing a work would lose, per repo.
 func (s *Server) Unsaved(id string) ([]api.Unsaved, error) {

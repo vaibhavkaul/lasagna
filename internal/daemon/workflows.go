@@ -446,11 +446,11 @@ func describe(a api.WorkflowAction, v workflows.Values) string {
 	case api.ActionMoveTicket:
 		return "Move " + orThe(v.Ticket, "the ticket") + " to " + a.Status
 	case api.ActionPin:
-		return "Pin the work"
+		return "Pin the task"
 	case api.ActionUnpin:
-		return "Unpin the work"
+		return "Unpin the task"
 	case api.ActionComplete:
-		return "Mark the work complete"
+		return "Mark the task complete"
 	case api.ActionBuildBox:
 		return "Switch the build box to " + a.Box
 	}
@@ -599,7 +599,7 @@ func (s *Server) execute(run api.WorkflowRun, r api.Workflow, ev workflows.Event
 	for _, a := range r.Actions {
 		w, err := s.Store.Get(run.Work)
 		if err != nil {
-			run.State, run.Error = api.RunFailed, "the work is gone"
+			run.State, run.Error = api.RunFailed, "the task is gone"
 			break
 		}
 		did, err := s.act(w, a, ev, r, run.ID)
@@ -645,7 +645,7 @@ func (s *Server) act(w api.Work, a api.WorkflowAction, ev workflows.Event, r api
 		return strings.Join(dids, "; "), nil
 	case api.ActionRequestReviewer:
 		if v.PRURL == "" {
-			return "", errors.New("the work has no open pull request")
+			return "", errors.New("the task has no open pull request")
 		}
 		if err := links.RequestReviewer(v.PRURL, a.Reviewer); err != nil {
 			return "", err
@@ -657,7 +657,7 @@ func (s *Server) act(w api.Work, a api.WorkflowAction, ev workflows.Event, r api
 		return fmt.Sprintf("Notified you: %q", text), nil
 	case api.ActionMoveTicket:
 		if v.Ticket == "" {
-			return "", errors.New("the work has no ticket")
+			return "", errors.New("the task has no ticket")
 		}
 		if s.config().JiraVia() != setup.JiraACLI {
 			// Only the agent reaches Jira here, through its connector.
@@ -674,9 +674,9 @@ func (s *Server) act(w api.Work, a api.WorkflowAction, ev workflows.Event, r api
 			return "", err
 		}
 		if a.Kind == api.ActionPin {
-			return "Pinned the work", nil
+			return "Pinned the task", nil
 		}
-		return "Unpinned the work", nil
+		return "Unpinned the task", nil
 	case api.ActionComplete:
 		_, unsaved, err := s.Complete(w.ID, false)
 		if errors.Is(err, ErrUnsaved) {
@@ -689,7 +689,7 @@ func (s *Server) act(w api.Work, a api.WorkflowAction, ev workflows.Event, r api
 		if err != nil {
 			return "", err
 		}
-		return "Marked the work complete", nil
+		return "Marked the task complete", nil
 	case api.ActionBuildBox:
 		if strings.EqualFold(a.Box, api.ThisMac) {
 			if _, err := s.SetBuildBox(w.ID, nil); err != nil {

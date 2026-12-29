@@ -309,7 +309,7 @@ func workRepo(w api.Work, name string) (api.WorkRepo, error) {
 			return r, nil
 		}
 	}
-	return api.WorkRepo{}, badRequestf("this work has no worktree of %q: its first edit there makes one", name)
+	return api.WorkRepo{}, badRequestf("this task has no worktree of %q: its first edit there makes one", name)
 }
 
 // pushAndOpen commits the uncommitted files (when the request commits),

@@ -271,7 +271,7 @@ func (s *Server) waitTurn(id string, kick chan struct{}, until time.Time) (api.W
 	for {
 		w, err := s.Store.Get(id)
 		if errors.Is(err, store.ErrNotFound) {
-			return w, "the work is gone", nil
+			return w, "the task is gone", nil
 		}
 		if err != nil {
 			return w, "", err

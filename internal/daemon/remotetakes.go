@@ -26,7 +26,7 @@ import (
 
 // oldTakesNode is what a node from before teammates' takes answers.
 func oldTakesNode(name string) error {
-	return badRequestf("Update %s to use review profiles' takes on its works", name)
+	return badRequestf("Update %s to use review profiles' takes on its tasks", name)
 }
 
 // takesNode is the joined machine a remote work is on, when it is

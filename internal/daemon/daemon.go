@@ -551,11 +551,11 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 		summary = work.BlankSummary
 	}
 	if summary == "" {
-		return api.Work{}, badRequest("a work needs a summary")
+		return api.Work{}, badRequest("a task needs a summary")
 	}
 	if req.ParentID != "" {
 		if _, err := s.Store.Get(req.ParentID); err != nil {
-			return api.Work{}, fmt.Errorf("parent work %s: %w", req.ParentID, err)
+			return api.Work{}, fmt.Errorf("parent task %s: %w", req.ParentID, err)
 		}
 	}
 	agentID, err := s.chooseAgent(req, cfg.DefaultAgent)
@@ -828,12 +828,12 @@ func (s *Server) resume(id string, fresh bool, mode string) (api.Work, error) {
 		return w, err
 	}
 	if w.Status != api.StatusEnded {
-		return w, badRequestf("work %s is %s, not ended", id, w.Status)
+		return w, badRequestf("task %s is %s, not ended", id, w.Status)
 	}
 	native := terminalAgent(w.Agent)
 	if native {
 		if !fresh && w.AgentSessionID == "" {
-			return w, conflict("No conversation ID was reported. Start a new conversation in this work to continue.")
+			return w, conflict("No conversation ID was reported. Start a new conversation in this task to continue.")
 		}
 		if _, err := agentPath(w.Agent); err != nil {
 			return w, err
@@ -934,7 +934,7 @@ func (s *Server) CreateWork(req api.CreateWork) (api.Work, error) {
 			}
 		}
 		if !found {
-			return api.Work{}, badRequestf("work %s has no attachment %q", parent.ID, name)
+			return api.Work{}, badRequestf("task %s has no attachment %q", parent.ID, name)
 		}
 	}
 	start := false
@@ -1082,7 +1082,7 @@ func (s *Server) SetSummary(id, summary string) (api.Work, error) {
 	defer s.changing.Unlock()
 	summary = strings.TrimSpace(summary)
 	if summary == "" {
-		return api.Work{}, badRequest("a work needs a summary")
+		return api.Work{}, badRequest("a task needs a summary")
 	}
 	if err := s.Store.SetSummary(id, summary); err != nil {
 		return api.Work{}, err
@@ -1683,7 +1683,7 @@ func (s *Server) getHandler(w http.ResponseWriter, r *http.Request) {
 	if id := r.PathValue("id"); isRemote(id) {
 		wk, ok := s.remoteWork(r.Context(), id)
 		if !ok {
-			http.Error(w, "no such work", http.StatusNotFound)
+			http.Error(w, "no such task", http.StatusNotFound)
 			return
 		}
 		writeJSON(w, http.StatusOK, wk)
@@ -1836,7 +1836,7 @@ func (s *Server) attachmentFileHandler(w http.ResponseWriter, r *http.Request) {
 // work's folder. A path that leads outside the folder, by .. or a link,
 // is refused.
 func attachmentFile(folder string, a api.Attachment) (string, error) {
-	errOutside := badRequestf("attachment %d isn't in the work's folder", a.N)
+	errOutside := badRequestf("attachment %d isn't in the task's folder", a.N)
 	if a.Path == "" || filepath.IsAbs(a.Path) {
 		return "", errOutside
 	}

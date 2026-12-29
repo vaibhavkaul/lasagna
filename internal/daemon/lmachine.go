@@ -1039,7 +1039,7 @@ func (s *Server) machineSleepNowHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if s.machineBusy(rec.Machine.Name) && r.URL.Query().Get("force") != "1" {
-		http.Error(w, rec.Machine.Name+" has a work running or waiting on you", http.StatusConflict)
+		http.Error(w, rec.Machine.Name+" has a task running or waiting on you", http.StatusConflict)
 		return
 	}
 	err = s.SleepMachine(id)

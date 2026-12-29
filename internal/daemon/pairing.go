@@ -144,8 +144,8 @@ func (p *pairState) watchLocked(id string) *pairWatch {
 
 // Errors pairing answers with.
 var (
-	errPairHere = badRequest("pairing runs on this Mac only for now: a joined machine's works can't have a pair yet")
-	errNoPair   = badRequest("no review profile is pairing on this work, so there's none to ask; the user can pick one with Pair with in the work's menu")
+	errPairHere = badRequest("pairing runs on this Mac only for now: a joined machine's tasks can't have a pair yet")
+	errNoPair   = badRequest("no review profile is pairing on this task, so there's none to ask; the user can pick one with Pair with in the task's menu")
 )
 
 // pairDecorate puts the work's pair on it, for the sidebar and the menus.
@@ -177,7 +177,7 @@ func (s *Server) pairable(id string) (api.Work, error) {
 		return w, err
 	}
 	if w.Status == api.StatusCompleted {
-		return w, badRequest("that work is completed")
+		return w, badRequest("that task is completed")
 	}
 	return w, nil
 }

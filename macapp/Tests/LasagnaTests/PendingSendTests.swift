@@ -47,7 +47,7 @@ private final class StubDaemon: URLProtocol {
         } else {
             if request.url?.path.hasSuffix("/send") == true { Self.onSend?(request) }
             let status = Self.status
-            response = (status, Self.sendBody ?? (status >= 300 ? "this work has no running agent" : nil))
+            response = (status, Self.sendBody ?? (status >= 300 ? "this task has no running agent" : nil))
         }
         let (code, body) = response
         let resp = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: headers)!
@@ -117,7 +117,7 @@ final class PendingSendTests: XCTestCase {
         let s = store(status: 409)
         s.send("Run the billing tests", to: "a")
         wait("failed") { s.slot("a").outbox.first?.error != nil }
-        XCTAssertEqual(s.slot("a").outbox.first?.error, "this work has no running agent")
+        XCTAssertEqual(s.slot("a").outbox.first?.error, "this task has no running agent")
 
         StubDaemon.status = 204
         let m = s.slot("a").outbox[0].id
@@ -158,7 +158,7 @@ final class PendingSendTests: XCTestCase {
         let draft = " Run the test\n"
         s.sendNative(draft, to: work)
         XCTAssertEqual(s.slot(work.id).outbox.map(\.text), ["Run the test"])
-        wait("native draft send failed") { s.slot(work.id).nativeSend == .failed("this work has no running agent") }
+        wait("native draft send failed") { s.slot(work.id).nativeSend == .failed("this task has no running agent") }
         XCTAssertTrue(s.slot(work.id).outbox.isEmpty)
         XCTAssertEqual(s.drafts.text(work.id), draft)
 
@@ -436,7 +436,7 @@ final class PendingSendTests: XCTestCase {
         let slot = s.slot(work.id)
         s.selectedID = work.id
         s.sendNative("/model", to: work)
-        wait("command rejected") { slot.nativeSend == .failed("this work has no running agent") }
+        wait("command rejected") { slot.nativeSend == .failed("this task has no running agent") }
         XCTAssertEqual(s.drafts.text(work.id), "/model")
         XCTAssertFalse(s.main.showsTerminal(for: work))
 

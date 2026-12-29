@@ -24,8 +24,8 @@ func controlForbidden(message string) error {
 }
 
 var (
-	errControlClosed  = controlForbidden("Enable agent control in this work's local Mac preview first.")
-	errControlSession = controlForbidden("Agent control requires this work's current local agent session.")
+	errControlClosed  = controlForbidden("Enable agent control in this task's local Mac preview first.")
+	errControlSession = controlForbidden("Agent control requires this task's current local agent session.")
 	errControlTimeout = controlForbidden("The preview step timed out. Re-enable agent control to continue.")
 )
 

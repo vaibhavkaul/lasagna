@@ -17,7 +17,7 @@ import (
 )
 
 // ErrNotFound means no work has that id.
-var ErrNotFound = errors.New("no such work")
+var ErrNotFound = errors.New("no such task")
 
 // Store is the node's database.
 type Store struct{ db *sql.DB }

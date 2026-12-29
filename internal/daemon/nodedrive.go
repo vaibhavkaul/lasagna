@@ -618,7 +618,7 @@ func (t *terms) serve(method string, body json.RawMessage) error {
 func (t *terms) open(m api.TermMsg) error {
 	wk, err := t.s.Store.Get(m.ID)
 	if err != nil {
-		return errors.New("no such work")
+		return errors.New("no such task")
 	}
 	v, err := t.s.paneView(wk)
 	if err != nil {

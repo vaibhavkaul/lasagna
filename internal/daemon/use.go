@@ -390,7 +390,7 @@ func checkAgentSupportDir(dir string, files []string) error {
 }
 
 func privateScratchFile(path string) error {
-	return badRequestf("move or remove the private scratch item at %s before completing this work", path)
+	return badRequestf("move or remove the private scratch item at %s before completing this task", path)
 }
 
 // userFile is one of a work's files the user may keep: where it is,
@@ -526,7 +526,7 @@ func (s *Server) keepFiles(w *api.Work, trash []string) (trashErr, err error) {
 		}
 	}
 	for name := range picked {
-		errs = append(errs, fmt.Errorf("%q is not one of the work's files", name))
+		errs = append(errs, fmt.Errorf("%q is not one of the task's files", name))
 	}
 	if w.Output != "" && w.Output != w.Folder {
 		_ = os.Remove(w.Output) // only if empty

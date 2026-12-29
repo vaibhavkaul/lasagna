@@ -52,7 +52,7 @@ func (s *Server) nativeModels(id string, change *modelSelection) (nativeModels, 
 	}
 	a, ok := nativeAdapters[w.Agent]
 	if !ok || w.Status != api.StatusRunning {
-		return result, conflict("This work has no running agent with a model menu.")
+		return result, conflict("This task has no running agent with a model menu.")
 	}
 	if change != nil && *change.Session != w.AgentSessionID {
 		return result, conflict("The conversation changed. Reopen Chat before choosing a model.")

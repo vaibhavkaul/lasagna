@@ -128,7 +128,7 @@ func (s *Server) runIntake(w api.Work, in api.Intake) {
 		child, err := s.CreateWork(api.CreateWork{Summary: in.Title, ParentID: w.ID, Handoff: handoff,
 			Area: s.Areas().Places[w.ID].Area, Workshop: true, ReviewPlan: in.ReviewPlan})
 		if err != nil {
-			in.State, in.Error = api.IntakeFailed, "accepted, but the workshop work couldn't start: "+err.Error()
+			in.State, in.Error = api.IntakeFailed, "accepted, but the workshop task couldn't start: "+err.Error()
 		} else {
 			in.State, in.WorkshopID = api.IntakeAccepted, child.ID
 		}

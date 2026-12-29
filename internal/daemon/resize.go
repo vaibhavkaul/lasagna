@@ -166,14 +166,14 @@ func (s *Server) resize(p cloud.Provider, provider string, old cloud.Machine, ne
 	idle := time.Now().Add(resizeIdleWait)
 	for s.boxBusy(old.ID) > 0 {
 		if time.Now().After(idle) {
-			fail("commands kept running on this box, so its works weren't moved")
+			fail("commands kept running on this box, so its tasks weren't moved")
 			return
 		}
 		time.Sleep(pollEvery)
 	}
 	ids, err := s.Store.BuildBoxWorks(old.ID)
 	if err != nil {
-		fail("listing its works: " + err.Error())
+		fail("listing its tasks: " + err.Error())
 		return
 	}
 	var moved []api.Work
@@ -189,7 +189,7 @@ func (s *Server) resize(p cloud.Provider, provider string, old cloud.Machine, ne
 			for _, back := range moved {
 				_, _ = s.SetBuildBox(back.ID, back.BuildBox)
 			}
-			fail(fmt.Sprintf("moving work %s: %v", id, err))
+			fail(fmt.Sprintf("moving task %s: %v", id, err))
 			return
 		}
 		w.BuildBox = &was
@@ -204,7 +204,7 @@ func (s *Server) resize(p cloud.Provider, provider string, old cloud.Machine, ne
 	s.saveBox(old.ID, rec)
 	s.settle(p, old.ID, "delete")
 	if rec, ok := s.boxRecord(old.ID); ok && rec.ActionError != "" {
-		msg := fmt.Sprintf("the works moved to %s, but deleting this box failed: %s", newName, rec.ActionError)
+		msg := fmt.Sprintf("the tasks moved to %s, but deleting this box failed: %s", newName, rec.ActionError)
 		update(func(r *api.BoxResize) { r.State, r.Error = api.ResizeFailed, msg })
 	}
 }

@@ -202,7 +202,7 @@ func TestTakeFromSeveralTeammates(t *testing.T) {
 	if p := Validate(rule(), h); len(p) != 1 {
 		t.Fatalf("no teammate: %v", p)
 	}
-	if got := RuleLine(ok); got != "When Before a PR is opened in any work → Get a take from dortiz's and pshah's profiles → fix, then open" {
+	if got := RuleLine(ok); got != "When Before a PR is opened in any task → Get a take from dortiz's and pshah's profiles → fix, then open" {
 		t.Fatalf("line = %q", got)
 	}
 }

@@ -728,7 +728,7 @@ func (s *Server) cloudBox(p cloud.Provider, m cloud.Machine, provider string) ap
 		r := *rec.Resize
 		if r.State != api.ResizeFailed && !s.resizing(m.ID) {
 			// The daemon restarted while it ran.
-			r.State, r.Error = api.ResizeFailed, "Lasagna restarted during the resize; this box and its works are as they were"
+			r.State, r.Error = api.ResizeFailed, "Lasagna restarted during the resize; this box and its tasks are as they were"
 		}
 		box.Resize = &r
 	}

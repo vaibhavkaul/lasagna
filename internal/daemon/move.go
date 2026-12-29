@@ -309,13 +309,13 @@ func (s *Server) reclaimBranch(r api.MoveRepo) error {
 			}
 			out, err := exec.Command("git", "-C", wr.Worktree, "status", "--porcelain").Output()
 			if err != nil {
-				return badRequestf("%s, the copy of work %s left here when it moved away, can't be read by git (%v); fix or remove it first", wr.Worktree, w.ID, err)
+				return badRequestf("%s, the copy of task %s left here when it moved away, can't be read by git (%v); fix or remove it first", wr.Worktree, w.ID, err)
 			}
 			if strings.TrimSpace(string(out)) != "" {
-				return badRequestf("%s, the copy of work %s left here when it moved away, has changes on %s; commit or remove them first", wr.Worktree, w.ID, r.Branch)
+				return badRequestf("%s, the copy of task %s left here when it moved away, has changes on %s; commit or remove them first", wr.Worktree, w.ID, r.Branch)
 			}
 			if out, err := exec.Command("git", "-C", wr.Path, "worktree", "remove", wr.Worktree).CombinedOutput(); err != nil {
-				return fmt.Errorf("removing %s, the old copy of this work: %s", wr.Worktree, strings.TrimSpace(string(out)))
+				return fmt.Errorf("removing %s, the old copy of this task: %s", wr.Worktree, strings.TrimSpace(string(out)))
 			}
 		}
 	}
@@ -426,7 +426,7 @@ func (s *Server) worktreeBlocker(repo worktree.Repo, wt string) string {
 			}
 			for _, wr := range w.Repos {
 				if wr.Worktree != "" && samePath(wr.Worktree, wt) {
-					return fmt.Sprintf("work %s (%s) is using it in %s; complete that work first", w.ID, w.Summary, wt)
+					return fmt.Sprintf("task %s (%s) is using it in %s; complete that task first", w.ID, w.Summary, wt)
 				}
 			}
 		}
@@ -560,7 +560,7 @@ func (s *Server) moveSideFor(name string) (moveSide, error) {
 	}
 	n = s.withLive(n)
 	if !n.HasFeature(api.FeatureMove) {
-		return moveSide{}, badRequestf("%s runs an older Lasagna that can't move works; update it first", name)
+		return moveSide{}, badRequestf("%s runs an older Lasagna that can't move tasks; update it first", name)
 	}
 	return moveSide{node: &n, name: n.Name}, nil
 }
@@ -572,7 +572,7 @@ func (s *Server) moveCall(side moveSide, method string, body, out any) error {
 	raw, err := s.Call(ctx, side.node.ID, method, body)
 	if err != nil {
 		if strings.Contains(err.Error(), "unknown method") {
-			return badRequestf("%s runs an older Lasagna that can't move works; update it first", side.name)
+			return badRequestf("%s runs an older Lasagna that can't move tasks; update it first", side.name)
 		}
 		return err
 	}

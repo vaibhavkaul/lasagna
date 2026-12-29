@@ -500,7 +500,7 @@ func (s *Server) nativeSend(w api.Work, req Send) (string, error) {
 	if command {
 		switch strings.ToLower(strings.Fields(req.Text)[0]) {
 		case "/new", "/resume", "/fork", "/clear", "/quit", "/exit":
-			return "", badRequest("Start a new work or resume the conversation in Lasagna to keep Chat linked.")
+			return "", badRequest("Start a new task or resume the conversation in Lasagna to keep Chat linked.")
 		}
 	}
 	if command && strings.Contains(strings.TrimSpace(req.Text), "\n") {
