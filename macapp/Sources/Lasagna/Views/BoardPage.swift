@@ -191,7 +191,7 @@ struct BoardColumn: View {
                         let blocked = works.filter { !store.workshopProjects.openDependencies(of: $0.id).isEmpty }
                         let room = works.filter { store.workshopProjects.openDependencies(of: $0.id).isEmpty }
                         if !room.isEmpty {
-                            section("Waiting for room", room.count, "A slot frees up, then the next one starts")
+                            section("Ready to build", room.count, "Planned, with nothing it waits on: its agent starts building next")
                         }
                         ForEach(room) { w in BoardCard(work: w, stage: stage, ask: ask) }
                         if !blocked.isEmpty {
