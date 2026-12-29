@@ -76,6 +76,7 @@ func (s *Server) NeedYou(id string, req api.SetNeeds) (api.TaskStages, error) {
 	if err := s.knownWork(id); err != nil {
 		return api.TaskStages{}, err
 	}
+	was := s.TaskStages().Stages[id]
 	req.Kind, req.Reason = kind, reason
 	req.Repo, req.Check = strings.TrimSpace(req.Repo), strings.ToLower(strings.TrimSpace(req.Check))
 	if req.Check != "" && !slices.Contains(api.SetupChecks, req.Check) {
@@ -88,7 +89,29 @@ func (s *Server) NeedYou(id string, req api.SetNeeds) (api.TaskStages, error) {
 	if !ok {
 		return api.TaskStages{}, badRequest("the task isn't on the board yet; give it a stage first")
 	}
+	if kind == "" && req.ByUser && was.Needs != "" {
+		// The agent stopped and waits for its turn: tell it to go on.
+		s.tell(id, unblockedMessage(was, strings.TrimSpace(req.Note)), api.DeliveryUnblocked)
+	}
 	return s.stagesChanged(), nil
+}
+
+// unblockedMessage is what a task's agent is told when the user unblocks
+// it.
+func unblockedMessage(was api.TaskStage, note string) string {
+	var msg string
+	switch was.Needs {
+	case api.NeedsPlan:
+		msg = "I approved your plan. Build it."
+	case api.NeedsSetup:
+		msg = "The setup you were waiting on is ready (" + was.Reason + "). Check your work with it and carry on."
+	default:
+		msg = "I've unblocked this task (you needed: " + was.Reason + "). Carry on, and stop with task_needs_you again if it still can't be done."
+	}
+	if note != "" {
+		msg += "\n\n" + note
+	}
+	return msg
 }
 
 // Handoff keeps what a task's agent decided and how to test it, shown in

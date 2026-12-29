@@ -78,8 +78,12 @@ func TestTaskStages(t *testing.T) {
 	if list := s.Setups().Setups; len(list) != 1 || list[0].State != api.SetupMissing {
 		t.Fatalf("setups after a restart = %+v", list)
 	}
-	if got, _ = s.NeedYou("w-1", api.SetNeeds{}); got.Stages["w-1"].Needs != "" || got.Stages["w-1"].Stage != api.TaskVerified || got.Stages["w-1"].SetupRepo != "" {
+	if got, _ = s.NeedYou("w-1", api.SetNeeds{ByUser: true, Note: "Use the sample phone"}); got.Stages["w-1"].Needs != "" || got.Stages["w-1"].Stage != api.TaskVerified || got.Stages["w-1"].SetupRepo != "" {
 		t.Fatalf("after unblocking = %+v", got.Stages["w-1"])
+	}
+	// The user unblocking it tells its agent to go on.
+	if ds, _ := db.Deliveries("w-1", 5); len(ds) != 1 || !strings.Contains(ds[0].Text, "setup you were waiting on") || !strings.Contains(ds[0].Text, "Use the sample phone") {
+		t.Fatalf("deliveries = %+v", ds)
 	}
 }
 

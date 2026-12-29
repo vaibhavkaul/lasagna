@@ -85,6 +85,10 @@ type SetNeeds struct {
 	// Repo and Check, for kind setup, name the setup it waits on.
 	Repo  string `json:"repo,omitempty"`
 	Check string `json:"check,omitempty"`
+	// ByUser marks the user unblocking it (the app, not the agent): its
+	// agent is told to go on, with Note when the user wrote one.
+	ByUser bool   `json:"by_user,omitempty"`
+	Note   string `json:"note,omitempty"`
 }
 
 // Setups are what agents can check on their own, per repo: each is made

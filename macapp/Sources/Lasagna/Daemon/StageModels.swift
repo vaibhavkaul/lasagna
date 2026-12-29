@@ -144,6 +144,9 @@ struct SetStageRequest: Encodable { var stage: String }
 struct SetNeedsRequest: Encodable {
     var kind: String
     var reason: String
+    /// Always the user from the app: unblocking tells the task's agent to
+    /// go on.
+    var byUser = true
 }
 
 /// The workshop's tabs.
