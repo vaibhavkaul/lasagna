@@ -62,8 +62,8 @@ struct TerminalPane: View {
                 VStack(spacing: 12) {
                     EmptyNote(symbol: "terminal", title: "The agent has ended",
                               detail: work.hasSavedConversation
-                                ? "Resume the saved conversation or start a new conversation in this work."
-                                : "Start a new conversation in this work.")
+                                ? "Resume the saved conversation or start a new conversation in this task."
+                                : "Start a new conversation in this task.")
                     if let error = work.error.nonEmpty {
                         ErrorText(error).textSelection(.enabled)
                     }

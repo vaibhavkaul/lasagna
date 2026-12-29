@@ -487,7 +487,7 @@ enum CloudMachineFormat {
             return transport == "relay" ? "Through the provider's SSH link, nothing opened to the internet"
                 : "An ssh tunnel this Mac opens, nothing opened to the internet"
         case StageName.signIn: return "Sign-ins of its own, approved in this Mac's browser"
-        case StageName.check: return "Then it takes work"
+        case StageName.check: return "Then it takes tasks"
         default: return ""
         }
     }

@@ -50,7 +50,7 @@ struct WorkArea: View {
         VStack(spacing: 0) {
             HStack(spacing: Theme.small) {
                 if store.use.show.results {
-                    Picker("Work inspector", selection: Binding(get: { artifacts }, set: { show in
+                    Picker("Task inspector", selection: Binding(get: { artifacts }, set: { show in
                         if show { pane.openArtifacts(for: work.id) }
                         else { pane.toggleDetails(for: work.id) }
                     })) {

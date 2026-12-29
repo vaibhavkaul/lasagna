@@ -150,8 +150,8 @@ final class DecodingTests: XCTestCase {
         let w = try JSON.decoder.decode(Work.self, from: Data(line.utf8))
         let a = try XCTUnwrap(w.approvals?.first)
         XCTAssertEqual(w.movingTo, "box")
-        XCTAssertEqual(ApprovalText.headline(a) + ": " + ApprovalText.title(a), "mini:w-2 wants to move this work to box: keep it going")
-        XCTAssertEqual(ApprovalCard.head(a), "Move this work to box")
+        XCTAssertEqual(ApprovalText.headline(a) + ": " + ApprovalText.title(a), "mini:w-2 wants to move this task to box: keep it going")
+        XCTAssertEqual(ApprovalCard.head(a), "Move this task to box")
     }
 
     func testEncodesRequests() throws {

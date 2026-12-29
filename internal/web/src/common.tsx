@@ -234,7 +234,7 @@ export function WorkspacePage({ title, onClose, backLabel, cls, children, search
   }, [onClose, search]);
   return <main class="workspace-page" aria-label={title}>
     <header class="set-head">
-      <button class="btn quiet" onClick={onClose} title="Go back (Esc)">‹ {backLabel || 'Back to work'}</button>
+      <button class="btn quiet" onClick={onClose} title="Go back (Esc)">‹ {backLabel || 'Back to tasks'}</button>
       <h2>{title}</h2>
       {search && <input type="search" class="field" placeholder={search.placeholder} aria-label={search.placeholder}
         value={search.value} onInput={(e: any) => search.change(e.currentTarget.value)}

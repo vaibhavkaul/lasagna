@@ -85,7 +85,7 @@ struct AreaBox: View {
             if !collapsed {
                 ForEach(ids, id: \.self) { id in tile(id) }
                 if ids.isEmpty && area != nil {
-                    Text("Drag work here, or start new work while this area is open")
+                    Text("Drag tasks here, or start a new task while this area is open")
                         .font(.ui(size: 12))
                         .foregroundStyle(Palette.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -141,8 +141,8 @@ struct AreaBox: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(area?.name ?? "Unsorted"), \(ids.count) works")
-            .accessibilityHint(collapsed ? "Shows its works" : "Hides its works")
+            .accessibilityLabel("\(area?.name ?? "Unsorted"), \(ids.count) tasks")
+            .accessibilityHint(collapsed ? "Shows its tasks" : "Hides its tasks")
             if let area {
                 IconButton(symbol: "ellipsis", help: "Edit area") { store.openAreaEditor(area: area.id) }
                     .accessibilityLabel("Edit area")
@@ -178,7 +178,7 @@ struct GroupingSwitch: View {
         .background(Palette.hover, in: Capsule())
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Group works")
+        .accessibilityLabel("Group tasks")
     }
 
     private func option(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
@@ -233,12 +233,12 @@ struct PriorityBox: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(title), \(ids.count) works")
+            .accessibilityLabel("\(title), \(ids.count) tasks")
             .dropFrame(.header, area: groupID)
             if !collapsed {
                 ForEach(ids, id: \.self) { id in tile(id) }
                 if ids.isEmpty {
-                    Text(priority == .now ? "Drag here what you're doing now" : "Drag work here")
+                    Text(priority == .now ? "Drag here what you're doing now" : "Drag tasks here")
                         .font(.ui(size: 12))
                         .foregroundStyle(Palette.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -530,7 +530,7 @@ struct AreaEditor: View {
                     }
                     .buttonStyle(LasagnaButton(kind: .quiet))
                     .foregroundStyle(Palette.danger)
-                    .help("Its works go to Unsorted")
+                    .help("Its tasks go to Unsorted")
                 }
                 Spacer(minLength: 0)
                 Button("Cancel") { store.areaEditor = nil }

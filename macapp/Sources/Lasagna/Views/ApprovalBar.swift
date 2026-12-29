@@ -7,7 +7,7 @@ enum ApprovalText {
     static func verb(_ a: Approval) -> String {
         if a.isPR { return a.draft == true ? "open a draft PR" : "open a PR" }
         if a.kind == ApprovalKind.ticket { return "create a ticket" }
-        if a.isMove { return "move this work" }
+        if a.isMove { return "move this task" }
         if a.isSecrets { return "copy secrets" }
         return "do something"
     }

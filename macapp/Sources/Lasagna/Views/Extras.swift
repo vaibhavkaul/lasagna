@@ -90,12 +90,12 @@ struct QuickSwitcher: View {
             VStack(spacing: 0) {
                 HStack(spacing: 9) {
                     Image(systemName: "magnifyingglass").foregroundStyle(Palette.muted)
-                    TextField("", text: $query, prompt: Text("Go to a work: summary, ticket, repo or PR").foregroundStyle(Palette.faint))
+                    TextField("", text: $query, prompt: Text("Go to a task: summary, ticket, repo or PR").foregroundStyle(Palette.faint))
                         .textFieldStyle(.plain)
                         .font(.ui(size: 15))
                         .foregroundStyle(Palette.text)
                         .focused($focused)
-                        .accessibilityLabel("Find a work")
+                        .accessibilityLabel("Find a task")
                         .onSubmit { open(found, at) }
                         .onKeyPress(.downArrow) {
                             if !found.isEmpty { index = (at + 1) % found.count }
@@ -115,7 +115,7 @@ struct QuickSwitcher: View {
                 .frame(height: 48)
                 Rectangle().fill(Palette.border).frame(height: 1)
                 if found.isEmpty {
-                    Text(store.works.isEmpty ? "No works yet" : "Nothing matches “\(query)”")
+                    Text(store.works.isEmpty ? "No tasks yet" : "Nothing matches “\(query)”")
                         .font(.ui(size: 13))
                         .foregroundStyle(Palette.muted)
                         .frame(maxWidth: .infinity)

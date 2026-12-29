@@ -260,7 +260,7 @@ struct ResizeBoxSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Resize \(name)").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
-            Text("\(box.provider.capitalized) can't change a box's size, so Lasagna makes a new box of this size with the same repos, tools, Docker and auto-stop, moves \(works == 1 ? "the work" : works == 0 ? "any works" : "the \(works) works") building here over once it's ready, then deletes this one. If anything fails, this box and its works stay as they are.")
+            Text("\(box.provider.capitalized) can't change a box's size, so Lasagna makes a new box of this size with the same repos, tools, Docker and auto-stop, moves \(works == 1 ? "the task" : works == 0 ? "any tasks" : "the \(works) tasks") building here over once it's ready, then deletes this one. If anything fails, this box and its tasks stay as they are.")
                 .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
             Text("Now: \(CloudFormat.size(box)), \(CloudFormat.hourly(box.pricePerHour))")
@@ -335,8 +335,8 @@ private struct SizeControl: View {
 func destroyWorks(_ n: Int) -> String {
     switch n {
     case 0: return ""
-    case 1: return " 1 work builds here; it'll move back to this Mac."
-    default: return " \(n) works build here; they'll move back to this Mac."
+    case 1: return " 1 task builds here; it'll move back to this Mac."
+    default: return " \(n) tasks build here; they'll move back to this Mac."
     }
 }
 
@@ -597,8 +597,8 @@ struct CloudMachineCard: View {
     static func makeNote(_ works: Int) -> String {
         switch works {
         case 0: return "Agents run there, with sign-ins of its own."
-        case 1: return "It keeps building for its work, and agents can run on it too."
-        default: return "It keeps building for its \(works) works, and agents can run on it too."
+        case 1: return "It keeps building for its task, and agents can run on it too."
+        default: return "It keeps building for its \(works) tasks, and agents can run on it too."
         }
     }
 

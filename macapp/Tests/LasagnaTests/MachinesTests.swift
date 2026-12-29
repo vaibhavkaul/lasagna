@@ -362,8 +362,8 @@ final class NewMachineDraftTests: XCTestCase {
 
     func testDestroyConfirmationNamesTheWorks() {
         XCTAssertEqual(destroyWorks(0), "")
-        XCTAssertEqual(destroyWorks(1), " 1 work builds here; it'll move back to this Mac.")
-        XCTAssertEqual(destroyWorks(2), " 2 works build here; they'll move back to this Mac.")
+        XCTAssertEqual(destroyWorks(1), " 1 task builds here; it'll move back to this Mac.")
+        XCTAssertEqual(destroyWorks(2), " 2 tasks build here; they'll move back to this Mac.")
     }
 }
 

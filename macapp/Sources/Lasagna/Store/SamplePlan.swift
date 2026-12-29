@@ -86,6 +86,6 @@ extension SampleData {
             WorkflowPart(text: "when a plan is ready", role: "trigger", mapped: true, as: "A plan is ready"),
             WorkflowPart(text: "in billing-service", role: "scope", mapped: true, as: "a repo billing-service"),
             WorkflowPart(text: "get Dana and Priya's take and show it with the plan", role: "action", mapped: true, as: "Get a review profile's take"),
-        ], notes: ["Plan rules run for works on this Mac, when the agent presents a plan in plan mode (turn on Plan mode when you start a work)."])
+        ], notes: ["Plan rules run for tasks on this Mac, when the agent presents a plan in plan mode (turn on Plan mode when you start a task)."])
     }()
 }

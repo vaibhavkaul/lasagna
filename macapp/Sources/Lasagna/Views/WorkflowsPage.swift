@@ -636,7 +636,7 @@ struct RuleCard: View {
             Button("Delete", role: .destructive) { store.deleteWorkflow(rule) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("It stops running. Works it already ran on keep what it did.")
+            Text("It stops running. Tasks it already ran on keep what it did.")
         }
     }
 
@@ -780,7 +780,7 @@ struct WorkflowsChip: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Workflows that watch this work")
+        .help("Workflows that watch this task")
         .fixedSize()
     }
 }

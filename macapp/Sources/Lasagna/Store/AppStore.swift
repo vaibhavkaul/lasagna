@@ -644,7 +644,7 @@ enum MainPage: Equatable {
 
     var title: String {
         switch self {
-        case .work: "Work"
+        case .work: "Tasks"
         case .workflows: "Workflows"
         case .teammates: "Review profiles"
         case .machines: "Machines"
@@ -1884,7 +1884,7 @@ final class AppStore {
 
     /// A draft upload can finish before the work event reaches the composer.
     func attach(_ id: String, name: String, data: Data) async throws -> Attachment {
-        guard work(id) != nil else { throw DaemonError.http(404, "The work is unavailable.") }
+        guard work(id) != nil else { throw DaemonError.http(404, "The task is unavailable.") }
         let file = try await client.attach(id, name: name, data: data, draft: true)
         if var current = work(id), current.attachments?.contains(where: { $0.n == file.n }) != true {
             current.attachments = (current.attachments ?? []) + [file]

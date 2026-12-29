@@ -47,7 +47,7 @@ const BoxStatus = {
     switch (r.state) {
       case 'creating': return `Making ${name}…`;
       case 'installing': return r.step ? `Installing ${name}: ${r.step}` : `Installing ${name}…`;
-      case 'moving': return 'Moving works…';
+      case 'moving': return 'Moving tasks…';
       case 'deleting': return 'Deleting the old box…';
     }
     return 'Resizing…';
@@ -117,7 +117,7 @@ const SECTIONS: [SettingsSection, string, string][] = [
 ];
 
 const SETTINGS_SUMMARIES: Record<SettingsSection, string> = {
-  workspace: 'Choose how you work, where new work is saved, and which features you see.',
+  workspace: 'Choose how you work, where new tasks are saved, and which features you see.',
   agents: 'Choose the default agent and check which agents are available on this machine.',
   appearance: 'Choose a theme and set when Lasagna uses light or dark mode.',
   voice: 'Manage the Whisper speech recognition engine and models for Mac dictation.',
@@ -175,12 +175,12 @@ const MODES: [string, string, string][] = [
   ['developer', '⌘', 'Everything: repos, code changes, pull requests, branches and the terminal.'],
 ];
 const SWITCHES: [keyof Use.UseShow, string, string][] = [
-  ['results', 'Results and sources panel', 'Docs, sources and linked items beside a work.'],
-  ['repos', 'Repos in New work', 'Off: works start without repos and save what they make in your folder.'],
-  ['changes', 'Code changes', 'The diff and changed files on a work.'],
-  ['prs', 'Pull requests', 'The PR button and PR card on a work.'],
-  ['branches', 'Branches and worktrees', 'The branch on a work and in the list of works.'],
-  ['terminal', 'Terminal', 'The Chat and Terminal switch on a work.'],
+  ['results', 'Results and sources panel', 'Docs, sources and linked items beside a task.'],
+  ['repos', 'Repos in New task', 'Off: tasks start without repos and save what they make in your folder.'],
+  ['changes', 'Code changes', 'The diff and changed files on a task.'],
+  ['prs', 'Pull requests', 'The PR button and PR card on a task.'],
+  ['branches', 'Branches and worktrees', 'The branch on a task and in the list of tasks.'],
+  ['terminal', 'Terminal', 'The Chat and Terminal switch on a task.'],
 ];
 
 // The way Lasagna is used: a mode sets every switch to its preset, and each
@@ -203,7 +203,7 @@ function WorkspaceSettings() {
             </button>
           ))}
         </div>
-        <div class="small muted">Switching only changes what you see and how new works start. Nothing is uninstalled and running works keep going. A hidden part still shows on a work that has it, such as a pull request.</div>
+        <div class="small muted">Switching only changes what you see and how new tasks start. Nothing is uninstalled and running tasks keep going. A hidden part still shows on a task that has it, such as a pull request.</div>
       </div>
       <div class="set-sub">
         <div class="row" style="justify-content:space-between">
@@ -225,11 +225,11 @@ function WorkspaceSettings() {
           <button class="btn" type="submit" disabled={folder === u.folder}>Save</button>
           {u.folder_override && <button class="btn quiet" type="button" onClick={() => set({ folder: '' })}>Use default folder</button>}
         </form>
-        <div class="small muted">Each work gets a new folder here when it first saves files outside a repository. Existing folders stay in place.</div>
+        <div class="small muted">Each task gets a new folder here when it first saves files outside a repository. Existing folders stay in place.</div>
       </div>
       <div class="set-sub">
-        <div class="set-sh">New work suggests</div>
-        <div class="small muted">{u.kinds?.length ? u.kinds.map((k) => k.label).join(' · ') : 'Nothing: you describe each work yourself.'}</div>
+        <div class="set-sh">New task suggests</div>
+        <div class="small muted">{u.kinds?.length ? u.kinds.map((k) => k.label).join(' · ') : 'Nothing: you describe each task yourself.'}</div>
       </div>
     </div>
   );
@@ -254,7 +254,7 @@ function CodeFolder({ u, onSaved }: { u: Use.Use; onSaved?: () => void }) {
         <button class="btn primary" type="submit" disabled={!code.trim() || code === u.code_folder}>Save</button>
       </form>
       {err ? <div class="small c-danger">{err}</div>
-        : <div class="small muted">A folder on the machine Lasagna runs on. Repos a work needs are cloned here, and agents can read it. Lasagna learns each repo the first time a work edits in it.</div>}
+        : <div class="small muted">A folder on the machine Lasagna runs on. Repos a task needs are cloned here, and agents can read it. Lasagna learns each repo the first time a task edits in it.</div>}
     </div>
   );
 }
@@ -581,7 +581,7 @@ function MachineCard({ m, host, main }: any) {
             <Meter label="Disk" value={st.disk_total > 0 ? 1 - st.disk_free / st.disk_total : 0} detail={`${gb(st.disk_free)} free`} />
           </div>
           <div class="row small muted">
-            <span>▦ {st.works || 0} works · {st.working || 0} working · {st.waiting || 0} waiting</span>
+            <span>▦ {st.works || 0} tasks · {st.working || 0} working · {st.waiting || 0} waiting</span>
             {st.battery && <span>{st.battery.on_battery ? '▯' : '⚡'} {st.battery.percent}%{st.battery.on_battery ? ' on battery' : ''}</span>}
           </div>
           <div class="row" style="font-size:13px">
@@ -627,13 +627,13 @@ function JoinedSection({ m, nodes, onRemoved, onRefresh }: any) {
       <NodeUpdateSection node={node} onRefresh={onRefresh} />
       {(node.logins || []).length > 0 && <Fragment>
         <div class="small c-warning">⚠ {node.logins.join(', ')}</div>
-        <div class="small muted">Its agents use its own logins. Type /login in one of its works, or sign in on that Mac.</div>
+        <div class="small muted">Its agents use its own logins. Type /login in one of its tasks, or sign in on that Mac.</div>
       </Fragment>}
       {node.warning && <div class="small c-warning">{node.warning}</div>}
       {asking ? (
         <div class="confirm">
           <b>Remove {node.name}?</b>
-          <span class="small muted">Its works leave this Mac's list, and it can no longer connect until it joins again.</span>
+          <span class="small muted">Its tasks leave this Mac's list, and it can no longer connect until it joins again.</span>
           <div class="row"><button class="btn" onClick={() => setAsking(false)}>Cancel</button><button class="btn danger" onClick={remove}>Remove</button></div>
         </div>
       ) : <button class="btn danger" style="align-self:flex-start" onClick={() => setAsking(true)}>Remove…</button>}
@@ -708,7 +708,7 @@ function BoxCommandsSection() {
   const changed = off.length > 0 || extra.length > 0;
   return (
     <Fragment>
-      <p class="muted" style="margin:0;font-size:13px">A work that builds on a box sends these commands there. A line that also needs this Mac stays here whole. Changes apply to the next command.</p>
+      <p class="muted" style="margin:0;font-size:13px">A task that builds on a box sends these commands there. A line that also needs this Mac stays here whole. Changes apply to the next command.</p>
       <div class="set-card">
         <div class="row" style="flex-wrap:nowrap"><b class="grow" style="font-size:13px">Lasagna's list</b>
           <button class="btn quiet" disabled={!changed} onClick={() => save([], [])}>Reset to defaults</button></div>
@@ -759,7 +759,7 @@ function BoxSyncSection({ sync, works, onPick }: any) {
   return (
     <Fragment>
       {(sync.works || []).length > 0 && <div class="set-sub">
-        <div class="set-sh">Works building here{(sync.busy || 0) > 0 ? ` · ${sync.busy} running` : ''}</div>
+        <div class="set-sh">Tasks building here{(sync.busy || 0) > 0 ? ` · ${sync.busy} running` : ''}</div>
         {sync.works.map((id: string) => {
           const w = works.find((x: any) => x.id === id);
           const r = w ? ((w.repos || [])[0]?.name) : '';
@@ -781,8 +781,8 @@ function BoxSyncSection({ sync, works, onPick }: any) {
 
 // destroyWorks is what the Destroy confirmation says about the works
 // building on a box: they move back to this Mac.
-const destroyWorks = (n: number) => n === 1 ? " 1 work builds here; it'll move back to this Mac." :
-  n > 1 ? ` ${n} works build here; they'll move back to this Mac.` : '';
+const destroyWorks = (n: number) => n === 1 ? " 1 task builds here; it'll move back to this Mac." :
+  n > 1 ? ` ${n} tasks build here; they'll move back to this Mac.` : '';
 
 // A build box: provider, size, both prices, what it was made for, what it's
 // doing (a spinner while anything is under way), what it installed, and
@@ -985,7 +985,7 @@ function NewBoxWizard({ providers, reloadProviders, done }: any) {
         {step === 1 && <Fragment>
           <div class="wz-q">Which repos will you build there?</div>
           {repoList === null ? <span class="spin" /> : repoList.length === 0
-            ? <div class="small muted">No repos yet. Lasagna learns each repo the first time a work edits in it.</div>
+            ? <div class="small muted">No repos yet. Lasagna learns each repo the first time a task edits in it.</div>
             : <div class="checks">{repoList.map((r: any) => (
               <label key={r.name} class="check-row"><input type="checkbox" checked={repos.includes(r.name)}
                 onChange={(e: any) => setRepos(e.target.checked ? [...repos, r.name] : repos.filter((x) => x !== r.name))} /><Badge name={r.name} />{r.name}</label>
@@ -1074,7 +1074,7 @@ function ResizePanel({ m, box, p, done }: any) {
   return (
     <div class="confirm">
       <b>Resize {m.name}</b>
-      <span class="small muted">{box.provider ? box.provider[0].toUpperCase() + box.provider.slice(1) : 'The provider'} can't resize a box, so a new one of this size replaces it: same repos, tools, Docker and auto-stop, under a new name. Once it's set up, {n === 1 ? 'the work building here moves' : n > 1 ? `the ${n} works building here move` : 'any works building here move'} to it and this box is deleted. If anything fails, this box and its works stay as they are.</span>
+      <span class="small muted">{box.provider ? box.provider[0].toUpperCase() + box.provider.slice(1) : 'The provider'} can't resize a box, so a new one of this size replaces it: same repos, tools, Docker and auto-stop, under a new name. Once it's set up, {n === 1 ? 'the task building here moves' : n > 1 ? `the ${n} tasks building here move` : 'any tasks building here move'} to it and this box is deleted. If anything fails, this box and its tasks stay as they are.</span>
       <div class="chips">{SIZES.map(([t, c, g]) => <button key={t} type="button" class={vcpu === c && mem === g ? 'on' : ''} onClick={() => setSize(c, g)}>{t} · {c} vCPU / {g} GiB</button>)}</div>
       <SizeRow label="CPU" unit="vCPU" value={vcpu} max={maxVCPU(p)} set={(v: number) => setSize(v, mem)} />
       <SizeRow label="Memory" unit="GiB" value={mem} max={maxMem(p)} set={(v: number) => setSize(vcpu, v)} />
@@ -1259,7 +1259,7 @@ function HelperSettings() {
       <div class="helpers-t">
         <div class="grow">
           <div style="font-weight:500">Let Claude hand tasks to other models</div>
-          <div class="small muted">For Claude works. Enabled models can review or research tasks. New Work can override the setting for each work.</div>
+          <div class="small muted">For tasks Claude runs. Enabled models can review or research. New Task can override this for each task.</div>
         </div>
         {hh && <Switch on={hh.enabled} disabled={busy || checking || !brigade?.installed} label="Let Claude hand tasks to other models" onChange={(on) => save(on, hh.allowed || [])} />}
       </div>

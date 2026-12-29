@@ -137,7 +137,7 @@ struct BuildsChip: View {
         .modifier(ThemedMenuStyle())
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Where this work's builds and tests run")
+        .help("Where this task's builds and tests run")
             if work.buildBox != nil, let a = store.box(work.id), a.isBusy {
                 BoxActivityPill(activity: a)
             }
@@ -176,7 +176,7 @@ struct BoxSyncSection: View {
         VStack(alignment: .leading, spacing: 10) {
             if let works = sync.works, !works.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    heading("Works building here" + ((sync.busy ?? 0) > 0 ? " · \(sync.busy!) running" : ""))
+                    heading("Tasks building here" + ((sync.busy ?? 0) > 0 ? " · \(sync.busy!) running" : ""))
                     ForEach(works, id: \.self) { id in
                         Button {
                             store.select(id)

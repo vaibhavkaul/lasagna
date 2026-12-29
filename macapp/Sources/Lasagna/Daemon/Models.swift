@@ -573,7 +573,7 @@ struct NativeInteraction: Decodable, Equatable {
         var detail: String {
             switch self {
             case .observed: "Lasagna observed the repository hook during this agent launch."
-            case .unverified: "Review any hook prompt in Terminal. A work started before the hook was installed may need to be resumed."
+            case .unverified: "Review any hook prompt in Terminal. A task started before the hook was installed may need to be resumed."
             }
         }
     }
@@ -1200,7 +1200,7 @@ struct BoxResize: Codable, Hashable {
         case "installing":
             let name = newName ?? "the new box"
             return "Resizing to \(target): setting up \(name)" + (step.map { " (\($0))…" } ?? "…")
-        case "moving": return "Resizing to \(target): moving its works to \(newName ?? "the new box")…"
+        case "moving": return "Resizing to \(target): moving its tasks to \(newName ?? "the new box")…"
         case "deleting": return "Resizing to \(target): deleting the old box…"
         default: return "Resize to \(target) failed: \(error ?? "unknown error")"
         }

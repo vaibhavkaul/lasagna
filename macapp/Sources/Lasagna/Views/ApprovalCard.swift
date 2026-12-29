@@ -22,7 +22,7 @@ struct ApprovalCard: View {
                         .foregroundStyle(Palette.text2)
                         .textSelection(.enabled)
                 }
-                Text("Its agent stops when it finishes this turn, then the work moves with its branches to \(approval.machine ?? "that machine").")
+                Text("Its agent stops when it finishes this turn, then the task moves with its branches to \(approval.machine ?? "that machine").")
                     .font(.ui(size: 12))
                     .foregroundStyle(Palette.muted)
             } else {
@@ -54,7 +54,7 @@ struct ApprovalCard: View {
     /// What approving does, as the card's title.
     static func head(_ a: Approval) -> String {
         if a.isPR { return "Open a pull request" }
-        if a.isMove { return "Move this work to \(a.machine ?? "another machine")" }
+        if a.isMove { return "Move this task to \(a.machine ?? "another machine")" }
         if a.isSecrets { return "Copy \(a.repo ?? "the repo")'s secrets to \(a.machine ?? "another machine")" }
         return "Create a ticket"
     }

@@ -9,7 +9,7 @@ struct SettingsPaneHeader: View {
 
     private var summary: String {
         switch pane {
-        case .workspace: "Choose how you work, where new work is saved, and which features you see."
+        case .workspace: "Choose how you work, where new tasks are saved, and which features you see."
         case .agents: "Choose the default agent for this Mac and check which agents are available."
         case .general: "Manage startup, keyboard shortcuts, notifications, and software updates."
         case .appearance: "Choose a theme and set when Lasagna uses light or dark mode."

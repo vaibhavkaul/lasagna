@@ -10,17 +10,17 @@ struct YourLasagnaSettings: View {
     @State private var visibleFeaturesExpanded = true
 
     static let modes: [(id: String, symbol: String, about: String)] = [
-        (UseInfo.everyday, "doc.text.magnifyingglass", "Works in areas with priorities, one chat at a time. Research, docs, tickets and answers; code tools stay out of the way."),
+        (UseInfo.everyday, "doc.text.magnifyingglass", "Tasks in areas with priorities, one chat at a time. Research, docs, tickets and answers; code tools stay out of the way."),
         (UseInfo.developer, "chevron.left.forwardslash.chevron.right", "Everything for a hands-on day: repos, code changes, pull requests, branches and the terminal. Agents work when you ask."),
     ]
 
     private static let switches: [(key: WritableKeyPath<UseShow, Bool>, title: String, symbol: String, about: String)] = [
-        (\.results, "Results and sources panel", "sidebar.right", "Docs, sources and linked items beside a work."),
-        (\.repos, "Repos in New work", "folder", "When this is off, works start without repos and save what they make in your folder."),
-        (\.changes, "Code changes", "plusminus", "The diff and changed files on a work."),
-        (\.prs, "Pull requests", "arrow.triangle.pull", "The PR button and PR card on a work."),
-        (\.branches, "Branches and worktrees", "arrow.triangle.branch", "The branch on a work and in the list of works."),
-        (\.terminal, "Terminal", "terminal", "The Chat and Terminal switch on a work."),
+        (\.results, "Results and sources panel", "sidebar.right", "Docs, sources and linked items beside a task."),
+        (\.repos, "Repos in New task", "folder", "When this is off, tasks start without repos and save what they make in your folder."),
+        (\.changes, "Code changes", "plusminus", "The diff and changed files on a task."),
+        (\.prs, "Pull requests", "arrow.triangle.pull", "The PR button and PR card on a task."),
+        (\.branches, "Branches and worktrees", "arrow.triangle.branch", "The branch on a task and in the list of tasks."),
+        (\.terminal, "Terminal", "terminal", "The Chat and Terminal switch on a task."),
     ]
 
     var body: some View {
@@ -31,7 +31,7 @@ struct YourLasagnaSettings: View {
                 VStack(alignment: .leading, spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Mode").font(.ui(size: 14, weight: .semibold)).accessibilityAddTraits(.isHeader)
-                        Text("Your works, areas and machines are the same in every mode. The mode changes the main window and how much agents do on their own. Switching keeps your work running.")
+                        Text("Your tasks, areas and machines are the same in every mode. The mode changes the main window and how much agents do on their own. Switching keeps your tasks running.")
                             .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -46,14 +46,14 @@ struct YourLasagnaSettings: View {
                     .fixedSize(horizontal: false, vertical: true)
                 }
 
-                group("New work") {
+                group("New task") {
                     if use.shownMode == UseInfo.developer || use.show.repos {
                         folderRow("Code folder", path: use.codeFolder, action: chooseCodeFolder)
                         rule
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         folderRow("Standalone files", path: use.folder, action: chooseFolder)
-                        Text("Each work gets a new folder here when it first saves files outside a repository. Existing folders stay in place.")
+                        Text("Each task gets a new folder here when it first saves files outside a repository. Existing folders stay in place.")
                             .font(Theme.meta).foregroundStyle(Palette.muted)
                             .fixedSize(horizontal: false, vertical: true)
                         if use.folderOverride == true {
@@ -77,7 +77,7 @@ struct YourLasagnaSettings: View {
                     .accessibilityElement(children: .combine)
                 }
 
-                group("Work view") {
+                group("Task view") {
                     featureDisclosure(use)
                     if use.custom {
                         rule

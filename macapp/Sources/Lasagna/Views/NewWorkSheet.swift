@@ -41,11 +41,11 @@ struct NewWorkSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 LasagnaMark().accessibilityHidden(true)
-                Text("New work").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("New task").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
                     .accessibilityAddTraits(.isHeader)
             }
-            TextField("Work description", text: $draft.summary,
-                      prompt: Text("Describe the work, or leave it blank.").foregroundStyle(Palette.faint),
+            TextField("Task description", text: $draft.summary,
+                      prompt: Text("Describe the task, or leave it blank.").foregroundStyle(Palette.faint),
                       axis: .vertical)
                 .lineLimit(5...10)
                 .lasagnaField()
@@ -223,7 +223,7 @@ struct NewWorkSheet: View {
             if draft.node.isEmpty && !store.use.folder.isEmpty {
                 Text((store.use.folder as NSString).abbreviatingWithTildeInPath)
                     .font(Theme.mono).foregroundStyle(Palette.text2).lineLimit(1).truncationMode(.middle)
-                Text("Each work gets a folder here, named for it, the first time it saves something. Change it in Settings > Workspace.")
+                Text("Each task gets a folder here, named for it, the first time it saves something. Change it in Settings > Workspace.")
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             } else if !draft.node.isEmpty {
                 Text("On \(draft.node), in its own Lasagna folder.").font(.ui(size: 12)).foregroundStyle(Palette.muted)
@@ -274,7 +274,7 @@ struct CloudRunsOnLine: View {
 
     private var text: String {
         var parts: [String] = []
-        if asleep { parts.append("Asleep · wakes in \(CloudMachineFormat.wakeTime(box.provider)) when you start the work") }
+        if asleep { parts.append("Asleep · wakes in \(CloudMachineFormat.wakeTime(box.provider)) when you start the task") }
         if box.provider != "ssh" { parts.append(CloudMachineFormat.perHourAwake(box.pricePerHour)) }
         return parts.isEmpty ? name : parts.joined(separator: " · ")
     }

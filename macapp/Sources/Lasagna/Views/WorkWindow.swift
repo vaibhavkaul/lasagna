@@ -37,7 +37,7 @@ struct WorkWindowContent: View {
                     WorkArea(work: w, pane: pane, detailsWidth: sizes.right)
                 }
             } else {
-                EmptyNote(symbol: "macwindow", title: "This work is no longer open",
+                EmptyNote(symbol: "macwindow", title: "This task is no longer open",
                           detail: "It was completed or removed.")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }

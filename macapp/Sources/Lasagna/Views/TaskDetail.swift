@@ -204,7 +204,7 @@ struct TaskDetailPanel: View {
     @ViewBuilder private var originSection: some View {
         if let (devID, intake) = store.intakes.intakes?.first(where: { $0.value.workshopId == work.id }).map({ ($0.key, $0.value) }) {
             VStack(alignment: .leading, spacing: 6) {
-                label("FROM YOUR WORK")
+                label("FROM YOUR TASK")
                 Button {
                     store.boardDetail = nil
                     store.select(devID)
@@ -216,7 +216,7 @@ struct TaskDetailPanel: View {
                     .font(.ui(size: 12.5)).foregroundStyle(Palette.accent)
                 }
                 .buttonStyle(.plain)
-                .help("Open the work you sent: it stays yours, with your own agent")
+                .help("Open the task you sent: it stays yours, with your own agent")
                 if let brief = intake.brief, !brief.isEmpty {
                     DisclosureGroup {
                         Markdown(MarkdownCache.content(brief))

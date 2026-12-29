@@ -346,11 +346,11 @@ struct NewMachineWizard: View {
             OptionCard(title: "A build box", detail: "Heavy commands run there while your agent stays on this Mac.",
                        on: draft.role == MachineRole.build) { draft.role = MachineRole.build }
             OptionCard(title: "A Lasagna machine",
-                       detail: "Runs the agents you choose, with its own agent and GitHub sign-ins. You can send it work like any other machine.",
+                       detail: "Runs the agents you choose, with its own agent and GitHub sign-ins. You can send it tasks like any other machine.",
                        on: draft.role == MachineRole.machine) { draft.role = MachineRole.machine }
         }
         if draft.role == MachineRole.machine {
-            Text("It sleeps when its works are idle and wakes when you send it something.")
+            Text("It sleeps when its tasks are idle and wakes when you send it something.")
                 .font(.ui(size: 12)).foregroundStyle(Palette.faint)
         }
     }
@@ -433,7 +433,7 @@ struct NewMachineWizard: View {
                     .buttonStyle(.plain)
                 }
                 if repoList.isEmpty {
-                    Text("No repos yet. Lasagna learns each repo the first time a work edits in it.")
+                    Text("No repos yet. Lasagna learns each repo the first time a task edits in it.")
                         .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 }
             }

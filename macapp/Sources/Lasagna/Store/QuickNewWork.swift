@@ -42,7 +42,7 @@ struct WorkStartedToast: Equatable {
     /// The machine it runs on.
     var detail: String
 
-    var title: String { planning ? "Work started · planning first" : "Work started" }
+    var title: String { planning ? "Task started · planning first" : "Task started" }
 }
 
 /// The Quick new work panel's state and what its keys do, apart from the
@@ -116,9 +116,9 @@ final class QuickNewWork {
             return
         }
         let note = WorkStartedToast(workID: "", planning: !draft.everyday && draft.hasClaudeControls && (draft.planMode || plan),
-                                    summary: draft.trimmedSummary.isEmpty ? "New work" : draft.trimmedSummary, detail: detail)
+                                    summary: draft.trimmedSummary.isEmpty ? "New task" : draft.trimmedSummary, detail: detail)
         guard let w = await make(draft, plan) else {
-            if draft.error == nil { draft.error = "The work couldn't be made." }
+            if draft.error == nil { draft.error = "The task couldn't be made." }
             return
         }
         draft.clear()

@@ -128,7 +128,7 @@ extension AppStore {
             window?.close()
         }
         let names = gone.compactMap { id in before.works.first { $0.id == id }?.summary }
-        let what = names.count == 1 ? "“\(names[0])”" : "\(gone.count) works"
+        let what = names.count == 1 ? "“\(names[0])”" : "\(gone.count) tasks"
         let message = "Closed the window for \(what): completed or removed."
         notice = message
         Task {

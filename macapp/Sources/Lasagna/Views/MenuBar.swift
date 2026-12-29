@@ -54,11 +54,11 @@ struct MenuBarContent: View {
         }
         Divider()
         Button("Open Lasagna") { store.bringForward() }
-        Button("New Work…") {
+        Button("New Task…") {
             store.bringForward()
             store.sheet = .newWork
         }
-        Button("Quick New Work…") { store.quickNewWork() }
+        Button("Quick New Task…") { store.quickNewWork() }
         Button("Open on Phone…") {
             store.bringForward()
             store.sheet = .phone(store.selectedID)

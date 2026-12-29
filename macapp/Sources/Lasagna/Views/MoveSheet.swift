@@ -102,7 +102,7 @@ struct MoveSheet: View {
         let source = (w?.isRemote == true ? w?.node : nil) ?? "This Mac"
         let ready = (check != nil || preview != nil) && !busy && !checking && (w.map(WorkMove.canMove) ?? false)
         VStack(alignment: .leading, spacing: 14) {
-            Text("Move this work to \(place)?").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+            Text("Move this task to \(place)?").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
             Text(w?.summary ?? workID).font(.ui(size: 14)).foregroundStyle(Palette.text2).lineLimit(3)
             VStack(alignment: .leading, spacing: 8) {
                 step("arrow.up.circle", "Its branches are pushed from \(source).")

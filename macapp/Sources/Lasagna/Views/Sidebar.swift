@@ -38,15 +38,15 @@ struct Sidebar: View {
                         .textFieldStyle(.plain)
                         .font(.ui(size: 13))
                         .focused($searching)
-                        .accessibilityLabel("Search works")
+                        .accessibilityLabel("Search tasks")
                 }
                 .padding(.horizontal, 9)
                 .frame(height: 30)
                 .background(searching ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: Theme.r(8)))
                 IconButton(symbol: "rectangle.stack.badge.plus", help: "New area") { store.openAreaEditor() }
                     .accessibilityLabel("New area")
-                IconButton(symbol: "square.and.pencil", help: "New work (⌘N)") { store.sheet = .newWork }
-                    .accessibilityLabel("New work")
+                IconButton(symbol: "square.and.pencil", help: "New task (⌘N)") { store.sheet = .newWork }
+                    .accessibilityLabel("New task")
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 6)
@@ -87,7 +87,7 @@ struct Sidebar: View {
             .overlay {
                 if store.sidebarIDs.isEmpty && store.areas.list.isEmpty && store.areaEditor == nil {
                     if case .live = store.connection {
-                        EmptyNote(symbol: "square.stack.3d.up", title: "No works yet", detail: "Start one with ⌘N.")
+                        EmptyNote(symbol: "square.stack.3d.up", title: "No tasks yet", detail: "Start one with ⌘N.")
                     } else {
                         ProgressView().controlSize(.small)
                     }
@@ -104,7 +104,7 @@ struct Sidebar: View {
                         Text(store.needsYouCount == 0 ? "" : "Needs you \(store.needsYouCount)").foregroundStyle(NeedsKind.amber)
                     } action: { store.openBoard() }
                 }
-                FootRow(symbol: "checkmark.circle", title: "Completed", help: "Completed works", active: store.mainPage == .completed) {
+                FootRow(symbol: "checkmark.circle", title: "Completed", help: "Completed tasks", active: store.mainPage == .completed) {
                     Text("\(store.completedCount)").foregroundStyle(Palette.faint)
                 } action: { store.openCompleted() }
                 FootRow(symbol: WorkflowSymbol.name, title: "Workflows",

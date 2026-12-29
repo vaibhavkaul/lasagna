@@ -50,7 +50,7 @@ final class TeammateTests: XCTestCase {
         s.nodes = [Node(id: "n1", name: "mini", connected: true, features: ["update", "move", "takes"])]
         XCTAssertNil(s.takeBlocker(w))
         s.nodes = [Node(id: "n1", name: "mini", connected: true, features: ["update", "move"])]
-        XCTAssertEqual(s.takeBlocker(w), "Update mini to use review profiles' takes on its works")
+        XCTAssertEqual(s.takeBlocker(w), "Update mini to use review profiles' takes on its tasks")
         w.offline = true
         XCTAssertEqual(s.takeBlocker(w), "mini is offline")
     }

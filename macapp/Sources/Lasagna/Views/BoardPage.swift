@@ -94,7 +94,7 @@ struct BoardTopBar: View {
     var body: some View {
         HStack(spacing: 14) {
             Button { store.closePage() } label: {
-                Label(store.previousPage == .work ? "Back to work" : "Back to \(store.previousPage.title)",
+                Label(store.previousPage == .work ? "Back to tasks" : "Back to \(store.previousPage.title)",
                       systemImage: "chevron.left")
                     .font(.ui(size: 13))
                     .foregroundStyle(Palette.text)
@@ -103,7 +103,7 @@ struct BoardTopBar: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(store.boardDetail == nil && store.sheet == nil ? .cancelAction : nil)
-            .help("Return to your works (Esc)")
+            .help("Return to your tasks (Esc)")
             Palette.border.frame(width: 1, height: 18)
             Text("Software workshop")
                 .font(.ui(size: 14, weight: .bold))
@@ -127,7 +127,7 @@ struct BoardTopBar: View {
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(NeedsKind.amber.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
             }
-            Button("+ New work") { store.sheet = .newWork }
+            Button("+ New task") { store.sheet = .newWork }
                 .buttonStyle(LasagnaButton(kind: .primary))
         }
         .padding(.leading, 84)

@@ -226,7 +226,7 @@ function summary(r: Rule, cat: Catalog) {
   let t = r.trigger?.kind ? labelOf(cat.triggers, r.trigger.kind) : 'Choose a trigger';
   if (r.trigger?.status) t += ' to ' + r.trigger.status;
   const sc = r.scope || {};
-  const where = sc.kind === 'repo' ? sc.value : sc.kind === 'ticket_prefix' ? 'tickets ' + sc.value : sc.kind === 'machine' ? 'works on ' + sc.value : 'any work';
+  const where = sc.kind === 'repo' ? sc.value : sc.kind === 'ticket_prefix' ? 'tickets ' + sc.value : sc.kind === 'machine' ? 'tasks on ' + sc.value : 'any task';
   const acts = (r.actions || []).map((a: any) => {
     let l = labelOf(cat.actions, a.kind);
     if (a.kind === 'review_helper') {
@@ -422,7 +422,7 @@ function RuleCard({ rule, cat, focus }: any) {
           <summary class="small muted">Last run: {runOutcome(last)}, {ago(last.created, { style: 'long' })} on {last.ref || last.work_summary || last.work}</summary>
           <div class="small">
             {last.why && <div class="muted">Ran because {last.why}</div>}
-            {last.work_summary && <div class="muted">Work: {last.work_summary}{last.pr && <Fragment> · <a href={safeHref(last.pr)} target="_blank" rel="noopener">{last.ref || 'PR'}</a></Fragment>}</div>}
+            {last.work_summary && <div class="muted">Task: {last.work_summary}{last.pr && <Fragment> · <a href={safeHref(last.pr)} target="_blank" rel="noopener">{last.ref || 'PR'}</a></Fragment>}</div>}
             {last.before && <BeforeRound b={last.before} error={last.error} />}
             {(last.did || []).map((d: string, i: number) => <div key={i}>• {d}</div>)}
             {last.state === 'pending' && (last.plan || []).map((d: string, i: number) => <div key={'p' + i} class="muted">Will {d.charAt(0).toLowerCase() + d.slice(1)}</div>)}

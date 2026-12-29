@@ -44,11 +44,11 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     private var keywords: String {
         switch self {
         case .workspace:
-            "workspace mode everyday developer new work code folder save suggestions repositories worktree branches terminal pull requests results sources"
+            "workspace mode everyday developer new task new work code folder save suggestions repositories worktree branches terminal pull requests results sources"
         case .agents:
             "default agent availability install sign in login Claude Code Muse Codex Antigravity helper models Brigade"
         case .general:
-            "startup launch login items background activity daemon reopen work windows keyboard shortcuts hotkeys notifications alerts software updates"
+            "startup launch login items background activity daemon reopen task windows work windows keyboard shortcuts hotkeys notifications alerts software updates"
         case .appearance:
             "theme color light dark system swatch"
         case .voice:
@@ -189,8 +189,8 @@ struct GeneralSettings: View {
                     Text("To keep local sessions running after you quit, allow Lasagna in the background under Login Items & Extensions. You can also leave Lasagna open and close its window.")
                 }
                 Toggle(isOn: $settings.reopenWorkWindows) {
-                    Text("Reopen work windows at launch")
-                    Text("Works you opened in their own window come back where they were.")
+                    Text("Reopen task windows at launch")
+                    Text("Tasks you opened in their own window come back where they were.")
                 }
             }
             Section("Keyboard shortcuts") {
@@ -201,7 +201,7 @@ struct GeneralSettings: View {
                 if hotKeyTaken {
                     Text("Another app holds that shortcut; pick another.").font(Theme.meta).foregroundStyle(Palette.danger)
                 }
-                LabeledContent("Quick new work") {
+                LabeledContent("Quick new task") {
                     HotKeyRecorder(combo: $settings.newWorkHotKey)
                         .onChange(of: settings.newWorkHotKey) { newWorkHotKeyTaken = !store.registerNewWorkHotKey() }
                 }

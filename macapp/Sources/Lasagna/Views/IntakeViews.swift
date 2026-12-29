@@ -69,7 +69,7 @@ struct IntakeSheet: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("The intake agent reads this task: its summary, tickets, repos, PRs and chat. If a workshop agent could finish it without asking you, the workshop takes it as a new work with a fresh agent, and this work stays yours. If not, intake tells you what's missing.")
+            Text("The intake agent reads this task: its summary, tickets, repos, PRs and chat. If a workshop agent could finish it without asking you, the workshop takes it as a new task with a fresh agent, and this task stays yours. If not, intake tells you what's missing.")
                 .font(.ui(size: 12.5)).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
             TextField("Note", text: $note,
@@ -137,7 +137,7 @@ struct IntakeSheet: View {
 
     private func accepted(_ intake: Intake) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("A workshop agent builds it as \(intake.title ?? "a new work"). This work stays yours.")
+            Text("A workshop agent builds it as \(intake.title ?? "a new task"). This task stays yours.")
                 .font(.ui(size: 12.5)).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
             if let brief = intake.brief, !brief.isEmpty {
@@ -156,7 +156,7 @@ struct IntakeSheet: View {
             buttons {
                 Button("Take Back") { act { try await store.takeBack(workID) } }
                     .buttonStyle(LasagnaButton())
-                    .help("Takes it off the board. The workshop's work stays, for you to finish or complete.")
+                    .help("Takes it off the board. The workshop's task stays, for you to finish or complete.")
                 if let id = intake.workshopId {
                     Button("Open on the Board") {
                         dismiss()

@@ -186,7 +186,7 @@ export function AreaList({ works, waiting, row }: { works: Work[]; waiting: (w: 
                 return row(w, dnd, cls);
               })}
               {!shut && ar && !g.works.length && (
-                <button class="area-empty" onClick={() => { newArea = ar.id; }}>Drag work here, or start new work while this area is open</button>
+                <button class="area-empty" onClick={() => { newArea = ar.id; }}>Drag a task here, or start a new task while this area is open</button>
               )}
               {!shut && same(spot, last) && <div class="drop-line end" />}
             </section>
@@ -240,7 +240,7 @@ function AreaEditor({ editing, areas, works }: { editing: Editing; areas: Area[]
       </div>
       {moving && <div class="area-ed-moves">Moves “{moving.summary || moving.id}” into it</div>}
       <div class="area-ed-b">
-        {editing.id && <button class="btn quiet c-danger" onClick={() => { close(); deleteArea(editing.id!); }} title="Its works go to Unsorted">Delete area</button>}
+        {editing.id && <button class="btn quiet c-danger" onClick={() => { close(); deleteArea(editing.id!); }} title="Its tasks go to Unsorted">Delete area</button>}
         <span class="grow" />
         <button class="btn quiet" onClick={close}>Cancel</button>
         <button class="btn primary" onClick={save}>{editing.id ? 'Save' : 'Create area'}</button>

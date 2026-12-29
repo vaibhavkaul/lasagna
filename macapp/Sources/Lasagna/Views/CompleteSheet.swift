@@ -18,7 +18,7 @@ struct CompleteSheet: View {
     var body: some View {
         let w = store.work(workID)
         VStack(alignment: .leading, spacing: 14) {
-            Text("Complete this work?").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+            Text("Complete this task?").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
             Text(w?.summary ?? workID).font(.ui(size: 14)).foregroundStyle(Palette.text2).lineLimit(3)
             if !(w?.repos ?? []).isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -38,7 +38,7 @@ struct CompleteSheet: View {
             }
             if let files {
                 if files.isEmpty {
-                    Text("Nothing was saved by this work, so nothing is removed.").font(.ui(size: 13)).foregroundStyle(Palette.text2)
+                    Text("Nothing was saved by this task, so nothing is removed.").font(.ui(size: 13)).foregroundStyle(Palette.text2)
                 } else {
                     OutputKeepList(folder: keptIn(w), files: files, trash: $trash)
                 }
@@ -52,7 +52,7 @@ struct CompleteSheet: View {
                     ForEach(unsaved, id: \.self) { u in
                         Text("\(u.repo) (\(u.branch)): \(u.reason)").font(.ui(size: 12)).foregroundStyle(Palette.text2)
                     }
-                    Text("Discarding throws this work away for good.").font(.ui(size: 12)).foregroundStyle(Palette.danger)
+                    Text("Discarding throws this task away for good.").font(.ui(size: 12)).foregroundStyle(Palette.danger)
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -135,7 +135,7 @@ struct OutputKeepList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Files from this work").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
+            Text("Files from this task").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
             Text(folder).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1).truncationMode(.middle)
             ForEach(files.prefix(Self.shown), id: \.name) { f in
                 Toggle(isOn: Binding(get: { trash.contains(f.name) }, set: { if $0 { trash.insert(f.name) } else { trash.remove(f.name) } })) {

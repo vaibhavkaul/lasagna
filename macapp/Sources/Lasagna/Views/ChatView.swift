@@ -85,7 +85,7 @@ struct WorkView: View {
             Button("Start Fresh") { store.resume(id, fresh: true) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("The agent starts a new conversation in this work. Its files and tickets stay here.")
+            Text("The agent starts a new conversation in this task. Its files and tickets stay here.")
         }
     }
 
@@ -340,8 +340,8 @@ struct WorkHeader: View, Equatable {
                     .frame(width: 28, height: 28)
             }
             .modifier(ThemedMenuStyle())
-            .accessibilityLabel("Work actions")
-            .help("Work actions")
+            .accessibilityLabel("Task actions")
+            .help("Task actions")
             .menuIndicator(.hidden)
             .fixedSize()
         }
@@ -722,7 +722,7 @@ struct ShipButton: View {
         .buttonStyle(.plain)
         .disabled(waiting || !Self.canShip(work))
         .opacity(Self.canShip(work) ? 1 : 0.5)
-        .help(work.isRemote ? "Open PRs for \(work.node ?? "that machine")'s works from there"
+        .help(work.isRemote ? "Open PRs for \(work.node ?? "that machine")'s tasks from there"
             : Self.canShip(work) ? "Commit, push and open a PR, after your OK"
             : "No worktree yet: the agent's first edit in a repo makes one")
     }

@@ -11,7 +11,7 @@ enum WorkDiagnostics {
         case .live: "live"
         case .down: "down"
         }
-        var out = ["Lasagna work diagnostics, " + ISO8601DateFormatter().string(from: now),
+        var out = ["Lasagna task diagnostics, " + ISO8601DateFormatter().string(from: now),
                    "Connection: " + state, ""]
         if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
             out.insert("App version: " + version, at: 1)
@@ -60,6 +60,6 @@ extension AppStore {
         do { daemon = .success(try await client.works()) } catch { daemon = .failure(error) }
         let text = WorkDiagnostics.text(app: state.works, daemon: daemon, connection: connection)
         Pasteboard.copy(text)
-        notice = "Copied work diagnostics to the clipboard."
+        notice = "Copied task diagnostics to the clipboard."
     }
 }

@@ -620,7 +620,7 @@ struct Composer: View {
                     if let status = (error as? DaemonError)?.status, (400..<500).contains(status), status != 408 {
                         attachmentFailures.append("Couldn’t attach \(name). \(error.localizedDescription)")
                     } else {
-                        attachmentFailures.append("Couldn’t confirm the upload of \(name). Check the work’s attachments before retrying.")
+                        attachmentFailures.append("Couldn’t confirm the upload of \(name). Check the task’s attachments before retrying.")
                         attachmentsToRetry.append((name, data))
                     }
                 }

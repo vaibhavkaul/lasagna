@@ -90,7 +90,7 @@ struct LiveAppPane: View {
                     VStack(spacing: Theme.medium) {
                         Image(systemName: "globe").font(.largeTitle).foregroundStyle(Palette.muted)
                         Text("Private app preview").font(Theme.title)
-                        Text(available ? (error ?? browser?.problem ?? "This app runs JavaScript. Only preview projects you trust. The remote server can receive what you enter.") : "The remote work must be online and running.")
+                        Text(available ? (error ?? browser?.problem ?? "This app runs JavaScript. Only preview projects you trust. The remote server can receive what you enter.") : "The remote task must be online and running.")
                             .font(Theme.meta).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
                         Button("Start Preview") { stop(); launch = UUID() }
                             .buttonStyle(LasagnaButton(kind: .primary)).disabled(!available)

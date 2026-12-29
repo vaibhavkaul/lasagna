@@ -24,7 +24,7 @@ struct BoxCommandsPanel: View {
                 Text("Box commands")
                     .font(.ui(size: 24, weight: .bold)).foregroundStyle(Palette.text)
                     .accessibilityAddTraits(.isHeader)
-                Text("When a work builds on a box, these commands run there and everything else stays on this Mac. A line that also needs this Mac (git, gh, a file outside the work) stays here whole.")
+                Text("When a task builds on a box, these commands run there and everything else stays on this Mac. A line that also needs this Mac (git, gh, a file outside the task) stays here whole.")
                     .font(.ui(size: 13)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }

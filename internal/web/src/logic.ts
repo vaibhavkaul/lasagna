@@ -212,7 +212,7 @@ export type ApprovalLike = { id: string; work: string; kind: string; summary: st
 export function approvalVerb(a: ApprovalLike) {
   if (a.kind === 'pr_create') return a.draft ? 'open a draft PR' : 'open a PR';
   if (a.kind === 'ticket_create') return 'create a ticket';
-  if (a.kind === 'work_move') return 'move this work';
+  if (a.kind === 'work_move') return 'move this task';
   if (a.kind === 'repo_secrets') return 'copy secrets';
   return 'do something';
 }
@@ -341,7 +341,7 @@ export const pairUnread = (items: { at?: number; via?: string; state?: string }[
 // tables, bold, italic, inline code and http(s) links.
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-export const remoteLoopbackHint = 'Open this address on the machine running the work.';
+export const remoteLoopbackHint = 'Open this address on the machine running the task.';
 
 export function isLoopbackURL(href: string): boolean {
   try {

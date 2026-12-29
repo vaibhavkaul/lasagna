@@ -22,7 +22,7 @@ struct LasagnaApp: App {
 
         // A work in a window of its own. One window per work: opening a
         // work that has one brings that window forward.
-        WindowGroup("Work", id: "work", for: String.self) { $id in
+        WindowGroup("Task", id: "work", for: String.self) { $id in
             if let id {
                 WorkWindowRoot(workID: id)
                     .environment(store)
@@ -141,7 +141,7 @@ struct LasagnaCommands: Commands {
     }
 
     private var searchTitle: String {
-        pane.isPopout || store.mainPage == .work ? "Search Works" : "Search \(store.mainPage.title)"
+        pane.isPopout || store.mainPage == .work ? "Search Tasks" : "Search \(store.mainPage.title)"
     }
 
     var body: some Commands {
@@ -154,17 +154,17 @@ struct LasagnaCommands: Commands {
         }
         CommandGroup(replacing: .newItem) {
             // Always in the main window, brought forward.
-            Button("New Work…") {
+            Button("New Task…") {
                 store.bringForward()
                 store.sheet = .newWork
             }
             .keyboardShortcut("n")
             // The panel the New work hotkey opens; the hotkey itself is
             // system-wide, so the menu only shows it.
-            Button("Quick New Work…") { store.quickNewWork() }
+            Button("Quick New Task…") { store.quickNewWork() }
                 .keyboardShortcut(store.settings.newWorkHotKey.menuShortcut)
         }
-        CommandMenu("Work") {
+        CommandMenu("Task") {
             if let work = current, work.supportsChat {
                 let terminal = pane.showsTerminal(for: work)
                 Button(terminal ? "Show Chat" : "Show Terminal") { pane.setTerminal(!terminal, for: work) }
@@ -193,18 +193,18 @@ struct LasagnaCommands: Commands {
             Divider()
             // ⌥⌘ rather than ⌘ alone: ⌘↑ and ⌘↓ (and ⌥↑ and ⌥↓) move the
             // cursor in the composer. ⌘[ and ⌘] still work too.
-            Button("Previous Work") { inMain { store.selectNext(-1) } }
+            Button("Previous Task") { inMain { store.selectNext(-1) } }
                 .keyboardShortcut(.upArrow, modifiers: [.command, .option])
-            Button("Next Work") { inMain { store.selectNext(1) } }
+            Button("Next Task") { inMain { store.selectNext(1) } }
                 .keyboardShortcut(.downArrow, modifiers: [.command, .option])
             ForEach(1..<10) { n in
-                Button("Work \(n)") { inMain { store.selectIndex(n - 1) } }
+                Button("Task \(n)") { inMain { store.selectIndex(n - 1) } }
                     .keyboardShortcut(KeyEquivalent(Character(String(n))))
             }
             Divider()
             // The switcher lives in the main window; picking a work that
             // has its own window brings that window forward.
-            Button("Go to Work…") { inMain { store.showSwitcher = true } }
+            Button("Go to Task…") { inMain { store.showSwitcher = true } }
                 .keyboardShortcut("k")
             Button(searchTitle) {
                 let page = store.mainPage != .work && !pane.isPopout
@@ -219,7 +219,7 @@ struct LasagnaCommands: Commands {
         }
         CommandGroup(after: .help) {
             // For a bug report: the app's works next to the daemon's.
-            Button("Copy Work Diagnostics") { Task { await store.copyDiagnostics() } }
+            Button("Copy Task Diagnostics") { Task { await store.copyDiagnostics() } }
         }
         CommandGroup(after: .sidebar) {
             Button(store.sidebarCollapsed ? "Show Sidebar" : "Hide Sidebar") { store.toggleSidebar() }
@@ -238,7 +238,7 @@ struct LasagnaCommands: Commands {
                 .keyboardShortcut("0", modifiers: [.command, .option])
                 .disabled(!store.use.show.results || (!pane.isPopout && store.mainPage != .work))
             Divider()
-            Button("Arrange Work Windows") { store.arrangeWorkWindows() }
+            Button("Arrange Task Windows") { store.arrangeWorkWindows() }
                 .disabled(store.popouts.isEmpty)
             Divider()
             // The work in front opens on the phone; without one, Lasagna.
@@ -347,7 +347,7 @@ struct RootView: View {
                 WorkArea(work: w, pane: store.main, detailsWidth: right)
                     .id(w.id)
             } else {
-                EmptyNote(symbol: "square.stack.3d.up", title: "No work open",
+                EmptyNote(symbol: "square.stack.3d.up", title: "No task open",
                           detail: "Pick one on the left, or start one with ⌘N.")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }

@@ -306,7 +306,7 @@ struct ScopeMenu: View {
             }
             switch scope.kind {
             case WorkflowScopeKind.repo:
-                choices("Repos", catalog.repos, empty: "No repos yet. Lasagna learns each repo the first time a work edits in it.")
+                choices("Repos", catalog.repos, empty: "No repos yet. Lasagna learns each repo the first time a task edits in it.")
             case WorkflowScopeKind.machine:
                 choices("Machines", catalog.machines, empty: "No machines.")
             case WorkflowScopeKind.ticketPrefix:

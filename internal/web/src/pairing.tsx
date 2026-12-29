@@ -142,7 +142,7 @@ export function PairTab({ w, p, onPair }: { w: any; p: Pairing | null | undefine
       </div>
       <div class="pair-list" ref={list}>
         {!p && <div class="empty"><span class="spin" /></div>}
-        {p && items.length === 0 && <div class="small faint">{possessive(who)} review profile watches the work as it goes and notes what {who} usually raises: on the plan, as code lands, before commits and PRs, and when the agent looks stuck. Ask it anything below.</div>}
+        {p && items.length === 0 && <div class="small faint">{possessive(who)} review profile watches the task as it goes and notes what {who} usually raises: on the plan, as code lands, before commits and PRs, and when the agent looks stuck. Ask it anything below.</div>}
         {items.map((it) => it.kind !== 'answer' ? <PairNoteCard key={it.id} it={it} w={w} newest={it.id === newest} onPair={onPair} p={p} />
           : it.via === 'agent' ? <PairAgentCard key={it.id} it={it} /> : <PairQA key={it.id} it={it} w={w} pair={pair} />)}
         {p?.watching && <div class="row small muted"><PairFace p={pair} size={22} /> {profileOf(who)} is {pairReading(p.watching)}…</div>}
@@ -325,7 +325,7 @@ export function PairPicker({ tms, login, setLogin }: { tms: any[] | null; login:
         <option value="">No one</option>
         {people.map((t) => <option key={t.login} value={t.login}>{profileOf(display(t))}</option>)}
       </select>
-      {picked && <div class="small muted helpers-t" style="display:block">{possessive(firstName(picked))} review profile watches the work as it goes and notes what {firstName(picked)} usually raises: on the plan, as code lands, before commits and PRs. You and the agent can ask it anything. Simulated from {possessive(firstName(picked))} GitHub reviews; nothing is posted anywhere as them.</div>}
+      {picked && <div class="small muted helpers-t" style="display:block">{possessive(firstName(picked))} review profile watches the task as it goes and notes what {firstName(picked)} usually raises: on the plan, as code lands, before commits and PRs. You and the agent can ask it anything. Simulated from {possessive(firstName(picked))} GitHub reviews; nothing is posted anywhere as them.</div>}
     </div>
   );
 }

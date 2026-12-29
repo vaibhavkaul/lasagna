@@ -10,8 +10,8 @@ enum NoteKind: String, CaseIterable, Identifiable {
         switch self {
         case .prompt: return "Permission and question prompts"
         case .approval: return "Lasagna approvals (tickets and PRs)"
-        case .done: return "A work is done"
-        case .error: return "A work's agent ended or failed"
+        case .done: return "A task is done"
+        case .error: return "A task's agent ended or failed"
         case .node: return "A machine went offline or logged out"
         case .workflow: return "A workflow tells you something"
         }

@@ -63,7 +63,7 @@ struct ProjectsPage: View {
                         ProjectListRow(project: p, selected: p.id == current?.id) { picked = p.id }
                     }
                     if projects.isEmpty {
-                        Text("No areas yet. Pick an area when you add work, or make one in the sidebar.")
+                        Text("No areas yet. Pick an area when you add a task, or make one in the sidebar.")
                             .font(.ui(size: 12)).foregroundStyle(Palette.faint)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(6)
@@ -205,7 +205,7 @@ struct ProjectDetail: View {
 
     /// A plain line on where the project is, made from its board.
     private func summary() -> String {
-        if project.works.isEmpty { return "No tasks yet. Add work in this area and it shows here." }
+        if project.works.isEmpty { return "No tasks yet. Add a task in this area and it shows here." }
         var parts: [String] = []
         for s in BoardStage.allCases where s != .done {
             let n = project.works.filter { store.boardStage($0) == s }.count
