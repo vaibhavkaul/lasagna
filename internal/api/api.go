@@ -133,6 +133,17 @@ type BoxPrepare struct {
 	Run string `json:"run,omitempty"`
 }
 
+// BoxLog is GET /works/{id}/box/log: a task's latest build-box command,
+// whether it still runs, how it ended, and the end of its output.
+type BoxLog struct {
+	Command string `json:"command,omitempty"`
+	Started int64  `json:"started,omitempty"`
+	Ended   int64  `json:"ended,omitempty"`
+	Exit    *int   `json:"exit,omitempty"`
+	Running bool   `json:"running,omitempty"`
+	Text    string `json:"text"`
+}
+
 // BoxDone is the body of POST /works/{id}/box/done.
 type BoxDone struct {
 	Run string `json:"run"`

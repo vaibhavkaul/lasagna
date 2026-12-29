@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/boxlog"
 	"github.com/vaibhavkaul/lasagna/internal/boxsync"
 	"github.com/vaibhavkaul/lasagna/internal/cloud"
 	"github.com/vaibhavkaul/lasagna/internal/hostkeys"
@@ -1020,4 +1021,36 @@ var makeRemoteParent = func(ctx context.Context, stateDir, alias, remote string)
 		return hostkeys.Explain(fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out))), string(out))
 	}
 	return nil
+}
+
+// BoxLog is GET /works/{id}/box/log: the task's latest box command and the
+// end of what it printed. A command whose CLI died without saying how it
+// ended counts as ended once nothing holds the box.
+func (s *Server) BoxLog(workID string) (api.BoxLog, error) {
+	w, err := s.Store.Get(workID)
+	if err != nil {
+		return api.BoxLog{}, err
+	}
+	last, err := boxlog.Read(workID, 16<<10)
+	if err != nil {
+		return api.BoxLog{}, err
+	}
+	out := api.BoxLog{Command: last.Command, Started: last.Started, Ended: last.Ended, Exit: last.Exit, Text: last.Text}
+	if last.Command != "" && last.Exit == nil && w.BuildBox != nil {
+		b := s.box(w.BuildBox.ID)
+		b.mu.Lock()
+		now := time.Now()
+		for _, until := range b.leases {
+			if until.After(now) {
+				out.Running = true
+			}
+		}
+		b.mu.Unlock()
+	}
+	return out, nil
+}
+
+func (s *Server) boxLogHandler(w http.ResponseWriter, r *http.Request) {
+	out, err := s.BoxLog(r.PathValue("id"))
+	reply(w, http.StatusOK, out, err)
 }

@@ -252,6 +252,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc, socket bo
 	mux.HandleFunc("POST /works/{id}/box/prepare", guard(s.boxPrepareHandler))
 	mux.HandleFunc("POST /works/{id}/box/alive", guard(s.boxAliveHandler))
 	mux.HandleFunc("POST /works/{id}/box/done", guard(s.boxDoneHandler))
+	mux.HandleFunc("GET /works/{id}/box/log", guard(s.boxLogHandler))
 	mux.HandleFunc("GET /works/{id}/box/progress", guard(s.boxProgressHandler))
 	mux.HandleFunc("POST /works/{id}/box/look", guard(s.boxLookHandler))
 	mux.HandleFunc("GET /works/{id}/approvals", guard(s.remoteOr(answerApprovals, s.approvalsHandler)))

@@ -342,6 +342,9 @@ struct BoardCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 projectLine
+                if !(work.buildBox?.id ?? "").isEmpty, stage == .building || stage == .verified {
+                    BoxRunView(work: work.id)
+                }
                 let node = work.node ?? ""
                 let usd = store.cost(of: work.id)?.usd ?? 0
                 let boxed = !(work.buildBox?.id ?? "").isEmpty

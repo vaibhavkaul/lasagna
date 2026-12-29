@@ -45,6 +45,7 @@ struct TaskDetailPanel: View {
                             prSection
                             testSection(entry?.test)
                             nowSection
+                            boxSection
                             projectSection
                             partOfSection
                             originSection
@@ -271,6 +272,17 @@ struct TaskDetailPanel: View {
     }
 
     /// For a subtask: the project it belongs to.
+    /// What it runs on its build box, live.
+    @ViewBuilder private var boxSection: some View {
+        if let box = work.buildBox, !box.id.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                label("ON ITS BUILD BOX")
+                quiet((box.provider.isEmpty ? "" : box.provider.capitalized + " · ") + box.title)
+                BoxRunView(work: work.id, full: true)
+            }
+        }
+    }
+
     @ViewBuilder private var partOfSection: some View {
         if let (p, t) = store.workshopProjects.parent(of: work.id) {
             VStack(alignment: .leading, spacing: 6) {
