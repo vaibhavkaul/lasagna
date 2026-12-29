@@ -51,4 +51,10 @@ func TestIntakeSendsBack(t *testing.T) {
 	if got, err := s.TakeBack("w-1"); err != nil || len(got.Intakes) != 0 {
 		t.Fatalf("taken back = %+v, %v", got, err)
 	}
+	if err := db.SetIntake("w-1", in); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Delete("w-1"); err != nil || len(s.Intakes().Intakes) != 0 {
+		t.Fatalf("a deleted work kept its intake: %+v, %v", s.Intakes(), err)
+	}
 }

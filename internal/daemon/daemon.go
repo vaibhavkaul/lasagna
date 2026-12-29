@@ -1592,6 +1592,8 @@ func (s *Server) Delete(id string, remove bool) error {
 		return err
 	}
 	s.forgetWork(id)
+	s.stagesChanged()
+	s.intakesChanged()
 	return nil
 }
 

@@ -1040,6 +1040,12 @@ func (s *Store) Delete(id string) error {
 	if _, err := s.db.Exec(`DELETE FROM work_hidden_prs WHERE work_id = ?`, id); err != nil {
 		return err
 	}
+	if _, err := s.db.Exec(`DELETE FROM work_stages WHERE work_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM work_intakes WHERE work_id = ?`, id); err != nil {
+		return err
+	}
 	return s.exec(`DELETE FROM works WHERE id = ?`, id)
 }
 
