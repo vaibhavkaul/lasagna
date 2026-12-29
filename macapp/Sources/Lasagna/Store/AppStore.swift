@@ -823,9 +823,6 @@ final class AppStore {
 
     /// The sidebar's areas and where each work is (AppStore+Areas).
     var areas = Areas()
-    /// The area a new work starts in: the one last opened, by id; "" is
-    /// Unsorted.
-    var newWorkArea = ""
     /// The area editor open in the sidebar, if any.
     var areaEditor: AreaEditing?
     /// The work or area being dragged in the sidebar, if any, and where
@@ -1482,7 +1479,6 @@ final class AppStore {
         guard id != selectedID else { return }
         selectedID = id
         editingSummary = false
-        if let id { newWorkArea = areas.area(of: id) }
         if let id {
             // Opening a work on a sleeping machine wakes it at the daemon.
             noteWaking(for: id)
@@ -2023,7 +2019,7 @@ final class AppStore {
     @discardableResult
     func create(_ r: NewWorkRequest) async throws -> Work {
         var req = r.createWork
-        if req.area == nil, areas.list.contains(where: { $0.id == newWorkArea }) { req.area = newWorkArea }
+        req.place(byPriority: UserDefaults.standard.bool(forKey: "sidebarByPriority"))
         var w = try await client.create(req)
         if !r.images.isEmpty {
             for (name, data) in r.images { _ = try await client.attach(w.id, name: name, data: data) }

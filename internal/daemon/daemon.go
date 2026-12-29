@@ -1696,7 +1696,7 @@ func (s *Server) createHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	wk, err := s.CreateWork(req)
 	if err == nil {
-		s.placeNew(wk.ID, req.Area)
+		s.placeNew(wk.ID, req)
 	}
 	wk.NativeChat = hasNativeChat(wk.Agent)
 	reply(w, http.StatusCreated, wk, err)
