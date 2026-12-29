@@ -410,6 +410,9 @@ func (s *Server) nodeEvent(n api.Node, nc *nodeConn, m api.NodeMsg) {
 			defer cancel()
 			_, _ = s.Call(ctx, n.ID, "events.chat", nil)
 		}()
+		// Subtasks that waited for this machine can move or start now.
+		s.moves.retry()
+		go s.advanceProjects()
 		// Its copy of the rules, so they fire for its works too.
 		if (api.Node{Features: info.Features}).HasFeature(FeatureWorkflows) {
 			go s.pushRulesTo(n)

@@ -153,9 +153,19 @@ struct SetNeedsRequest: Encodable {
     /// Always the user from the app: unblocking tells the task's agent to
     /// go on.
     var byUser = true
+    /// What the user answered.
+    var note = ""
 }
 
 /// The workshop's tabs.
+/// A project room's pages: the work going on, the running app to try, and
+/// the plan.
+enum RoomTab: String, CaseIterable, Identifiable {
+    case status, verify, plan
+
+    var id: String { rawValue }
+}
+
 enum WorkshopTab: String, CaseIterable, Identifiable {
     case board, setup, capacity, cost
 
@@ -280,6 +290,8 @@ struct Subtask: Codable, Hashable, Identifiable {
     var workId: String?
     var linked: Bool?
     var pr: String?
+    /// That PR as last looked up, when no task here has it.
+    var prNow: PR?
     var dependsOn: [String]?
     var heavy: Bool?
     var repos: [String]?
@@ -291,10 +303,15 @@ struct Subtask: Codable, Hashable, Identifiable {
     /// What its agent will start from, while it's proposed.
     var brief: String?
     var ready: Bool?
+    /// The machine its task moves to once its agent stops.
+    var moveTo: String?
     var note: String?
     var created: Int64?
     var stage: String?
     var status: String?
+    /// The PR that took its place, and why, once it's off the plan.
+    var retiredBy: String?
+    var retiredWhy: String?
 
     var id: String { key }
     var isLinked: Bool { linked == true }
@@ -308,13 +325,59 @@ struct Project: Codable, Hashable {
     var id: String
     var plan: String?
     var updated: Int64?
+    /// The joined machine its PRs are built on; nil is this Mac.
+    var machine: String?
     var subtasks: [Subtask]?
+    /// What it has built so far, running for you to use.
+    var trial: Trial?
+    /// The ones taken off the plan. Their agents are stopped.
+    var retired: [Subtask]?
+}
+
+/// A project running in one place, its ready PRs combined, and what to
+/// check in it.
+struct Trial: Codable, Hashable {
+    var apps: [App]?
+    /// The keys of the PRs in it, and what isn't and why.
+    var includes: [String]?
+    var leftOut: String?
+    var checks: [Check]?
+    var updated: Int64?
+    /// When you last asked for it, until it's there.
+    var asked: Int64?
+
+    struct App: Codable, Hashable {
+        var name: String
+        var url: String
+        var signIn: String?
+    }
+
+    /// One thing to do in the app, and what to see.
+    struct Check: Codable, Hashable, Identifiable {
+        static let works = "works", wrong = "wrong"
+        var key: String
+        var title: String
+        var how: String?
+        var expect: String?
+        var result: String?
+        var note: String?
+
+        var id: String { key }
+    }
+
+    var isAsked: Bool { (asked ?? 0) > 0 }
+    var worked: Int { (checks ?? []).filter { $0.result == Check.works }.count }
 }
 
 struct Projects: Codable, Hashable {
     var projects: [String: Project]?
 
     func of(_ id: String) -> Project? { projects?[id] }
+
+    /// The tasks of the PRs taken off a plan.
+    var retiredWorks: Set<String> {
+        Set((projects ?? [:]).values.flatMap { $0.retired ?? [] }.compactMap { $0.isLinked ? nil : $0.workId })
+    }
 
     /// The project a workshop task is a subtask of, and its subtask.
     func parent(of workID: String) -> (project: Project, subtask: Subtask)? {

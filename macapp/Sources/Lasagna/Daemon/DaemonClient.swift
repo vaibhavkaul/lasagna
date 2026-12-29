@@ -510,8 +510,8 @@ final class DaemonClient: @unchecked Sendable {
     func setStage(_ id: String, _ stage: BoardStage) async throws -> TaskStages {
         try await call("PUT", work(id) + "/stage", SetStageRequest(stage: stage.rawValue))
     }
-    func setNeeds(_ id: String, _ kind: NeedsKind?, reason: String) async throws -> TaskStages {
-        try await call("PUT", work(id) + "/needs", SetNeedsRequest(kind: kind?.rawValue ?? "", reason: reason))
+    func setNeeds(_ id: String, _ kind: NeedsKind?, reason: String, note: String = "") async throws -> TaskStages {
+        try await call("PUT", work(id) + "/needs", SetNeedsRequest(kind: kind?.rawValue ?? "", reason: reason, note: note))
     }
 
     /// The Setup tab: what agents can check on their own, per repo.
@@ -525,6 +525,24 @@ final class DaemonClient: @unchecked Sendable {
     /// Agrees to a project's proposed PRs: the ones named, or all.
     func startProposed(_ id: String, _ keys: [String]) async throws -> Project {
         try await call("POST", work(id) + "/proposed/start", ["keys": keys])
+    }
+    /// Picks the machine a project's PRs are built on, by name.
+    func setProjectMachine(_ id: String, _ machine: String) async throws -> Project {
+        try await call("PUT", work(id) + "/machine", ["machine": machine])
+    }
+    /// Has a project's agent get what it has built running, or bring that
+    /// up to date.
+    func askTrial(_ id: String, note: String) async throws -> Project {
+        try await call("POST", work(id) + "/trial/ask", ["note": note])
+    }
+    /// Takes PRs off a project's plan, or puts them back.
+    func retire(_ id: String, _ keys: [String], undo: Bool) async throws -> Project {
+        struct Body: Encodable { var keys: [String]; var undo: Bool }
+        return try await call("POST", work(id) + "/subtasks/retire", Body(keys: keys, undo: undo))
+    }
+    /// How a check in the running app went.
+    func checkTrial(_ id: String, _ key: String, result: String, note: String) async throws -> Project {
+        try await call("PUT", work(id) + "/trial/checks/" + (key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? key), ["result": result, "note": note])
     }
     func boxBudget() async throws -> BoxBudget { try await get("/box-budget") }
     func setBoxBudget(_ perDay: Double) async throws -> BoxBudget {

@@ -47,6 +47,12 @@ type Server struct {
 	// the subtasks whose build box is being made.
 	projectMu sync.Mutex
 	boxing    sync.Map
+	// moves holds the subtasks on their way to another machine, and when
+	// one that couldn't go is tried again (projectmove.go).
+	moves moveHolds
+	// planPRs is the PRs projects link to that no task here has, by
+	// address, as last looked up (api.PR).
+	planPRs sync.Map
 	// projectBox makes a subtask's build box; nil makes a real one.
 	projectBox    func(ctx context.Context, req api.NewMachine) (api.CloudBox, error)
 	tunnels       sync.Map // local app lease key -> *portTunnel
@@ -142,6 +148,12 @@ type Server struct {
 	// Screen captures a work's agent pane, for whether it shows its empty
 	// prompt. Nil means tmux; tests replace it.
 	Screen func(w api.Work) ([]string, error)
+	// Dismiss closes an optional offer in a work's agent pane when Screen
+	// stands in for tmux, in tests.
+	Dismiss func(w api.Work)
+	// stuckTold has the joined machines' subtasks whose project's agent
+	// knows they're stuck on a pop-up.
+	stuckTold sync.Map
 	// ClaudeCheck finds the Claude Code agents launch and checks its
 	// install (claudebin). Nil (tests) launches plain claude.
 	ClaudeCheck func() api.ClaudeInstall

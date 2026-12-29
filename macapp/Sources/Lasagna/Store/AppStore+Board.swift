@@ -21,13 +21,26 @@ extension AppStore {
 
     /// Why a task stopped for you, or nil.
     func needs(_ id: String) -> (kind: NeedsKind, reason: String)? {
-        guard let t = stages.of(id), let k = t.needs.flatMap(NeedsKind.init(rawValue:)) else { return nil }
+        guard let t = stages.of(id), let k = t.needs.flatMap(NeedsKind.init(rawValue:)), !isRetired(id) else { return nil }
         return (k, t.reason ?? "")
     }
 
     /// The works in the workshop: the ones intake let in, which have a
     /// stage. Your own works stay off the board.
-    var workshopWorks: [Work] { works.filter { stages.of($0.id) != nil } }
+    var workshopWorks: [Work] { works.filter { stages.of($0.id) != nil && !isRetired($0.id) } }
+
+    /// Taken off its project's plan, or part of a task that was.
+    func isRetired(_ id: String) -> Bool {
+        let off = workshopProjects.retiredWorks
+        guard !off.isEmpty else { return false }
+        var at: String? = id
+        for _ in 0..<10 {
+            guard let i = at else { return false }
+            if off.contains(i) { return true }
+            at = work(i)?.parentId
+        }
+        return false
+    }
 
     /// The tasks waiting on you, grouped by kind, oldest first.
     func needsYou() -> [(kind: NeedsKind, works: [Work])] {
@@ -66,13 +79,13 @@ extension AppStore {
     }
 
     /// Unblocks a task: it goes back to the stage it stopped at.
-    func unblock(_ id: String) {
+    func unblock(_ id: String, note: String = "") {
         if var t = stages.of(id) {
             t.needs = nil
             t.reason = nil
             stages.stages?[id] = t
         }
-        run { self.applyStages(try await self.client.setNeeds(id, nil, reason: "")) }
+        run { self.applyStages(try await self.client.setNeeds(id, nil, reason: "", note: note)) }
     }
 
     /// Starts agents on something typed in the workshop: one, or several
@@ -102,6 +115,30 @@ extension AppStore {
         if workshopProjects.projects == nil { workshopProjects.projects = [:] }
         workshopProjects.projects?[project] = p
         await loadStages()
+    }
+
+    /// Builds a project's PRs on another machine from now on ("" is this Mac).
+    func runProject(_ project: String, on machine: String) {
+        run {
+            let p = try await self.client.setProjectMachine(project, machine)
+            self.workshopProjects.projects?[project] = p
+        }
+    }
+
+    /// Has a project's agent get what it has built running, or bring that up
+    /// to date.
+    func askTrial(_ project: String, note: String = "") {
+        run { self.workshopProjects.projects?[project] = try await self.client.askTrial(project, note: note) }
+    }
+
+    /// Takes a PR off a project's plan, or puts it back.
+    func retire(_ project: String, _ key: String, undo: Bool = false) {
+        run { self.workshopProjects.projects?[project] = try await self.client.retire(project, [key], undo: undo) }
+    }
+
+    /// Says how a check in the running app went; its agent hears what's off.
+    func checkTrial(_ project: String, _ key: String, _ result: String, note: String = "") {
+        run { self.workshopProjects.projects?[project] = try await self.client.checkTrial(project, key, result: result, note: note) }
     }
 
     func loadBoxBudget() async {

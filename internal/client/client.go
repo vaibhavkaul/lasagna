@@ -236,6 +236,12 @@ func (c *Client) AddSubtask(id string, req api.AddSubtask) (api.Project, error) 
 	return p, c.do("POST", "/works/"+url.PathEscape(id)+"/subtasks", req, &p)
 }
 
+// MessageSubtask tells a subtask's agent something from its project's.
+func (c *Client) MessageSubtask(id string, req api.MessageSubtask) (api.Project, error) {
+	var p api.Project
+	return p, c.do("POST", "/works/"+url.PathEscape(id)+"/subtasks/message", req, &p)
+}
+
 // ProposePRs records the PRs a project's plan proposes.
 func (c *Client) ProposePRs(id string, req api.ProposePRs) (api.Project, error) {
 	var p api.Project
@@ -246,6 +252,36 @@ func (c *Client) ProposePRs(id string, req api.ProposePRs) (api.Project, error) 
 func (c *Client) StartProposed(id string, req api.StartProposed) (api.Project, error) {
 	var p api.Project
 	return p, c.do("POST", "/works/"+url.PathEscape(id)+"/proposed/start", req, &p)
+}
+
+// SetTrial says what a project has running to try.
+func (c *Client) SetTrial(id string, req api.SetTrial) (api.Project, error) {
+	var p api.Project
+	return p, c.do("PUT", "/works/"+url.PathEscape(id)+"/trial", req, &p)
+}
+
+// RetireSubtasks takes subtasks off a project's plan, or puts them back.
+func (c *Client) RetireSubtasks(id string, req api.RetireSubtasks) (api.Project, error) {
+	var p api.Project
+	return p, c.do("POST", "/works/"+url.PathEscape(id)+"/subtasks/retire", req, &p)
+}
+
+// AskTrial has a project's agent get what it has built running.
+func (c *Client) AskTrial(id string, req api.AskTrial) (api.Project, error) {
+	var p api.Project
+	return p, c.do("POST", "/works/"+url.PathEscape(id)+"/trial/ask", req, &p)
+}
+
+// CheckTrial says how a check in a project's running app went.
+func (c *Client) CheckTrial(id, key string, req api.CheckTrial) (api.Project, error) {
+	var p api.Project
+	return p, c.do("PUT", "/works/"+url.PathEscape(id)+"/trial/checks/"+url.PathEscape(key), req, &p)
+}
+
+// SetProjectMachine picks the machine a project's subtasks are built on.
+func (c *Client) SetProjectMachine(id, machine string) (api.Project, error) {
+	var p api.Project
+	return p, c.do("PUT", "/works/"+url.PathEscape(id)+"/machine", api.SetProjectMachine{Machine: machine}, &p)
 }
 
 // Projects is every project's plan and subtasks.

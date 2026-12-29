@@ -2,8 +2,8 @@ import MarkdownUI
 import AppKit
 import SwiftUI
 
-/// A task opened in the workshop: what it made or its agent at work on the
-/// left, and its PRs and decisions on the right.
+/// A task opened in the workshop: its agents at work on the left, and how
+/// to try it, its PRs and decisions on the right.
 struct TaskPage: View {
     @Environment(AppStore.self) private var store
     let work: Work
@@ -12,58 +12,57 @@ struct TaskPage: View {
     @State private var editing: Int?
     @State private var note = ""
     @State private var sent: String?
-    @State private var picked: Pane?
-    @State private var files: [ChatArtifact]?
-    @State private var file: ChatArtifact?
     /// The decision whose reason shows.
     @State private var openWhy: Int?
+    /// Whose chat shows, when the task has several agents.
+    @State private var agent: String?
 
-    enum Pane: String { case result = "Result", agent = "Agent" }
-
-    private var isProject: Bool { store.workshopProjects.of(work.id) != nil }
-    private var panes: [Pane] { [.result, .agent] }
-    /// What there is to see: a finished task's result, else its agent.
-    private var pane: Pane {
-        if let picked { return picked }
-        return [.testing, .done].contains(store.boardStage(work)) ? .result : .agent
+    private var project: Project? { store.workshopProjects.parent(of: work.id)?.project }
+    private var inside: [Work] { store.inside(work.id) }
+    /// Whose chat, PRs and decisions show: the one you picked, else the one
+    /// that needs you, else one at work, else the task's own.
+    private var shown: Work {
+        if let agent, let w = store.work(agent) { return w }
+        if store.stopped(work) != nil { return work }
+        return inside.first { store.stopped($0) != nil } ?? inside.first(where: \.isWorking) ?? work
     }
+    private var isProject: Bool { store.workshopProjects.of(work.id) != nil }
 
     var body: some View {
         let stage = store.boardStage(work)
-        let entry = store.stages.of(work.id)
+        let shown = shown, inside = inside
+        let entry = store.stages.of(shown.id)
         VStack(alignment: .leading, spacing: 14) {
             header(stage)
-            if let needs = store.needs(work.id) { needsBanner(needs, stage: stage) }
             if editing == -1 { SendBackField(work: work) { editing = nil } }
             if let sent {
                 Text(sent).font(.ui(size: 12.5)).foregroundStyle(Palette.success)
             }
             HStack(alignment: .top, spacing: 20) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Picker("", selection: Binding(get: { pane }, set: { picked = $0 })) {
-                        ForEach(panes, id: \.self) { Text($0.rawValue).tag($0) }
+                    if project != nil || !inside.isEmpty {
+                        AgentTabs(project: project.flatMap { store.work($0.id) }, lead: work, inside: inside, shown: shown.id) { agent = $0; editing = nil }
                     }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
-                    switch pane {
-                    case .agent:
-                        ChatView(work: work)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .clipShape(RoundedRectangle(cornerRadius: Theme.r(10)))
-                            .overlay(RoundedRectangle(cornerRadius: Theme.r(10)).strokeBorder(Palette.border))
-                            .task(id: work.id) { await store.opened(work.id) }
-                    case .result: result(entry?.test)
-                    }
+                    AgentChat(work: shown, margin: 16)
+                        .id(shown.id)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.r(10)))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.r(10)).strokeBorder(Palette.border))
+                        .task(id: shown.id) { await store.opened(shown.id) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
+                        if project == nil, stage == .testing || stage == .verified, let test = entry?.test, !test.isEmpty {
+                            TrySteps(work: work, test: test)
+                        }
                         waitSection
                         prSection
                         decisionsSection(entry?.decisions ?? [])
                         boxSection
                         partOfSection
                         originSection
-                        TaskCostSection(work: work.id)
+                        TaskCostSection(work: shown.id)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.bottom, 16)
@@ -74,7 +73,6 @@ struct TaskPage: View {
         }
         .padding(.horizontal, 24).padding(.top, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .task(id: work.id) { files = (try? await store.client.artifactIndex(work.id))?.artifacts ?? [] }
     }
 
     // MARK: Header
@@ -87,13 +85,16 @@ struct TaskPage: View {
                     .lineLimit(2).textSelection(.enabled)
                 HStack(spacing: 7) {
                     StatusDot(color: stage.color, size: 8)
-                    KeyLine(key: name.key, note: stage.title + (work.isWorking ? ", working now" : ""))
+                    KeyLine(key: name.key, note: store.headline(work))
                 }
             }
             Spacer(minLength: 16)
             if isProject { Button("Open its room") { store.openRoom(work.id) }.buttonStyle(LasagnaButton()) }
-            if stage == .testing || stage == .verified {
-                Button("Looks good") { store.moveTask(work.id, to: .done); store.boardDetail = nil }
+            if stage == .testing, let project {
+                Button("Verify it in the app") { store.openRoom(project.id, .verify) }.buttonStyle(LasagnaButton(kind: .primary))
+                    .help("The project runs in one place with this in it")
+            } else if stage == .testing || stage == .verified {
+                Button("Looks good") { store.looksGood(work.id) }
                     .buttonStyle(LasagnaButton(kind: .primary))
                     .help("Marks it done. Merging stays yours.")
                 Button("Send back…") { editing = -1; sent = nil }
@@ -106,87 +107,22 @@ struct TaskPage: View {
         }
     }
 
-    // MARK: Result
-
-    /// What the agent made, full size, then how to try it.
-    private func result(_ test: String?) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                if let files, let shown = file ?? files.last {
-                    if files.count > 1 {
-                        ScrollView(.horizontal) {
-                            HStack(spacing: 6) {
-                                ForEach(files) { f in
-                                    Button(f.displayName) { file = f }
-                                        .buttonStyle(LasagnaButton(kind: f.id == shown.id ? .secondary : .quiet))
-                                }
-                            }
-                        }
-                        .scrollIndicators(.never)
-                    }
-                    if let link = shown.webLink {
-                        Button("Open \(shown.displayName)") { NSWorkspace.shared.open(link) }.buttonStyle(LasagnaButton(kind: .primary))
-                    } else {
-                        ArtifactViewer(work: work, file: shown) { file = nil }
-                            .id(shown.id)
-                            .frame(height: 520)
-                            .clipShape(RoundedRectangle(cornerRadius: Theme.r(10)))
-                            .overlay(RoundedRectangle(cornerRadius: Theme.r(10)).strokeBorder(Palette.border))
-                    }
-                } else {
-                    Demo(work: work).frame(maxWidth: 620).frame(height: 220)
-                }
-                if let test, !test.isEmpty {
-                    label("How to try it")
-                    Markdown(MarkdownCache.content(test)).markdownTheme(.lasagna).textSelection(.enabled)
-                        .frame(maxWidth: 720, alignment: .leading)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.bottom, 16)
-        }
-    }
-
     @ViewBuilder private var waitSection: some View {
-        if let r = store.waitReason(work) {
+        if let r = store.waitReason(shown) {
             VStack(alignment: .leading, spacing: 6) {
                 label("Why it waits")
-                Text(WaitText.of(r, work, store)).font(.ui(size: 13)).foregroundStyle(Palette.text)
+                Text(WaitText.of(r, shown, store)).font(.ui(size: 13)).foregroundStyle(Palette.text)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    private func needsBanner(_ needs: (kind: NeedsKind, reason: String), stage: BoardStage) -> some View {
-        return HStack(alignment: .top, spacing: 10) {
-            StatusDot(color: NeedsKind.amber, size: 8).padding(.top, 5)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Needs you: \(needs.kind.title.lowercased())")
-                    .font(.ui(size: 12.5, weight: .semibold)).foregroundStyle(NeedsKind.amber)
-                if !needs.reason.isEmpty {
-                    Text(needs.reason).font(.ui(size: 12.5)).foregroundStyle(Palette.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                }
-            }
-            Spacer(minLength: 8)
-            Button(needs.kind == .plan && isProject ? "See the plan" : "Unblock") {
-                if needs.kind == .plan && isProject { store.openRoom(work.id) } else { store.unblock(work.id) }
-            }
-                .buttonStyle(LasagnaButton(kind: .primary))
-                .help("It goes back to \(stage.title)")
-        }
-        .padding(12)
-        .background(NeedsKind.amber.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(NeedsKind.amber.opacity(0.45)))
-    }
-
     /// Every PR the task has, by repo, then the repos with none yet.
     private var prSection: some View {
-        let repos = work.repos ?? []
+        let repos = shown.repos ?? []
         let repoPRs = repos.flatMap { r in (r.prs ?? []).map { (repo: r.name, pr: $0) } }
         let seen = Set(repoPRs.map(\.pr.url))
-        let linked = (work.linkedPrs ?? []).filter { !seen.contains($0.url) }
+        let linked = (shown.linkedPrs ?? []).filter { !seen.contains($0.url) }
             .map { (repo: $0.repo.flatMap { $0.split(separator: "/").last.map(String.init) } ?? "", pr: $0) }
         let prs = repoPRs + linked
         let bare = repos.filter { ($0.prs ?? []).isEmpty }
@@ -217,11 +153,11 @@ struct TaskPage: View {
 
     /// What it runs on its build box, live.
     @ViewBuilder private var boxSection: some View {
-        if let box = work.buildBox, !box.id.isEmpty {
+        if let box = shown.buildBox, !box.id.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 label("On its build box")
                 quiet((box.provider.isEmpty ? "" : box.provider.capitalized + " · ") + box.title)
-                BoxRunView(work: work.id)
+                BoxRunView(work: shown.id)
             }
         }
     }
@@ -325,8 +261,8 @@ struct TaskPage: View {
                 .textFieldStyle(.roundedBorder)
             HStack(spacing: 8) {
                 Button(label) {
-                    store.send(message(), to: work.id)
-                    store.moveTask(work.id, to: .building)
+                    store.send(message(), to: shown.id)
+                    store.moveTask(shown.id, to: .building)
                     sent = "Sent back to Building with your note."
                     editing = nil
                     note = ""
@@ -405,4 +341,89 @@ struct TaskPRRow: View {
         default: Palette.success
         }
     }
+}
+
+/// Everyone you can talk to about a task: the project's lead, the task's own
+/// agent and the ones it split its work between, each with where it stands.
+private struct AgentTabs: View {
+    @Environment(AppStore.self) private var store
+    /// The project's own agent, for one of its tasks.
+    let project: Work?
+    let lead: Work
+    let inside: [Work]
+    let shown: String
+    let pick: (String) -> Void
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 8, alignment: .top)], alignment: .leading, spacing: 8) {
+            if let project { tab(project, title: "Project lead") }
+            tab(lead, title: inside.isEmpty ? "This task's agent" : "Lead agent of this task")
+            ForEach(inside) { tab($0, title: TaskName($0.summary).text) }
+        }
+    }
+
+    private func tab(_ w: Work, title: String) -> some View {
+        let why = store.stopped(w)
+        let on = w.id == shown
+        let stage = store.boardStage(w)
+        return Button { pick(w.id) } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.ui(size: 12.5, weight: on ? .semibold : .regular)).foregroundStyle(Palette.text)
+                    .lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
+                HStack(spacing: 6) {
+                    StatusDot(color: why != nil ? NeedsKind.amber : w.isWorking ? Palette.accent : stage.color, size: 7)
+                    Text(why ?? (w.isWorking ? "Working now" : stage == .testing || stage == .done ? stage.title : "Stopped"))
+                        .foregroundStyle(why != nil ? NeedsKind.amber : Palette.muted).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if let pr = w.allPRs.first?.pr { Text(verbatim: "#\(pr.number)").monospacedDigit().foregroundStyle(Palette.muted) }
+                }
+                .font(.ui(size: 11.5))
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .surface(on ? Palette.selected : Palette.card, radius: 8, stroke: on ? Palette.accent : Palette.border)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(w.summary)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// What a task stopped for, right above where you type: do it, answer it,
+/// and its agent goes on.
+struct NeedsCard: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+    @State private var answer = ""
+
+    var body: some View {
+        if let needs = store.needs(work.id) {
+            let plan = needs.kind == .plan
+            VStack(alignment: .leading, spacing: 10) {
+                Text(plan ? "Needs you to agree" : "Needs you").font(.ui(size: 13, weight: .semibold)).foregroundStyle(NeedsKind.amber)
+                ScrollView {
+                    Markdown(MarkdownCache.content(needs.reason)).markdownTheme(.lasagna).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: 180).fixedSize(horizontal: false, vertical: true)
+                if plan, store.workshopProjects.of(work.id) != nil {
+                    Button("Look at the plan") { store.openRoom(work.id, .plan) }.buttonStyle(LasagnaButton(kind: .primary))
+                } else {
+                    HStack(alignment: .bottom, spacing: 8) {
+                        TextField(plan ? "Say what to change" : "Answer it, or say what you did", text: $answer, axis: .vertical).lineLimit(1...4).lasagnaField().onSubmit(go)
+                        Button(!trimmed.isEmpty ? "Reply and continue" : plan ? "Build it" : "It's done, carry on", action: go).buttonStyle(LasagnaButton(kind: .primary))
+                    }
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.card, in: RoundedRectangle(cornerRadius: Theme.r(10)))
+            .surface(NeedsKind.amber.opacity(0.1), radius: 10, stroke: NeedsKind.amber.opacity(0.5))
+        }
+    }
+
+    private var trimmed: String { answer.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private func go() { store.unblock(work.id, note: trimmed) }
 }

@@ -488,6 +488,7 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("GET /works/{id}/workflow-runs", s.runsHandler)
 	mux.HandleFunc("POST /works/{id}/workflow-runs/{run}/{do}", s.runActionHandler)
 	mux.HandleFunc("PUT /works/{id}/reviewers-note", s.reviewersNoteHandler)
+	s.taskStageRoutes(mux, func(h http.HandlerFunc) http.HandlerFunc { return h })
 	return mux
 }
 

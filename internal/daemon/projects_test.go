@@ -59,6 +59,15 @@ func TestProject(t *testing.T) {
 		t.Fatalf("s2 = %+v, note %q", w, second.Note)
 	}
 
+	// The project's agent can tell a subtask's agent something: s2, which
+	// hasn't started, reads it with its brief.
+	if _, err := c.MessageSubtask(project.ID, api.MessageSubtask{Key: "s2", Text: "Use the v2 path."}); err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := srv.Store.Get(second.WorkID); !strings.Contains(w.Handoff, "Use the v2 path.") {
+		t.Fatalf("s2 is handed %q", w.Handoff)
+	}
+
 	// s1 builds: it gets a box; ready for testing: the box goes and s2 starts.
 	if _, err := c.SetStage(first.WorkID, api.TaskBuilding); err != nil {
 		t.Fatal(err)

@@ -24,6 +24,7 @@ func init() {
 	deliverRead = 20 * time.Millisecond
 	deliverPoll = 10 * time.Millisecond
 	deliverRecheck = 50 * time.Millisecond
+	deliverHeld = 100 * time.Millisecond
 	deliverBackoff = []time.Duration{20 * time.Millisecond}
 }
 
@@ -185,6 +186,37 @@ func TestDeliveryRetriesFailsAndSendsAgain(t *testing.T) {
 	if latest := ds.deliveryOf("wr-9"); latest == nil || latest.ID != again.ID || latest.State != api.DeliveryDelivered {
 		t.Fatalf("the card shows %+v", latest)
 	}
+}
+
+// A project's message to a subtask whose agent sits at a pop-up waits for
+// it instead of failing, the subtask shows it's stuck, and the project's
+// agent hears so once. An optional offer in the way is turned down.
+func TestDeliveryWaitsOutAPopUp(t *testing.T) {
+	ds, w := newDLServer(t, api.StatusIdle)
+	if _, err := ds.Store.Insert(api.Work{ID: "w-78", Summary: "BIL-78 exports", Folder: t.TempDir(), Session: "w-78", Status: api.StatusWorking}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.Store.SetPlan("w-78", "", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.Store.AddSubtask("w-78", api.Subtask{Key: "s1", Title: "Limit it", WorkID: w.ID}); err != nil {
+		t.Fatal(err)
+	}
+	unknown := []string{"  Pick a colour scheme?", "  ❯ Dark", "    Light", "  ↑/↓ to navigate · esc to cancel"}
+	ds.set(func() { ds.screen = unknown })
+	d := ds.tell(w.ID, fromProject+"use the new token", api.DeliveryProject)
+	waitFor(t, "stuck", func() bool { got, _ := ds.Store.Get(w.ID); return got.StatusDetail == api.StuckDetail })
+	time.Sleep(3 * deliverPrompt)
+	if got := ds.state(t, d.ID); got.State != api.DeliverySending || len(ds.told()) != 0 {
+		t.Fatalf("held = %+v, typed %q", got, ds.told())
+	}
+	if ds, err := ds.Store.Deliveries("w-78", 10); err != nil || len(ds) != 1 || !strings.Contains(ds[0].Text, "s1 is stuck") {
+		t.Fatalf("the project's agent was told %+v, %v", ds, err)
+	}
+
+	ds.Dismiss = func(api.Work) { ds.set(func() { ds.screen = idleScreen }) }
+	ds.set(func() { ds.screen = screen("offer.txt") })
+	waitFor(t, "delivered", func() bool { return ds.state(t, d.ID).State == api.DeliveryDelivered })
 }
 
 // One work's messages go one at a time: the second waits until the first

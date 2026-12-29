@@ -261,6 +261,9 @@ type Send struct {
 	// be at its prompt yet (still starting, or at Claude's login). The
 	// answer waits for how it went.
 	Deliver bool `json:"deliver,omitempty"`
+	// Source is api.DeliveryProject or api.DeliveryUnblocked when Lasagna
+	// or a project's agent sends it, not the person.
+	Source string `json:"source,omitempty"`
 }
 
 // sendHandler types text into a work's agent as a paste, so several lines
@@ -287,7 +290,7 @@ func (s *Server) sendHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Deliver && req.Enter && strings.TrimSpace(req.Text) != "" {
-		s.sendAsDelivery(w, wk.ID, req.Text)
+		s.sendAsDelivery(w, wk.ID, req.Text, req.Source)
 		return
 	}
 	pane, err := s.agentPane(wk)

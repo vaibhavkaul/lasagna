@@ -1,0 +1,14 @@
+⏺ Pushed the branch and opened the pull request.
+
+✻ Sautéed for 14m 9s · done 1:50 PM
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Teach auto mode about your environment?
+  Claude Code reads this project, your recent Claude sessions, and optionally your shell history and other repositories.
+
+    How you use Claude here     Mixed
+  ❯ Also scan shell history     on
+    Also scan your other repos  off
+    Continue
+
+  ↑/↓ to navigate · space to toggle · esc to cancel

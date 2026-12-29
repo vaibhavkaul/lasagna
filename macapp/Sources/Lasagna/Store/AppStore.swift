@@ -842,6 +842,7 @@ final class AppStore {
     var boardDetail: String?
     /// The room you're in, by ShopRoom.id; nil sees all of them.
     var workshopRoom: String?
+    var roomTab = RoomTab.status
     /// What build boxes may cost a day, once read.
     var boxBudget: BoxBudget?
     /// The area editor open in the sidebar, if any.

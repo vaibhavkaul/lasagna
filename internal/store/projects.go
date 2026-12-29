@@ -45,6 +45,17 @@ func (s *Store) SetPlan(id, plan string, now int64) error {
 	return err
 }
 
+// SetTrial keeps what a project has running to try.
+func (s *Store) SetTrial(id string, t *api.Trial, now int64) error {
+	b, err := json.Marshal(t)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO project_plans (work_id, trial, updated) VALUES (?, ?, ?)
+		ON CONFLICT (work_id) DO UPDATE SET trial = excluded.trial, updated = excluded.updated`, id, string(b), now)
+	return err
+}
+
 // ErrSubtaskExists is AddSubtask's error for a key the project already has.
 var ErrSubtaskExists = errors.New("the project already has a subtask with that key")
 
@@ -112,6 +123,38 @@ func (s *Store) SetSubtaskWork(projectID, key, workID string) error {
 	return s.exec(`UPDATE project_subtasks SET work_id = ? WHERE project_id = ? AND key = ?`, workID, projectID, key)
 }
 
+// SetProjectMachine records the joined machine a project's subtasks are
+// built on ("" for this one).
+func (s *Store) SetProjectMachine(projectID, machine string) error {
+	return s.exec(`UPDATE project_plans SET machine = ? WHERE work_id = ?`, machine, projectID)
+}
+
+// SetSubtaskMove records where a subtask's task is to move ("" for
+// nowhere), and what its note says about it.
+func (s *Store) SetSubtaskMove(projectID, key, machine, note string) error {
+	_, err := s.db.Exec(`UPDATE project_subtasks SET move_to = ?, note = ? WHERE project_id = ? AND key = ?`, machine, note, projectID, key)
+	return err
+}
+
+// RetireSubtask takes a subtask off its project's plan (at 0 puts it back).
+func (s *Store) RetireSubtask(projectID, key string, at int64, by, why string) error {
+	return s.exec(`UPDATE project_subtasks SET retired = ?, retired_by = ?, retired_why = ?, move_to = '' WHERE project_id = ? AND key = ?`,
+		at, by, why, projectID, key)
+}
+
+// SetSubtaskDeps changes what a subtask builds on.
+func (s *Store) SetSubtaskDeps(projectID, key string, deps []string) error {
+	b, _ := json.Marshal(deps)
+	return s.exec(`UPDATE project_subtasks SET depends_on = ? WHERE project_id = ? AND key = ?`, string(b), projectID, key)
+}
+
+// FollowWork points the subtasks made as task from at task to, which it
+// became when it moved to another machine.
+func (s *Store) FollowWork(from, to string) error {
+	_, err := s.db.Exec(`UPDATE project_subtasks SET work_id = ? WHERE work_id = ?`, to, from)
+	return err
+}
+
 // SetSubtaskBox records a subtask's build box ("" once it's gone) and why
 // it builds where it does.
 func (s *Store) SetSubtaskBox(projectID, key, boxID, note string) error {
@@ -128,21 +171,23 @@ func (s *Store) SetSubtaskNote(projectID, key, note string) error {
 // Projects is every project with its subtasks, in the order they were added.
 func (s *Store) Projects() (api.Projects, error) {
 	out := api.Projects{Projects: map[string]api.Project{}}
-	rows, err := s.db.Query(`SELECT work_id, plan, updated FROM project_plans`)
+	rows, err := s.db.Query(`SELECT work_id, plan, updated, machine, trial FROM project_plans`)
 	if err != nil {
 		return out, err
 	}
 	for rows.Next() {
 		var p api.Project
-		if err := rows.Scan(&p.ID, &p.Plan, &p.Updated); err != nil {
+		var trial string
+		if err := rows.Scan(&p.ID, &p.Plan, &p.Updated, &p.Machine, &trial); err != nil {
 			rows.Close()
 			return out, err
 		}
+		_ = json.Unmarshal([]byte(trial), &p.Trial)
 		p.Subtasks = []api.Subtask{}
 		out.Projects[p.ID] = p
 	}
 	rows.Close()
-	rows, err = s.db.Query(`SELECT project_id, key, title, work_id, linked, pr, depends_on, heavy, repos, box_id, note, created, proposed, why, brief
+	rows, err = s.db.Query(`SELECT project_id, key, title, work_id, linked, pr, depends_on, heavy, repos, box_id, note, created, proposed, why, brief, move_to, retired, retired_by, retired_why
 		FROM project_subtasks ORDER BY created, rowid`)
 	if err != nil {
 		return out, err
@@ -151,7 +196,7 @@ func (s *Store) Projects() (api.Projects, error) {
 	for rows.Next() {
 		var pid, deps, repos string
 		var t api.Subtask
-		if err := rows.Scan(&pid, &t.Key, &t.Title, &t.WorkID, &t.Linked, &t.PR, &deps, &t.Heavy, &repos, &t.BoxID, &t.Note, &t.Created, &t.Proposed, &t.Why, &t.Brief); err != nil {
+		if err := rows.Scan(&pid, &t.Key, &t.Title, &t.WorkID, &t.Linked, &t.PR, &deps, &t.Heavy, &repos, &t.BoxID, &t.Note, &t.Created, &t.Proposed, &t.Why, &t.Brief, &t.MoveTo, &t.Retired, &t.RetiredBy, &t.RetiredWhy); err != nil {
 			return out, err
 		}
 		_ = json.Unmarshal([]byte(deps), &t.DependsOn)
@@ -160,7 +205,11 @@ func (s *Store) Projects() (api.Projects, error) {
 		if !ok {
 			p = api.Project{ID: pid, Subtasks: []api.Subtask{}}
 		}
-		p.Subtasks = append(p.Subtasks, t)
+		if t.Retired != 0 {
+			p.Retired = append(p.Retired, t)
+		} else {
+			p.Subtasks = append(p.Subtasks, t)
+		}
 		out.Projects[pid] = p
 	}
 	return out, rows.Err()

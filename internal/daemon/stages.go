@@ -56,6 +56,9 @@ func (s *Server) StageTask(id, stage string) (api.TaskStages, error) {
 	if err := s.knownWork(id); err != nil {
 		return api.TaskStages{}, err
 	}
+	if there, err := s.stageThere(id, "stage", api.SetStage{Stage: stage}); there {
+		return s.TaskStages(), err
+	}
 	if err := s.Store.SetStage(id, stage, time.Now().Unix()); err != nil {
 		return api.TaskStages{}, err
 	}
@@ -91,6 +94,9 @@ func (s *Server) NeedYou(id string, req api.SetNeeds) (api.TaskStages, error) {
 	req.Repo, req.Check = strings.TrimSpace(req.Repo), strings.ToLower(strings.TrimSpace(req.Check))
 	if req.Check != "" && !slices.Contains(api.SetupChecks, req.Check) {
 		return api.TaskStages{}, badRequest("pick tests, ci, stack, data, logins, device or preview")
+	}
+	if there, err := s.stageThere(id, "needs", req); there {
+		return s.TaskStages(), err
 	}
 	ok, err := s.Store.SetNeeds(id, req, time.Now().Unix())
 	if err != nil {
@@ -145,6 +151,9 @@ func (s *Server) Handoff(id string, req api.SetHandoff) (api.TaskStages, error) 
 	if err := s.knownWork(id); err != nil {
 		return api.TaskStages{}, err
 	}
+	if there, err := s.stageThere(id, "handoff", api.SetHandoff{Decisions: decisions, Test: test}); there {
+		return s.TaskStages(), err
+	}
 	ok, err := s.Store.SetHandoff(id, decisions, test)
 	if err != nil {
 		return api.TaskStages{}, err
@@ -197,6 +206,23 @@ func (s *Server) stageRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) ht
 	mux.HandleFunc("GET /stages", guard(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, s.TaskStages())
 	}))
+	s.taskStageRoutes(mux, guard)
+	mux.HandleFunc("GET /setups", guard(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, s.Setups())
+	}))
+	mux.HandleFunc("PUT /setups", guard(func(w http.ResponseWriter, r *http.Request) {
+		var req api.SetRepoSetup
+		if !decode(w, r, &req) {
+			return
+		}
+		out, err := s.SetSetup(req)
+		reply(w, http.StatusOK, out, err)
+	}))
+}
+
+// taskStageRoutes are the ones that change a task's place on the board. A
+// joined machine serves them to its main too, for its own tasks.
+func (s *Server) taskStageRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("PUT /works/{id}/stage", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.SetStage
 		if !decode(w, r, &req) {
@@ -213,17 +239,6 @@ func (s *Server) stageRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) ht
 		out, err := s.NeedYou(r.PathValue("id"), req)
 		reply(w, http.StatusOK, out, err)
 	}))
-	mux.HandleFunc("GET /setups", guard(func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, s.Setups())
-	}))
-	mux.HandleFunc("PUT /setups", guard(func(w http.ResponseWriter, r *http.Request) {
-		var req api.SetRepoSetup
-		if !decode(w, r, &req) {
-			return
-		}
-		out, err := s.SetSetup(req)
-		reply(w, http.StatusOK, out, err)
-	}))
 	mux.HandleFunc("PUT /works/{id}/handoff", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.SetHandoff
 		if !decode(w, r, &req) {
@@ -235,7 +250,7 @@ func (s *Server) stageRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) ht
 }
 
 // workshopNote is what a task's agent is told in Software workshop mode.
-const workshopNote = `## Software workshop
+var workshopNote = `## Software workshop
 
 This work is a task on the user's workshop board. Build rather than ask:
 
@@ -255,8 +270,12 @@ When the brief points at a design doc or RFC, an epic or several tickets, or pha
 2. Find what is already under way with ` + "`tasks_find`" + ` (by the ticket keys, then by words) and look at those tasks' PRs and branches. Work under way is never redone or taken over.
 3. Propose the PRs with ` + "`prs_propose`" + `, every one the project needs, in dependency order: the plan is this list, not a document. Each is one PR in one repo, titled as the PR will be, with a brief its fresh agent can build from alone, depends_on, and why it can't start before those. Link what is already under way (link with its work_id or PR). Mark heavy the ones that run big builds or test suites (they get a cloud build box while they build). Split for parallel work: a PR in the same repo starts on a stack as soon as the one it depends on is open, a PR in another repo only once that one is ready for testing, so depend only on what it really can't start without, and make as many as you can depend on nothing.
 4. Show what it will be: for anything with a screen, a clickable sketch or prototype with ` + "`artifact_present`" + `. Put the choices the user may want to change in ` + "`task_handoff`" + ` as decisions (your pick, why, and the other option), at most three. Keep ` + "`project_plan`" + ` to a few lines: the goal and what is out of scope. Then stop with ` + "`task_needs_you`" + `, kind plan. This is the one time a project waits for the user before building. They agree to all the PRs or some, or say what to change; then propose again. Lasagna makes the tasks for the ones they agree to: don't add those yourself.
-5. Move this task to building and follow the subtasks with ` + "`subtasks_list`" + `. When one hands off something that changes the plan, add a small missing PR with ` + "`subtask_add`" + ` (it starts without asking), or propose again and stop with kind plan when the direction changes. Steps that reach other people or can't be undone (a rollout, a migration in production, removing the old system) are subtasks too, and their agents stop in Needs you before acting.
-6. When every subtask is ready for testing or done, hand off this task with how to test the whole and the decisions you made, then move it to testing.
+5. Move this task to building and follow the subtasks with ` + "`subtasks_list`" + `. The user talks to you about the whole project while it is built: answer from what the subtasks have done, and pass on what they ask for with ` + "`subtask_message`" + ` to the subtask it is about. When one hands off something that changes the plan, add a small missing PR with ` + "`subtask_add`" + ` (it starts without asking), or propose again and stop with kind plan when the direction changes. Once the user agrees to a plan that replaces subtasks, take the old ones off with ` + "`subtasks_retire`" + `. Steps that reach other people or can't be undone (a rollout, a migration in production, removing the old system) are subtasks too, and their agents stop in Needs you before acting.
+6. As soon as the PRs that are ready add up to something a person can use, get it running for the user and keep it up to date as more become ready. They verify the project there, in one app, never PR by PR:
+
+` + tryHow + `
+
+7. When every subtask is ready for testing or done and all of it is in the running app, hand off this task with the decisions you made, then move it to testing.
 
 You don't build the subtasks' code yourself.
 `

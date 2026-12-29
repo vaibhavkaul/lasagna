@@ -118,7 +118,7 @@ extension AppStore {
         return areas.priorityGroups(belowPinned.filter { !shop.contains($0) })
     }
 
-    private var belowPinned: [String] { Array(sidebarIDs.dropFirst(pinnedIDs.count)) }
+    private var belowPinned: [String] { sidebarIDs.dropFirst(pinnedIDs.count).filter { !isRetired($0) } }
 
     /// The sidebar's Workshop section: each project or task the workshop
     /// has, with its subtasks. By area, one in an area is shown there

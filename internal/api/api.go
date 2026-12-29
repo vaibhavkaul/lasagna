@@ -38,9 +38,12 @@ type Work struct {
 	// OfflineQueueKey binds held follow-ups to this particular agent launch.
 	OfflineQueueKey string `json:"offline_queue_key,omitempty"`
 	// NativeChat enables the rich composer for a terminal-led work on this daemon.
-	NativeChat bool   `json:"native_chat,omitempty"`
-	Activity   string `json:"activity,omitempty"` // active/quiet, independent of lifecycle
-	Status     string `json:"status"`
+	NativeChat bool `json:"native_chat,omitempty"`
+	// Workshop is the work's stage, only in what a joined machine tells its
+	// main; clients read GET /stages.
+	Workshop *TaskStage `json:"workshop,omitempty"`
+	Activity string     `json:"activity,omitempty"` // active/quiet, independent of lifecycle
+	Status   string     `json:"status"`
 	// StatusDetail says what a work needing input is waiting on ("asks
 	// permission: Bash", "has a question for you"). Empty otherwise.
 	StatusDetail string `json:"status_detail,omitempty"`
@@ -334,6 +337,8 @@ type PR struct {
 	// the apps can show a PR stacked on another as a stack.
 	Base string `json:"base,omitempty"`
 	Head string `json:"head,omitempty"`
+	// Conflict says it can't merge into Base as it is.
+	Conflict bool `json:"conflict,omitempty"`
 }
 
 // Attachment is an image added to a work, kept in its folder.
@@ -1040,6 +1045,10 @@ const (
 // plan and waits for its approval.
 const PlanReadyDetail = "plan ready"
 
+// StuckDetail is the status detail of a work whose agent sits at a pop-up
+// Lasagna can't read while a message waits for it.
+const StuckDetail = "stuck on a pop-up in its terminal"
+
 // Prompt is a dialog Claude Code shows in a work's agent pane and waits on:
 // a permission dialog or a question. Seen identifies the dialog as shown;
 // answering it gives Seen back, so a dialog that changed meanwhile isn't
@@ -1336,6 +1345,9 @@ type MoveBundle struct {
 	Folder    string     `json:"folder,omitempty"`
 	// Queued says it was never started: it waits there too.
 	Queued bool `json:"queued,omitempty"`
+	// Handoff and Stage are a workshop task's brief and place on the board.
+	Handoff string     `json:"handoff,omitempty"`
+	Stage   *TaskStage `json:"stage,omitempty"`
 	// Replace: branches the target has with unpushed commits are
 	// replaced, their tips kept on backup branches (MoveWork.Replace).
 	Replace bool `json:"replace,omitempty"`
@@ -1452,6 +1464,9 @@ const (
 	// FeatureCloneRepos: "work.move.in" clones the repos the machine
 	// lacks, and it takes a repo's secrets at /works/{id}/repo-secrets.
 	FeatureCloneRepos = "clone-repos"
+	// FeatureWorkshop: it keeps the workshop stages of its own works, says
+	// them with its works (Work.Workshop), and the main changes them there.
+	FeatureWorkshop = "workshop"
 )
 
 // NodeUpdate is an update of a joined machine started from the main: its

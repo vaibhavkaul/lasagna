@@ -139,6 +139,8 @@ func (s *Server) refresh() {
 		}
 	}
 
+	s.refreshPlanPRs(works)
+
 	for _, w := range works {
 		if p := s.startProblem(w.ID); p != "" {
 			problems[w.ID] = append([]string{p}, problems[w.ID]...)

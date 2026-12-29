@@ -85,6 +85,8 @@ for scripts and agents (the UI does all of this for you):
   lasagna work add-repo <repo> [--work ID] add a worktree of a work dir repo to the work
   lasagna work link-ticket <KEY> [--work ID]
   lasagna work attach <image>... [--work ID]
+  lasagna work try <file.json> [--work ID]  what a project has running to try
+  lasagna work retire <key>... [--by KEY] [--why TEXT]  take subtasks off a project's plan (unretire puts them back)
                                            add screenshots to a work; its agent is told once idle
                                            (work new takes --attach <image>, more than once, and
                                            --plan to start the agent in plan mode, and --pair LOGIN

@@ -41,6 +41,24 @@ func (s *Store) SetStage(id, stage string, now int64) error {
 	return err
 }
 
+// PutStage keeps a task's whole place on the board as another machine
+// has it.
+func (s *Store) PutStage(id string, t api.TaskStage) error {
+	raw := ""
+	if len(t.Decisions) > 0 {
+		b, err := json.Marshal(t.Decisions)
+		if err != nil {
+			return err
+		}
+		raw = string(b)
+	}
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO work_stages
+		(work_id, stage, since, needs, reason, needs_since, decisions, test, setup_repo, setup_check)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, t.Stage, t.Since, t.Needs, t.Reason, t.NeedsSince, raw, t.Test, t.SetupRepo, t.SetupCheck)
+	return err
+}
+
 // SetNeeds stops a task for you (kind and reason, and for a setup the
 // repo and check it waits on), or unblocks it (empty kind), keeping its
 // stage. It reports false when the task has no stage.

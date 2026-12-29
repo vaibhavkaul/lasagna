@@ -15,6 +15,9 @@ enum Status {
     static let queued = "queued"
     /// The status detail of a work whose plan waits for approval.
     static let planReady = "plan ready"
+    /// The status detail of a work whose agent sits at a pop-up while a
+    /// message waits for it.
+    static let stuck = "stuck on a pop-up in its terminal"
 }
 
 struct Work: Codable, Identifiable, Hashable {
@@ -174,9 +177,14 @@ struct PR: Codable, Hashable {
     /// The branch it merges into and its own branch, for stacks.
     var base: String?
     var head: String?
+    /// It can't merge into its base as it is.
+    var conflict: Bool?
 }
 
 extension PR {
+    /// Out of draft, and GitHub waits for people to approve it.
+    var wantsApproval: Bool { state == "OPEN" && draft != true && review == "REVIEW_REQUIRED" }
+
     /// A repo's PRs as stacks: a PR whose base is another listed PR's head
     /// goes right under it, one level deeper (shown at most 4 deep). Roots
     /// and siblings keep their order. Duplicate heads or a cycle leave the

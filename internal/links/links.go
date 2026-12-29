@@ -152,6 +152,9 @@ func Repo(checkout string) (string, error) {
 	return m[1], nil
 }
 
+// approvalCheck matches checks like "Requires 2 approvals".
+var approvalCheck = regexp.MustCompile(`(?i)\brequires? \d+ approv`)
+
 // prJSON is what gh says about a pull request.
 type prJSON struct {
 	Number         int    `json:"number"`
@@ -168,20 +171,34 @@ type prJSON struct {
 		State      string `json:"state"`
 		Name       string `json:"name"`
 		Context    string `json:"context"`
+		Workflow   string `json:"workflowName"`
+		Started    string `json:"startedAt"`
 	} `json:"statusCheckRollup"`
 	// Only counted: a workflow fires when there are more than last time.
 	Comments []json.RawMessage `json:"comments"`
 	Reviews  []json.RawMessage `json:"reviews"`
+	// MERGEABLE, CONFLICTING, or UNKNOWN while GitHub works it out.
+	Mergeable string `json:"mergeable"`
 }
 
-const prFields = "number,title,state,isDraft,url,reviewDecision,statusCheckRollup,comments,reviews,baseRefName,headRefName"
+const prFields = "number,title,state,isDraft,url,reviewDecision,statusCheckRollup,comments,reviews,baseRefName,headRefName,mergeable"
 
 // pr turns gh's answer into a PR, its checks summed up as passing,
-// failing or pending.
+// failing or pending. Only a check's latest run counts, and one that waits
+// for people to approve is Review's to say.
 func (it prJSON) pr() api.PR {
 	ci := ""
 	var failing []string
+	latest := map[string]string{}
 	for _, c := range it.Checks {
+		if k := c.Workflow + "/" + c.Name + c.Context; c.Started > latest[k] {
+			latest[k] = c.Started
+		}
+	}
+	for _, c := range it.Checks {
+		if c.Started < latest[c.Workflow+"/"+c.Name+c.Context] || approvalCheck.MatchString(c.Name+c.Context) {
+			continue
+		}
 		result := strings.ToUpper(c.Conclusion + c.State)
 		switch {
 		case strings.Contains(result, "FAIL") || strings.Contains(result, "ERROR") || result == "CANCELLED" || result == "TIMED_OUT":
@@ -197,7 +214,7 @@ func (it prJSON) pr() api.PR {
 	}
 	return api.PR{Number: it.Number, Title: it.Title, State: it.State, Draft: it.IsDraft,
 		URL: it.URL, CI: ci, Review: it.ReviewDecision, Comments: len(it.Comments) + len(it.Reviews), Failing: failing,
-		Base: it.BaseRefName, Head: it.HeadRefName}
+		Base: it.BaseRefName, Head: it.HeadRefName, Conflict: it.Mergeable == "CONFLICTING" && it.State == "OPEN"}
 }
 
 // PRs lists the pull requests from branch in repo (owner/name).

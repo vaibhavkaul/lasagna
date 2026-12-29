@@ -86,7 +86,10 @@ func (s *Server) MoveOut(id, from string) (api.MoveBundle, error) {
 		return api.MoveBundle{}, fmt.Errorf("%s still holds %s after pushing", left[0].Repo, left[0].Reason)
 	}
 	b := api.MoveBundle{ID: w.ID, From: from, Summary: w.Summary, Agent: w.Agent, Tickets: w.Tickets, Links: w.Links,
-		LinkedPRs: w.LinkedPRs, Pinned: w.Pinned, BuildBox: w.BuildBox, Folder: w.Folder, Queued: w.Status == api.StatusQueued}
+		LinkedPRs: w.LinkedPRs, Pinned: w.Pinned, BuildBox: w.BuildBox, Folder: w.Folder, Queued: w.Status == api.StatusQueued, Handoff: w.Handoff}
+	if st, ok := s.TaskStages().Stages[id]; ok {
+		b.Stage = &st
+	}
 	for _, r := range w.Repos {
 		b.Repos = append(b.Repos, api.MoveRepo{Name: r.Name, Branch: r.Branch, Worktree: r.Worktree, Origin: originOf(r.Path)})
 	}
@@ -193,7 +196,11 @@ func (s *Server) moveInWork(b api.MoveBundle, fromNode bool, repos map[string]wo
 	if agent == "" {
 		agent = "claude"
 	}
-	w, err := s.create(api.CreateWork{Summary: b.Summary, Agent: agent, Queue: true}, tickets)
+	req := api.CreateWork{Summary: b.Summary, Agent: agent, Queue: true, Workshop: goodStage(b.Stage)}
+	if !fromNode {
+		req.Handoff = b.Handoff
+	}
+	w, err := s.create(req, tickets)
 	if err != nil {
 		return api.Work{}, backups, err
 	}
@@ -240,6 +247,10 @@ func (s *Server) moveInWork(b api.MoveBundle, fromNode bool, repos map[string]wo
 		if _, err := s.Store.LinkPR(w.ID, p); err != nil {
 			return undo(err)
 		}
+	}
+	if goodStage(b.Stage) {
+		_ = s.Store.PutStage(w.ID, *b.Stage)
+		s.stagesChanged()
 	}
 	if b.Pinned {
 		_ = s.Store.SetPinned(w.ID, true)
@@ -607,6 +618,9 @@ func (s *Server) Move(id, to string, replace bool) (api.Moved, error) {
 	if err != nil {
 		return api.Moved{}, err
 	}
+	if len(s.Projects().Projects[id].Subtasks) > 0 {
+		return api.Moved{}, badRequest("this task runs a project, whose plan stays on this machine; pick where its PRs are built in its room")
+	}
 	agent := source.Agent
 	if agent == "" {
 		agent = "claude"
@@ -674,6 +688,7 @@ func (s *Server) Move(id, to string, replace bool) (api.Moved, error) {
 		return api.Moved{}, fmt.Errorf("making it on %s: %w", target.name, err)
 	}
 
+	s.followMove(id, moved.ID)
 	where := target.name + " as " + moved.ID
 	var done api.Work
 	if from.node == nil {

@@ -171,6 +171,7 @@ var columns = []struct{ table, name, decl string }{
 	// A linked PR's base and head branches, for showing stacks.
 	{"work_prs", "base", "TEXT NOT NULL DEFAULT ''"},
 	{"work_prs", "head", "TEXT NOT NULL DEFAULT ''"},
+	{"work_prs", "conflict", "INTEGER NOT NULL DEFAULT 0"},
 	// A Before rule's round: the takes it held a PR or commit for.
 	{"workflow_runs", "before", "TEXT NOT NULL DEFAULT ''"},
 	// A plan rule's round: the takes on a plan, with it.
@@ -265,6 +266,23 @@ func (s *Store) migrate() error {
 	} {
 		if err := addColumn(db, "project_subtasks", c.name, c.decl); err != nil {
 			return fmt.Errorf("adding proposed PRs: %w", err)
+		}
+	}
+	// Where a project's subtasks are built, and the ones on their way there.
+	if err := addColumn(db, "project_plans", "machine", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return fmt.Errorf("adding a project's machine: %w", err)
+	}
+	if err := addColumn(db, "project_plans", "trial", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return fmt.Errorf("adding a project's trial: %w", err)
+	}
+	if err := addColumn(db, "project_subtasks", "move_to", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return fmt.Errorf("adding a subtask's move: %w", err)
+	}
+	for _, c := range []struct{ name, decl string }{
+		{"retired", "INTEGER NOT NULL DEFAULT 0"}, {"retired_by", "TEXT NOT NULL DEFAULT ''"}, {"retired_why", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := addColumn(db, "project_subtasks", c.name, c.decl); err != nil {
+			return fmt.Errorf("adding retired subtasks: %w", err)
 		}
 	}
 	if err := s.moveLinks(); err != nil {
@@ -504,8 +522,8 @@ func (s *Store) UnhidePR(id, url string) error {
 // every work that links it, and returns the ids of the works that changed.
 func (s *Store) UpdateLinkedPR(p api.PR) ([]string, error) {
 	rows, err := s.db.Query(`SELECT work_id FROM work_prs WHERE url = ? AND
-		(title != ? OR state != ? OR draft != ? OR ci != ? OR review != ? OR comments != ? OR failing != ? OR base != ? OR head != ?)`,
-		p.URL, p.Title, p.State, p.Draft, p.CI, p.Review, p.Comments, strings.Join(p.Failing, "\n"), p.Base, p.Head)
+		(title != ? OR state != ? OR draft != ? OR ci != ? OR review != ? OR comments != ? OR failing != ? OR base != ? OR head != ? OR conflict != ?)`,
+		p.URL, p.Title, p.State, p.Draft, p.CI, p.Review, p.Comments, strings.Join(p.Failing, "\n"), p.Base, p.Head, p.Conflict)
 	if err != nil {
 		return nil, err
 	}
@@ -522,8 +540,8 @@ func (s *Store) UpdateLinkedPR(p api.PR) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	_, err = s.db.Exec(`UPDATE work_prs SET title = ?, state = ?, draft = ?, ci = ?, review = ?, comments = ?, failing = ?, base = ?, head = ? WHERE url = ?`,
-		p.Title, p.State, p.Draft, p.CI, p.Review, p.Comments, strings.Join(p.Failing, "\n"), p.Base, p.Head, p.URL)
+	_, err = s.db.Exec(`UPDATE work_prs SET title = ?, state = ?, draft = ?, ci = ?, review = ?, comments = ?, failing = ?, base = ?, head = ?, conflict = ? WHERE url = ?`,
+		p.Title, p.State, p.Draft, p.CI, p.Review, p.Comments, strings.Join(p.Failing, "\n"), p.Base, p.Head, p.Conflict, p.URL)
 	return ids, err
 }
 
@@ -631,14 +649,14 @@ func (s *Store) fill(w *api.Work) error {
 	if err != nil {
 		return err
 	}
-	prs, err := s.db.Query(`SELECT url, repo, number, title, state, draft, ci, review, comments, failing, base, head FROM work_prs WHERE work_id = ? ORDER BY seq`, w.ID)
+	prs, err := s.db.Query(`SELECT url, repo, number, title, state, draft, ci, review, comments, failing, base, head, conflict FROM work_prs WHERE work_id = ? ORDER BY seq`, w.ID)
 	if err != nil {
 		return err
 	}
 	for prs.Next() {
 		var p api.PR
 		var failing string
-		if err := prs.Scan(&p.URL, &p.Repo, &p.Number, &p.Title, &p.State, &p.Draft, &p.CI, &p.Review, &p.Comments, &failing, &p.Base, &p.Head); err != nil {
+		if err := prs.Scan(&p.URL, &p.Repo, &p.Number, &p.Title, &p.State, &p.Draft, &p.CI, &p.Review, &p.Comments, &failing, &p.Base, &p.Head, &p.Conflict); err != nil {
 			prs.Close()
 			return err
 		}

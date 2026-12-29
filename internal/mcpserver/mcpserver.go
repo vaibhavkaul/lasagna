@@ -43,7 +43,10 @@ type Backend interface {
 	SetNeeds(id string, req api.SetNeeds) (api.TaskStages, error)
 	SetHandoff(id string, req api.SetHandoff) (api.TaskStages, error)
 	SetSetup(req api.SetRepoSetup) (api.Setups, error)
+	MessageSubtask(id string, req api.MessageSubtask) (api.Project, error)
 	SetPlan(id string, req api.SetPlan) (api.Project, error)
+	SetTrial(id string, req api.SetTrial) (api.Project, error)
+	RetireSubtasks(id string, req api.RetireSubtasks) (api.Project, error)
 	AddSubtask(id string, req api.AddSubtask) (api.Project, error)
 	ProposePRs(id string, req api.ProposePRs) (api.Project, error)
 	Projects() (api.Projects, error)
@@ -140,6 +143,44 @@ type planIn struct {
 	Plan string `json:"plan" jsonschema:"the plan in markdown: the goal, the phases, each subtask with its key, what it depends on and why, and what you linked instead of building"`
 }
 
+type tryIn struct {
+	Apps     []tryApp   `json:"apps" jsonschema:"what to open, the main one first"`
+	Includes []string   `json:"includes,omitempty" jsonschema:"keys of the project's PRs that are in it"`
+	LeftOut  string     `json:"left_out,omitempty" jsonschema:"what isn't in it, or doesn't work locally, and why, in a sentence or two"`
+	Checks   []tryCheck `json:"checks" jsonschema:"what to check, in the order to do it"`
+}
+
+type tryApp struct {
+	Name   string `json:"name" jsonschema:"what it is, in a few words"`
+	URL    string `json:"url" jsonschema:"the address to open, such as http://127.0.0.1:5207/"`
+	SignIn string `json:"sign_in,omitempty" jsonschema:"how to get in: the test account and its password or code"`
+}
+
+type tryCheck struct {
+	Key    string `json:"key" jsonschema:"a short key; keep it when you call this again, so a check that worked stays ticked. Give it a new key when it has to be checked again"`
+	Title  string `json:"title" jsonschema:"what is being checked, in under ten words"`
+	How    string `json:"how,omitempty" jsonschema:"what to do, in one to three short steps"`
+	Expect string `json:"expect,omitempty" jsonschema:"what they should see when it works"`
+}
+
+type retireIn struct {
+	Keys []string `json:"keys" jsonschema:"the subtasks to take off the plan, by key"`
+	By   string   `json:"by,omitempty" jsonschema:"the subtask that replaces them, by key; the ones that built on them build on it instead"`
+	Why  string   `json:"why,omitempty" jsonschema:"why, in a few words, for the user"`
+	Undo bool     `json:"undo,omitempty" jsonschema:"put them back on the plan instead"`
+}
+
+func (in tryIn) request() api.SetTrial {
+	req := api.SetTrial{Includes: in.Includes, LeftOut: in.LeftOut}
+	for _, a := range in.Apps {
+		req.Apps = append(req.Apps, api.TrialApp(a))
+	}
+	for _, c := range in.Checks {
+		req.Checks = append(req.Checks, api.TrialCheck{Key: c.Key, Title: c.Title, How: c.How, Expect: c.Expect})
+	}
+	return req
+}
+
 type subtaskIn struct {
 	Key       string   `json:"key" jsonschema:"a short key unique in this project, such as the ticket key (B2B-123) or s1"`
 	Title     string   `json:"title" jsonschema:"one line, shown on its card"`
@@ -160,6 +201,11 @@ func (in subtaskIn) request() api.AddSubtask {
 
 type proposeIn struct {
 	PRs []subtaskIn `json:"prs" jsonschema:"every PR the project needs that isn't started yet, in dependency order; title each as the PR will be titled"`
+}
+
+type messageIn struct {
+	Key  string `json:"key" jsonschema:"the subtask's key"`
+	Text string `json:"text" jsonschema:"what its agent should know or do differently; it can't see your chat"`
 }
 
 type findIn struct {
@@ -382,6 +428,16 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 			return result(p)
 		})
 
+	mcp.AddTool(s, &mcp.Tool{Name: "project_try", Annotations: readOnly,
+		Description: "Say what this project has running for the user to use: its ready PRs combined in one app you started and keep up, not one per PR. They open it from the project's Verify tab, go through the checks and tell you what's wrong. Use it yourself before you call this. Call it again whenever the app moves, gains PRs or gets a fix; each call replaces the last."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in tryIn) (*mcp.CallToolResult, any, error) {
+			p, err := backend(ctx).SetTrial(workID, in.request())
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(p.Trial)
+		})
+
 	mcp.AddTool(s, &mcp.Tool{Name: "prs_propose", Annotations: readOnly,
 		Description: "Propose the PRs this project will be built as: the user sees them drawn by repo, with which start straight away, which stack on which PR and why. Nothing starts until the user agrees; then Lasagna makes a task for each and starts it when what it depends on is there. Each call replaces the PRs proposed before and leaves the ones already started alone. Stop with task_needs_you, kind plan, after it."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in proposeIn) (*mcp.CallToolResult, any, error) {
@@ -416,6 +472,26 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 			p, ok := ps.Projects[workID]
 			if !ok {
 				return result(map[string]string{"note": "this task has no plan or subtasks yet"})
+			}
+			return result(p)
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "subtask_message", Annotations: readOnly,
+		Description: "Tell the agent of one of this project's subtasks something: a change the user asked you for, a decision, or what another subtask found. One that hasn't started yet gets it with its brief. Say in the message what to do about it."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in messageIn) (*mcp.CallToolResult, any, error) {
+			if _, err := backend(ctx).MessageSubtask(workID, api.MessageSubtask{Key: in.Key, Text: in.Text}); err != nil {
+				return nil, nil, err
+			}
+			return result(map[string]string{"queued_for": in.Key,
+				"note": "Its agent gets this at its prompt, after the turn it's in. You're told if it can't get through; until its agent answers, don't tell the user it has started."})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "subtasks_retire", Annotations: readOnly,
+		Description: "Take subtasks off this project's plan once the user has agreed to a plan that replaces them, or asked you to drop them; don't leave the old ones for the user to clear. Their agents stop and ones that haven't started never do. Tasks, files, branches and PRs stay, and undo puts them back. It doesn't close PRs: ask the user before you do that."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in retireIn) (*mcp.CallToolResult, any, error) {
+			p, err := backend(ctx).RetireSubtasks(workID, api.RetireSubtasks(in))
+			if err != nil {
+				return nil, nil, err
 			}
 			return result(p)
 		})

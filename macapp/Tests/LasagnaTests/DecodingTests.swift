@@ -99,7 +99,7 @@ final class DecodingTests: XCTestCase {
         for f in files {
             let p = try JSON.decoder.decode(Prompt.self, from: Data(contentsOf: f))
             let name = f.lastPathComponent
-            if name.hasPrefix("idle") || name.hasPrefix("working") {
+            if name.hasPrefix("idle") || name.hasPrefix("working") || name.hasPrefix("offer") {
                 XCTAssertTrue(p.isEmpty, name)
                 continue
             }

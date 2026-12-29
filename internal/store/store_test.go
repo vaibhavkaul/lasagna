@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
@@ -276,6 +277,29 @@ func TestBuildBoxKeepsDocker(t *testing.T) {
 	}
 	if w, err := s.Get("w-1"); err != nil || w.BuildBox == nil || !w.BuildBox.Docker {
 		t.Fatalf("box: %+v %v", w.BuildBox, err)
+	}
+}
+
+// What GitHub says about a linked PR is kept whole.
+func TestUpdateLinkedPR(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "l.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.Insert(api.Work{ID: "w-1", Summary: "Ship it", Folder: "/f", Session: "w-1"}); err != nil {
+		t.Fatal(err)
+	}
+	pr := api.PR{Repo: "acme/api", Number: 9, URL: "https://github.com/acme/api/pull/9", State: "OPEN"}
+	if _, err := s.LinkPR("w-1", pr); err != nil {
+		t.Fatal(err)
+	}
+	pr.Title, pr.CI, pr.Base, pr.Head, pr.Conflict = "Login", "passing", "main", "login", true
+	if ids, err := s.UpdateLinkedPR(pr); err != nil || len(ids) != 1 {
+		t.Fatalf("changed %v, %v", ids, err)
+	}
+	if w, err := s.Get("w-1"); err != nil || !reflect.DeepEqual(w.LinkedPRs, []api.PR{pr}) {
+		t.Fatalf("linked PRs = %+v, %v", w.LinkedPRs, err)
 	}
 }
 

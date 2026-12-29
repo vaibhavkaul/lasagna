@@ -40,33 +40,7 @@ struct WorkView: View {
                         .padding(.bottom, 12)
                 }
             } else {
-                ChatView(work: work)
-                    .id(work.nativeChatSource)
-                    .environment(\.buildBoxName, work.buildBox?.title)
-                    .environment(\.boxActivity, work.buildBox == nil ? nil : store.box(work.id))
-                VStack(spacing: 10) {
-                    if work.hasClaudeControls {
-                        ClaudePromptArea(work: work)
-                    } else if work.nativeChatSource != nil, !work.isOffline {
-                        let monitor = store.slot(work.id).nativeInteraction
-                        NativeInteractionCard(work: work, monitor: monitor)
-                            .id(ObjectIdentifier(monitor))
-                    }
-                    ForEach(work.approvals ?? []) { a in
-                        ApprovalCard(approval: a)
-                    }
-                    if work.movingTo != nil {
-                        MovingCard(work: work)
-                    }
-                    if work.status == Status.queued {
-                        QueuedCard(work: work)
-                    }
-                    Composer(work: work, blocked: work.hasClaudeControls && store.prompt(work.id) != nil)
-                }
-                .frame(maxWidth: Theme.chatWidth)
-                .padding(.horizontal, 24)
-                .padding(.bottom, 18)
-                .onAppear { loadNativeChat() }
+                AgentChat(work: work)
             }
             if let e = store.error {
                 ErrorBar(message: e) { store.error = nil }
@@ -77,8 +51,6 @@ struct WorkView: View {
         }
         .frame(maxWidth: .infinity)
         .background(Palette.canvas)
-        .onChange(of: work.nativeChatSource) { loadNativeChat() }
-        .onChange(of: work.isOffline) { loadNativeChat() }
         .alert("Start a fresh conversation?", isPresented: Binding(
             get: { freshWorkID != nil }, set: { if !$0 { freshWorkID = nil } }
         ), presenting: freshWorkID) { id in
@@ -89,17 +61,61 @@ struct WorkView: View {
         }
     }
 
-    private func loadNativeChat() {
-        guard work.nativeChatSource != nil, !pane.showsTerminal(for: work) else { return }
-        Task { await store.loadChat(work.id) }
-    }
-
     private func recover(fresh: Bool) {
         if !work.hasClaudeControls && (fresh || !work.hasSavedConversation) {
             freshWorkID = work.id
         } else {
             store.resume(work.id)
         }
+    }
+}
+
+/// A task's conversation and where you write to its agent, with whatever
+/// the agent asks in between. Used wherever a task's agent can be talked to.
+struct AgentChat: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+    /// The space beside the composer.
+    var margin: CGFloat = 24
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ChatView(work: work, margin: margin + 8)
+                .id(work.nativeChatSource)
+                .environment(\.buildBoxName, work.buildBox?.title)
+                .environment(\.boxActivity, work.buildBox == nil ? nil : store.box(work.id))
+            VStack(spacing: 10) {
+                if work.hasClaudeControls {
+                    ClaudePromptArea(work: work)
+                } else if work.nativeChatSource != nil, !work.isOffline {
+                    let monitor = store.slot(work.id).nativeInteraction
+                    NativeInteractionCard(work: work, monitor: monitor)
+                        .id(ObjectIdentifier(monitor))
+                }
+                ForEach(work.approvals ?? []) { a in
+                    ApprovalCard(approval: a)
+                }
+                if work.movingTo != nil {
+                    MovingCard(work: work)
+                }
+                if work.status == Status.queued {
+                    QueuedCard(work: work)
+                }
+                if store.needs(work.id) != nil { NeedsCard(work: work).id(work.id) }
+                Composer(work: work, blocked: work.hasClaudeControls && store.prompt(work.id) != nil)
+            }
+            .frame(maxWidth: Theme.chatWidth)
+            .padding(.horizontal, margin)
+            .padding(.bottom, 18)
+        }
+        .onAppear { loadNativeChat() }
+        .onChange(of: work.nativeChatSource) { loadNativeChat() }
+        .onChange(of: work.isOffline) { loadNativeChat() }
+    }
+
+    private func loadNativeChat() {
+        guard work.nativeChatSource != nil else { return }
+        Task { await store.loadChat(work.id) }
     }
 }
 
@@ -371,6 +387,7 @@ struct ChatView: View {
     @Environment(AppStore.self) private var store
     @Environment(WorkPane.self) private var injectedPane: WorkPane?
     let work: Work
+    var margin: CGFloat = 32
     @State private var atBottom = true
     @State private var unseen = false
     @State private var layout = ChatRows()
@@ -475,7 +492,7 @@ struct ChatView: View {
                             .onDisappear { atBottom = false }
                     }
                     .frame(maxWidth: Theme.chatWidth)
-                    .padding(.horizontal, 32)
+                    .padding(.horizontal, margin)
                     .padding(.top, 8)
                     .padding(.bottom, 12)
                     .frame(maxWidth: .infinity)

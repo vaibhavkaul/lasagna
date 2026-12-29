@@ -69,7 +69,7 @@ extension AppStore {
             return open.isEmpty ? .starting : .tasks(open)
         }
         guard stage == .building || stage == .verified,
-              let t = workshopProjects.parent(of: w.id)?.subtask, t.heavy == true, (t.boxId ?? "").isEmpty else { return nil }
+              let t = workshopProjects.parent(of: w.id)?.subtask, t.heavy == true, !w.isRemote, (t.boxId ?? "").isEmpty else { return nil }
         if let n = t.note, n.hasPrefix("Builds on this Mac: ") {
             return .noBox(String(n.dropFirst("Builds on this Mac: ".count)))
         }
@@ -88,14 +88,9 @@ extension AppStore {
         workshopWorks.filter { w in
             guard needs(w.id) == nil, !w.isWorking, w.status != Status.starting, w.status != Status.queued else { return false }
             if let subs = workshopProjects.of(w.id)?.subtasks, !subs.isEmpty { return false }
+            if !split(w.id).isEmpty { return false }
             return [.planning, .building, .verified].contains(boardStage(w))
         }
-    }
-
-    /// Finished tasks waiting for your eyes.
-    var workshopReview: [Work] {
-        workshopWorks.filter { needs($0.id) == nil && boardStage($0) == .testing }
-            .sorted { (stages.of($0.id)?.since ?? 0) < (stages.of($1.id)?.since ?? 0) }
     }
 
     /// Agents that still fit on this Mac, where the workshop starts them.

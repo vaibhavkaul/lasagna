@@ -583,6 +583,19 @@ var placeholder = regexp.MustCompile(`^Try "`)
 // escape that ends it: how Claude Code draws a suggested prompt.
 var dimText = regexp.MustCompile(`\x1b\[2m[^\x1b]*(?:\x1b\[(?:0|22)?m)?`)
 
+// offer is the title of an optional setup Claude Code puts up by itself
+// after a turn. Esc turns it down and changes nothing.
+var offer = regexp.MustCompile(`^\s*Teach auto mode about your environment\?$`)
+
+// ShowsOffer reports whether the pane shows such an offer instead of
+// Claude Code's input box.
+func ShowsOffer(screen []string) bool {
+	if PromptState(screen) != ScreenDialog || ReadDialog(screen) != nil {
+		return false
+	}
+	return lastIndex(screen, func(l string) bool { return offer.MatchString(strings.TrimRight(Strip(l), " ")) }) >= 0
+}
+
 // PromptState says where a captured agent pane is (ScreenPrompt and the
 // others): only at ScreenPrompt does a message typed in start a turn.
 // Lines may hold escapes.
@@ -593,6 +606,11 @@ func PromptState(screen []string) string {
 	lines := make([]string, len(screen))
 	for i, l := range screen {
 		lines[i] = strings.TrimRight(Strip(l), " ")
+	}
+	// A dialog of a kind Lasagna doesn't read still ends in the keys that
+	// close it, where the input box would be.
+	if i := lastIndex(lines, func(l string) bool { return l != "" }); i >= 0 && escFooter.MatchString(lines[i]) {
+		return ScreenDialog
 	}
 	end := lastIndex(lines, rule.MatchString)
 	if end < 1 {

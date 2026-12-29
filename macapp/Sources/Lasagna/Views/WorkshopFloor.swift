@@ -108,18 +108,24 @@ struct Bench: View {
         let stage = store.boardStage(work)
         let held = store.workshopProjects.heldUp(by: work.id)
         let on = work.isWorking || work.status == Status.starting
+        let needs = store.needs(work.id)
         Button { store.boardDetail = work.id } label: {
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 7) {
                         Image(systemName: on ? "lamp.desk.fill" : "lamp.desk").font(.ui(size: 13))
-                            .foregroundStyle(on ? Shop.lamp : Palette.faint)
-                        KeyLine(key: name.key, note: on ? stage.title + since : "Stopped without handing over")
+                            .foregroundStyle(needs != nil ? NeedsKind.amber : on ? Shop.lamp : Palette.faint)
+                        KeyLine(key: name.key, note: needs != nil ? "Needs you" : !on ? "Stopped without handing over" : store.workshopProjects.of(work.id) != nil ? "Working on the plan" : stage.title + since)
                         Spacer(minLength: 0)
                     }
                     Text(name.text).font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
                         .lineLimit(2).multilineTextAlignment(.leading)
-                    LiveLines(work: work)
+                    if let needs {
+                        Text(needs.reason).font(.ui(size: 13)).foregroundStyle(NeedsKind.amber).lineLimit(4).multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, minHeight: 74, alignment: .topLeading)
+                    } else {
+                        LiveLines(work: work)
+                    }
                     if held > 0 {
                         Text("\(held) task\(held == 1 ? " waits" : "s wait") for this").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.warning)
                     }
@@ -137,13 +143,13 @@ struct Bench: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .background {
                     hover ? Palette.hover : Palette.card
-                    if on {
+                    if on, needs == nil {
                         RadialGradient(colors: [Shop.lamp.opacity(0.2), .clear], center: UnitPoint(x: 0.07, y: 0.06), startRadius: 4, endRadius: 210)
                     }
                 }
                 .clipShape(UnevenRoundedRectangle(topLeadingRadius: Theme.r(8), topTrailingRadius: Theme.r(8)))
                 .overlay(UnevenRoundedRectangle(topLeadingRadius: Theme.r(8), topTrailingRadius: Theme.r(8))
-                    .strokeBorder(on ? Shop.lamp.opacity(0.35) : Palette.border))
+                    .strokeBorder(needs != nil ? NeedsKind.amber.opacity(0.7) : on ? Shop.lamp.opacity(0.35) : Palette.border))
                 .padding(.horizontal, 8)
                 BenchTop()
             }
@@ -164,131 +170,6 @@ struct Bench: View {
     private var since: String {
         guard let s = store.stages.of(work.id)?.since else { return "" }
         return " for " + BoxRunView.span(Int64(Date().timeIntervalSince1970) - s)
-    }
-}
-
-// MARK: Your table
-
-/// What only you can do: unblock, fill in, or try what's finished.
-struct YourTable: View {
-    @Environment(AppStore.self) private var store
-    /// Only this room's; nil is every room's.
-    var room: ShopRoom?
-
-    private func here(_ w: Work) -> Bool { room.map { r in r.works.contains { $0.id == w.id } } ?? true }
-
-    var body: some View {
-        // A plan shown in this room is answered there, not here.
-        let blocked = store.needsYou().flatMap(\.works).filter { here($0) && !($0.id == room?.id && store.needs($0.id)?.kind == .plan) }
-        let back = store.atIntake().filter { $0.intake.phase != .reviewing && here($0.work) }
-        let review = store.workshopReview.filter(here)
-        let n = blocked.count + back.count + review.count
-        let done = store.workshopWorks.filter { store.boardStage($0) == .done }.count
-        VStack(alignment: .leading, spacing: 14) {
-            AreaSign(title: "Your table", count: n)
-            if n == 0 {
-                Text("Clear. Finished work and anything an agent can't get past lands here.")
-                    .font(.ui(size: 12.5)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
-            }
-            ForEach(blocked) { w in
-                if store.needs(w.id)?.kind == .plan, store.workshopProjects.of(w.id) != nil { PlanReadyCard(work: w) } else { BlockedCard(work: w) }
-            }
-            ForEach(back, id: \.work.id) { ReturnedCard(work: $0.work, intake: $0.intake) }
-            ForEach(review) { ReviewCard(work: $0) }
-            if room == nil, done + store.completedCount > 0 {
-                Button("\(done + store.completedCount) finished") { store.openCompleted() }
-                    .buttonStyle(.plain).font(.ui(size: 12.5)).foregroundStyle(Palette.muted)
-            }
-        }
-    }
-}
-
-/// A finished task, led by what its agent made.
-struct ReviewCard: View {
-    @Environment(AppStore.self) private var store
-    let work: Work
-    @State private var sendingBack = false
-
-    var body: some View {
-        let name = TaskName(work.summary)
-        let decisions = store.stages.of(work.id)?.decisions?.count ?? 0
-        VStack(alignment: .leading, spacing: 11) {
-            Demo(work: work).frame(height: 170)
-            VStack(alignment: .leading, spacing: 4) {
-                KeyLine(key: name.key, note: "Ready to try")
-                Button { store.boardDetail = work.id } label: {
-                    Text(name.text).font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
-                        .lineLimit(2).multilineTextAlignment(.leading)
-                }
-                .buttonStyle(.plain)
-            }
-            HStack(spacing: 8) {
-                ForEach(work.allPRs.prefix(3), id: \.pr.url) { PRChip(pr: $0.pr) }
-                if decisions > 0 {
-                    Text("\(decisions) decision\(decisions == 1 ? "" : "s")").font(.ui(size: 12)).foregroundStyle(Palette.muted)
-                }
-            }
-            if sendingBack {
-                SendBackField(work: work) { sendingBack = false }
-            } else {
-                HStack(spacing: 6) {
-                    Button("Looks good") { store.moveTask(work.id, to: .done) }
-                        .buttonStyle(LasagnaButton(kind: .primary)).help("Marks it done. Merging stays yours.")
-                    Button("Send back…") { sendingBack = true }.buttonStyle(LasagnaButton())
-                    Button("Open") { store.boardDetail = work.id }.buttonStyle(LasagnaButton(kind: .quiet))
-                }
-            }
-        }
-        .padding(12)
-        .surface(Palette.card, radius: 10)
-        .contextMenu { TaskMenu(work: work, ask: { _, _ in }) }
-    }
-}
-
-/// A task stopped for you: what it needs, and the way past it.
-struct BlockedCard: View {
-    @Environment(AppStore.self) private var store
-    let work: Work
-
-    var body: some View {
-        let needs = store.needs(work.id)
-        let name = TaskName(work.summary)
-        VStack(alignment: .leading, spacing: 10) {
-            KeyLine(key: name.key, note: name.text)
-            Text(needs?.reason ?? "").font(.ui(size: 13.5, weight: .medium)).foregroundStyle(Palette.text)
-                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            HStack(spacing: 6) {
-                Button(needs?.kind == .plan ? "Build it" : "Done, carry on") { store.unblock(work.id) }
-                    .buttonStyle(LasagnaButton(kind: .primary))
-                Button("Open") { store.boardDetail = work.id }.buttonStyle(LasagnaButton(kind: .quiet))
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: Theme.r(10)))
-        .surface(NeedsKind.amber.opacity(0.1), radius: 10, stroke: NeedsKind.amber.opacity(0.5))
-        .contextMenu { TaskMenu(work: work, ask: { _, _ in }) }
-    }
-}
-
-/// A task intake sent back, with what it lacks.
-struct ReturnedCard: View {
-    @Environment(AppStore.self) private var store
-    let work: Work
-    let intake: Intake
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Sent back by intake").font(.ui(size: 12)).foregroundStyle(Palette.danger)
-            Text(work.summary).font(.ui(size: 13.5, weight: .medium)).foregroundStyle(Palette.text).lineLimit(2)
-            Text(intake.phase == .failed ? (intake.error ?? "Intake didn't finish")
-                 : "Missing: " + (intake.missing ?? []).map(\.what).joined(separator: "; "))
-                .font(.ui(size: 12.5)).foregroundStyle(Palette.muted).lineLimit(3)
-            Button("Fill it in") { store.sheet = .intake(work.id) }.buttonStyle(LasagnaButton())
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .surface(Palette.card, radius: 10)
     }
 }
 
@@ -435,6 +316,11 @@ struct Demo: View {
                 .allowsHitTesting(false)
             } else if let image {
                 Image(decorative: image, scale: 1).resizable().scaledToFit()
+            } else if let files, !files.isEmpty, files.allSatisfy({ $0.webLink != nil }) {
+                VStack(spacing: 10) {
+                    Image(systemName: "play.circle.fill").font(.ui(size: 38)).foregroundStyle(Palette.primary)
+                    Text("Running on \(work.node.nonEmpty ?? "this Mac")").font(.ui(size: 12.5)).foregroundStyle(Palette.muted)
+                }
             } else if let files, !files.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(files.prefix(5)) { f in

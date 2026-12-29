@@ -76,8 +76,9 @@ struct WorkshopBar: View {
                         .frame(height: 30).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .keyboardShortcut(store.sheet == nil ? .cancelAction : nil)
-                .help("Back to \(up) (Esc)")
+                // Beside a chat, Esc belongs to its composer.
+                .keyboardShortcut(store.sheet == nil && store.boardDetail == nil && room?.project == nil ? .cancelAction : nil)
+                .help("Back to \(up)")
             } else {
                 Text("Workshop").font(.ui(size: 16, weight: .semibold)).foregroundStyle(Palette.text)
                     .accessibilityAddTraits(.isHeader)
