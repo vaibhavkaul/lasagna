@@ -188,10 +188,16 @@ func (s *Server) PrioritizeWork(id, priority string) (api.Areas, error) {
 }
 
 // placeNew puts a work just made last in the area it was made in, if that
-// area is still there.
-func (s *Server) placeNew(id, area string) {
-	if area != "" && id != "" {
-		_, _ = s.PlaceWork(id, api.PlaceWork{Area: area})
+// area is still there, and gives it the priority it was made with.
+func (s *Server) placeNew(id string, req api.CreateWork) {
+	if id == "" {
+		return
+	}
+	if req.Area != "" {
+		_, _ = s.PlaceWork(id, api.PlaceWork{Area: req.Area})
+	}
+	if req.Priority != "" {
+		_, _ = s.PrioritizeWork(id, req.Priority)
 	}
 }
 

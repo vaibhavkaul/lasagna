@@ -85,14 +85,12 @@ struct AreaBox: View {
             if !collapsed {
                 ForEach(ids, id: \.self) { id in tile(id) }
                 if ids.isEmpty && area != nil {
-                    Text("Drag work here, or start new work while this area is open")
+                    Text("Drag work here")
                         .font(.ui(size: 12))
                         .foregroundStyle(Palette.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-                        .contentShape(Rectangle())
-                        .onTapGesture { store.newWorkArea = areaID }
                         .padding(.horizontal, 6)
                         .padding(.bottom, 4)
                 }

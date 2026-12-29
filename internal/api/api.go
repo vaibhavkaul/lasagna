@@ -426,6 +426,9 @@ type CreateWork struct {
 	// Area is the sidebar area the work starts in, by id; empty is
 	// Unsorted.
 	Area string `json:"area,omitempty"`
+	// Priority is what the work starts at: now, next or later; empty is
+	// the Backlog.
+	Priority string `json:"priority,omitempty"`
 	// Helpers turns brigade's other models on or off for this work; unset
 	// takes the machine's default (GET /helpers).
 	Helpers *bool `json:"helpers,omitempty"`

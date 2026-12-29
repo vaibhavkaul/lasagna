@@ -14,4 +14,12 @@ final class PriorityTests: XCTestCase {
         XCTAssertEqual(a.groups(ids).map(\.ids), [["w-4"], ["w-3", "w-2", "w-1"]])
         XCTAssertEqual(a.priorityGroups(ids).map(\.ids), [["w-4", "w-3"], [], ["w-2"], ["w-1"]])
     }
+
+    /// New work goes to Now by priority, and to Unsorted by area.
+    func testNewWork() {
+        var a = CreateWork(summary: "x"), b = a
+        a.place(byPriority: true)
+        b.place(byPriority: false)
+        XCTAssertEqual([a.priority, b.priority, a.area, b.area], ["now", nil, nil, nil])
+    }
 }
