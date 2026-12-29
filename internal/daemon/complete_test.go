@@ -167,7 +167,7 @@ func TestSpunOffWork(t *testing.T) {
 		prompt = string(b)
 		time.Sleep(20 * time.Millisecond)
 	}
-	want := `Spun off from work ` + parent.ID + ` ("Lock down Parameter Store"). Handoff from that work's agent:` + "\nStart with infra/iam.tf; PLAT-5882 has the list."
+	want := `Spun off from work ` + parent.ID + ` ("Lock down Parameter Store"). Handoff:` + "\nStart with infra/iam.tf; PLAT-5882 has the list."
 	if !strings.Contains(prompt, "Audit the other roles\n\n"+want) {
 		t.Fatalf("first prompt:\n%s", prompt)
 	}

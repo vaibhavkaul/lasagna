@@ -26,11 +26,11 @@ A task is ready when a builder who never saw the developer's chat could finish i
 - How to check it: the tests, commands or steps that show it works.
 - Where: which repos it touches, and the branch to start from when work has already begun.
 
-Don't ask for anything a builder can find by reading the code. Decisions already made in the chat count as settled. Be strict about the three points above and lenient about everything else.
+You can read the repos Lasagna knows (Read, Glob, Grep; they are listed with their paths). Look briefly: enough to know what the task refers to and how the repo is checked (its README, package.json, test setup), a handful of files at most. Don't ask for anything a builder can find by reading the code, and don't ask which repo or organisation when the task names a repo Lasagna knows: name it yourself. Work not started yet starts from the repo's default branch. Decisions already made in the chat count as settled. Be strict about the three points above and lenient about everything else.
 
 If it is ready, set ready to true, write a short title (at most eight words, starting with the ticket key when there is one), and write the brief in markdown with the sections: Goal, Done when, How to check, Where, and Notes (decisions already made, anything to avoid). Leave missing empty.
 
-If it is not ready, set ready to false and list what is missing, each with a suggestion the developer can accept as is: draft the wording for them from what the task already says. Leave title and brief empty.`
+If it is not ready, set ready to false and list what is missing, each with a suggestion the developer can accept as is: draft the wording for them from what the task and the code already say, about this app as it really is. Avoid placeholders in brackets; when you must guess the developer's intent, offer one concrete option. Leave title and brief empty.`
 
 var intakeSchema = map[string]any{
 	"type": "object",
@@ -123,7 +123,9 @@ func (s *Server) runIntake(w api.Work, in api.Intake) {
 		if in.Title == "" {
 			in.Title = w.Summary
 		}
-		child, err := s.CreateWork(api.CreateWork{Summary: in.Title, ParentID: w.ID, Handoff: in.Brief,
+		handoff := "The workshop's intake agent accepted that work and wrote this brief from its summary, chat, tickets and repos. " +
+			"You are a fresh agent: the developer keeps working there with their own agent. Build from the brief.\n\n" + in.Brief
+		child, err := s.CreateWork(api.CreateWork{Summary: in.Title, ParentID: w.ID, Handoff: handoff,
 			Area: s.Areas().Places[w.ID].Area, Workshop: true, ReviewPlan: in.ReviewPlan})
 		if err != nil {
 			in.State, in.Error = api.IntakeFailed, "accepted, but the workshop work couldn't start: "+err.Error()
@@ -144,7 +146,7 @@ func (s *Server) askIntake(ctx context.Context, w api.Work, note string) (intake
 	if run == nil {
 		run = claudebin.Run
 	}
-	args := append(claudebin.HeadlessArgs(IntakeModel, intakeSystem, intakeSchema), "Read this task and decide.")
+	args := s.intakeArgs(w)
 	out, err := run(ctx, args, []byte(s.intakeDossier(w, note)))
 	if err != nil {
 		return intakeAnswer{}, err
@@ -160,6 +162,30 @@ func (s *Server) askIntake(ctx context.Context, w api.Work, note string) (intake
 	return ans, nil
 }
 
+// intakeTurns bounds how many steps intake takes reading the repos.
+const intakeTurns = 16
+
+// intakeArgs are Claude Code's arguments for intake: one answer in
+// intakeSchema, with read-only tools over the repos Lasagna knows and the
+// work's own folder, and nothing else.
+func (s *Server) intakeArgs(w api.Work) []string {
+	schema, _ := json.Marshal(intakeSchema)
+	tools := "Read,Glob,Grep"
+	args := []string{"-p", "--output-format", "json", "--model", IntakeModel,
+		"--tools", tools, "--allowedTools", tools, "--max-turns", fmt.Sprint(intakeTurns),
+		"--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands",
+		"--setting-sources", "project",
+		"--system-prompt", intakeSystem, "--json-schema", string(schema)}
+	for _, r := range s.Repos() {
+		args = append(args, "--add-dir", r.Path)
+	}
+	if w.Folder != "" {
+		args = append(args, "--add-dir", w.Folder)
+	}
+	// --add-dir takes several values, so the prompt comes on stdin.
+	return args
+}
+
 // intakeChatChars caps how much of a task's chat intake reads, from its
 // end.
 const intakeChatChars = 16000
@@ -167,7 +193,7 @@ const intakeChatChars = 16000
 // intakeDossier is what the intake agent reads about a task.
 func (s *Server) intakeDossier(w api.Work, note string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Task\n\n%s\n", w.Summary)
+	fmt.Fprintf(&b, "Read this task and decide.\n\n# Task\n\n%s\n", w.Summary)
 	if note != "" {
 		fmt.Fprintf(&b, "\n## The developer's note\n\n%s\n", note)
 	}
@@ -196,6 +222,12 @@ func (s *Server) intakeDossier(w api.Work, note string) string {
 		b.WriteString("\n## Docs\n\n")
 		for _, l := range w.Links {
 			fmt.Fprintf(&b, "- %s %s\n", l.Title, l.URL)
+		}
+	}
+	if repos := s.Repos(); len(repos) > 0 {
+		b.WriteString("\n## Repos Lasagna knows (you can read them)\n\n")
+		for _, r := range repos {
+			fmt.Fprintf(&b, "- %s: %s\n", r.Name, r.Path)
 		}
 	}
 	if w.Node == "" {

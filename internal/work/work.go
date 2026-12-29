@@ -207,7 +207,7 @@ func FirstPromptFrom(w api.Work, parentSummary string) string {
 	if w.ParentID != "" {
 		p += fmt.Sprintf("\n\nSpun off from work %s (%q).", w.ParentID, parentSummary)
 		if w.Handoff != "" {
-			p += " Handoff from that work's agent:\n" + w.Handoff
+			p += " Handoff:\n" + w.Handoff
 		}
 	}
 	if len(w.Attachments) > 0 {
