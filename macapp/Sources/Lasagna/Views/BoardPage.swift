@@ -185,8 +185,24 @@ struct BoardColumn: View {
             }
             ScrollView {
                 LazyVStack(spacing: 8) {
-                    ForEach(works) { w in
-                        BoardCard(work: w, stage: stage, ask: ask)
+                    if stage == .queued {
+                        // Queued splits in two: tasks only a free slot holds
+                        // back, and subtasks waiting on other subtasks.
+                        let blocked = works.filter { !store.workshopProjects.openDependencies(of: $0.id).isEmpty }
+                        let room = works.filter { store.workshopProjects.openDependencies(of: $0.id).isEmpty }
+                        if !room.isEmpty {
+                            section("Waiting for room", room.count, "A slot frees up, then the next one starts")
+                        }
+                        ForEach(room) { w in BoardCard(work: w, stage: stage, ask: ask) }
+                        if !blocked.isEmpty {
+                            section("Waiting on tasks", blocked.count, "Starts when the tasks it needs are ready")
+                                .padding(.top, room.isEmpty ? 0 : 8)
+                        }
+                        ForEach(blocked) { w in BoardCard(work: w, stage: stage, ask: ask) }
+                    } else {
+                        ForEach(works) { w in
+                            BoardCard(work: w, stage: stage, ask: ask)
+                        }
                     }
                     if stage == .done && store.completedCount > 0 {
                         Button("\(store.completedCount) completed") { store.openCompleted() }
@@ -210,6 +226,20 @@ struct BoardColumn: View {
     }
 }
 
+extension BoardColumn {
+    /// A part of a column: its name, count and what it means.
+    func section(_ title: String, _ count: Int, _ help: String) -> some View {
+        HStack(spacing: 6) {
+            Text(title).font(.ui(size: 11, weight: .semibold)).foregroundStyle(Palette.muted)
+                .lineLimit(1).fixedSize()
+            Text("\(count)").font(.ui(size: 11)).foregroundStyle(Palette.faint)
+            Rectangle().fill(Palette.border).frame(height: 1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(help)
+    }
+}
+
 /// A task's card: its area, summary and what its agent is doing.
 struct BoardCard: View {
     @Environment(AppStore.self) private var store
@@ -227,7 +257,7 @@ struct BoardCard: View {
     /// it waits for.
     @ViewBuilder private var projectLine: some View {
         if let p = store.workshopProjects.of(work.id), let subs = p.subtasks, !subs.isEmpty {
-            let ready = subs.filter(Self.isReady).count
+            let ready = subs.filter(Projects.isReady).count
             HStack(spacing: 6) {
                 Image(systemName: "square.stack.3d.up").foregroundStyle(projectColor ?? Palette.muted)
                 Text("Project").foregroundStyle(Palette.text2)
@@ -251,7 +281,7 @@ struct BoardCard: View {
                         .foregroundStyle(projectColor ?? Palette.muted)
                 }
                 .font(.ui(size: 11, weight: .medium)).lineLimit(1)
-                if let waits = waitingOn(t, in: p) {
+                if let waits = waitingOn {
                     Label(waits, systemImage: "hourglass").font(.ui(size: 11)).foregroundStyle(Palette.faint).lineLimit(1)
                 } else if let n = t.note, !n.isEmpty, !n.hasPrefix("Builds on box"), !n.hasPrefix("Waits for") {
                     Text(n).font(.ui(size: 11)).foregroundStyle(Palette.faint).lineLimit(2)
@@ -260,16 +290,10 @@ struct BoardCard: View {
         }
     }
 
-    private static func isReady(_ t: Subtask) -> Bool {
-        t.isLinked || t.stage == "testing" || t.stage == "done" || t.status == "completed"
-    }
-
-    /// "Waits for B2B-3589, B2B-3585": the keys of the subtasks this one
-    /// still waits on, while it's queued.
-    private func waitingOn(_ t: Subtask, in p: Project) -> String? {
-        guard stage == .queued, let deps = t.dependsOn, !deps.isEmpty else { return nil }
-        let subs = p.subtasks ?? []
-        let open = deps.filter { k in !(subs.first { $0.key == k }.map(Self.isReady) ?? true) }
+    /// "Waits for B2B-3589, B2B-3585", while it's queued on them.
+    private var waitingOn: String? {
+        guard stage == .queued else { return nil }
+        let open = store.workshopProjects.openDependencies(of: work.id)
         return open.isEmpty ? nil : "Waits for " + open.joined(separator: ", ")
     }
 

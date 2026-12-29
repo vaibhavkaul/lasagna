@@ -84,7 +84,7 @@ enum BoardStage: String, CaseIterable, Identifiable, Codable {
         case .planning: "Planning"
         case .queued: "Queued"
         case .building: "Building"
-        case .verified: "Verified"
+        case .verified: "Verifying"
         case .testing: "Ready for testing"
         case .done: "Done"
         }
@@ -102,7 +102,7 @@ enum BoardStage: String, CaseIterable, Identifiable, Codable {
     /// What the column says under its name, when anything.
     var note: String? {
         switch self {
-        case .queued: "Planned, waiting for room"
+        case .verified: "Running its own checks"
         case .testing: "Your step"
         default: nil
         }
@@ -329,6 +329,20 @@ struct Projects: Codable, Hashable {
             out += under[id] ?? []
         }
         return out
+    }
+
+    /// A subtask counts as ready for the ones after it once it's linked,
+    /// ready for testing, done or completed.
+    static func isReady(_ t: Subtask) -> Bool {
+        t.isLinked || t.stage == "testing" || t.stage == "done" || t.status == "completed"
+    }
+
+    /// The keys of the subtasks a task still waits on; empty when it
+    /// waits on nothing.
+    func openDependencies(of workID: String) -> [String] {
+        guard let (p, t) = parent(of: workID), let deps = t.dependsOn else { return [] }
+        let subs = p.subtasks ?? []
+        return deps.filter { k in !(subs.first { $0.key == k }.map(Self.isReady) ?? true) }
     }
 
     /// The project a card belongs to, as the project itself or a subtask.

@@ -328,7 +328,7 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "task_stage", Annotations: readOnly,
-		Description: "Move this task to its stage on the workshop board as you go: planning while you read and plan, queued when the plan is written, building, verified once your own checks pass, testing when it's ready for the user to try, done after it merges. Moving on clears a Needs you."},
+		Description: "Move this task to its stage on the workshop board as you go: planning while you read and plan, queued when the plan is written, building, verified while you run your own checks (shown as Verifying), testing once they pass and it's ready for the user to try, done after it merges. Moving on clears a Needs you."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in stageIn) (*mcp.CallToolResult, any, error) {
 			t, err := backend(ctx).SetStage(workID, in.Stage)
 			if err != nil {

@@ -231,7 +231,7 @@ const workshopNote = `## Software workshop
 
 This work is a task on the user's workshop board. Build rather than ask:
 
-- Move this task's card yourself with the lasagna ` + "`task_stage`" + ` tool: planning while you read and plan, queued once the plan is written, building while you build, verified when your own checks pass, testing when it's ready for the user to try (a PR, a preview, how to test it), and done after it merges.
+- Move this task's card yourself with the lasagna ` + "`task_stage`" + ` tool: planning while you read and plan, queued once the plan is written, building while you build, verified while you check your own work (tests, CI, a read of your diff; the board calls it Verifying), testing once those pass and it's ready for the user to try (a PR, a preview, how to test it), and done after it merges.
 - Use your best judgement. When there is a choice, pick one, say what you picked and why in your hand-off, and keep going. Questions of taste never stop a task; rewriting is cheap.
 - Stop for the user with ` + "`task_needs_you`" + ` only for what you can't get past: kind setup when you built it but can't check it until a setup exists (a phone, test data, a login), kind blocked for missing access or secrets, or a step that can't be undone or reaches other people. Say exactly what you need in one sentence. Call it with no kind once you're past it.
 - Before you move it to testing, call ` + "`task_handoff`" + ` with how to test it (where it runs, what to press, what the user should see) and the decisions you made, each with why and the option you passed over. The user changes a decision from the board, and the task comes back to you with their note.

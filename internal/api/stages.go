@@ -7,8 +7,8 @@ const (
 	TaskPlanning = "planning"
 	TaskQueued   = "queued"
 	TaskBuilding = "building"
-	TaskVerified = "verified"
-	TaskTesting  = "testing" // Ready for testing: your step
+	TaskVerified = "verified" // Verifying: the agent checks its own work
+	TaskTesting  = "testing"  // Ready for testing: your step
 	TaskDone     = "done"
 )
 

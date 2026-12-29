@@ -282,7 +282,8 @@ func (s *Server) advanceProjects() {
 				}
 				continue
 			}
-			building := !gone && st.Stage == api.TaskBuilding
+			// A box serves building and the checks after it.
+			building := !gone && (st.Stage == api.TaskBuilding || st.Stage == api.TaskVerified)
 			switch {
 			case t.BoxID != "" && !building && !gone && (st.Stage == api.TaskPlanning || st.Stage == api.TaskQueued):
 				// Sent back before building: the box stays for when it does.
