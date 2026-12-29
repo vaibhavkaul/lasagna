@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -17,8 +18,9 @@ import (
 // A workshop task can be a project: its agent writes a plan, links work
 // already under way to the subtasks it covers, and adds the rest as
 // subtasks, each a workshop task of its own with a fresh agent. Subtasks
-// start at once unless they wait on another, and start when that one is
-// ready for testing (a linked one counts as ready). A heavy subtask gets a
+// start at once unless they wait on another. They start when that one is
+// ready for testing (a linked one counts as ready), or already has an open
+// PR in a repo they share, which they stack on. A heavy subtask gets a
 // cloud build box while it builds, within a daily spend cap.
 
 // projectsChanged tells every client about the projects.
@@ -41,6 +43,7 @@ func (s *Server) Projects() api.Projects {
 	stages := s.TaskStages()
 	for id, pr := range p.Projects {
 		for i, t := range pr.Subtasks {
+			pr.Subtasks[i].Ready = !t.Proposed && s.subtaskReady(t, stages)
 			if t.WorkID == "" {
 				continue
 			}
@@ -99,10 +102,6 @@ func (s *Server) SetProjectPlan(id string, req api.SetPlan) (api.Project, error)
 // way, or a new workshop task that starts now, or once what it depends on
 // is ready.
 func (s *Server) AddSubtask(projectID string, req api.AddSubtask) (api.Project, error) {
-	req.Key, req.Title = strings.TrimSpace(req.Key), strings.TrimSpace(req.Title)
-	if req.Key == "" || req.Title == "" {
-		return api.Project{}, badRequest("a subtask needs a key and a title")
-	}
 	parent, err := s.workshopProject(projectID)
 	if err != nil {
 		return api.Project{}, err
@@ -113,50 +112,190 @@ func (s *Server) AddSubtask(projectID string, req api.AddSubtask) (api.Project, 
 			return api.Project{}, badRequestf("depends_on names %s, which isn't a subtask of this project yet: add it first", d)
 		}
 	}
-	t := api.Subtask{Key: req.Key, Title: req.Title, DependsOn: req.DependsOn, Heavy: req.Heavy,
-		Repos: req.Repos, PR: strings.TrimSpace(req.PR), Created: time.Now().Unix()}
-	if req.Link {
-		if req.WorkID == "" && t.PR == "" {
-			return api.Project{}, badRequest("a linked subtask needs the task id or PR of the work already under way")
-		}
-		if req.WorkID != "" {
-			if _, err := s.Store.Get(req.WorkID); err != nil {
-				return api.Project{}, fmt.Errorf("task %s: %w", req.WorkID, err)
-			}
-		}
-		t.Linked, t.WorkID, t.Heavy = true, req.WorkID, false
-		if err := s.Store.AddSubtask(projectID, t); err != nil {
-			return api.Project{}, subtaskErr(err)
-		}
-		p := s.projectsChanged().Projects[projectID]
-		go s.advanceProjects()
-		return p, nil
-	}
-	if strings.TrimSpace(req.Brief) == "" {
-		return api.Project{}, badRequest("a subtask needs a brief: its agent starts from it alone")
-	}
-	waiting := s.waitingOn(project, req.DependsOn)
-	if len(waiting) > 0 {
-		t.Note = "Waits for " + strings.Join(waiting, ", ")
+	t, err := s.newSubtask(req)
+	if err != nil {
+		return api.Project{}, err
 	}
 	// Recorded first, so a subtask whose task fails to start isn't lost
 	// and its key can't be added twice.
 	if err := s.Store.AddSubtask(projectID, t); err != nil {
 		return api.Project{}, subtaskErr(err)
 	}
-	child, err := s.CreateWork(api.CreateWork{Summary: req.Title, ParentID: projectID,
-		Handoff: s.subtaskHandoff(parent, project, req), Area: s.Areas().Places[projectID].Area,
-		Workshop: true, Queue: len(waiting) > 0})
-	if err != nil {
-		_ = s.Store.SetSubtaskNote(projectID, t.Key, "Couldn't start: "+err.Error())
-		s.projectsChanged()
+	if t.Linked {
+		p := s.projectsChanged().Projects[projectID]
+		go s.advanceProjects()
+		return p, nil
+	}
+	if err := s.startSubtask(parent, project, t, req.Brief); err != nil {
 		return api.Project{}, err
 	}
-	_ = s.Store.SetSubtaskWork(projectID, t.Key, child.ID)
+	return s.projectsChanged().Projects[projectID], nil
+}
+
+// newSubtask is the subtask a request asks for, checked but not recorded.
+func (s *Server) newSubtask(req api.AddSubtask) (api.Subtask, error) {
+	t := api.Subtask{Key: strings.TrimSpace(req.Key), Title: strings.TrimSpace(req.Title), DependsOn: req.DependsOn,
+		Heavy: req.Heavy, Repos: req.Repos, PR: strings.TrimSpace(req.PR), Why: strings.TrimSpace(req.Why), Created: time.Now().Unix()}
+	if t.Key == "" || t.Title == "" {
+		return t, badRequest("a subtask needs a key and a title")
+	}
+	if !req.Link {
+		if strings.TrimSpace(req.Brief) == "" {
+			return t, badRequestf("%s needs a brief: its agent starts from it alone", t.Key)
+		}
+		return t, nil
+	}
+	if req.WorkID == "" && t.PR == "" {
+		return t, badRequest("a linked subtask needs the task id or PR of the work already under way")
+	}
+	if req.WorkID != "" {
+		if _, err := s.Store.Get(req.WorkID); err != nil {
+			return t, fmt.Errorf("task %s: %w", req.WorkID, err)
+		}
+	}
+	t.Linked, t.WorkID, t.Heavy = true, req.WorkID, false
+	return t, nil
+}
+
+// startSubtask makes the workshop task that builds a recorded subtask. It
+// starts now, or is queued until what it depends on is ready.
+func (s *Server) startSubtask(parent api.Work, project api.Project, t api.Subtask, brief string) error {
+	waiting := s.waitingOn(project, t)
+	note := ""
+	if len(waiting) > 0 {
+		note = "Waits for " + strings.Join(waiting, ", ")
+	}
+	_ = s.Store.SetSubtaskNote(parent.ID, t.Key, note)
+	child, err := s.CreateWork(api.CreateWork{Summary: t.Title, ParentID: parent.ID,
+		Handoff: s.subtaskHandoff(parent, project, t, brief), Area: s.Areas().Places[parent.ID].Area,
+		Workshop: true, Queue: len(waiting) > 0})
+	if err != nil {
+		_ = s.Store.SetSubtaskNote(parent.ID, t.Key, "Couldn't start: "+err.Error())
+		s.projectsChanged()
+		return err
+	}
+	_ = s.Store.SetSubtaskWork(parent.ID, t.Key, child.ID)
 	if len(waiting) > 0 && s.Store.SetStage(child.ID, api.TaskQueued, time.Now().Unix()) == nil {
 		s.stagesChanged()
 	}
+	return nil
+}
+
+// ProposePRs records the PRs a project's plan proposes, in place of the
+// ones it proposed before. None starts until the user agrees.
+func (s *Server) ProposePRs(projectID string, req api.ProposePRs) (api.Project, error) {
+	if len(req.PRs) == 0 {
+		return api.Project{}, badRequest("propose at least one PR")
+	}
+	if _, err := s.workshopProject(projectID); err != nil {
+		return api.Project{}, err
+	}
+	known := map[string]bool{}
+	for _, t := range s.Projects().Projects[projectID].Subtasks {
+		if !t.Proposed {
+			known[t.Key] = true
+		}
+	}
+	var out []api.Subtask
+	for _, r := range req.PRs {
+		t, err := s.newSubtask(r)
+		if err != nil {
+			return api.Project{}, err
+		}
+		if known[t.Key] {
+			return api.Project{}, badRequestf("%s is listed twice or already started: leave it out", t.Key)
+		}
+		for _, d := range t.DependsOn {
+			if !known[d] {
+				return api.Project{}, badRequestf("%s depends on %s, which comes later or isn't in the plan: list PRs in dependency order", t.Key, d)
+			}
+		}
+		if !t.Linked && len(t.Repos) == 0 {
+			return api.Project{}, badRequestf("say which repo %s opens its PR in", t.Key)
+		}
+		known[t.Key] = true
+		t.Proposed, t.Brief = true, strings.TrimSpace(r.Brief)
+		out = append(out, t)
+	}
+	if err := s.Store.ProposeSubtasks(projectID, out); err != nil {
+		return api.Project{}, subtaskErr(err)
+	}
 	return s.projectsChanged().Projects[projectID], nil
+}
+
+// StartProposed is the user agreeing to proposed PRs: the ones named, or
+// all. Each becomes a task that starts now or waits for the ones it
+// depends on, and the project's agent is told.
+func (s *Server) StartProposed(projectID string, req api.StartProposed, note string) (api.Project, error) {
+	parent, err := s.workshopProject(projectID)
+	if err != nil {
+		return api.Project{}, err
+	}
+	var agreed, left []string
+	for _, t := range s.Projects().Projects[projectID].Subtasks {
+		if !t.Proposed {
+			continue
+		}
+		if len(req.Keys) > 0 && !t.Linked && !slices.Contains(req.Keys, t.Key) {
+			left = append(left, t.Key)
+			continue
+		}
+		// Whoever changes it first starts it, so two clicks start one task.
+		if ok, err := s.Store.SetProposed(projectID, t.Key, false); err != nil || !ok {
+			continue
+		}
+		if t.Linked {
+			continue
+		}
+		// Read again: the ones before it have tasks by now.
+		if err := s.startSubtask(parent, s.Projects().Projects[projectID], t, t.Brief); err != nil {
+			_, _ = s.Store.SetProposed(projectID, t.Key, true)
+			s.projectsChanged()
+			return api.Project{}, fmt.Errorf("starting %s: %w", t.Key, err)
+		}
+		agreed = append(agreed, t.Key)
+	}
+	if len(agreed) == 0 {
+		return api.Project{}, badRequest("there's nothing proposed to start")
+	}
+	if s.Store.SetStage(projectID, api.TaskBuilding, time.Now().Unix()) == nil {
+		s.stagesChanged()
+	}
+	msg := "I agreed to these PRs from your plan: " + strings.Join(agreed, ", ") +
+		". Lasagna has made their tasks already and starts each when what it builds on is there, so don't add them again. Follow them with subtasks_list."
+	if len(left) > 0 {
+		msg += " I haven't agreed to " + strings.Join(left, ", ") + " yet: they stay proposed. Once the agreed ones are ready to try, show me what they made and stop with kind plan again."
+	}
+	if note != "" {
+		msg += "\n\n" + note
+	}
+	s.tell(projectID, msg, api.DeliveryUnblocked)
+	return s.projectsChanged().Projects[projectID], nil
+}
+
+// BoxBudget is what subtasks' build boxes may cost a day, and have today.
+func (s *Server) BoxBudget() api.BoxBudget {
+	cfg, _ := setup.Load(s.StateDir)
+	return api.BoxBudget{PerDay: cfg.Workshop.BoxBudget(), Spent: s.boxSpentToday(time.Now())}
+}
+
+// SetBoxBudget changes it. Subtasks that build on this Mac because the
+// budget was spent get another try at a box.
+func (s *Server) SetBoxBudget(req api.BoxBudget) (api.BoxBudget, error) {
+	if req.PerDay < 0 || req.PerDay > 1000 {
+		return api.BoxBudget{}, badRequest("pick a daily budget from $0 to $1000")
+	}
+	if err := s.updateConfig(false, func(cfg *setup.Config) error {
+		cfg.Workshop.BoxBudgetPerDay = req.PerDay
+		if req.PerDay == 0 {
+			cfg.Workshop.BoxBudgetPerDay = -1 // zero means unset there
+		}
+		return nil
+	}); err != nil {
+		return api.BoxBudget{}, err
+	}
+	go s.advanceProjects()
+	return s.BoxBudget(), nil
 }
 
 func subtaskErr(err error) error {
@@ -167,8 +306,8 @@ func subtaskErr(err error) error {
 }
 
 // subtaskReady says whether a subtask is far enough along for the ones
-// that wait on it: linked (already under way), or ready for testing, done
-// or completed.
+// that wait on it: linked (already under way), ready for testing, done,
+// completed, or merged.
 func (s *Server) subtaskReady(t api.Subtask, stages api.TaskStages) bool {
 	if t.Linked {
 		return true
@@ -180,38 +319,96 @@ func (s *Server) subtaskReady(t api.Subtask, stages api.TaskStages) bool {
 		return true
 	}
 	w, err := s.Store.Get(t.WorkID)
-	return err == nil && w.Status == api.StatusCompleted
+	return err == nil && (w.Status == api.StatusCompleted || allMerged(w))
 }
 
-// waitingOn is the titles of the subtasks among deps that aren't ready.
-func (s *Server) waitingOn(p api.Project, deps []string) []string {
+// allMerged says whether every repo a task works in has a merged PR and
+// none still open. The task may not have moved its card yet.
+func allMerged(w api.Work) bool {
+	for _, r := range w.Repos {
+		if !slices.ContainsFunc(r.PRs, func(pr api.PR) bool { return pr.State == "MERGED" }) ||
+			slices.ContainsFunc(r.PRs, func(pr api.PR) bool { return pr.State == "OPEN" }) {
+			return false
+		}
+	}
+	return len(w.Repos) > 0
+}
+
+// waitingOn is the titles of the subtasks t still waits on: the ones that
+// are neither ready nor have a PR t can stack on.
+func (s *Server) waitingOn(p api.Project, t api.Subtask) []string {
 	stages := s.TaskStages()
 	var out []string
-	for _, d := range deps {
-		for _, t := range p.Subtasks {
-			if t.Key == d && !s.subtaskReady(t, stages) {
-				out = append(out, t.Title)
+	for _, d := range t.DependsOn {
+		for _, on := range p.Subtasks {
+			if on.Key == d && !s.subtaskReady(on, stages) && !s.stackable(on, t.Repos) {
+				out = append(out, on.Title)
 			}
 		}
 	}
 	return out
 }
 
+// stackable says whether a subtask working in repos can start on top of
+// on before it's ready: on has an open PR in one of them, so there is a
+// branch to build on.
+func (s *Server) stackable(on api.Subtask, repos []string) bool {
+	if on.WorkID == "" {
+		return false
+	}
+	w, err := s.Store.Get(on.WorkID)
+	if err != nil {
+		return false
+	}
+	for _, r := range w.Repos {
+		if slices.ContainsFunc(repos, func(name string) bool { return path.Base(name) == r.Name }) &&
+			slices.ContainsFunc(r.PRs, func(pr api.PR) bool { return pr.State == "OPEN" }) {
+			return true
+		}
+	}
+	return false
+}
+
+// buildsOnNow tells a subtask about to start where the ones it builds on
+// stand: its brief was written before they had branches.
+func (s *Server) buildsOnNow(p api.Project, t api.Subtask) string {
+	stages := s.TaskStages()
+	var b strings.Builder
+	for _, d := range t.DependsOn {
+		for _, on := range p.Subtasks {
+			if on.Key != d {
+				continue
+			}
+			b.WriteString("- " + s.describeSubtask(on))
+			if !s.subtaskReady(on, stages) {
+				b.WriteString(" (still being built: branch from its PR's branch, open yours against that branch, and rebase on it before you hand off)")
+			}
+			b.WriteString("\n")
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return buildsOnHeading + b.String()
+}
+
+const buildsOnHeading = "\n## Where those stand now\n\n"
+
 // subtaskHandoff is what a subtask's agent starts from: the project, its
 // own brief, and what the subtasks it builds on did.
-func (s *Server) subtaskHandoff(parent api.Work, p api.Project, req api.AddSubtask) string {
+func (s *Server) subtaskHandoff(parent api.Work, p api.Project, t api.Subtask, brief string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "You are a fresh agent on one subtask (%s) of the workshop project %q (task %s). The project's agent planned it and wrote this brief; build only this subtask, on a branch of your own, and open its own PR. If you find the plan is wrong for your part, say so in your hand-off rather than changing other subtasks' scope.\n\n", req.Key, parent.Summary, parent.ID)
-	b.WriteString("## Brief\n\n" + strings.TrimSpace(req.Brief) + "\n")
-	if len(req.Repos) > 0 {
-		b.WriteString("\nRepos: " + strings.Join(req.Repos, ", ") + "\n")
+	fmt.Fprintf(&b, "You are a fresh agent on one subtask (%s) of the workshop project %q (task %s). The project's agent planned it and wrote this brief; build only this subtask, on a branch of your own, and open its own PR. If you find the plan is wrong for your part, say so in your hand-off rather than changing other subtasks' scope.\n\n", t.Key, parent.Summary, parent.ID)
+	b.WriteString("## Brief\n\n" + strings.TrimSpace(brief) + "\n")
+	if len(t.Repos) > 0 {
+		b.WriteString("\nRepos: " + strings.Join(t.Repos, ", ") + "\n")
 	}
-	if len(req.DependsOn) > 0 {
+	if len(t.DependsOn) > 0 {
 		b.WriteString("\n## Builds on\n\nThese subtasks come first. Build on their branches or PRs (not main) when you need their changes:\n")
-		for _, d := range req.DependsOn {
-			for _, t := range p.Subtasks {
-				if t.Key == d {
-					b.WriteString("- " + s.describeSubtask(t) + "\n")
+		for _, d := range t.DependsOn {
+			for _, on := range p.Subtasks {
+				if on.Key == d {
+					b.WriteString("- " + s.describeSubtask(on) + "\n")
 				}
 			}
 		}
@@ -264,11 +461,15 @@ func (s *Server) advanceProjects() {
 			gone := err != nil || w.Status == api.StatusCompleted
 			st := stages.Stages[t.WorkID]
 			if !gone && w.Status == api.StatusQueued {
-				waiting := s.waitingOn(p, t.DependsOn)
+				waiting := s.waitingOn(p, t)
 				if len(waiting) == 0 {
 					// Its wait is over before it starts, since starting takes a while.
 					_ = s.Store.SetSubtaskNote(p.ID, t.Key, "")
 					s.projectsChanged()
+					if now := s.buildsOnNow(p, t); now != "" {
+						head, _, _ := strings.Cut(w.Handoff, buildsOnHeading)
+						_ = s.Store.SetWorkHandoff(t.WorkID, head+now)
+					}
 					if _, err := s.Start(t.WorkID); err != nil {
 						_ = s.Store.SetSubtaskNote(p.ID, t.Key, "Couldn't start: "+err.Error())
 						changed = true
@@ -467,6 +668,33 @@ func (s *Server) projectRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) 
 		}
 		p, err := s.AddSubtask(r.PathValue("id"), req)
 		reply(w, http.StatusOK, p, err)
+	}))
+	mux.HandleFunc("PUT /works/{id}/proposed", guard(func(w http.ResponseWriter, r *http.Request) {
+		var req api.ProposePRs
+		if !decode(w, r, &req) {
+			return
+		}
+		p, err := s.ProposePRs(r.PathValue("id"), req)
+		reply(w, http.StatusOK, p, err)
+	}))
+	mux.HandleFunc("POST /works/{id}/proposed/start", guard(func(w http.ResponseWriter, r *http.Request) {
+		var req api.StartProposed
+		if !decode(w, r, &req) {
+			return
+		}
+		p, err := s.StartProposed(r.PathValue("id"), req, "")
+		reply(w, http.StatusOK, p, err)
+	}))
+	mux.HandleFunc("GET /box-budget", guard(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, s.BoxBudget())
+	}))
+	mux.HandleFunc("PUT /box-budget", guard(func(w http.ResponseWriter, r *http.Request) {
+		var req api.BoxBudget
+		if !decode(w, r, &req) {
+			return
+		}
+		out, err := s.SetBoxBudget(req)
+		reply(w, http.StatusOK, out, err)
 	}))
 	mux.HandleFunc("GET /tasks/find", guard(func(w http.ResponseWriter, r *http.Request) {
 		var tickets []string

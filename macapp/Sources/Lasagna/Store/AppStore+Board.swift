@@ -29,15 +29,6 @@ extension AppStore {
     /// stage. Your own works stay off the board.
     var workshopWorks: [Work] { works.filter { stages.of($0.id) != nil } }
 
-    /// The board's columns: each stage's works, Needs you left out.
-    func boardColumns() -> [BoardStage: [Work]] {
-        var out: [BoardStage: [Work]] = [:]
-        for w in workshopWorks where needs(w.id) == nil {
-            out[boardStage(w), default: []].append(w)
-        }
-        return out
-    }
-
     /// The tasks waiting on you, grouped by kind, oldest first.
     func needsYou() -> [(kind: NeedsKind, works: [Work])] {
         let waiting = works.filter { needs($0.id) != nil }
@@ -82,5 +73,45 @@ extension AppStore {
             stages.stages?[id] = t
         }
         run { self.applyStages(try await self.client.setNeeds(id, nil, reason: "")) }
+    }
+
+    /// Starts agents on something typed in the workshop: one, or several
+    /// that each build their own version to compare.
+    func build(_ text: String, versions: Int, area: String = "", project: Bool = false) async throws {
+        let line = text.split(separator: "\n").first.map(String.init) ?? text
+        let short = line.count > 110 ? String(line.prefix(107)) + "…" : line
+        for n in 1...max(versions, 1) {
+            var brief = text
+            if versions > 1 {
+                brief += "\n\nYou are building version \(n) of \(versions). Other agents build the others now, and the user picks by looking. Take a clearly different approach from the obvious one"
+                    + (n == 1 ? " only where it helps: yours is the straightforward version." : ", and say in one line what makes yours different.")
+            }
+            let w = try await client.create(CreateWork(summary: versions > 1 ? "\(short) (version \(n))" : short, area: area.isEmpty ? nil : area, handoff: brief, workshop: true, project: project ? true : nil))
+            WorkDisplayModes.shared.begin(w.id)
+            mutate { $0.applyAnswer(w) }
+        }
+        await loadStages()
+    }
+
+    /// Agrees to proposed PRs: these, or all of them. Their agents start as
+    /// soon as what each builds on is there.
+    func agree(_ project: String, to keys: [String] = []) async throws {
+        let p = try await client.startProposed(project, keys)
+        if workshopProjects.projects == nil { workshopProjects.projects = [:] }
+        workshopProjects.projects?[project] = p
+        await loadStages()
+    }
+
+    func loadBoxBudget() async {
+        if let b = try? await client.boxBudget() { boxBudget = b }
+    }
+
+    func raiseBoxBudget(to perDay: Double) {
+        run { self.boxBudget = try await self.client.setBoxBudget(perDay) }
+    }
+
+    /// Has a task's agent make something to look at.
+    func askForDemo(_ id: String) {
+        send("Show me instead of telling me: make something I can look at or click for this task and present it with artifact_present. A screenshot or recording of it working, a live preview, or a one-page HTML of the before and after (for infrastructure: what changes, drawn). Keep words to a minimum, then hand the task over again.", to: id)
     }
 }

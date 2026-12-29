@@ -109,13 +109,36 @@ extension AppStore {
 
     /// The sidebar's groups below the pinned works: Unsorted first, then
     /// the areas, each with its works' ids in order.
+    /// The workshop's tasks are in their project's area, or in the
+    /// Workshop section when they have none.
     var areaGroups: [AreaGroup] {
-        areas.groups(Array(sidebarIDs.dropFirst(pinnedIDs.count)))
+        let shop = Set(sidebarWorkshop(byPriority: false).flatMap { [$0.id] + $0.ids })
+        return workshopProjects.follow(areas).groups(belowPinned.filter { !shop.contains($0) })
     }
 
     /// The same works grouped by priority: Now, Next, Later, Backlog.
     var priorityGroups: [AreaGroup] {
-        areas.priorityGroups(Array(sidebarIDs.dropFirst(pinnedIDs.count)))
+        let shop = Set(sidebarWorkshop(byPriority: true).flatMap { [$0.id] + $0.ids })
+        return areas.priorityGroups(belowPinned.filter { !shop.contains($0) })
+    }
+
+    private var belowPinned: [String] { Array(sidebarIDs.dropFirst(pinnedIDs.count)) }
+
+    /// The sidebar's Workshop section: each project or task the workshop
+    /// has, with its subtasks. By area, one in an area is shown there
+    /// instead.
+    func sidebarWorkshop(byPriority: Bool) -> [AreaGroup] {
+        let known = Set(areas.list.map(\.id))
+        let placed = workshopProjects.follow(areas)
+        let ids = belowPinned.filter {
+            stages.of($0) != nil && (byPriority || !known.contains(placed.area(of: $0)))
+        }
+        let here = Set(ids)
+        return ids.compactMap { id in
+            if let p = workshopProjects.parent(of: id)?.project, here.contains(p.id) { return nil }
+            let subs = (workshopProjects.of(id)?.subtasks ?? []).compactMap { $0.isLinked ? nil : $0.workId }
+            return AreaGroup(id: id, ids: subs.filter(here.contains))
+        }
     }
 }
 

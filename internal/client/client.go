@@ -236,6 +236,18 @@ func (c *Client) AddSubtask(id string, req api.AddSubtask) (api.Project, error) 
 	return p, c.do("POST", "/works/"+url.PathEscape(id)+"/subtasks", req, &p)
 }
 
+// ProposePRs records the PRs a project's plan proposes.
+func (c *Client) ProposePRs(id string, req api.ProposePRs) (api.Project, error) {
+	var p api.Project
+	return p, c.do("PUT", "/works/"+url.PathEscape(id)+"/proposed", req, &p)
+}
+
+// StartProposed agrees to a project's proposed PRs, and starts them.
+func (c *Client) StartProposed(id string, req api.StartProposed) (api.Project, error) {
+	var p api.Project
+	return p, c.do("POST", "/works/"+url.PathEscape(id)+"/proposed/start", req, &p)
+}
+
 // Projects is every project's plan and subtasks.
 func (c *Client) Projects() (api.Projects, error) {
 	var p api.Projects

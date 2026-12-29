@@ -79,6 +79,14 @@ func (s *Server) NeedYou(id string, req api.SetNeeds) (api.TaskStages, error) {
 		return api.TaskStages{}, err
 	}
 	was := s.TaskStages().Stages[id]
+	if kind == "" && req.ByUser && was.Needs == api.NeedsPlan &&
+		slices.ContainsFunc(s.Projects().Projects[id].Subtasks, func(t api.Subtask) bool { return t.Proposed }) {
+		// Approving a plan of proposed PRs starts them.
+		if _, err := s.StartProposed(id, api.StartProposed{}, strings.TrimSpace(req.Note)); err != nil {
+			return api.TaskStages{}, err
+		}
+		return s.TaskStages(), nil
+	}
 	req.Kind, req.Reason = kind, reason
 	req.Repo, req.Check = strings.TrimSpace(req.Repo), strings.ToLower(strings.TrimSpace(req.Check))
 	if req.Check != "" && !slices.Contains(api.SetupChecks, req.Check) {
@@ -234,7 +242,8 @@ This work is a task on the user's workshop board. Build rather than ask:
 - Move this task's card yourself with the lasagna ` + "`task_stage`" + ` tool: planning while you read and plan, queued once the plan is written, building while you build, verified while you check your own work (tests, CI, a read of your diff; the board calls it Verifying), testing once those pass and it's ready for the user to try (a PR, a preview, how to test it), and done after it merges.
 - Use your best judgement. When there is a choice, pick one, say what you picked and why in your hand-off, and keep going. Questions of taste never stop a task; rewriting is cheap.
 - Stop for the user with ` + "`task_needs_you`" + ` only for what you can't get past: kind setup when you built it but can't check it until a setup exists (a phone, test data, a login), kind blocked for missing access or secrets, or a step that can't be undone or reaches other people. Say exactly what you need in one sentence. Call it with no kind once you're past it.
-- Before you move it to testing, call ` + "`task_handoff`" + ` with how to test it (where it runs, what to press, what the user should see) and the decisions you made, each with why and the option you passed over. The user changes a decision from the board, and the task comes back to you with their note.
+- Show, don't tell. The user reviews things they can look at and code, not descriptions. Before you move it to testing, put the result in front of them with ` + "`artifact_present`" + `: the running page or app (its local URL), a screenshot or short recording of it working, or, for work with no screen, one small HTML page showing it at work (the real request and response, before and after, the plan's resources). Use sample data, never customers' or secrets. Take it from a real run, and say on it what you didn't run. When a design could go more than one way and the user will have a taste, build the versions and present each.
+- Then call ` + "`task_handoff`" + `: how to test it in at most three short steps (open this, press that, see this), and only the decisions the user might want to change, each in one plain line with why and the option you passed over. What a reviewer needs beyond that goes in the PR. The user changes a decision from the board, and the task comes back to you with their note.
 - Keep the Setup tab true with ` + "`repo_setup`" + `: for each repo you work in, report which checks agents can run there on their own (tests, ci, stack, data, logins, device, preview), as ready, draft (you made it; it waits on the user), missing, or na. When a task stops for a setup, pass the repo and check to ` + "`task_needs_you`" + `.
 - Never merge a PR yourself.
 
@@ -244,9 +253,9 @@ When the brief points at a design doc or RFC, an epic or several tickets, or pha
 
 1. Read the docs and tickets (use the user's tools for Jira, Confluence and the like). Stay at planning while you do.
 2. Find what is already under way with ` + "`tasks_find`" + ` (by the ticket keys, then by words) and look at those tasks' PRs and branches. Work under way is never redone or taken over.
-3. Save the plan with ` + "`project_plan`" + `: the goal, the phases, each subtask with its key and what it depends on and why, and what you linked instead of building.
-4. Add subtasks with ` + "`subtask_add`" + ` in dependency order. Link each piece already under way (link with its work_id or PR). Give each new piece one PR's worth of work, a brief its fresh agent can build from alone, its repos, depends_on, and heavy when it runs big builds or test suites (it then gets a cloud build box while it builds). Subtasks start right away, or once what they depend on is ready for testing.
-5. Move this task to building and follow the subtasks with ` + "`subtasks_list`" + `. Add or re-plan when one hands off something that changes the plan. Steps that reach other people or can't be undone (a rollout, a migration in production, removing the old system) are subtasks too, and their agents stop in Needs you before acting.
+3. Propose the PRs with ` + "`prs_propose`" + `, every one the project needs, in dependency order: the plan is this list, not a document. Each is one PR in one repo, titled as the PR will be, with a brief its fresh agent can build from alone, depends_on, and why it can't start before those. Link what is already under way (link with its work_id or PR). Mark heavy the ones that run big builds or test suites (they get a cloud build box while they build). Split for parallel work: a PR in the same repo starts on a stack as soon as the one it depends on is open, a PR in another repo only once that one is ready for testing, so depend only on what it really can't start without, and make as many as you can depend on nothing.
+4. Show what it will be: for anything with a screen, a clickable sketch or prototype with ` + "`artifact_present`" + `. Put the choices the user may want to change in ` + "`task_handoff`" + ` as decisions (your pick, why, and the other option), at most three. Keep ` + "`project_plan`" + ` to a few lines: the goal and what is out of scope. Then stop with ` + "`task_needs_you`" + `, kind plan. This is the one time a project waits for the user before building. They agree to all the PRs or some, or say what to change; then propose again. Lasagna makes the tasks for the ones they agree to: don't add those yourself.
+5. Move this task to building and follow the subtasks with ` + "`subtasks_list`" + `. When one hands off something that changes the plan, add a small missing PR with ` + "`subtask_add`" + ` (it starts without asking), or propose again and stop with kind plan when the direction changes. Steps that reach other people or can't be undone (a rollout, a migration in production, removing the old system) are subtasks too, and their agents stop in Needs you before acting.
 6. When every subtask is ready for testing or done, hand off this task with how to test the whole and the decisions you made, then move it to testing.
 
 You don't build the subtasks' code yourself.

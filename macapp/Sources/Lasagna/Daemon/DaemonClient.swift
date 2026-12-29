@@ -522,6 +522,14 @@ final class DaemonClient: @unchecked Sendable {
     /// Intake: sending a task to the workshop, and taking it back.
     func intakes() async throws -> Intakes { try await get("/intakes") }
     func projects() async throws -> Projects { try await get("/projects") }
+    /// Agrees to a project's proposed PRs: the ones named, or all.
+    func startProposed(_ id: String, _ keys: [String]) async throws -> Project {
+        try await call("POST", work(id) + "/proposed/start", ["keys": keys])
+    }
+    func boxBudget() async throws -> BoxBudget { try await get("/box-budget") }
+    func setBoxBudget(_ perDay: Double) async throws -> BoxBudget {
+        try await call("PUT", "/box-budget", ["per_day": perDay])
+    }
     func boxLog(_ id: String) async throws -> BoxLog { try await get(work(id) + "/box/log") }
     func sendToIntake(_ id: String, note: String, reviewPlan: Bool) async throws -> Intakes {
         try await call("POST", work(id) + "/intake", SendToIntakeRequest(note: note.isEmpty ? nil : note, reviewPlan: reviewPlan ? true : nil))

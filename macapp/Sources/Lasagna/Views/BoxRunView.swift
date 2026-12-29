@@ -42,13 +42,13 @@ struct BoxRunView: View {
         let now = Int64(Date().timeIntervalSince1970)
         if log.running == true, let s = log.started { return "running " + Self.span(now - s) }
         if let e = log.exit, let end = log.ended {
-            return (e == 0 ? "passed" : "failed (\(e))") + " " + Self.span(now - end) + " ago"
+            return (e != 0 ? "failed (\(e))" : Self.hidesExit(log.command ?? "") ? "finished" : "passed") + " " + Self.span(now - end) + " ago"
         }
         return "stopped"
     }
 
     private func color(_ log: BoxLog) -> Color {
-        log.running == true ? Palette.accent : log.exit == 0 ? Palette.success : log.exit != nil ? Palette.danger : Palette.faint
+        log.running == true ? Palette.accent : log.exit == 0 ? (Self.hidesExit(log.command ?? "") ? Palette.faint : Palette.success) : log.exit != nil ? Palette.danger : Palette.faint
     }
 
     private func line(_ log: BoxLog, _ command: String) -> some View {
@@ -81,6 +81,12 @@ struct BoxRunView: View {
                 .onAppear { proxy.scrollTo("end", anchor: .bottom) }
             }
         }
+    }
+
+    /// Whether a command's exit code is its last step's, not the build's:
+    /// "gradlew check | head" exits 0 when the check failed.
+    static func hidesExit(_ command: String) -> Bool {
+        command.contains("$?") || command.contains("|") || command.contains(";")
     }
 
     static func span(_ s: Int64) -> String {

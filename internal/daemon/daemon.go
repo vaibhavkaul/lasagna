@@ -696,6 +696,10 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 		return fail(err)
 	}
 	if req.Workshop {
+		if req.Project {
+			_ = s.Store.SetPlan(w.ID, "", time.Now().Unix())
+			s.projectsChanged()
+		}
 		s.joinWorkshop(w, req.ReviewPlan)
 	}
 	if err := work.WriteClaudeMD(w); err != nil {

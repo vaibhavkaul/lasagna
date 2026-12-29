@@ -266,7 +266,7 @@ struct TaskCostSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("WHAT IT COST").font(.ui(size: 11)).tracking(0.6).foregroundStyle(Palette.faint)
+            SectionLabel(text: "Cost")
             if let c = store.cost(of: work), c.usd >= 0.005 {
                 ForEach(c.models ?? []) { m in
                     HStack(spacing: 8) {

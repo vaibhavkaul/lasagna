@@ -80,6 +80,93 @@ func TestProject(t *testing.T) {
 	if st := subtask(srv, project.ID, "s2"); st.Note != "" || st.Stage == "" {
 		t.Fatalf("s2 after starting = %+v", st)
 	}
+
+	// s3 works in the repo s2 does: it starts once s2 has an open PR, and
+	// is told what to stack on. s4 works elsewhere, so it still waits.
+	third := add(api.AddSubtask{Key: "s3", Title: "Rate limit", Brief: "Add it.", DependsOn: []string{"s2"}, Repos: []string{"acme/demo"}})
+	fourth := add(api.AddSubtask{Key: "s4", Title: "Web form", Brief: "Add it.", DependsOn: []string{"s2"}, Repos: []string{"web"}})
+	if err := srv.Store.AddRepo(second.WorkID, api.WorkRepo{Name: "demo", Branch: "sign-in"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.Store.SetPRs(second.WorkID, "demo", []api.PR{{Number: 7, State: "OPEN", Draft: true, URL: "https://github.com/acme/demo/pull/7"}}); err != nil {
+		t.Fatal(err)
+	}
+	srv.AdvanceProjects()
+	if w, _ := srv.Store.Get(third.WorkID); w.Status == api.StatusQueued || !strings.Contains(w.Handoff, "pull/7 (still being built") {
+		t.Fatalf("s3 with a PR to stack on = %s, handed %q", w.Status, w.Handoff)
+	}
+	if w, _ := c.Get(fourth.WorkID); w.Status != api.StatusQueued {
+		t.Fatalf("s4 started without s2 being ready: %+v", w)
+	}
+
+	// Moving the project to an area takes its own subtasks along, not the
+	// task it only links to.
+	areas, err := srv.NewArea(api.NewArea{Name: "Sign-in", Color: "#3fb950", Work: project.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{first.WorkID: areas.Areas[0].ID, fourth.WorkID: areas.Areas[0].ID, old.ID: ""} {
+		if got := areas.Places[id].Area; got != want {
+			t.Fatalf("%s is in area %q, want %q", id, got, want)
+		}
+	}
+}
+
+// A plan's proposed PRs start only when the user agrees: the ones agreed
+// become tasks, in order, and the rest stay proposed. One whose PRs have
+// all merged holds nothing up.
+func TestProposedPRs(t *testing.T) {
+	c, _, srv := startServer(t)
+	project, err := c.Create(api.CreateWork{Summary: "Device lab", Command: "sh", Workshop: true, Project: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := srv.Projects().Projects[project.ID]; !ok {
+		t.Fatal("a project has no room until it has a plan")
+	}
+	pr := func(key string, on ...string) api.AddSubtask {
+		return api.AddSubtask{Key: key, Title: "PR " + key, Brief: "Build " + key, Repos: []string{"demo"}, DependsOn: on, Why: "needs it"}
+	}
+	if _, err := c.ProposePRs(project.ID, api.ProposePRs{PRs: []api.AddSubtask{pr("p2", "p1"), pr("p1")}}); err == nil {
+		t.Fatal("PRs out of order were accepted")
+	}
+	for _, prs := range [][]api.AddSubtask{{pr("old")}, {pr("p1"), pr("p2", "p1"), pr("p3", "p2")}} {
+		if _, err := c.ProposePRs(project.ID, api.ProposePRs{PRs: prs}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := srv.Projects().Projects[project.ID].Subtasks; len(got) != 3 || !got[0].Proposed || got[0].WorkID != "" || got[1].Why == "" {
+		t.Fatalf("proposed = %+v", got)
+	}
+	if _, err := c.StartProposed(project.ID, api.StartProposed{Keys: []string{"p1"}}); err != nil {
+		t.Fatal(err)
+	}
+	first := subtask(srv, project.ID, "p1")
+	if w, _ := c.Get(first.WorkID); first.Proposed || w.Status == api.StatusQueued || !subtask(srv, project.ID, "p2").Proposed {
+		t.Fatalf("after agreeing to p1: %+v is %s", first, w.Status)
+	}
+
+	// Approving the plan from anywhere agrees to the rest.
+	if _, err := srv.NeedYou(project.ID, api.SetNeeds{Kind: api.NeedsPlan, Reason: "Two more PRs"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.NeedYou(project.ID, api.SetNeeds{ByUser: true}); err != nil {
+		t.Fatal(err)
+	}
+	second := subtask(srv, project.ID, "p2")
+	if w, _ := c.Get(second.WorkID); second.Proposed || w.Status != api.StatusQueued || srv.TaskStages().Stages[project.ID].Needs != "" {
+		t.Fatalf("after approving: %+v is %s", second, w.Status)
+	}
+	if err := srv.Store.AddRepo(first.WorkID, api.WorkRepo{Name: "demo", Branch: "p1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.Store.SetPRs(first.WorkID, "demo", []api.PR{{Number: 1, State: "MERGED", URL: "https://github.com/acme/demo/pull/1"}}); err != nil {
+		t.Fatal(err)
+	}
+	srv.AdvanceProjects()
+	if w, _ := srv.Store.Get(second.WorkID); w.Status == api.StatusQueued {
+		t.Fatal("p2 still waits for a merged PR")
+	}
 }
 
 func subtask(srv interface{ Projects() api.Projects }, project, key string) api.Subtask {

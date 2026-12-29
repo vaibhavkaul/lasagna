@@ -45,6 +45,7 @@ type Backend interface {
 	SetSetup(req api.SetRepoSetup) (api.Setups, error)
 	SetPlan(id string, req api.SetPlan) (api.Project, error)
 	AddSubtask(id string, req api.AddSubtask) (api.Project, error)
+	ProposePRs(id string, req api.ProposePRs) (api.Project, error)
 	Projects() (api.Projects, error)
 	FindTasks(tickets []string, query string) ([]api.FoundTask, error)
 }
@@ -149,6 +150,16 @@ type subtaskIn struct {
 	Link      bool     `json:"link,omitempty" jsonschema:"true to record work already under way (a task of the user's, a PR) as this subtask instead of building it"`
 	WorkID    string   `json:"work_id,omitempty" jsonschema:"with link: the id of the task already doing it, from tasks_find"`
 	PR        string   `json:"pr,omitempty" jsonschema:"with link: the PR already doing it"`
+	Why       string   `json:"why,omitempty" jsonschema:"with depends_on: in a few words, what it needs from those before it can start"`
+}
+
+func (in subtaskIn) request() api.AddSubtask {
+	return api.AddSubtask{Key: in.Key, Title: in.Title, Brief: in.Brief, Repos: in.Repos,
+		DependsOn: in.DependsOn, Heavy: in.Heavy, Link: in.Link, WorkID: in.WorkID, PR: in.PR, Why: in.Why}
+}
+
+type proposeIn struct {
+	PRs []subtaskIn `json:"prs" jsonschema:"every PR the project needs that isn't started yet, in dependency order; title each as the PR will be titled"`
 }
 
 type findIn struct {
@@ -348,7 +359,7 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "task_handoff", Annotations: readOnly,
-		Description: "Hand this task over before you move it to testing: how_to_test says where it runs, what to press and what the user should see; decisions lists the choices you made instead of asking, each with why and the option you passed over. The user can change any decision from the board. Each call replaces the last."},
+		Description: "Hand this task over before you move it to testing. First show the result with artifact_present (the running page, a screenshot or recording, or a small HTML page of it at work): the user looks rather than reads. how_to_test is at most three short steps; decisions lists only the choices the user might want to change, each in one plain line with why and the option you passed over. The user can change any decision from the board. Each call replaces the last."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in handoffIn) (*mcp.CallToolResult, any, error) {
 			req := api.SetHandoff{Test: in.HowToTest}
 			for _, d := range in.Decisions {
@@ -371,11 +382,24 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 			return result(p)
 		})
 
+	mcp.AddTool(s, &mcp.Tool{Name: "prs_propose", Annotations: readOnly,
+		Description: "Propose the PRs this project will be built as: the user sees them drawn by repo, with which start straight away, which stack on which PR and why. Nothing starts until the user agrees; then Lasagna makes a task for each and starts it when what it depends on is there. Each call replaces the PRs proposed before and leaves the ones already started alone. Stop with task_needs_you, kind plan, after it."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in proposeIn) (*mcp.CallToolResult, any, error) {
+			req := api.ProposePRs{}
+			for _, p := range in.PRs {
+				req.PRs = append(req.PRs, p.request())
+			}
+			p, err := backend(ctx).ProposePRs(workID, req)
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(p)
+		})
+
 	mcp.AddTool(s, &mcp.Tool{Name: "subtask_add", Annotations: readOnly,
-		Description: "Add a subtask to this project. A new one becomes a workshop task of its own with a fresh agent that starts from your brief: at once, or once the subtasks in depends_on are ready for testing. Keep each to one PR, and add subtasks in order so depends_on names ones already added. For work already under way (found with tasks_find), pass link with its work_id or pr instead of a brief: it is recorded, never redone or taken over, and counts as ready for the subtasks that depend on it."},
+		Description: "Add a subtask to this project. A new one becomes a workshop task of its own with a fresh agent that starts from your brief: at once, or once the subtasks in depends_on are ready for testing or have an open PR in the same repo to stack on. Keep each to one PR, and add subtasks in order so depends_on names ones already added. For work already under way (found with tasks_find), pass link with its work_id or pr instead of a brief: it is recorded, never redone or taken over, and counts as ready for the subtasks that depend on it."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in subtaskIn) (*mcp.CallToolResult, any, error) {
-			p, err := backend(ctx).AddSubtask(workID, api.AddSubtask{Key: in.Key, Title: in.Title, Brief: in.Brief, Repos: in.Repos,
-				DependsOn: in.DependsOn, Heavy: in.Heavy, Link: in.Link, WorkID: in.WorkID, PR: in.PR})
+			p, err := backend(ctx).AddSubtask(workID, in.request())
 			if err != nil {
 				return nil, nil, err
 			}

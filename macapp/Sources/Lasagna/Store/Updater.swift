@@ -39,9 +39,12 @@ enum Updater {
 
     @MainActor static private(set) var relaunching = false
 
+    /// Set by "Don't ask again" on the quit warning.
+    static let quitQuietlyKey = "quitWithoutAsking"
+
     @MainActor
     static func confirmQuit(works: [Work]?, restarting: Bool) -> Bool {
-        if canQuitSilently(works) { return true }
+        if canQuitSilently(works) || (!restarting && UserDefaults.standard.bool(forKey: quitQuietlyKey)) { return true }
         let alert = NSAlert()
         alert.messageText = works == nil ? "Lasagna could not check for local sessions."
             : "Local sessions may stop if Lasagna quits."
@@ -52,7 +55,13 @@ enum Updater {
         proceed.hasDestructiveAction = true
         alert.informativeText += "\n\nTo review access, open Login Items & Extensions and find Lasagna under Allow in the Background."
         alert.addButton(withTitle: "Open Login Items…")
+        // Restarting for an update keeps its own warning.
+        alert.showsSuppressionButton = !restarting
+        alert.suppressionButton?.title = "Don't ask again"
         let answer = alert.runModal()
+        if answer == .alertSecondButtonReturn, alert.suppressionButton?.state == .on {
+            UserDefaults.standard.set(true, forKey: quitQuietlyKey)
+        }
         if answer == .alertThirdButtonReturn { SMAppService.openSystemSettingsLoginItems() }
         return answer == .alertSecondButtonReturn
     }

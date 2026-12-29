@@ -164,7 +164,7 @@ func TestTools(t *testing.T) {
 		names = append(names, tl.Name)
 	}
 	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || strings.Contains(got, "ticket_create") || strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") ||
-		!strings.Contains(got, "artifact_present") || !strings.Contains(got, "preview_control") || !strings.Contains(got, "task_stage") || !strings.Contains(got, "task_needs_you") || !strings.Contains(got, "task_handoff") || !strings.Contains(got, "repo_setup") || !strings.Contains(got, "subtask_add") || len(names) != 26 {
+		!strings.Contains(got, "artifact_present") || !strings.Contains(got, "preview_control") || !strings.Contains(got, "task_stage") || !strings.Contains(got, "task_needs_you") || !strings.Contains(got, "task_handoff") || !strings.Contains(got, "repo_setup") || !strings.Contains(got, "subtask_add") || len(names) != 27 || !strings.Contains(got, "prs_propose") {
 		t.Fatalf("tools = %s", got)
 	}
 	// The link tools tell the agent to link what it touches without being asked.
@@ -371,6 +371,10 @@ func (f *fake) SetPlan(id string, req api.SetPlan) (api.Project, error) {
 
 func (f *fake) AddSubtask(id string, req api.AddSubtask) (api.Project, error) {
 	return api.Project{ID: id, Subtasks: []api.Subtask{{Key: req.Key, Title: req.Title}}}, nil
+}
+
+func (f *fake) ProposePRs(id string, _ api.ProposePRs) (api.Project, error) {
+	return api.Project{ID: id}, nil
 }
 
 func (f *fake) Projects() (api.Projects, error) {

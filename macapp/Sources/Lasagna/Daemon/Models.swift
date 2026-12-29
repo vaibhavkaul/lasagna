@@ -841,6 +841,12 @@ struct CreateWork: Codable, Equatable {
     var agent: String?
     /// Workshop: the agent stops in Needs you with its plan before building.
     var reviewPlan: Bool?
+    /// What the agent starts from, when it's more than the summary.
+    var handoff: String?
+    /// Starts it in the workshop.
+    var workshop: Bool?
+    /// Gives it a room of its own: it proposes PRs before any is built.
+    var project: Bool?
 }
 
 /// Where a work's heavy commands run: a cloud machine at a provider. An

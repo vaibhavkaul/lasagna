@@ -20,6 +20,14 @@ type Subtask struct {
 	Repos []string `json:"repos,omitempty"`
 	// BoxID is the build box Lasagna made for it, while it has one.
 	BoxID string `json:"box_id,omitempty"`
+	// Proposed is a PR in a plan the user hasn't agreed: no agent yet.
+	Proposed bool `json:"proposed,omitempty"`
+	// Why says why it comes after the ones in DependsOn.
+	Why string `json:"why,omitempty"`
+	// Brief is what its agent will start from, while it's proposed.
+	Brief string `json:"brief,omitempty"`
+	// Ready says the ones after it needn't wait any more, as served.
+	Ready bool `json:"ready,omitempty"`
 	// Note says why it waits, or why it builds on this Mac.
 	Note    string `json:"note,omitempty"`
 	Created int64  `json:"created"`
@@ -59,6 +67,27 @@ type AddSubtask struct {
 	Link      bool     `json:"link,omitempty"`
 	WorkID    string   `json:"work_id,omitempty"`
 	PR        string   `json:"pr,omitempty"`
+	Why       string   `json:"why,omitempty"`
+}
+
+// ProposePRs is PUT /works/{id}/proposed: the PRs a project's plan
+// proposes, in dependency order. It replaces the ones proposed before; the
+// ones already started stay. None starts until the user agrees.
+type ProposePRs struct {
+	PRs []AddSubtask `json:"prs"`
+}
+
+// StartProposed is POST /works/{id}/proposed/start: the user agrees to the
+// proposed PRs with these keys, or to all of them when there are none.
+type StartProposed struct {
+	Keys []string `json:"keys,omitempty"`
+}
+
+// BoxBudget is GET and PUT /box-budget: the most that subtasks' build
+// boxes may cost a day, in USD, and what they cost so far today.
+type BoxBudget struct {
+	PerDay float64 `json:"per_day"`
+	Spent  float64 `json:"spent"`
 }
 
 // FoundTask is one of GET /tasks/find: a task here that may already cover

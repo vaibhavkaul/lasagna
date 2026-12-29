@@ -67,6 +67,12 @@ struct TaskDecision: Codable, Hashable {
     var why: String?
 }
 
+/// What subtasks' build boxes may cost a day, and have cost today.
+struct BoxBudget: Codable, Equatable {
+    var perDay: Double
+    var spent: Double
+}
+
 /// Every task that has a stage, by work id.
 struct TaskStages: Codable, Hashable {
     var stages: [String: TaskStage]?
@@ -151,12 +157,10 @@ struct SetNeedsRequest: Encodable {
 
 /// The workshop's tabs.
 enum WorkshopTab: String, CaseIterable, Identifiable {
-    case board, projects, setup, capacity, cost
+    case board, setup, capacity, cost
 
     var id: String { rawValue }
-    var title: String { rawValue.capitalized }
-    /// The tabs built so far; the rest show, greyed.
-    static let built: Set<WorkshopTab> = Set(WorkshopTab.allCases)
+    var title: String { self == .board ? "Floor" : rawValue.capitalized }
 }
 
 /// Tokens of one or more model calls.
@@ -280,6 +284,13 @@ struct Subtask: Codable, Hashable, Identifiable {
     var heavy: Bool?
     var repos: [String]?
     var boxId: String?
+    /// A PR in a plan you haven't agreed: no agent yet.
+    var proposed: Bool?
+    /// Why it comes after the ones it depends on.
+    var why: String?
+    /// What its agent will start from, while it's proposed.
+    var brief: String?
+    var ready: Bool?
     var note: String?
     var created: Int64?
     var stage: String?
@@ -287,6 +298,9 @@ struct Subtask: Codable, Hashable, Identifiable {
 
     var id: String { key }
     var isLinked: Bool { linked == true }
+    var isProposed: Bool { proposed == true }
+    /// The repo its PR is in, by its short name.
+    var repo: String? { repos?.first.flatMap { $0.split(separator: "/").last.map(String.init) } }
 }
 
 /// A workshop task that is a project: its plan and subtasks.
@@ -308,6 +322,22 @@ struct Projects: Codable, Hashable {
             if let t = p.subtasks?.first(where: { !$0.isLinked && $0.workId == workID }) { return (p, t) }
         }
         return nil
+    }
+
+    /// The areas with each project's subtasks in the project's area,
+    /// wherever they were placed: moving a project moves all of it.
+    func follow(_ areas: Areas) -> Areas {
+        var out = areas
+        for p in (projects ?? [:]).values {
+            for t in p.subtasks ?? [] where !t.isLinked {
+                guard let id = t.workId else { continue }
+                var place = areas.place(id)
+                place.area = areas.place(p.id).area
+                if out.places == nil { out.places = [:] }
+                out.places?[id] = place
+            }
+        }
+        return out
     }
 
     /// The list with each project's subtasks moved right under it, in
@@ -332,9 +362,10 @@ struct Projects: Codable, Hashable {
     }
 
     /// A subtask counts as ready for the ones after it once it's linked,
-    /// ready for testing, done or completed.
+    /// ready for testing, done, completed or merged.
     static func isReady(_ t: Subtask) -> Bool {
-        t.isLinked || t.stage == "testing" || t.stage == "done" || t.status == "completed"
+        if t.isProposed { return false }
+        return t.ready == true || t.isLinked || t.stage == "testing" || t.stage == "done" || t.status == "completed"
     }
 
     /// The keys of the subtasks a task still waits on; empty when it

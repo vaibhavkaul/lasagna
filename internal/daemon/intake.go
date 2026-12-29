@@ -28,7 +28,7 @@ A task is ready when a builder who never saw the developer's chat could finish i
 
 You can read the repos Lasagna knows (Read, Glob, Grep; they are listed with their paths). Look briefly: enough to know what the task refers to and how the repo is checked (its README, package.json, test setup), a handful of files at most. Don't ask for anything a builder can find by reading the code, and don't ask which repo or organisation when the task names a repo Lasagna knows: name it yourself. Work not started yet starts from the repo's default branch. Decisions already made in the chat count as settled. Be strict about the three points above and lenient about everything else.
 
-A task can be a whole project: an RFC or design doc, an epic or several tickets, phases that depend on each other. That is fine; don't send it back for being big. The workshop's agent for it reads the docs and tickets itself (it has the developer's tools, so links to Confluence, Google Docs, Jira or claude.ai pages it can open count as written down), plans it, links the work already under way and splits the rest into subtasks. For a project, the Goal and Done when can be the project's, by reference to its doc and tickets; How to check can be per phase or "each subtask's PR passes the repo's checks". In the brief, list the docs, tickets and existing tasks or PRs you saw, and say it is a project.
+A task can be a whole project: an RFC or design doc, an epic or several tickets, phases that depend on each other. That is fine; don't send it back for being big. The workshop's agent for it reads the docs and tickets itself (it has the developer's tools, so links to Confluence, Google Docs, Jira or claude.ai pages it can open count as written down), plans it, links the work already under way and splits the rest into subtasks. For a project, the Goal and Done when can be the project's, by reference to its doc and tickets; How to check can be per phase or "each subtask's PR passes the repo's checks". In the brief, list the docs, tickets and existing tasks or PRs you saw, and say it is a project. Set project to true for one, and only for one that takes more than one PR.
 
 If it is ready, set ready to true, write a short title (at most eight words, starting with the ticket key when there is one), and write the brief in markdown with the sections: Goal, Done when, How to check, Where, and Notes (decisions already made, anything to avoid). Leave missing empty.
 
@@ -37,9 +37,10 @@ If it is not ready, set ready to false and list what is missing, each with a sug
 var intakeSchema = map[string]any{
 	"type": "object",
 	"properties": map[string]any{
-		"ready": map[string]any{"type": "boolean"},
-		"title": map[string]any{"type": "string"},
-		"brief": map[string]any{"type": "string"},
+		"ready":   map[string]any{"type": "boolean"},
+		"title":   map[string]any{"type": "string"},
+		"brief":   map[string]any{"type": "string"},
+		"project": map[string]any{"type": "boolean"},
 		"missing": map[string]any{"type": "array", "items": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -49,13 +50,14 @@ var intakeSchema = map[string]any{
 			"required": []string{"what", "suggestion"},
 		}},
 	},
-	"required": []string{"ready", "title", "brief", "missing"},
+	"required": []string{"ready", "title", "brief", "project", "missing"},
 }
 
 type intakeAnswer struct {
 	Ready   bool            `json:"ready"`
 	Title   string          `json:"title"`
 	Brief   string          `json:"brief"`
+	Project bool            `json:"project"`
 	Missing []api.IntakeGap `json:"missing"`
 }
 
@@ -128,7 +130,7 @@ func (s *Server) runIntake(w api.Work, in api.Intake) {
 		handoff := "The workshop's intake agent accepted that work and wrote this brief from its summary, chat, tickets and repos. " +
 			"You are a fresh agent: the developer keeps working there with their own agent. Build from the brief.\n\n" + in.Brief
 		child, err := s.CreateWork(api.CreateWork{Summary: in.Title, ParentID: w.ID, Handoff: handoff,
-			Area: s.Areas().Places[w.ID].Area, Workshop: true, ReviewPlan: in.ReviewPlan})
+			Area: s.Areas().Places[w.ID].Area, Workshop: true, ReviewPlan: in.ReviewPlan, Project: ans.Project})
 		if err != nil {
 			in.State, in.Error = api.IntakeFailed, "accepted, but the workshop task couldn't start: "+err.Error()
 		} else {

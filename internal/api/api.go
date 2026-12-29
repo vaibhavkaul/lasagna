@@ -458,6 +458,9 @@ type CreateWork struct {
 	// ReviewPlan, for a workshop work, has the agent stop in Needs you
 	// with its plan before building.
 	ReviewPlan bool `json:"review_plan,omitempty"`
+	// Project, for a workshop work, gives it a room of its own from the
+	// start: it plans PRs and proposes them before any is built.
+	Project bool `json:"project,omitempty"`
 }
 
 // OutputFolder is POST /works/{id}/output: a plain work's output folder,

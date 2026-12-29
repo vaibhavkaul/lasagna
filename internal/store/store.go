@@ -260,6 +260,13 @@ func (s *Store) migrate() error {
 	if _, err := db.Exec(projectsSchema); err != nil {
 		return fmt.Errorf("creating the project tables: %w", err)
 	}
+	for _, c := range []struct{ name, decl string }{
+		{"proposed", "INTEGER NOT NULL DEFAULT 0"}, {"why", "TEXT NOT NULL DEFAULT ''"}, {"brief", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := addColumn(db, "project_subtasks", c.name, c.decl); err != nil {
+			return fmt.Errorf("adding proposed PRs: %w", err)
+		}
+	}
 	if err := s.moveLinks(); err != nil {
 		return fmt.Errorf("moving PR and ticket links: %w", err)
 	}
@@ -1006,6 +1013,12 @@ func (s *Store) AddRepo(id string, r api.WorkRepo) error {
 	_, err := s.db.Exec(`INSERT INTO work_repos (work_id, name, path, worktree, branch, seq)
 		VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM work_repos WHERE work_id = ?))`,
 		id, r.Name, r.Path, r.Worktree, r.Branch, id)
+	return err
+}
+
+// SetWorkHandoff replaces what a work not yet started is handed.
+func (s *Store) SetWorkHandoff(id, handoff string) error {
+	_, err := s.db.Exec(`UPDATE works SET handoff = ? WHERE id = ?`, handoff, id)
 	return err
 }
 

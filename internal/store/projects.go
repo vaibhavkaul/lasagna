@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 
@@ -49,15 +50,23 @@ var ErrSubtaskExists = errors.New("the project already has a subtask with that k
 
 // AddSubtask adds a subtask to a project, making the project if it's new.
 func (s *Store) AddSubtask(projectID string, t api.Subtask) error {
+	return addSubtask(s.db, projectID, t)
+}
+
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+func addSubtask(db execer, projectID string, t api.Subtask) error {
 	deps, _ := json.Marshal(t.DependsOn)
 	repos, _ := json.Marshal(t.Repos)
-	if _, err := s.db.Exec(`INSERT OR IGNORE INTO project_plans (work_id, updated) VALUES (?, ?)`, projectID, t.Created); err != nil {
+	if _, err := db.Exec(`INSERT OR IGNORE INTO project_plans (work_id, updated) VALUES (?, ?)`, projectID, t.Created); err != nil {
 		return err
 	}
-	res, err := s.db.Exec(`INSERT OR IGNORE INTO project_subtasks
-		(project_id, key, title, work_id, linked, pr, depends_on, heavy, repos, box_id, note, created)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		projectID, t.Key, t.Title, t.WorkID, t.Linked, t.PR, string(deps), t.Heavy, string(repos), t.BoxID, t.Note, t.Created)
+	res, err := db.Exec(`INSERT OR IGNORE INTO project_subtasks
+		(project_id, key, title, work_id, linked, pr, depends_on, heavy, repos, box_id, note, created, proposed, why, brief)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		projectID, t.Key, t.Title, t.WorkID, t.Linked, t.PR, string(deps), t.Heavy, string(repos), t.BoxID, t.Note, t.Created, t.Proposed, t.Why, t.Brief)
 	if err != nil {
 		return err
 	}
@@ -65,6 +74,37 @@ func (s *Store) AddSubtask(projectID string, t api.Subtask) error {
 		return ErrSubtaskExists
 	}
 	return nil
+}
+
+// ProposeSubtasks replaces a project's proposed subtasks. The ones already
+// started stay.
+func (s *Store) ProposeSubtasks(projectID string, ts []api.Subtask) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM project_subtasks WHERE project_id = ? AND proposed = 1`, projectID); err != nil {
+		return err
+	}
+	for _, t := range ts {
+		if err := addSubtask(tx, projectID, t); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// SetProposed marks a subtask agreed (or proposed again, when it couldn't
+// start) and says whether it changed.
+func (s *Store) SetProposed(projectID, key string, proposed bool) (bool, error) {
+	res, err := s.db.Exec(`UPDATE project_subtasks SET proposed = ? WHERE project_id = ? AND key = ? AND proposed != ?`,
+		proposed, projectID, key, proposed)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // SetSubtaskWork records the workshop task made for a subtask.
@@ -102,7 +142,7 @@ func (s *Store) Projects() (api.Projects, error) {
 		out.Projects[p.ID] = p
 	}
 	rows.Close()
-	rows, err = s.db.Query(`SELECT project_id, key, title, work_id, linked, pr, depends_on, heavy, repos, box_id, note, created
+	rows, err = s.db.Query(`SELECT project_id, key, title, work_id, linked, pr, depends_on, heavy, repos, box_id, note, created, proposed, why, brief
 		FROM project_subtasks ORDER BY created, rowid`)
 	if err != nil {
 		return out, err
@@ -111,7 +151,7 @@ func (s *Store) Projects() (api.Projects, error) {
 	for rows.Next() {
 		var pid, deps, repos string
 		var t api.Subtask
-		if err := rows.Scan(&pid, &t.Key, &t.Title, &t.WorkID, &t.Linked, &t.PR, &deps, &t.Heavy, &repos, &t.BoxID, &t.Note, &t.Created); err != nil {
+		if err := rows.Scan(&pid, &t.Key, &t.Title, &t.WorkID, &t.Linked, &t.PR, &deps, &t.Heavy, &repos, &t.BoxID, &t.Note, &t.Created, &t.Proposed, &t.Why, &t.Brief); err != nil {
 			return out, err
 		}
 		_ = json.Unmarshal([]byte(deps), &t.DependsOn)

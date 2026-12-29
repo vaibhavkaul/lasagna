@@ -836,10 +836,14 @@ final class AppStore {
     var workshopProjects = Projects()
     /// What each work's agents have cost, from GET /costs; nil until read.
     var costs: Costs?
-    /// The workshop's tab: Board, Projects, Setup, Capacity or Cost.
+    /// The workshop's page: the floor, Setup, Capacity or Cost.
     var workshopTab = WorkshopTab.board
     /// The task open in the board's detail panel.
     var boardDetail: String?
+    /// The room you're in, by ShopRoom.id; nil sees all of them.
+    var workshopRoom: String?
+    /// What build boxes may cost a day, once read.
+    var boxBudget: BoxBudget?
     /// The area a new work starts in: the one last opened, by id; "" is
     /// Unsorted.
     var newWorkArea = ""

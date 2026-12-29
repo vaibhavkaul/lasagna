@@ -238,3 +238,19 @@ struct RunningList: View {
         .padding(.top, 2)
     }
 }
+
+/// A thin bar filled to a share.
+struct ProgressLine: View {
+    let share: Double
+    let color: Color
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Palette.border)
+                Capsule().fill(color).frame(width: share > 0 ? max(4, g.size.width * share) : 0)
+            }
+        }
+        .frame(height: 4)
+    }
+}

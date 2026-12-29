@@ -140,10 +140,17 @@ func (s *Server) PlaceWork(id string, req api.PlaceWork) (api.Areas, error) {
 	if !slices.ContainsFunc(works, func(w api.Work) bool { return w.ID == id }) {
 		return api.Areas{}, store.ErrNotFound
 	}
+	// A project's subtasks go where it goes.
+	moving := []string{id}
+	for _, t := range s.Projects().Projects[id].Subtasks {
+		if !t.Linked && slices.ContainsFunc(works, func(w api.Work) bool { return w.ID == t.WorkID }) {
+			moving = append(moving, t.WorkID)
+		}
+	}
 	// The area's other open works, in their order.
 	var in []api.Work
 	for _, w := range works {
-		if w.ID != id && cur.Places[w.ID].Area == req.Area {
+		if !slices.Contains(moving, w.ID) && cur.Places[w.ID].Area == req.Area {
 			in = append(in, w)
 		}
 	}
@@ -156,7 +163,7 @@ func (s *Server) PlaceWork(id string, req api.PlaceWork) (api.Areas, error) {
 	if i := slices.Index(ids, req.Before); req.Before != "" && i >= 0 {
 		at = i
 	}
-	ids = slices.Insert(ids, at, id)
+	ids = slices.Insert(ids, at, moving...)
 	places := map[string]api.Place{}
 	for i, wid := range ids {
 		places[wid] = api.Place{Area: req.Area, Position: i + 1}
