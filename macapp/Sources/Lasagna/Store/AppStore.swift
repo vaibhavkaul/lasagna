@@ -832,6 +832,8 @@ final class AppStore {
     var setups = Setups()
     /// Every task sent to intake (AppStore+Intake).
     var intakes = Intakes()
+    /// Every workshop project's plan and subtasks.
+    var workshopProjects = Projects()
     /// What each work's agents have cost, from GET /costs; nil until read.
     var costs: Costs?
     /// The workshop's tab: Board, Projects, Setup, Capacity or Cost.
@@ -1316,6 +1318,7 @@ final class AppStore {
         if let t = ev.stages, ev.type == .stages || ev.type == .snapshot { applyStages(t) }
         if let s = ev.setups, ev.type == .setups || ev.type == .snapshot { setups = s }
         if let i = ev.intakes, ev.type == .intakes || ev.type == .snapshot, i != intakes { intakes = i }
+        if let p = ev.projects, ev.type == .projects || ev.type == .snapshot, p != workshopProjects { workshopProjects = p }
         if ev.type == .pair, let id = ev.id, let p = ev.pair { applyPair(id, p) }
         if ev.type == .snapshot { Task { await loadTeammates() } }
         if ev.type == .notify, let n = ev.notice {

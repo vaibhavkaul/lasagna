@@ -178,6 +178,9 @@ struct SidebarRow: View {
                 .help(store.asleepMachine(for: w) != nil ? "\(w.node ?? "Its machine") is asleep: sending it a message wakes it"
                       : w.isOffline ? "\(w.node ?? "That machine") is offline" : "")
                 .contextMenu { WorkMenu(work: w) }
+                .overlay(alignment: .bottomTrailing) {
+                    IntakeFlag(workID: w.id).padding(.trailing, 10).padding(.bottom, 6)
+                }
     }
 }
 

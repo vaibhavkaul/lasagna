@@ -20,6 +20,20 @@ extension AppStore {
         if out != intakes { intakes = out }
     }
 
+    /// Sends a task to intake without a note and without opening anything:
+    /// it shows in the board's At intake queue, and red there and in the
+    /// sidebar if intake sends it back.
+    func sendToIntakeNow(_ id: String) {
+        Task {
+            do {
+                try await sendToIntake(id, note: "", reviewPlan: false)
+                notice = "Sent to the workshop's intake. It waits in At intake on the board while intake reads it."
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
     func takeBack(_ id: String) async throws {
         let out = try await client.takeBack(id)
         if out != intakes { intakes = out }

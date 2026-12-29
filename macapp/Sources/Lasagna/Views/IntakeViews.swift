@@ -14,7 +14,34 @@ struct IntakeMenuItems: View {
         case .accepted?: Button("Open in Workshop") {
                 if let id = store.intake(of: work.id)?.workshopId { store.openInWorkshop(id) }
             }
-        default: Button("Send to Workshop…") { store.sheet = .intake(work.id) }
+        default:
+            // Sends at once: intake reads it in the background, and the
+            // task waits in the board's At intake queue meanwhile.
+            Button("Send to Workshop") { store.sendToIntakeNow(work.id) }
+            Button("Send to Workshop with a Note…") { store.sheet = .intake(work.id) }
+        }
+    }
+}
+
+/// A task's flag in the sidebar while it's at intake: quiet while intake
+/// reads it, red when intake sent it back. Clicking opens what intake said.
+struct IntakeFlag: View {
+    @Environment(AppStore.self) private var store
+    let workID: String
+
+    var body: some View {
+        if let i = store.intake(of: workID), i.phase != .accepted {
+            let red = i.phase != .reviewing
+            Button { store.sheet = .intake(workID) } label: {
+                Text(red ? (i.phase == .failed ? "Intake failed" : "Sent back") : "At intake")
+                    .font(.ui(size: 10.5, weight: .semibold))
+                    .foregroundStyle(red ? Palette.danger : Palette.muted)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(red ? Palette.dangerSurface : Palette.sidebar, in: Capsule())
+                    .overlay(Capsule().strokeBorder(red ? Palette.danger.opacity(0.5) : Palette.border, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .help(red ? "Intake sent this task back: see what's missing" : "The workshop's intake agent is reading this task")
         }
     }
 }
@@ -195,6 +222,9 @@ struct IntakeSheet: View {
         act {
             try await store.sendToIntake(workID, note: note.trimmingCharacters(in: .whitespacesAndNewlines), reviewPlan: reviewPlan)
             again = false
+            // Nothing waits on intake: the task shows in At intake meanwhile.
+            store.notice = "Sent to the workshop's intake. It waits in At intake on the board while intake reads it."
+            dismiss()
         }
     }
 
@@ -246,13 +276,14 @@ struct IntakeRail: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.work.summary).font(.ui(size: 12.5, weight: .medium)).foregroundStyle(Palette.text)
                             .lineLimit(2).multilineTextAlignment(.leading)
-                        Text(label(item.intake)).font(.ui(size: 11.5))
-                            .foregroundStyle(item.intake.phase == .reviewing ? Palette.muted : NeedsKind.amber)
+                        Text(label(item.intake)).font(.ui(size: 11.5, weight: red(item.intake) ? .semibold : .regular))
+                            .foregroundStyle(red(item.intake) ? Palette.danger : Palette.muted)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(9)
-                    .background(Palette.card, in: RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Palette.border, lineWidth: 1))
+                    .background(red(item.intake) ? Palette.dangerSurface : Palette.card, in: RoundedRectangle(cornerRadius: 9))
+                    .overlay(RoundedRectangle(cornerRadius: 9)
+                        .strokeBorder(red(item.intake) ? Palette.danger.opacity(0.6) : Palette.border, lineWidth: 1))
                     .contentShape(RoundedRectangle(cornerRadius: 9))
                 }
                 .buttonStyle(.plain)
@@ -262,6 +293,8 @@ struct IntakeRail: View {
         .background(Palette.sidebar, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.border, lineWidth: 1))
     }
+
+    private func red(_ i: Intake) -> Bool { i.phase == .returned || i.phase == .failed }
 
     private func label(_ i: Intake) -> String {
         switch i.phase {

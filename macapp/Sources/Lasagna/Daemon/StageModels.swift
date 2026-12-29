@@ -268,6 +268,49 @@ struct Intakes: Codable, Hashable {
     func of(_ id: String) -> Intake? { intakes?[id] }
 }
 
+/// One piece of a workshop project: a workshop task of its own, or work
+/// already under way that it links to.
+struct Subtask: Codable, Hashable, Identifiable {
+    var key: String
+    var title: String
+    var workId: String?
+    var linked: Bool?
+    var pr: String?
+    var dependsOn: [String]?
+    var heavy: Bool?
+    var repos: [String]?
+    var boxId: String?
+    var note: String?
+    var created: Int64?
+    var stage: String?
+    var status: String?
+
+    var id: String { key }
+    var isLinked: Bool { linked == true }
+}
+
+/// A workshop task that is a project: its plan and subtasks.
+struct Project: Codable, Hashable {
+    var id: String
+    var plan: String?
+    var updated: Int64?
+    var subtasks: [Subtask]?
+}
+
+struct Projects: Codable, Hashable {
+    var projects: [String: Project]?
+
+    func of(_ id: String) -> Project? { projects?[id] }
+
+    /// The project a workshop task is a subtask of, and its subtask.
+    func parent(of workID: String) -> (project: Project, subtask: Subtask)? {
+        for p in (projects ?? [:]).values {
+            if let t = p.subtasks?.first(where: { !$0.isLinked && $0.workId == workID }) { return (p, t) }
+        }
+        return nil
+    }
+}
+
 struct SendToIntakeRequest: Codable {
     var note: String?
     var reviewPlan: Bool?

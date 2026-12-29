@@ -218,6 +218,24 @@ struct BoardCard: View {
     let ask: (String, NeedsKind) -> Void
     @State private var hover = false
 
+    /// A project's progress, or the project a subtask belongs to and why
+    /// it waits.
+    @ViewBuilder private var projectLine: some View {
+        if let p = store.workshopProjects.of(work.id), let subs = p.subtasks, !subs.isEmpty {
+            let ready = subs.filter { $0.isLinked || $0.stage == "testing" || $0.stage == "done" || $0.status == "completed" }.count
+            Label("Project · \(ready) of \(subs.count) subtasks ready", systemImage: "square.stack.3d.up")
+                .font(.ui(size: 11)).foregroundStyle(Palette.text2).lineLimit(1)
+        } else if let (p, t) = store.workshopProjects.parent(of: work.id) {
+            VStack(alignment: .leading, spacing: 2) {
+                Label(store.work(p.id)?.summary ?? p.id, systemImage: "arrow.turn.down.right")
+                    .font(.ui(size: 11)).foregroundStyle(Palette.muted).lineLimit(1)
+                if let n = t.note, !n.isEmpty {
+                    Text(n).font(.ui(size: 11)).foregroundStyle(Palette.faint).lineLimit(2)
+                }
+            }
+        }
+    }
+
     var body: some View {
         let area = store.areas.list.first { $0.id == store.areas.area(of: work.id) }
         Button { store.boardDetail = work.id } label: {
@@ -251,6 +269,7 @@ struct BoardCard: View {
                     Text(detail).font(.ui(size: 11.5)).foregroundStyle(Palette.muted).lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                projectLine
                 let node = work.node ?? ""
                 let usd = store.cost(of: work.id)?.usd ?? 0
                 if !node.isEmpty || usd >= 0.01 {

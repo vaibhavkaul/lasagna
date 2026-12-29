@@ -45,6 +45,8 @@ struct TaskDetailPanel: View {
                             prSection
                             testSection(entry?.test)
                             nowSection
+                            projectSection
+                            partOfSection
                             originSection
                             TaskCostSection(work: work.id).padding(.top, 4)
                         }
@@ -196,6 +198,92 @@ struct TaskDetailPanel: View {
                 if !node.isEmpty {
                     Text("on \(node)").font(.ui(size: 11, design: .monospaced)).foregroundStyle(Palette.faint)
                 }
+            }
+        }
+    }
+
+    /// For a project: its plan, and each subtask with where it is.
+    @ViewBuilder private var projectSection: some View {
+        if let p = store.workshopProjects.of(work.id) {
+            let subtasks = p.subtasks ?? []
+            VStack(alignment: .leading, spacing: 8) {
+                let ready = subtasks.filter { $0.isLinked || $0.stage == "testing" || $0.stage == "done" || $0.status == "completed" }.count
+                label(subtasks.isEmpty ? "PROJECT" : "SUBTASKS · \(ready) OF \(subtasks.count) READY")
+                if let plan = p.plan, !plan.isEmpty {
+                    DisclosureGroup {
+                        Markdown(MarkdownCache.content(plan))
+                            .markdownTheme(.lasagna)
+                            .textSelection(.enabled)
+                            .padding(.top, 6)
+                    } label: {
+                        Text("The plan").font(.ui(size: 12.5)).foregroundStyle(Palette.text2)
+                    }
+                } else {
+                    quiet("Its agent is reading the docs and tickets and writing the plan.")
+                }
+                ForEach(subtasks) { t in subtaskRow(t) }
+            }
+        }
+    }
+
+    private func subtaskRow(_ t: Subtask) -> some View {
+        let stage = t.stage.flatMap(BoardStage.init(rawValue:))
+        return Button {
+            guard let id = t.workId else { return }
+            if t.isLinked {
+                store.boardDetail = nil
+                store.select(id)
+            } else {
+                store.boardDetail = id
+            }
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                StatusDot(color: t.isLinked ? Palette.faint : (stage?.color ?? Palette.faint), size: 7)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t.title).font(.ui(size: 12.5, weight: .medium)).foregroundStyle(Palette.text)
+                        .lineLimit(2).multilineTextAlignment(.leading)
+                    Text(subtaskLine(t, stage)).font(.ui(size: 11)).foregroundStyle(Palette.muted)
+                        .lineLimit(2).multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 0)
+                Text(t.key).font(.ui(size: 10.5, design: .monospaced)).foregroundStyle(Palette.faint)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(t.workId == nil)
+        .help(t.isLinked ? "Already under way: open that task" : "Open this subtask")
+    }
+
+    private func subtaskLine(_ t: Subtask, _ stage: BoardStage?) -> String {
+        var parts: [String] = []
+        if t.isLinked {
+            parts.append("Linked, already under way")
+            if let pr = t.pr, !pr.isEmpty { parts.append(pr.replacingOccurrences(of: "https://github.com/", with: "")) }
+        } else if t.status == "completed" {
+            parts.append("Completed")
+        } else if let stage {
+            parts.append(stage.title)
+        }
+        if let n = t.note, !n.isEmpty { parts.append(n) }
+        if let d = t.dependsOn, !d.isEmpty { parts.append("after " + d.joined(separator: ", ")) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// For a subtask: the project it belongs to.
+    @ViewBuilder private var partOfSection: some View {
+        if let (p, t) = store.workshopProjects.parent(of: work.id) {
+            VStack(alignment: .leading, spacing: 6) {
+                label("PART OF A PROJECT")
+                Button { store.boardDetail = p.id } label: {
+                    HStack(spacing: 6) {
+                        Text(store.work(p.id)?.summary ?? p.id).lineLimit(2).multilineTextAlignment(.leading)
+                        Image(systemName: "arrow.up.forward").font(.ui(size: 10))
+                    }
+                    .font(.ui(size: 12.5)).foregroundStyle(Palette.accent)
+                }
+                .buttonStyle(.plain)
+                if let n = t.note, !n.isEmpty { quiet(n) }
             }
         }
     }
