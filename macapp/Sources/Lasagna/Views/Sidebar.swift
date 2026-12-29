@@ -72,7 +72,7 @@ struct Sidebar: View {
                         .padding(.bottom, 8)
                     } else {
                         LazyVStack(spacing: 2) {
-                            ForEach(ids, id: \.self) { id in row(id, pageOpen: pageOpen) }
+                            ForEach(store.workshopProjects.nested(ids), id: \.self) { id in row(id, pageOpen: pageOpen) }
                         }
                         .padding(.horizontal, 8)
                         .padding(.bottom, 8)
@@ -100,7 +100,7 @@ struct Sidebar: View {
             VStack(spacing: 1) {
                 UpdateFootRow()
                 if !store.use.isEveryday {
-                    FootRow(symbol: "rectangle.split.3x1", title: "Board", help: "The workshop board", active: store.mainPage == .board) {
+                    FootRow(symbol: "rectangle.split.3x1", title: "Workshop", help: "The software workshop", active: store.mainPage == .board) {
                         Text(store.needsYouCount == 0 ? "" : "Needs you \(store.needsYouCount)").foregroundStyle(NeedsKind.amber)
                     } action: { store.openBoard() }
                 }
@@ -161,7 +161,23 @@ struct SidebarRow: View {
         }
     }
 
+    /// A project and its subtasks share a colour bar; subtasks sit indented
+    /// under it.
     private func row(_ w: Work) -> some View {
+        let projects = store.workshopProjects
+        let sub = projects.parent(of: w.id) != nil
+        let color = projects.owner(of: w.id).map { AreaColor.color(Projects.color(of: $0.id)) }
+        return content(w)
+            .padding(.leading, sub ? 12 : 0)
+            .overlay(alignment: .leading) {
+                if let color {
+                    Rectangle().fill(color).frame(width: 2)
+                        .padding(.leading, sub ? 8 : 1).padding(.vertical, 2)
+                }
+            }
+    }
+
+    private func content(_ w: Work) -> some View {
             WorkRow(work: w, lastActive: store.slot(id).lastActiveUntracked, selected: selected, inWindow: inWindow,
                     cloud: WorkRow.cloudLine(w, store: store), branches: store.use.show.branches,
                     priority: byPriority ? nil : store.areas.priority(of: w.id),

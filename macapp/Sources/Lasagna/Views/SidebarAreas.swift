@@ -83,7 +83,7 @@ struct AreaBox: View {
             }
             .dropFrame(.header, area: areaID)
             if !collapsed {
-                ForEach(ids, id: \.self) { id in tile(id) }
+                ForEach(store.workshopProjects.nested(ids), id: \.self) { id in tile(id) }
                 if ids.isEmpty && area != nil {
                     Text("Drag tasks here, or start a new task while this area is open")
                         .font(.ui(size: 12))
@@ -236,7 +236,7 @@ struct PriorityBox: View {
             .accessibilityLabel("\(title), \(ids.count) tasks")
             .dropFrame(.header, area: groupID)
             if !collapsed {
-                ForEach(ids, id: \.self) { id in tile(id) }
+                ForEach(store.workshopProjects.nested(ids), id: \.self) { id in tile(id) }
                 if ids.isEmpty {
                     Text(priority == .now ? "Drag here what you're doing now" : "Drag tasks here")
                         .font(.ui(size: 12))

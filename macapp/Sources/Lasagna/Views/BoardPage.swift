@@ -218,21 +218,69 @@ struct BoardCard: View {
     let ask: (String, NeedsKind) -> Void
     @State private var hover = false
 
-    /// A project's progress, or the project a subtask belongs to and why
-    /// it waits.
+    /// The colour of the project this card is, or is part of.
+    private var projectColor: Color? {
+        store.workshopProjects.owner(of: work.id).map { AreaColor.color(Projects.color(of: $0.id)) }
+    }
+
+    /// A project's progress, or the project a subtask belongs to and what
+    /// it waits for.
     @ViewBuilder private var projectLine: some View {
         if let p = store.workshopProjects.of(work.id), let subs = p.subtasks, !subs.isEmpty {
-            let ready = subs.filter { $0.isLinked || $0.stage == "testing" || $0.stage == "done" || $0.status == "completed" }.count
-            Label("Project · \(ready) of \(subs.count) subtasks ready", systemImage: "square.stack.3d.up")
-                .font(.ui(size: 11)).foregroundStyle(Palette.text2).lineLimit(1)
+            let ready = subs.filter(Self.isReady).count
+            HStack(spacing: 6) {
+                Image(systemName: "square.stack.3d.up").foregroundStyle(projectColor ?? Palette.muted)
+                Text("Project").foregroundStyle(Palette.text2)
+                Spacer(minLength: 0)
+                Text("\(ready)/\(subs.count) ready").foregroundStyle(Palette.muted)
+            }
+            .font(.ui(size: 11)).lineLimit(1)
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Palette.border)
+                    Capsule().fill(projectColor ?? Palette.muted)
+                        .frame(width: g.size.width * Double(ready) / Double(subs.count))
+                }
+            }
+            .frame(height: 4)
         } else if let (p, t) = store.workshopProjects.parent(of: work.id) {
-            VStack(alignment: .leading, spacing: 2) {
-                Label(store.work(p.id)?.summary ?? p.id, systemImage: "arrow.turn.down.right")
-                    .font(.ui(size: 11)).foregroundStyle(Palette.muted).lineLimit(1)
-                if let n = t.note, !n.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    StatusDot(color: projectColor ?? Palette.muted, size: 6)
+                    Text(Projects.name(store.work(p.id)?.summary ?? p.id))
+                        .foregroundStyle(projectColor ?? Palette.muted)
+                }
+                .font(.ui(size: 11, weight: .medium)).lineLimit(1)
+                if let waits = waitingOn(t, in: p) {
+                    Label(waits, systemImage: "hourglass").font(.ui(size: 11)).foregroundStyle(Palette.faint).lineLimit(1)
+                } else if let n = t.note, !n.isEmpty, !n.hasPrefix("Builds on box"), !n.hasPrefix("Waits for") {
                     Text(n).font(.ui(size: 11)).foregroundStyle(Palette.faint).lineLimit(2)
                 }
             }
+        }
+    }
+
+    private static func isReady(_ t: Subtask) -> Bool {
+        t.isLinked || t.stage == "testing" || t.stage == "done" || t.status == "completed"
+    }
+
+    /// "Waits for B2B-3589, B2B-3585": the keys of the subtasks this one
+    /// still waits on, while it's queued.
+    private func waitingOn(_ t: Subtask, in p: Project) -> String? {
+        guard stage == .queued, let deps = t.dependsOn, !deps.isEmpty else { return nil }
+        let subs = p.subtasks ?? []
+        let open = deps.filter { k in !(subs.first { $0.key == k }.map(Self.isReady) ?? true) }
+        return open.isEmpty ? nil : "Waits for " + open.joined(separator: ", ")
+    }
+
+    /// Where the task builds when that isn't this Mac: its build box.
+    @ViewBuilder private var boxChip: some View {
+        if let box = work.buildBox, !box.id.isEmpty {
+            Label(box.provider.isEmpty ? "Build box" : box.provider.capitalized, systemImage: "cloud")
+                .font(.ui(size: 10.5)).foregroundStyle(Palette.text2).lineLimit(1).fixedSize()
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(Palette.selected, in: Capsule())
+                .help("Heavy commands run on the build box \(box.title)")
         }
     }
 
@@ -272,8 +320,10 @@ struct BoardCard: View {
                 projectLine
                 let node = work.node ?? ""
                 let usd = store.cost(of: work.id)?.usd ?? 0
-                if !node.isEmpty || usd >= 0.01 {
+                let boxed = !(work.buildBox?.id ?? "").isEmpty
+                if !node.isEmpty || usd >= 0.01 || boxed {
                     HStack(spacing: 6) {
+                        boxChip
                         if !node.isEmpty {
                             Text(node).font(.ui(size: 10.5, design: .monospaced)).foregroundStyle(Palette.faint).lineLimit(1)
                         }
@@ -285,7 +335,12 @@ struct BoardCard: View {
                 }
             }
             .padding(10)
+            .padding(.leading, projectColor == nil ? 0 : 3)
             .background(hover ? Palette.hover : Palette.card, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(alignment: .leading) {
+                if let projectColor { Rectangle().fill(projectColor).frame(width: 3) }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.border, lineWidth: 1))
             .opacity(stage == .done ? 0.7 : 1)
             .contentShape(RoundedRectangle(cornerRadius: 10))

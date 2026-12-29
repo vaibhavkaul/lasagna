@@ -650,7 +650,7 @@ enum MainPage: Equatable {
         case .machines: "Machines"
         case .settings: "Settings"
         case .completed: "Completed"
-        case .board: "Board"
+        case .board: "Workshop"
         }
     }
 }

@@ -309,6 +309,47 @@ struct Projects: Codable, Hashable {
         }
         return nil
     }
+
+    /// The list with each project's subtasks moved right under it, in
+    /// plan order, when the project is in the same list.
+    func nested(_ ids: [String]) -> [String] {
+        guard let projects, !projects.isEmpty else { return ids }
+        let here = Set(ids)
+        var under: [String: [String]] = [:]
+        var moved = Set<String>()
+        for (pid, p) in projects where here.contains(pid) {
+            let subs = (p.subtasks ?? []).compactMap { $0.isLinked ? nil : $0.workId }.filter { here.contains($0) }
+            under[pid] = subs
+            moved.formUnion(subs)
+        }
+        if moved.isEmpty { return ids }
+        var out: [String] = []
+        for id in ids where !moved.contains(id) {
+            out.append(id)
+            out += under[id] ?? []
+        }
+        return out
+    }
+
+    /// The project a card belongs to, as the project itself or a subtask.
+    func owner(of workID: String) -> Project? { of(workID) ?? parent(of: workID)?.project }
+
+    /// A project's colour: picked from its id, so it stays the same.
+    static func color(of id: String) -> String {
+        let palette = AreaColor.all.map(\.hex).filter { $0 != "#8b8b90" }
+        var h: UInt32 = 2166136261
+        for b in id.utf8 { h = (h ^ UInt32(b)) &* 16777619 }
+        return palette[Int(h % UInt32(palette.count))]
+    }
+
+    /// A project task's summary without the "Project:" the planner puts first.
+    static func name(_ summary: String) -> String {
+        let s = summary.trimmingCharacters(in: .whitespaces)
+        for p in ["Project:", "Project -"] where s.lowercased().hasPrefix(p.lowercased()) {
+            return String(s.dropFirst(p.count)).trimmingCharacters(in: .whitespaces)
+        }
+        return s
+    }
 }
 
 struct SendToIntakeRequest: Codable {
