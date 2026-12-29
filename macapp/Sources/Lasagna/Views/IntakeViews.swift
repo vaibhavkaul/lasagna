@@ -215,9 +215,10 @@ struct GapRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             StatusDot(color: NeedsKind.amber, size: 7)
             VStack(alignment: .leading, spacing: 3) {
-                Text(gap.what).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
+                // Inline markdown only: intake writes `code` in its gaps.
+                Text(LocalizedStringKey(gap.what)).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
                 if let s = gap.suggestion, !s.isEmpty {
-                    Text(s).font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                    Markdown(MarkdownCache.content(s)).markdownTheme(.lasagna)
                         .textSelection(.enabled)
                 }
             }
