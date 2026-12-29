@@ -1,3 +1,4 @@
+import MarkdownUI
 import AppKit
 import SwiftUI
 
@@ -44,6 +45,7 @@ struct TaskDetailPanel: View {
                             prSection
                             testSection(entry?.test)
                             nowSection
+                            originSection
                             TaskCostSection(work: work.id).padding(.top, 4)
                         }
                         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -169,9 +171,8 @@ struct TaskDetailPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             label("HOW TO TEST")
             if let test, !test.isEmpty {
-                Text(test).font(.ui(size: 12.5)).foregroundStyle(Palette.text)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                Markdown(MarkdownCache.content(test))
+                    .markdownTheme(.lasagna)
                     .textSelection(.enabled)
             } else {
                 quiet("The agent writes this when it hands the task over for testing.")
@@ -194,6 +195,37 @@ struct TaskDetailPanel: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if !node.isEmpty {
                     Text("on \(node)").font(.ui(size: 11, design: .monospaced)).foregroundStyle(Palette.faint)
+                }
+            }
+        }
+    }
+
+    /// Where the task came from: your work, and the brief intake wrote.
+    @ViewBuilder private var originSection: some View {
+        if let (devID, intake) = store.intakes.intakes?.first(where: { $0.value.workshopId == work.id }).map({ ($0.key, $0.value) }) {
+            VStack(alignment: .leading, spacing: 6) {
+                label("FROM YOUR WORK")
+                Button {
+                    store.boardDetail = nil
+                    store.select(devID)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(store.work(devID)?.summary ?? devID).lineLimit(2).multilineTextAlignment(.leading)
+                        Image(systemName: "arrow.up.forward").font(.ui(size: 10))
+                    }
+                    .font(.ui(size: 12.5)).foregroundStyle(Palette.accent)
+                }
+                .buttonStyle(.plain)
+                .help("Open the work you sent: it stays yours, with your own agent")
+                if let brief = intake.brief, !brief.isEmpty {
+                    DisclosureGroup {
+                        Markdown(MarkdownCache.content(brief))
+                            .markdownTheme(.lasagna)
+                            .textSelection(.enabled)
+                            .padding(.top, 6)
+                    } label: {
+                        Text("Intake's brief").font(.ui(size: 12.5)).foregroundStyle(Palette.text2)
+                    }
                 }
             }
         }
