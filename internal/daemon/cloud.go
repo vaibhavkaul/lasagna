@@ -369,6 +369,8 @@ func (s *Server) meterBoxes(ctx context.Context) {
 			s.cloudMachines(ctx)
 		}
 		s.checkGoneBoxes(ctx)
+		// Also the projects' sweep: subtasks to start, boxes to make or drop.
+		s.advanceProjects()
 		select {
 		case <-ctx.Done():
 			return

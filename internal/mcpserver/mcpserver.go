@@ -43,6 +43,10 @@ type Backend interface {
 	SetNeeds(id string, req api.SetNeeds) (api.TaskStages, error)
 	SetHandoff(id string, req api.SetHandoff) (api.TaskStages, error)
 	SetSetup(req api.SetRepoSetup) (api.Setups, error)
+	SetPlan(id string, req api.SetPlan) (api.Project, error)
+	AddSubtask(id string, req api.AddSubtask) (api.Project, error)
+	Projects() (api.Projects, error)
+	FindTasks(tickets []string, query string) ([]api.FoundTask, error)
 }
 
 // View is what work_get returns: the work with paths made absolute, its
@@ -129,6 +133,27 @@ type setupIn struct {
 	Check string `json:"check" jsonschema:"tests, ci, stack, data, logins, device or preview"`
 	State string `json:"state" jsonschema:"ready (agents use it), draft (you made it and it waits on the user), missing, or na (the repo doesn't need it)"`
 	Note  string `json:"note,omitempty" jsonschema:"how agents run it; for draft or missing, the one thing left for the user"`
+}
+
+type planIn struct {
+	Plan string `json:"plan" jsonschema:"the plan in markdown: the goal, the phases, each subtask with its key, what it depends on and why, and what you linked instead of building"`
+}
+
+type subtaskIn struct {
+	Key       string   `json:"key" jsonschema:"a short key unique in this project, such as the ticket key (B2B-123) or s1"`
+	Title     string   `json:"title" jsonschema:"one line, shown on its card"`
+	Brief     string   `json:"brief,omitempty" jsonschema:"for a new subtask: what its fresh agent builds, done when, how to check it, where (repos, files), and the decisions already made; it starts from this alone"`
+	Repos     []string `json:"repos,omitempty" jsonschema:"the repos it works in, by name"`
+	DependsOn []string `json:"depends_on,omitempty" jsonschema:"keys of subtasks (added before this one) it needs first; it starts once each is ready for testing, or linked"`
+	Heavy     bool     `json:"heavy,omitempty" jsonschema:"true when it runs heavy builds or test suites (Gradle, big test runs): Lasagna gives it a cloud build box while it builds"`
+	Link      bool     `json:"link,omitempty" jsonschema:"true to record work already under way (a task of the user's, a PR) as this subtask instead of building it"`
+	WorkID    string   `json:"work_id,omitempty" jsonschema:"with link: the id of the task already doing it, from tasks_find"`
+	PR        string   `json:"pr,omitempty" jsonschema:"with link: the PR already doing it"`
+}
+
+type findIn struct {
+	Tickets []string `json:"tickets,omitempty" jsonschema:"ticket keys to look for"`
+	Query   string   `json:"query,omitempty" jsonschema:"words that must all be in the task's summary"`
 }
 
 type handoffIn struct {
@@ -334,6 +359,54 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 				return nil, nil, err
 			}
 			return ownStage(t, workID)
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "project_plan", Annotations: readOnly,
+		Description: "For a workshop task that is a project (several tickets, an RFC, phases): save its plan, shown to the user on the task. Call it once you've read the docs and tickets and checked with tasks_find what is already under way, then again whenever the plan changes. Each call replaces the last."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in planIn) (*mcp.CallToolResult, any, error) {
+			p, err := backend(ctx).SetPlan(workID, api.SetPlan{Plan: in.Plan})
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(p)
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "subtask_add", Annotations: readOnly,
+		Description: "Add a subtask to this project. A new one becomes a workshop task of its own with a fresh agent that starts from your brief: at once, or once the subtasks in depends_on are ready for testing. Keep each to one PR, and add subtasks in order so depends_on names ones already added. For work already under way (found with tasks_find), pass link with its work_id or pr instead of a brief: it is recorded, never redone or taken over, and counts as ready for the subtasks that depend on it."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in subtaskIn) (*mcp.CallToolResult, any, error) {
+			p, err := backend(ctx).AddSubtask(workID, api.AddSubtask{Key: in.Key, Title: in.Title, Brief: in.Brief, Repos: in.Repos,
+				DependsOn: in.DependsOn, Heavy: in.Heavy, Link: in.Link, WorkID: in.WorkID, PR: in.PR})
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(p)
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "subtasks_list", Annotations: readOnly,
+		Description: "This project's plan and subtasks, each with its task, stage, PR, build box and what it waits for. Use it to follow the project and to hand off once every subtask is ready for testing."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+			ps, err := backend(ctx).Projects()
+			if err != nil {
+				return nil, nil, err
+			}
+			p, ok := ps.Projects[workID]
+			if !ok {
+				return result(map[string]string{"note": "this task has no plan or subtasks yet"})
+			}
+			return result(p)
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "tasks_find", Annotations: readOnly,
+		Description: "Find the user's tasks that may already cover part of this project, by ticket keys or words in the summary: each with its status, stage, repos, branches and PRs. Check before adding subtasks, and link what's already under way instead of building it again."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in findIn) (*mcp.CallToolResult, any, error) {
+			if len(in.Tickets) == 0 && strings.TrimSpace(in.Query) == "" {
+				return nil, nil, errors.New("pass tickets or a query")
+			}
+			out, err := backend(ctx).FindTasks(in.Tickets, in.Query)
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(out)
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "repo_setup", Annotations: readOnly,

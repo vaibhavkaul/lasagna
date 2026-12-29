@@ -42,7 +42,13 @@ import (
 type Server struct {
 	costs cost.Reader // what each transcript's model calls cost
 	// intakeClaude runs the intake agent; nil runs Claude Code.
-	intakeClaude  func(ctx context.Context, args []string, stdin []byte) ([]byte, error)
+	intakeClaude func(ctx context.Context, args []string, stdin []byte) ([]byte, error)
+	// projectMu runs one pass over the projects at a time; boxing holds
+	// the subtasks whose build box is being made.
+	projectMu sync.Mutex
+	boxing    sync.Map
+	// projectBox makes a subtask's build box; nil makes a real one.
+	projectBox    func(ctx context.Context, req api.NewMachine) (api.CloudBox, error)
 	tunnels       sync.Map // local app lease key -> *portTunnel
 	tunnelStreams sync.Map // one-time nonce -> *tunnelStream
 	control       controlBroker
@@ -218,6 +224,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc, socket bo
 	s.stageRoutes(mux, guard)
 	s.costRoutes(mux, guard)
 	s.intakeRoutes(mux, guard)
+	s.projectRoutes(mux, guard)
 	s.deliveryRoutes(mux, guard)
 	s.updateRoutes(mux, guard)
 	s.machineRoutes(mux, guard)
@@ -1594,6 +1601,7 @@ func (s *Server) Delete(id string, remove bool) error {
 	s.forgetWork(id)
 	s.stagesChanged()
 	s.intakesChanged()
+	s.projectsChanged()
 	return nil
 }
 
@@ -2039,7 +2047,7 @@ func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	if err := wsjson.Write(ctx, c, api.Event{Type: "snapshot", Works: works, Areas: new(s.Areas()), Stages: new(s.TaskStages()), Setups: new(s.Setups()), Intakes: new(s.Intakes())}); err != nil {
+	if err := wsjson.Write(ctx, c, api.Event{Type: "snapshot", Works: works, Areas: new(s.Areas()), Stages: new(s.TaskStages()), Setups: new(s.Setups()), Intakes: new(s.Intakes()), Projects: new(s.Projects())}); err != nil {
 		return
 	}
 	for {

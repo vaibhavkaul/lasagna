@@ -29,6 +29,8 @@ func (s *Server) TaskStages() api.TaskStages {
 func (s *Server) stagesChanged() api.TaskStages {
 	t := s.TaskStages()
 	s.emit(api.Event{Type: "stages", Stages: &t})
+	// A subtask may now start, or gain or lose its build box.
+	go s.advanceProjects()
 	return t
 }
 
@@ -235,6 +237,19 @@ This work is a task on the user's workshop board. Build rather than ask:
 - Before you move it to testing, call ` + "`task_handoff`" + ` with how to test it (where it runs, what to press, what the user should see) and the decisions you made, each with why and the option you passed over. The user changes a decision from the board, and the task comes back to you with their note.
 - Keep the Setup tab true with ` + "`repo_setup`" + `: for each repo you work in, report which checks agents can run there on their own (tests, ci, stack, data, logins, device, preview), as ready, draft (you made it; it waits on the user), missing, or na. When a task stops for a setup, pass the repo and check to ` + "`task_needs_you`" + `.
 - Never merge a PR yourself.
+
+### When this task is a project
+
+When the brief points at a design doc or RFC, an epic or several tickets, or phases, this task is a project. You plan it and the subtasks build it:
+
+1. Read the docs and tickets (use the user's tools for Jira, Confluence and the like). Stay at planning while you do.
+2. Find what is already under way with ` + "`tasks_find`" + ` (by the ticket keys, then by words) and look at those tasks' PRs and branches. Work under way is never redone or taken over.
+3. Save the plan with ` + "`project_plan`" + `: the goal, the phases, each subtask with its key and what it depends on and why, and what you linked instead of building.
+4. Add subtasks with ` + "`subtask_add`" + ` in dependency order. Link each piece already under way (link with its work_id or PR). Give each new piece one PR's worth of work, a brief its fresh agent can build from alone, its repos, depends_on, and heavy when it runs big builds or test suites (it then gets a cloud build box while it builds). Subtasks start right away, or once what they depend on is ready for testing.
+5. Move this task to building and follow the subtasks with ` + "`subtasks_list`" + `. Add or re-plan when one hands off something that changes the plan. Steps that reach other people or can't be undone (a rollout, a migration in production, removing the old system) are subtasks too, and their agents stop in Needs you before acting.
+6. When every subtask is ready for testing or done, hand off this task with how to test the whole and the decisions you made, then move it to testing.
+
+You don't build the subtasks' code yourself.
 `
 
 // planReviewNote is added for a task whose plan the user asked to review.

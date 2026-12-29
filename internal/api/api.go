@@ -537,7 +537,8 @@ type Event struct {
 	Setups *Setups     `json:"setups,omitempty"`
 	// Intakes is every task sent to intake, on an "intakes" event and in
 	// the snapshot.
-	Intakes *Intakes `json:"intakes,omitempty"`
+	Intakes  *Intakes  `json:"intakes,omitempty"`
+	Projects *Projects `json:"projects,omitempty"`
 	// Voice is the machine's speech-to-text setup, on a "voice" event.
 	Voice *Voice `json:"voice,omitempty"`
 }

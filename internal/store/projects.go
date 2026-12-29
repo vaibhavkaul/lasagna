@@ -1,0 +1,176 @@
+package store
+
+import (
+	"encoding/json"
+	"errors"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+)
+
+const projectsSchema = `
+CREATE TABLE IF NOT EXISTS project_plans (
+	work_id TEXT PRIMARY KEY,
+	plan    TEXT NOT NULL DEFAULT '',
+	updated INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS project_subtasks (
+	project_id TEXT NOT NULL,
+	key        TEXT NOT NULL,
+	title      TEXT NOT NULL DEFAULT '',
+	work_id    TEXT NOT NULL DEFAULT '',
+	linked     INTEGER NOT NULL DEFAULT 0,
+	pr         TEXT NOT NULL DEFAULT '',
+	depends_on TEXT NOT NULL DEFAULT '',
+	heavy      INTEGER NOT NULL DEFAULT 0,
+	repos      TEXT NOT NULL DEFAULT '',
+	box_id     TEXT NOT NULL DEFAULT '',
+	note       TEXT NOT NULL DEFAULT '',
+	created    INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (project_id, key)
+);
+CREATE TABLE IF NOT EXISTS project_boxes (
+	box_id   TEXT PRIMARY KEY,
+	provider TEXT NOT NULL,
+	work_id  TEXT NOT NULL,
+	per_hour REAL NOT NULL DEFAULT 0,
+	created  INTEGER NOT NULL,
+	deleted  INTEGER NOT NULL DEFAULT 0
+);`
+
+// SetPlan keeps a project's plan, making the project if it's new.
+func (s *Store) SetPlan(id, plan string, now int64) error {
+	_, err := s.db.Exec(`INSERT INTO project_plans (work_id, plan, updated) VALUES (?, ?, ?)
+		ON CONFLICT (work_id) DO UPDATE SET plan = excluded.plan, updated = excluded.updated`, id, plan, now)
+	return err
+}
+
+// ErrSubtaskExists is AddSubtask's error for a key the project already has.
+var ErrSubtaskExists = errors.New("the project already has a subtask with that key")
+
+// AddSubtask adds a subtask to a project, making the project if it's new.
+func (s *Store) AddSubtask(projectID string, t api.Subtask) error {
+	deps, _ := json.Marshal(t.DependsOn)
+	repos, _ := json.Marshal(t.Repos)
+	if _, err := s.db.Exec(`INSERT OR IGNORE INTO project_plans (work_id, updated) VALUES (?, ?)`, projectID, t.Created); err != nil {
+		return err
+	}
+	res, err := s.db.Exec(`INSERT OR IGNORE INTO project_subtasks
+		(project_id, key, title, work_id, linked, pr, depends_on, heavy, repos, box_id, note, created)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		projectID, t.Key, t.Title, t.WorkID, t.Linked, t.PR, string(deps), t.Heavy, string(repos), t.BoxID, t.Note, t.Created)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrSubtaskExists
+	}
+	return nil
+}
+
+// SetSubtaskWork records the workshop task made for a subtask.
+func (s *Store) SetSubtaskWork(projectID, key, workID string) error {
+	return s.exec(`UPDATE project_subtasks SET work_id = ? WHERE project_id = ? AND key = ?`, workID, projectID, key)
+}
+
+// SetSubtaskBox records a subtask's build box ("" once it's gone) and why
+// it builds where it does.
+func (s *Store) SetSubtaskBox(projectID, key, boxID, note string) error {
+	_, err := s.db.Exec(`UPDATE project_subtasks SET box_id = ?, note = ? WHERE project_id = ? AND key = ?`, boxID, note, projectID, key)
+	return err
+}
+
+// SetSubtaskNote says why a subtask waits.
+func (s *Store) SetSubtaskNote(projectID, key, note string) error {
+	_, err := s.db.Exec(`UPDATE project_subtasks SET note = ? WHERE project_id = ? AND key = ?`, note, projectID, key)
+	return err
+}
+
+// Projects is every project with its subtasks, in the order they were added.
+func (s *Store) Projects() (api.Projects, error) {
+	out := api.Projects{Projects: map[string]api.Project{}}
+	rows, err := s.db.Query(`SELECT work_id, plan, updated FROM project_plans`)
+	if err != nil {
+		return out, err
+	}
+	for rows.Next() {
+		var p api.Project
+		if err := rows.Scan(&p.ID, &p.Plan, &p.Updated); err != nil {
+			rows.Close()
+			return out, err
+		}
+		p.Subtasks = []api.Subtask{}
+		out.Projects[p.ID] = p
+	}
+	rows.Close()
+	rows, err = s.db.Query(`SELECT project_id, key, title, work_id, linked, pr, depends_on, heavy, repos, box_id, note, created
+		FROM project_subtasks ORDER BY created, rowid`)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var pid, deps, repos string
+		var t api.Subtask
+		if err := rows.Scan(&pid, &t.Key, &t.Title, &t.WorkID, &t.Linked, &t.PR, &deps, &t.Heavy, &repos, &t.BoxID, &t.Note, &t.Created); err != nil {
+			return out, err
+		}
+		_ = json.Unmarshal([]byte(deps), &t.DependsOn)
+		_ = json.Unmarshal([]byte(repos), &t.Repos)
+		p, ok := out.Projects[pid]
+		if !ok {
+			p = api.Project{ID: pid, Subtasks: []api.Subtask{}}
+		}
+		p.Subtasks = append(p.Subtasks, t)
+		out.Projects[pid] = p
+	}
+	return out, rows.Err()
+}
+
+// ForgetProject drops a project's plan and subtasks (not their tasks).
+func (s *Store) ForgetProject(id string) error {
+	if _, err := s.db.Exec(`DELETE FROM project_subtasks WHERE project_id = ?`, id); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM project_plans WHERE work_id = ?`, id)
+	return err
+}
+
+// ProjectBox is a build box Lasagna made for a subtask, for the daily
+// spend cap.
+type ProjectBox struct {
+	BoxID, Provider, WorkID string
+	PerHour                 float64
+	Created, Deleted        int64
+}
+
+// AddProjectBox records a box made for a subtask.
+func (s *Store) AddProjectBox(b ProjectBox) error {
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO project_boxes (box_id, provider, work_id, per_hour, created, deleted)
+		VALUES (?, ?, ?, ?, ?, ?)`, b.BoxID, b.Provider, b.WorkID, b.PerHour, b.Created, b.Deleted)
+	return err
+}
+
+// EndProjectBox marks a subtask's box deleted at now.
+func (s *Store) EndProjectBox(boxID string, now int64) error {
+	_, err := s.db.Exec(`UPDATE project_boxes SET deleted = ? WHERE box_id = ? AND deleted = 0`, now, boxID)
+	return err
+}
+
+// ProjectBoxes is every box made for subtasks that was alive at or after since.
+func (s *Store) ProjectBoxes(since int64) ([]ProjectBox, error) {
+	rows, err := s.db.Query(`SELECT box_id, provider, work_id, per_hour, created, deleted FROM project_boxes
+		WHERE deleted = 0 OR deleted >= ?`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ProjectBox
+	for rows.Next() {
+		var b ProjectBox
+		if err := rows.Scan(&b.BoxID, &b.Provider, &b.WorkID, &b.PerHour, &b.Created, &b.Deleted); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}

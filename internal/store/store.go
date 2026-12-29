@@ -257,6 +257,9 @@ func (s *Store) migrate() error {
 	if _, err := db.Exec(intakesSchema); err != nil {
 		return fmt.Errorf("creating the intakes table: %w", err)
 	}
+	if _, err := db.Exec(projectsSchema); err != nil {
+		return fmt.Errorf("creating the project tables: %w", err)
+	}
 	if err := s.moveLinks(); err != nil {
 		return fmt.Errorf("moving PR and ticket links: %w", err)
 	}
@@ -1044,6 +1047,9 @@ func (s *Store) Delete(id string) error {
 		return err
 	}
 	if _, err := s.db.Exec(`DELETE FROM work_intakes WHERE work_id = ?`, id); err != nil {
+		return err
+	}
+	if err := s.ForgetProject(id); err != nil {
 		return err
 	}
 	return s.exec(`DELETE FROM works WHERE id = ?`, id)

@@ -224,6 +224,37 @@ func (c *Client) SetHandoff(id string, req api.SetHandoff) (api.TaskStages, erro
 	return t, c.do("PUT", "/works/"+url.PathEscape(id)+"/handoff", req, &t)
 }
 
+// SetPlan saves a project's plan.
+func (c *Client) SetPlan(id string, req api.SetPlan) (api.Project, error) {
+	var p api.Project
+	return p, c.do("PUT", "/works/"+url.PathEscape(id)+"/plan", req, &p)
+}
+
+// AddSubtask adds a subtask to a project.
+func (c *Client) AddSubtask(id string, req api.AddSubtask) (api.Project, error) {
+	var p api.Project
+	return p, c.do("POST", "/works/"+url.PathEscape(id)+"/subtasks", req, &p)
+}
+
+// Projects is every project's plan and subtasks.
+func (c *Client) Projects() (api.Projects, error) {
+	var p api.Projects
+	return p, c.do("GET", "/projects", nil, &p)
+}
+
+// FindTasks finds tasks by ticket keys or words in their summary.
+func (c *Client) FindTasks(tickets []string, query string) ([]api.FoundTask, error) {
+	var out []api.FoundTask
+	q := url.Values{}
+	if len(tickets) > 0 {
+		q.Set("tickets", strings.Join(tickets, ","))
+	}
+	if query != "" {
+		q.Set("q", query)
+	}
+	return out, c.do("GET", "/tasks/find?"+q.Encode(), nil, &out)
+}
+
 // SetSetup reports one repo's check for the Setup tab.
 func (c *Client) SetSetup(req api.SetRepoSetup) (api.Setups, error) {
 	var out api.Setups
