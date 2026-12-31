@@ -173,6 +173,10 @@ func (f *fakeDaytona) serve(w http.ResponseWriter, r *http.Request) {
 			reply(202, map[string]any{"id": "op", "status": "pending"})
 		}
 	case path == "/images/search" && r.Method == http.MethodGet:
+		if r.URL.Query().Get("name") == "team-tools" {
+			reply(200, map[string]any{"images": []any{map[string]any{"id": "img_team", "status": "ready"}}, "next_cursor": nil})
+			return
+		}
 		// Lasagna's Docker image isn't registered yet.
 		reply(200, map[string]any{"images": []any{}, "next_cursor": nil})
 	case path == "/images" && r.Method == http.MethodPost:
@@ -254,6 +258,12 @@ func TestDaytona(t *testing.T) {
 	if _, err := d.Create(ctx, Spec{Name: "dind-box", VCPU: 2, MemoryGiB: 4, Docker: true}); err != nil || f.created["image"] != "img_sample" {
 		t.Fatalf("create with docker: %v %v", f.created["image"], err)
 	}
+	// An image of your own comes first, unless the provider hasn't got it.
+	for name, want := range map[string]string{"team-tools": "img_team", "gone": "img_sample"} {
+		if _, err := d.Create(ctx, Spec{Name: "own-box", VCPU: 2, MemoryGiB: 4, Docker: true, Image: name}); err != nil || f.created["image"] != want {
+			t.Fatalf("create from %s: %v %v", name, f.created["image"], err)
+		}
+	}
 	if st, _, err := d.DockerState(ctx, "sb-1"); err != nil || st != "ready" {
 		t.Fatalf("docker state: %q %v", st, err)
 	}
@@ -290,6 +300,7 @@ func TestBootstrap(t *testing.T) {
 		{Kind: "tool", Name: "node", Version: "22"},
 		{Kind: "tool", Name: "java", Version: "21"},
 		{Kind: "tool", Name: "pnpm"},
+		{Kind: "tool", Name: "uv", Version: "0.13.4"},
 		{Kind: "tool", Name: "go", Version: "1.26; rm -rf /"},
 		{Kind: "tool", Name: "zig", Version: "0.13"},
 		{Kind: "service", Name: "postgres", Version: "16"},
@@ -299,7 +310,8 @@ func TestBootstrap(t *testing.T) {
 		"mise use -g --yes node@22\n",
 		"mise use -g --yes java@21\n",
 		"mise use -g --yes pnpm@latest\n",
-		"echo '3/7 installing node 22' > " + SetupDir + "/step",
+		"mise use -g --yes uv@0.13.4\n",
+		"echo '3/8 installing node 22' > " + SetupDir + "/step",
 		"> " + SetupDir + "/versions",
 		"apt-get install -y -qq postgresql postgresql-contrib redis-server",
 		"$SUDO service postgresql start",

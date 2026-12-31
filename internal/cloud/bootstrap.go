@@ -22,14 +22,21 @@ const SetupDir = "$HOME/.lasagna-setup"
 var miseTools = map[string]string{
 	"node": "node", "pnpm": "pnpm", "yarn": "yarn", "java": "java", "gradle": "gradle",
 	"maven": "maven", "go": "go", "python": "python", "ruby": "ruby",
+	"uv": "uv", "bun": "bun", "deno": "deno",
 }
 
-// aptServices maps a scanned service to its Debian packages and the service
-// to start.
-var aptServices = map[string]struct{ packages, service string }{
-	"postgres": {"postgresql postgresql-contrib", "postgresql"},
-	"redis":    {"redis-server", "redis-server"},
-	"mysql":    {"default-mysql-server", "mariadb"},
+// aptServices maps a scanned service to its Debian packages, the service to
+// start and a command a machine that has it knows.
+var aptServices = map[string]struct{ packages, service, has string }{
+	"postgres": {"postgresql postgresql-contrib", "postgresql", "psql"},
+	"redis":    {"redis-server", "redis-server", "redis-server"},
+	"mysql":    {"default-mysql-server", "mariadb", "mysql"},
+}
+
+// missing is a shell condition that holds when a command isn't there, so an
+// image that comes with the tools skips installing them.
+func missing(commands ...string) string {
+	return "! command -v " + strings.Join(commands, " >/dev/null 2>&1 || ! command -v ") + " >/dev/null 2>&1"
 }
 
 // safe is what a tool name or version may hold before it goes into a shell
@@ -41,7 +48,7 @@ var safe = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
 // the services, started. Before each step it writes "i/n what" to the step
 // file, and it ends by writing the installed versions and ReadyMarker. No
 // repos are cloned and no secrets are written: the repos arrive by sync
-// later. It's idempotent.
+// later. It's idempotent, and what the image already has is left as it is.
 func Bootstrap(needs []api.Need) string { return BootstrapWith(needs, nil) }
 
 // Step is one extra step of a first-boot install: what the step file says
@@ -59,7 +66,7 @@ func BootstrapWith(needs []api.Need, extra []Step) string {
 
 func bootstrap(needs []api.Need, extra []Step, mise bool, first ...Step) string {
 	var tools, skipped []string
-	var pkgs, services []string
+	var pkgs, services, has []string
 	for _, n := range needs {
 		switch n.Kind {
 		case "tool":
@@ -85,6 +92,7 @@ func bootstrap(needs []api.Need, extra []Step, mise bool, first ...Step) string 
 			}
 			pkgs = append(pkgs, svc.packages)
 			services = append(services, svc.service)
+			has = append(has, svc.has)
 		case "docker":
 			// The box's image has Docker Engine and the provider starts it;
 			// the versions check below reports it.
@@ -113,8 +121,10 @@ mkdir -p ` + SetupDir + "\n" + aptWait)
 		b.WriteString(strings.TrimRight(e.Script, "\n") + "\n")
 	}
 	step(&b, "installing base packages")
-	b.WriteString(`$SUDO apt-get update -qq
+	b.WriteString("if " + missing("curl", "git", "gcc", "make", "unzip", "xz") + `; then
+$SUDO apt-get update -qq
 $SUDO apt-get install -y -qq curl ca-certificates git build-essential unzip xz-utils >/dev/null
+fi
 `)
 	if mise {
 		step(&b, "installing mise")
@@ -132,7 +142,8 @@ grep -q 'mise/shims' "$HOME/.profile" 2>/dev/null || echo 'export PATH="$HOME/.l
 	}
 	if len(pkgs) > 0 {
 		step(&b, "installing "+strings.Join(services, ", "))
-		fmt.Fprintf(&b, "$SUDO apt-get install -y -qq %s >/dev/null\n", strings.Join(pkgs, " "))
+		// An image that had the base packages may come without apt's lists.
+		fmt.Fprintf(&b, "if %s; then\n$SUDO apt-get update -qq\n$SUDO apt-get install -y -qq %s >/dev/null\nfi\n", missing(has...), strings.Join(pkgs, " "))
 		for _, s := range services {
 			fmt.Fprintf(&b, "$SUDO service %s start || echo \"could not start %s\"\n", s, s)
 		}

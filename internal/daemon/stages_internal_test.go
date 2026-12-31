@@ -62,6 +62,20 @@ func TestTaskStages(t *testing.T) {
 	if got, _ := s.NeedYou("w-1", api.SetNeeds{Kind: api.NeedsSetup, Reason: "No emulator", Repo: "sample-app", Check: "device"}); got.Stages["w-1"].SetupCheck != "device" {
 		t.Fatalf("setup it waits on = %+v", got.Stages["w-1"])
 	}
+	// What Lasagna types in isn't the user's answer; what they write is.
+	if _, err := db.AddDelivery(api.Delivery{Work: "w-1", Text: "Your box is ready", Source: api.DeliveryUnblocked, State: api.DeliverySending}); err != nil {
+		t.Fatal(err)
+	}
+	said := func(prompt string) string {
+		s.userSpoke(api.Hook{Work: "w-1", Event: "UserPromptSubmit", Payload: map[string]any{"prompt": prompt}})
+		return s.TaskStages().Stages["w-1"].Needs
+	}
+	if said("Your box is ready") == "" || said("Use the simulator") != "" {
+		t.Fatal("only the user's own words answer it")
+	}
+	if _, err := s.NeedYou("w-1", api.SetNeeds{Kind: api.NeedsSetup, Reason: "No emulator", Repo: "sample-app", Check: "device"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.Handoff("w-1", api.SetHandoff{}); err == nil {
 		t.Fatal("an empty hand-off was kept")
 	}
@@ -82,7 +96,7 @@ func TestTaskStages(t *testing.T) {
 		t.Fatalf("after unblocking = %+v", got.Stages["w-1"])
 	}
 	// The user unblocking it tells its agent to go on.
-	if ds, _ := db.Deliveries("w-1", 5); len(ds) != 1 || !strings.Contains(ds[0].Text, "setup you were waiting on") || !strings.Contains(ds[0].Text, "Use the sample phone") {
+	if ds, _ := db.Deliveries("w-1", 5); len(ds) != 2 || !strings.Contains(ds[0].Text, "setup you were waiting on") || !strings.Contains(ds[0].Text, "Use the sample phone") {
 		t.Fatalf("deliveries = %+v", ds)
 	}
 }
@@ -97,7 +111,7 @@ func TestJoinWorkshop(t *testing.T) {
 	defer db.Close()
 	s := &Server{Store: db, StateDir: t.TempDir()}
 	w := api.Work{ID: "w-1", Summary: "Sample task", Folder: t.TempDir()}
-	s.joinWorkshop(w, true)
+	s.joinWorkshop(w, api.CreateWork{ReviewPlan: true})
 	if st := s.TaskStages().Stages["w-1"]; st.Stage != api.TaskPlanning {
 		t.Fatalf("stage = %+v", st)
 	}

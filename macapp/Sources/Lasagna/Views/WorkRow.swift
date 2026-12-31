@@ -89,12 +89,12 @@ struct WorkRow: View {
             }
             .font(.ui(size: 12))
 
-            Text(work.summary)
+            Text.agent(work.agentName, work.summary)
                 .font(.ui(size: 14, weight: selected ? .medium : .regular))
                 .foregroundStyle(selectedText ?? (work.isOffline ? Palette.muted : Palette.text))
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .help(work.summary)
+                .help(work.titleLine)
 
             HStack(spacing: 5) {
                 let line = Self.secondLine(work, branches: branches)

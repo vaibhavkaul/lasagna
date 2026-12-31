@@ -72,7 +72,7 @@ func (s *Server) NeedYou(id string, req api.SetNeeds) (api.TaskStages, error) {
 	reason := strings.TrimSpace(req.Reason)
 	if kind != "" {
 		if !slices.Contains(api.NeedsKinds, kind) {
-			return api.TaskStages{}, badRequest("pick setup, plan or blocked")
+			return api.TaskStages{}, badRequest("pick setup, plan, blocked or live")
 		}
 		if reason == "" {
 			return api.TaskStages{}, badRequest("say what the task needs")
@@ -98,6 +98,9 @@ func (s *Server) NeedYou(id string, req api.SetNeeds) (api.TaskStages, error) {
 	if there, err := s.stageThere(id, "needs", req); there {
 		return s.TaskStages(), err
 	}
+	if kind == "" && req.ByUser && was.Needs != "" {
+		s.answered.Store(id, was.Reason)
+	}
 	ok, err := s.Store.SetNeeds(id, req, time.Now().Unix())
 	if err != nil {
 		return api.TaskStages{}, err
@@ -112,6 +115,32 @@ func (s *Server) NeedYou(id string, req api.SetNeeds) (api.TaskStages, error) {
 	return s.stagesChanged(), nil
 }
 
+// userSpoke clears a task's Needs you once the user has written to its
+// agent, which stops again if it still can't go on. What Lasagna itself
+// types in, and Claude's own notices, aren't the user.
+func (s *Server) userSpoke(h api.Hook) {
+	if s.Store == nil {
+		return
+	}
+	was := s.TaskStages().Stages[h.Work]
+	if was.Needs == "" {
+		return
+	}
+	prompt, _ := h.Payload["prompt"].(string)
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" || strings.HasPrefix(prompt, "<task-notification>") {
+		return
+	}
+	if d, ok, err := s.Store.NextDelivery(h.Work); err != nil || ok && d.Source != api.DeliveryMessage &&
+		strings.Contains(prompt, strings.TrimSpace(strings.SplitN(strings.TrimSpace(d.Text), "\n", 2)[0])) {
+		return
+	}
+	s.answered.Store(h.Work, was.Reason)
+	if _, err := s.Store.SetNeeds(h.Work, api.SetNeeds{}, time.Now().Unix()); err == nil {
+		s.stagesChanged()
+	}
+}
+
 // unblockedMessage is what a task's agent is told when the user unblocks
 // it.
 func unblockedMessage(was api.TaskStage, note string) string {
@@ -121,6 +150,8 @@ func unblockedMessage(was api.TaskStage, note string) string {
 		msg = "I approved your plan. Build it."
 	case api.NeedsSetup:
 		msg = "The setup you were waiting on is ready (" + was.Reason + "). Check your work with it and carry on."
+	case api.NeedsLive:
+		msg = "What you needed before this goes live is done (" + was.Reason + "). Carry on."
 	default:
 		msg = "I've unblocked this task (you needed: " + was.Reason + "). Carry on, and stop with task_needs_you again if it still can't be done."
 	}
@@ -137,6 +168,7 @@ func (s *Server) Handoff(id string, req api.SetHandoff) (api.TaskStages, error) 
 	var decisions []api.TaskDecision
 	for _, d := range req.Decisions {
 		d.Decision, d.Why = strings.TrimSpace(d.Decision), strings.TrimSpace(d.Why)
+		d.Over, d.Phase = strings.TrimSpace(d.Over), strings.TrimSpace(d.Phase)
 		if d.Decision == "" {
 			return api.TaskStages{}, badRequest("each decision needs its decision")
 		}
@@ -153,6 +185,16 @@ func (s *Server) Handoff(id string, req api.SetHandoff) (api.TaskStages, error) 
 	}
 	if there, err := s.stageThere(id, "handoff", api.SetHandoff{Decisions: decisions, Test: test}); there {
 		return s.TaskStages(), err
+	}
+	// Asked where the project is: a phase its plan doesn't have is dropped.
+	ps, err := s.Store.Projects()
+	if err != nil {
+		return api.TaskStages{}, err
+	}
+	for i, d := range decisions {
+		if phaseAt(ps.Projects[id], d.Phase) < 0 {
+			decisions[i].Phase = ""
+		}
 	}
 	ok, err := s.Store.SetHandoff(id, decisions, test)
 	if err != nil {
@@ -256,28 +298,39 @@ This work is a task on the user's workshop board. Build rather than ask:
 
 - Move this task's card yourself with the lasagna ` + "`task_stage`" + ` tool: planning while you read and plan, queued once the plan is written, building while you build, verified while you check your own work (tests, CI, a read of your diff; the board calls it Verifying), testing once those pass and it's ready for the user to try (a PR, a preview, how to test it), and done after it merges.
 - Use your best judgement. When there is a choice, pick one, say what you picked and why in your hand-off, and keep going. Questions of taste never stop a task; rewriting is cheap.
-- Stop for the user with ` + "`task_needs_you`" + ` only for what you can't get past: kind setup when you built it but can't check it until a setup exists (a phone, test data, a login), kind blocked for missing access or secrets, or a step that can't be undone or reaches other people. Say exactly what you need in one sentence. Call it with no kind once you're past it.
+- Stop for the user with ` + "`task_needs_you`" + ` only when something needs them to step in, not when something is ready for them to look at. A missing secret, account or test device never stops the code: read it from the environment, use a fake here, and finish the PR. Then say what it stops: kind setup if you built it but can't check it for real until a setup exists (a phone, test data, a login, a secret), kind live if it only has to be there or be agreed before this goes live, and kind blocked only if you can't write the code at all without their answer, or the next step can't be undone or reaches other people. Lasagna shows setup and live when the user gets to that phase, so call it once and don't chase them. Say exactly what you need in one sentence, starting with "Ask early:" if it takes someone else days. When the user writes to you Lasagna clears it: call it again if you still can't go on. Call it with no kind once you're past it.
 - Show, don't tell. The user reviews things they can look at and code, not descriptions. Before you move it to testing, put the result in front of them with ` + "`artifact_present`" + `: the running page or app (its local URL), a screenshot or short recording of it working, or, for work with no screen, one small HTML page showing it at work (the real request and response, before and after, the plan's resources). Use sample data, never customers' or secrets. Take it from a real run, and say on it what you didn't run. When a design could go more than one way and the user will have a taste, build the versions and present each.
-- Then call ` + "`task_handoff`" + `: how to test it in at most three short steps (open this, press that, see this), and only the decisions the user might want to change, each in one plain line with why and the option you passed over. What a reviewer needs beyond that goes in the PR. The user changes a decision from the board, and the task comes back to you with their note.
+- Then call ` + "`task_handoff`" + `: how to test it in at most three short steps (open this, press that, see this), and only the decisions the user might want to change, each in one plain line, with why in a sentence and what you passed over in a few words. What a reviewer needs beyond that goes in the PR. The user changes a decision from the board, and the task comes back to you with their note.
 - Keep the Setup tab true with ` + "`repo_setup`" + `: for each repo you work in, report which checks agents can run there on their own (tests, ci, stack, data, logins, device, preview), as ready, draft (you made it; it waits on the user), missing, or na. When a task stops for a setup, pass the repo and check to ` + "`task_needs_you`" + `.
 - Never merge a PR yourself.
 
 ### When this task is a project
 
-When the brief points at a design doc or RFC, an epic or several tickets, or phases, this task is a project. You plan it and the subtasks build it:
+When the user started this as a project, or the brief points at a design doc or RFC, an epic or several tickets, or phases, this task is a project. You are its lead developer: you plan it, the user approves the plan once, agents of their own build its steps, and a verifier tests each phase before the user looks at any code.
 
-1. Read the docs and tickets (use the user's tools for Jira, Confluence and the like). Stay at planning while you do.
-2. Find what is already under way with ` + "`tasks_find`" + ` (by the ticket keys, then by words) and look at those tasks' PRs and branches. Work under way is never redone or taken over.
-3. Propose the PRs with ` + "`prs_propose`" + `, every one the project needs, in dependency order: the plan is this list, not a document. Each is one PR in one repo, titled as the PR will be, with a brief its fresh agent can build from alone, depends_on, and why it can't start before those. Link what is already under way (link with its work_id or PR). Mark heavy the ones that run big builds or test suites (they get a cloud build box while they build). Split for parallel work: a PR in the same repo starts on a stack as soon as the one it depends on is open, a PR in another repo only once that one is ready for testing, so depend only on what it really can't start without, and make as many as you can depend on nothing.
-4. Show what it will be: for anything with a screen, a clickable sketch or prototype with ` + "`artifact_present`" + `. Put the choices the user may want to change in ` + "`task_handoff`" + ` as decisions (your pick, why, and the other option), at most three. Keep ` + "`project_plan`" + ` to a few lines: the goal and what is out of scope. Then stop with ` + "`task_needs_you`" + `, kind plan. This is the one time a project waits for the user before building. They agree to all the PRs or some, or say what to change; then propose again. Lasagna makes the tasks for the ones they agree to: don't add those yourself.
-5. Move this task to building and follow the subtasks with ` + "`subtasks_list`" + `. The user talks to you about the whole project while it is built: answer from what the subtasks have done, and pass on what they ask for with ` + "`subtask_message`" + ` to the subtask it is about. When one hands off something that changes the plan, add a small missing PR with ` + "`subtask_add`" + ` (it starts without asking), or propose again and stop with kind plan when the direction changes. Once the user agrees to a plan that replaces subtasks, take the old ones off with ` + "`subtasks_retire`" + `. Steps that reach other people or can't be undone (a rollout, a migration in production, removing the old system) are subtasks too, and their agents stop in Needs you before acting.
-6. As soon as the PRs that are ready add up to something a person can use, get it running for the user and keep it up to date as more become ready. They verify the project there, in one app, never PR by PR:
-
-` + tryHow + `
-
-7. When every subtask is ready for testing or done and all of it is in the running app, hand off this task with the decisions you made, then move it to testing.
+1. Give it a short, plain name with ` + "`" + `work_set_summary` + "`" + `. Read the docs, tickets and code (use the user's tools for Jira, Confluence and the like). Stay at planning while you do.
+2. Find what is already under way with ` + "`" + `tasks_find` + "`" + ` (by the ticket keys, then by words) and look at those tasks' PRs and branches. Work under way is never redone or taken over.
+3. Talk to the user before you plan. Ask in the chat, in one message, only what would change the plan: at most three questions, each with what you'd pick. One of them is always whether safety or speed matters more here, unless they have said: suggest one from what the project touches (money, sign-in, customers' data or a live migration is safety; an internal tool or a prototype is speed). If they have to answer before you can go on, also stop with ` + "`" + `task_needs_you` + "`" + `, kind blocked, and the questions in a sentence; call it with no kind when they have.
+4. Propose the plan with ` + "`" + `prs_propose` + "`" + `: every step the project needs, in phases, in dependency order. The plan is this drawing, not a document.
+   - A phase is what goes live together. Each leaves things working if the next one never comes. Give each its goal (what is live, and for whom) and in two to four short lines (done) what has to be true before the next, each something that can be seen or tried: the verifier tests the phase against it. Put the smallest thing that proves the idea in the first. With safety first: more and smaller phases, each switched off or easy to undo until checked, and anything that can't be undone late and on its own; a phase starts only once the one before is merged or done. With speed first: fewer phases, and steps built ahead side by side. A small project has one phase.
+   - A step is one PR in one repo, titled as the PR will be. A rollout, a migration run or a removal is a step too, with no repo when it has no PR; its agent stops in Needs you before anything that reaches other people or can't be undone.
+   - The user reads the plan beside a drawing of it, so keep it short. Phase titles and each step's short name say what the user gets, in two to five plain words: no codes, tool names or "phase 2" unless they need it.
+   - Write what, check and risk for the user: they approve by reading those. Write brief for the step's fresh agent, which starts from it alone.
+   - Split for parallel work: a PR in the same repo starts on a stack as soon as the one it depends on is open, a PR in another repo only once that one is ready for testing, so depend only on what it really can't start without. Mark heavy the ones that run big builds or test suites (they get a cloud build box while they build). Link what is already under way (link with its work_id or PR).
+5. For anything with a screen, show what it will be: a clickable sketch or prototype with ` + "`" + `artifact_present` + "`" + `. Put the choices the user may want to change in ` + "`" + `task_handoff` + "`" + ` as decisions (your pick, why, what you passed over, and the phase it is for), at most three. Keep ` + "`" + `project_plan` + "`" + ` to a few lines, with its summary and what is out of scope. Then stop with ` + "`" + `task_needs_you` + "`" + `, kind plan. The user approves the whole plan, or tells you what to change; then change it (` + "`" + `plan_change` + "`" + `, or ` + "`" + `prs_propose` + "`" + ` again) and stop with kind plan again. Until they approve, no agent starts: don't build any of it, and don't start agents another way (` + "`" + `work_create` + "`" + `).
+6. Once they approve, Lasagna makes the steps' tasks: don't add those yourself. Move this task to building and follow them with ` + "`" + `subtasks_list` + "`" + `. The user talks to you about the whole project while it is built: answer from what the steps have done, and pass on what they ask for with ` + "`" + `subtask_message` + "`" + ` to the step it is about.
+7. The plan is yours to keep right, for as long as the project runs. When the user asks, or a step shows that something in it was wrong, change it with ` + "`" + `plan_change` + "`" + `: any step, the phases, or what comes first. Give the change a title of one short line and say why in a sentence; the user sees each change. Add a small missing step with ` + "`" + `subtask_add` + "`" + ` (it starts without asking) and take off what is no longer needed with ` + "`" + `subtasks_retire` + "`" + `. When the direction changes, propose again and stop with kind plan.
+8. Testing isn't yours. Once the plan is approved there is a verifier, an agent of its own that the user talks to. It tests a phase the first time when they ask it to: it writes how the phase is tested, runs its PRs together once all are green and tests it. The user reviews the code only after that. When something doesn't work you're told what and where: find the step it's in, pass it on with ` + "`" + `subtask_message` + "`" + ` and see that it's fixed, pushed and green. Lasagna then has the verifier test it again by itself, so don't ask the user to. After three tries that don't get it working it stops and asks the user: tell them what you think is wrong, and wait for their answer. If the verifier has something wrong, or needs to know something, leave it a note with ` + "`" + `subtask_message` + "`" + `, key verifier. Never send the user to a PR, or ask for a review, before its phase is verified (` + "`" + `subtasks_list` + "`" + ` has phase_states).
+9. When every phase is done, hand off this task with the decisions you made, then move it to testing.
 
 You don't build the subtasks' code yourself.
+`
+
+// projectNote is added for a task the user started as a project.
+const projectNote = `
+### This task is a project
+
+The user started it as a new project: what they wrote is where the talk begins, not a brief. Work as its lead, from step 1 of "When this task is a project".
 `
 
 // planReviewNote is added for a task whose plan the user asked to review.
@@ -288,19 +341,28 @@ The user asked to review this task's plan before you build. Once the plan is wri
 `
 
 // joinWorkshop puts a new work on the board at Planning and tells its
-// agent how the workshop runs, and to stop with its plan when reviewPlan.
+// agent how the workshop runs, and what it is there: a project's lead or
+// its verifier, or a task whose plan the user reviews.
 // Intake calls it for the work it makes for an accepted task. It never
 // fails the work: a board that can't be written is left as is.
-func (s *Server) joinWorkshop(w api.Work, reviewPlan bool) {
+func (s *Server) joinWorkshop(w api.Work, req api.CreateWork) {
 	if s.Store == nil {
 		return
 	}
 	note := workshopNote
-	if reviewPlan {
+	switch {
+	case req.Verifies != "":
+		note = verifierNote
+	case req.Project:
+		note += projectNote
+	case req.ReviewPlan:
 		note += planReviewNote
 	}
 	_ = os.WriteFile(filepath.Join(w.Folder, work.WorkshopNote), []byte(note), 0o644)
 	if s.Store.SetStage(w.ID, api.TaskPlanning, time.Now().Unix()) == nil {
+		if req.Verifies != "" {
+			_ = s.Store.MarkVerifier(w.ID)
+		}
 		s.stagesChanged()
 	}
 }

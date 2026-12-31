@@ -9,7 +9,8 @@ struct Sidebar: View {
 
     var body: some View {
         let _ = RenderCount.hit("Sidebar")
-        @Bindable var store = store
+        // In the workshop it lists the projects, not your other tasks.
+        let shop = store.mainPage == .board
         VStack(spacing: 0) {
             // The window's buttons sit at the top left; the name goes after them.
             HStack(spacing: 8) {
@@ -29,6 +30,46 @@ struct Sidebar: View {
             .titleBar()
             .padding(.bottom, Palette.titleBG == nil ? 0 : 8)
 
+            if shop { ShopSidebar() } else { tasks }
+
+            Rectangle().fill(Palette.border).frame(height: 1)
+            VStack(spacing: 1) {
+                UpdateFootRow()
+                if !shop && !store.use.isEveryday {
+                    FootRow(symbol: "rectangle.split.3x1", title: "Workshop", help: "The software workshop", active: false) {
+                        Text(store.needsYouCount == 0 ? "" : "Needs you \(store.needsYouCount)").foregroundStyle(NeedsKind.amber)
+                    } action: { store.openBoard() }
+                }
+                FootRow(symbol: "checkmark.circle", title: "Completed", help: "Completed tasks", active: store.mainPage == .completed) {
+                    Text("\(store.completedCount)").foregroundStyle(Palette.faint)
+                } action: { store.openCompleted() }
+                FootRow(symbol: WorkflowSymbol.name, title: "Workflows",
+                        help: "Workflows · \(store.workflowsOn) on", active: store.showWorkflows) {
+                    Text(store.workflowsOn == 0 ? "" : "\(store.workflowsOn) on").foregroundStyle(Palette.faint)
+                } action: { store.openWorkflows() }
+                // In the workshop, Capacity has the machines.
+                if !shop { MachinesButton() }
+                FootRow(symbol: TeammateSymbol.name, title: "Review profiles",
+                        help: "Review profiles · simulations of how the people you work with review", active: store.showTeammates) {
+                    Text(store.teammates.isEmpty ? "" : "\(store.teammates.count)").foregroundStyle(Palette.faint)
+                } action: { store.openTeammates() }
+                FootRow(symbol: "gearshape", title: "Settings", help: "Settings (⌘,)", active: store.mainPage == .settings) {
+                    Text("⌘,").foregroundStyle(Palette.faint)
+                } action: { store.openSettings() }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+        }
+        .background {
+            Palette.sidebar
+            if Palette.newsprint { Newsprint().opacity(0.21) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searching = true }
+    }
+
+    /// Search, new task, and your tasks by area or priority.
+    @ViewBuilder private var tasks: some View {
+        @Bindable var store = store
             HStack(spacing: 2) {
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass")
@@ -47,6 +88,10 @@ struct Sidebar: View {
                     .accessibilityLabel("New area")
                 IconButton(symbol: "square.and.pencil", help: "New task (⌘N)") { store.sheet = .newWork }
                     .accessibilityLabel("New task")
+                    .contextMenu {
+                        Button("New Task…") { store.sheet = .newWork }
+                        Button("New Project…") { store.sheet = .newProject }
+                    }
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 6)
@@ -95,39 +140,6 @@ struct Sidebar: View {
                     EmptyNote(symbol: "magnifyingglass", title: "No matches", detail: "Nothing matches “\(store.search)”.")
                 }
             }
-
-            Rectangle().fill(Palette.border).frame(height: 1)
-            VStack(spacing: 1) {
-                UpdateFootRow()
-                if !store.use.isEveryday {
-                    FootRow(symbol: "rectangle.split.3x1", title: "Workshop", help: "The software workshop", active: store.mainPage == .board) {
-                        Text(store.needsYouCount == 0 ? "" : "Needs you \(store.needsYouCount)").foregroundStyle(NeedsKind.amber)
-                    } action: { store.openBoard() }
-                }
-                FootRow(symbol: "checkmark.circle", title: "Completed", help: "Completed tasks", active: store.mainPage == .completed) {
-                    Text("\(store.completedCount)").foregroundStyle(Palette.faint)
-                } action: { store.openCompleted() }
-                FootRow(symbol: WorkflowSymbol.name, title: "Workflows",
-                        help: "Workflows · \(store.workflowsOn) on", active: store.showWorkflows) {
-                    Text(store.workflowsOn == 0 ? "" : "\(store.workflowsOn) on").foregroundStyle(Palette.faint)
-                } action: { store.openWorkflows() }
-                MachinesButton()
-                FootRow(symbol: TeammateSymbol.name, title: "Review profiles",
-                        help: "Review profiles · simulations of how the people you work with review", active: store.showTeammates) {
-                    Text(store.teammates.isEmpty ? "" : "\(store.teammates.count)").foregroundStyle(Palette.faint)
-                } action: { store.openTeammates() }
-                FootRow(symbol: "gearshape", title: "Settings", help: "Settings (⌘,)", active: store.mainPage == .settings) {
-                    Text("⌘,").foregroundStyle(Palette.faint)
-                } action: { store.openSettings() }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
-        }
-        .background {
-            Palette.sidebar
-            if Palette.newsprint { Newsprint().opacity(0.21) }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searching = true }
     }
 
     private static let listEnd = "sidebar-end"
@@ -230,6 +242,7 @@ struct WorkMenu: View {
             pane.editingSummary = true
         }
         .disabled(work.isOffline)
+        RenameAgentButton(work: work)
         Button("Add Link…") {
             store.reveal(work.id)
             store.sheet = .addLink(work.id)

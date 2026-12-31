@@ -23,8 +23,6 @@ struct AreaList: View {
         let dragging = store.dragOverList
         VStack(spacing: 10) {
             GroupingSwitch(byPriority: $byPriority)
-            let shop = store.sidebarWorkshop(byPriority: byPriority)
-            if !shop.isEmpty { WorkshopSection(groups: shop, pageOpen: pageOpen) }
             if byPriority {
                 ForEach(store.priorityGroups) { g in
                     // Backlog shows only when it has works, or for a drop.
@@ -109,7 +107,7 @@ struct AreaBox: View {
     }
 
     private func header(_ area: Area?, color: Color, collapsed: Bool) -> some View {
-        let needs = collapsed ? ids.filter(store.waitingIDs.contains).count : 0
+        let needs = collapsed ? store.callingYou.filter { ids.contains($0.id) }.count : 0
         return HStack(spacing: 4) {
             Button {
                 if let area { store.setAreaCollapsed(area.id, !collapsed) } else { unsortedCollapsed.toggle() }
@@ -173,56 +171,6 @@ struct AreaBox: View {
     }
 }
 
-/// The tasks the workshop has picked up, apart from the ones you run
-/// yourself: a row per project or task, a project's subtasks in one line
-/// each under it.
-struct WorkshopSection: View {
-    @Environment(AppStore.self) private var store
-    @AppStorage("workshopSectionCollapsed") private var collapsed = false
-    let groups: [AreaGroup]
-    let pageOpen: Bool
-
-    var body: some View {
-        let all = groups.flatMap { [$0.id] + $0.ids }
-        let working = all.filter { store.work($0)?.isWorking == true }.count
-        VStack(alignment: .leading, spacing: 2) {
-            Button { collapsed.toggle() } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "hammer.fill").font(.ui(size: 11)).foregroundStyle(Shop.wood)
-                    Text("Workshop").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
-                    Text(working > 0 ? "\(working) working" : "\(all.count)")
-                        .font(.ui(size: 12)).foregroundStyle(Palette.muted)
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.down")
-                        .font(.ui(size: 10, weight: .semibold))
-                        .foregroundStyle(Palette.faint)
-                        .rotationEffect(.degrees(collapsed ? -90 : 0))
-                }
-                .padding(.horizontal, 8)
-                .frame(minHeight: 32)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Workshop, \(all.count) tasks")
-            .accessibilityHint(collapsed ? "Shows its tasks" : "Hides its tasks")
-            if !collapsed {
-                ForEach(groups) { g in
-                    let inWindow = store.isPoppedOut(g.id)
-                    SidebarRow(id: g.id, selected: !inWindow && g.id == store.selectedID && !pageOpen, inWindow: inWindow)
-                        .opacity(store.dragOverList && store.draggingWork == g.id ? 0.35 : 1)
-                        .onDrag { store.dragItem(work: g.id) }
-                    ForEach(g.ids, id: \.self) { SubtaskRow(id: $0, projectID: g.id, pageOpen: pageOpen) }
-                }
-            }
-        }
-        .padding(EdgeInsets(top: 4, leading: 4, bottom: 6, trailing: 4))
-        .background(Shop.wood.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Shop.wood.opacity(0.4)))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Workshop")
-    }
-}
-
 /// A project's subtask in one line: its stage's dot, key and title. It
 /// moves with its project, so it isn't dragged by itself.
 struct SubtaskRow: View {
@@ -236,13 +184,13 @@ struct SubtaskRow: View {
         if let w = store.work(id) {
             let name = TaskName(w.summary, key: store.workshopProjects.parent(of: id)?.subtask.key ?? "")
             let stage = store.boardStage(w)
-            let waits = store.needs(id) != nil
+            let waits = store.stopped(w) != nil
             let selected = id == store.selectedID && !pageOpen && !store.isPoppedOut(id)
             HStack(spacing: 7) {
                 Circle().fill(waits ? Palette.warning : stage.color).frame(width: 6, height: 6)
                     .opacity(stage == .queued && !waits ? 0.5 : 1)
                 if !name.key.isEmpty { Text(name.key).font(.ui(size: 11, design: .monospaced)).foregroundStyle(Palette.muted).fixedSize() }
-                Text(name.text).font(.ui(size: 12, weight: w.isWorking ? .semibold : .regular))
+                Text.agent(w.agentName, name.text).font(.ui(size: 12, weight: w.isWorking ? .semibold : .regular))
                     .foregroundStyle(stage == .queued ? Palette.muted : Palette.text2)
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -259,7 +207,7 @@ struct SubtaskRow: View {
                 if NSEvent.modifierFlags.contains(.command) { store.popOut(id) } else { store.select(id) }
             }
             .contextMenu { WorkMenu(work: w) }
-            .help("\(w.summary)\n\(waits ? "Needs you" : stage.title)")
+            .help("\(w.titleLine)\n\(waits ? "Needs you" : stage.title)")
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
             .accessibilityValue(waits ? "Needs you" : stage.title)

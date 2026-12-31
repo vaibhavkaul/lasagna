@@ -23,8 +23,8 @@ struct TaskPage: View {
     /// that needs you, else one at work, else the task's own.
     private var shown: Work {
         if let agent, let w = store.work(agent) { return w }
-        if store.stopped(work) != nil { return work }
-        return inside.first { store.stopped($0) != nil } ?? inside.first(where: \.isWorking) ?? work
+        if store.asked(work) != nil { return work }
+        return inside.first { store.asked($0) != nil } ?? inside.first(where: \.isWorking) ?? work
     }
     private var isProject: Bool { store.workshopProjects.of(work.id) != nil }
 
@@ -43,7 +43,7 @@ struct TaskPage: View {
                     if project != nil || !inside.isEmpty {
                         AgentTabs(project: project.flatMap { store.work($0.id) }, lead: work, inside: inside, shown: shown.id) { agent = $0; editing = nil }
                     }
-                    AgentChat(work: shown, margin: 16)
+                    WorkshopAgent(work: shown)
                         .id(shown.id)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipShape(RoundedRectangle(cornerRadius: Theme.r(10)))
@@ -51,6 +51,11 @@ struct TaskPage: View {
                         .task(id: shown.id) { await store.opened(shown.id) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                if store.main.artifactWorkID == shown.id {
+                    ArtifactPanel(work: shown)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.r(10)))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.r(10)).strokeBorder(Palette.border))
+                } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
                         if project == nil, stage == .testing || stage == .verified, let test = entry?.test, !test.isEmpty {
@@ -69,6 +74,7 @@ struct TaskPage: View {
                 }
                 .scrollIndicators(.automatic)
                 .frame(width: 330)
+                }
             }
         }
         .padding(.horizontal, 24).padding(.top, 16)
@@ -81,7 +87,7 @@ struct TaskPage: View {
         let name = TaskName(work.summary)
         return HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(name.text).font(.ui(size: 19, weight: .semibold)).foregroundStyle(Palette.text)
+                Text.agent(work.agentName, name.text, weight: .bold).font(.ui(size: 19, weight: .semibold)).foregroundStyle(Palette.text)
                     .lineLimit(2).textSelection(.enabled)
                 HStack(spacing: 7) {
                     StatusDot(color: stage.color, size: 8)
@@ -91,8 +97,8 @@ struct TaskPage: View {
             Spacer(minLength: 16)
             if isProject { Button("Open its room") { store.openRoom(work.id) }.buttonStyle(LasagnaButton()) }
             if stage == .testing, let project {
-                Button("Verify it in the app") { store.openRoom(project.id, .verify) }.buttonStyle(LasagnaButton(kind: .primary))
-                    .help("The project runs in one place with this in it")
+                Button("See how it's verified") { store.openRoom(project.id, .verify) }.buttonStyle(LasagnaButton())
+                    .help("It's tested with the rest of its phase, in one running app")
             } else if stage == .testing || stage == .verified {
                 Button("Looks good") { store.looksGood(work.id) }
                     .buttonStyle(LasagnaButton(kind: .primary))
@@ -368,11 +374,11 @@ private struct AgentTabs: View {
         let stage = store.boardStage(w)
         return Button { pick(w.id) } label: {
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.ui(size: 12.5, weight: on ? .semibold : .regular)).foregroundStyle(Palette.text)
+                Text.agent(w.agentName, title).font(.ui(size: 12.5, weight: on ? .semibold : .regular)).foregroundStyle(Palette.text)
                     .lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
                 HStack(spacing: 6) {
                     StatusDot(color: why != nil ? NeedsKind.amber : w.isWorking ? Palette.accent : stage.color, size: 7)
-                    Text(why ?? (w.isWorking ? "Working now" : stage == .testing || stage == .done ? stage.title : "Stopped"))
+                    Text(why ?? (w.isWorking ? "Working now" : store.asked(w) != nil ? "For you, later" : stage == .testing || stage == .done ? stage.title : "Stopped"))
                         .foregroundStyle(why != nil ? NeedsKind.amber : Palette.muted).lineLimit(1)
                     Spacer(minLength: 4)
                     if let pr = w.allPRs.first?.pr { Text(verbatim: "#\(pr.number)").monospacedDigit().foregroundStyle(Palette.muted) }
@@ -385,7 +391,8 @@ private struct AgentTabs: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(w.summary)
+        .help(w.titleLine)
+        .contextMenu { RenameAgentButton(work: w) }
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
@@ -399,9 +406,10 @@ struct NeedsCard: View {
 
     var body: some View {
         if let needs = store.needs(work.id) {
-            let plan = needs.kind == .plan
+            let plan = needs.kind == .plan, now = store.work(work.id).map { store.stopped($0) != nil } ?? true
+            let color = now ? NeedsKind.amber : Palette.muted
             VStack(alignment: .leading, spacing: 10) {
-                Text(plan ? "Needs you to agree" : "Needs you").font(.ui(size: 13, weight: .semibold)).foregroundStyle(NeedsKind.amber)
+                Text(now ? plan ? "Needs you to agree" : "Needs you" : needs.kind == .live ? "Before it goes live" : needs.kind == .setup ? "To verify it" : "It can wait").font(.ui(size: 13, weight: .semibold)).foregroundStyle(color)
                 ScrollView {
                     Markdown(MarkdownCache.content(needs.reason)).markdownTheme(.lasagna).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -420,7 +428,7 @@ struct NeedsCard: View {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Palette.card, in: RoundedRectangle(cornerRadius: Theme.r(10)))
-            .surface(NeedsKind.amber.opacity(0.1), radius: 10, stroke: NeedsKind.amber.opacity(0.5))
+            .surface(color.opacity(0.1), radius: 10, stroke: color.opacity(0.5))
         }
     }
 

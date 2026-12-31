@@ -33,16 +33,12 @@ func TestProjectTrial(t *testing.T) {
 		}
 		return false
 	}
-	p, err := c.AskTrial(project.ID, api.AskTrial{})
-	if err != nil || p.Trial.Asked == 0 || !told("project_try") {
-		t.Fatalf("asked: %+v %v", p.Trial, err)
-	}
 	req := api.SetTrial{
 		Apps: []api.TrialApp{{Name: "The app", URL: "http://127.0.0.1:5207/"}}, Includes: []string{"s1"},
 		Checks: []api.TrialCheck{{Key: "in", Title: "Sign in"}, {Key: "out", Title: "Sign out"}},
 	}
-	if p, err = c.SetTrial(project.ID, req); err != nil || p.Trial.Asked != 0 {
-		t.Fatalf("set: %+v %v", p.Trial, err)
+	if _, err := c.SetTrial(project.ID, req); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := c.CheckTrial(project.ID, "in", api.CheckTrial{Result: api.CheckWorks}); err != nil {
 		t.Fatal(err)
@@ -51,7 +47,7 @@ func TestProjectTrial(t *testing.T) {
 		t.Fatalf("its agent wasn't told: %v", err)
 	}
 	// With the fix in, what worked stays ticked and the rest is to try again.
-	p, err = c.SetTrial(project.ID, req)
+	p, err := c.SetTrial(project.ID, req)
 	if err != nil || p.Trial.Checks[0].Result != api.CheckWorks || p.Trial.Checks[1].Result != "" {
 		t.Fatalf("after the fix: %+v %v", p.Trial, err)
 	}
@@ -73,6 +69,7 @@ func TestRetireSubtasks(t *testing.T) {
 	if err := srv.Store.SetStage(project.ID, api.TaskPlanning, 1); err != nil {
 		t.Fatal(err)
 	}
+	approved(t, srv, project.ID)
 	for _, r := range []api.AddSubtask{
 		{Key: "old", Title: "Old", Brief: "b"}, {Key: "old2", Title: "Old 2", Brief: "b", DependsOn: []string{"old"}},
 		{Key: "new", Title: "New", Brief: "b"}, {Key: "after", Title: "After", Brief: "b", DependsOn: []string{"old2"}},
@@ -86,6 +83,14 @@ func TestRetireSubtasks(t *testing.T) {
 			t.Fatalf("took %+v", bad)
 		}
 	}
+	// Retiring a step ends its agent's session, not only its turn.
+	running, err := c.Create(api.CreateWork{Summary: "Old", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Store.SetSubtaskWork(project.ID, "old", running.ID); err != nil {
+		t.Fatal(err)
+	}
 	p, err := c.RetireSubtasks(project.ID, api.RetireSubtasks{Keys: []string{"old", "old2"}, By: "new", Why: "one PR per phase"})
 	if err != nil || len(p.Subtasks) != 2 || len(p.Retired) != 2 || p.Retired[0].RetiredBy != "new" {
 		t.Fatalf("retired: %+v %v", p, err)
@@ -96,7 +101,16 @@ func TestRetireSubtasks(t *testing.T) {
 	if w, err := c.Get(p.Retired[1].WorkID); err != nil || w.Status != api.StatusQueued {
 		t.Fatalf("the retired task: %s %v", w.Status, err)
 	}
+	eventually(t, "the retired agent to stop", func() bool {
+		w, err := c.Get(running.ID)
+		_, gone := srv.Tmux.Run("has-session", "-t", "="+running.Session)
+		return err == nil && w.Status == api.StatusEnded && gone != nil
+	})
 	if p, err = c.RetireSubtasks(project.ID, api.RetireSubtasks{Keys: []string{"old"}, Undo: true}); err != nil || len(p.Subtasks) != 3 || len(p.Retired) != 1 {
 		t.Fatalf("put back: %+v %v", p, err)
 	}
+	eventually(t, "the agent put back to run again", func() bool {
+		w, err := c.Get(running.ID)
+		return err == nil && w.Status != api.StatusEnded
+	})
 }

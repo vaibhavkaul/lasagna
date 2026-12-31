@@ -8,7 +8,7 @@ struct MenuBarLabel: View {
     let store: AppStore
 
     var body: some View {
-        let count = store.waitingIDs.count
+        let count = store.callingYou.count
         let approvals = store.waiting.reduce(0) { $0 + ($1.approvals?.count ?? 0) }
         if approvals > 0 {
             Label("\(approvals)", systemImage: "checkmark.shield.fill")
@@ -28,7 +28,7 @@ struct MenuBarContent: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        let waiting = store.waiting
+        let waiting = store.callingYou
         let approvals = store.pendingApprovals
         if !approvals.isEmpty {
             Text(approvals.count == 1 ? "1 approval waiting" : "\(approvals.count) approvals waiting")
@@ -48,7 +48,7 @@ struct MenuBarContent: View {
                 Button {
                     store.reveal(w.id)
                 } label: {
-                    Text("\(MenuBarContent.pill(w))  \(w.summary)")
+                    Text("\(MenuBarContent.pill(w))  \(w.titleLine)")
                 }
             }
         }
@@ -57,6 +57,10 @@ struct MenuBarContent: View {
         Button("New Task…") {
             store.bringForward()
             store.sheet = .newWork
+        }
+        Button("New Project…") {
+            store.bringForward()
+            store.sheet = .newProject
         }
         Button("Quick New Task…") { store.quickNewWork() }
         Button("Open on Phone…") {

@@ -162,6 +162,22 @@ func TestDeliveryWaitsForThePromptAfterStop(t *testing.T) {
 	}
 }
 
+// Claude saying it still waits at its prompt, after a turn that ended with a
+// question, doesn't hold up a message.
+func TestDeliveryAfterIdleNotice(t *testing.T) {
+	ds, w := newDLServer(t, api.StatusWorking)
+	for _, h := range []api.Hook{
+		{Work: w.ID, Event: "Stop", Payload: map[string]any{"last_assistant_message": "Which one?"}},
+		{Work: w.ID, Event: "Notification", Payload: map[string]any{"notification_type": "idle_prompt"}},
+	} {
+		if err := ds.Hook(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := ds.tell(w.ID, "The box is ready", api.DeliveryUnblocked)
+	waitFor(t, "delivered", func() bool { return ds.state(t, d.ID).State == api.DeliveryDelivered })
+}
+
 // A message no turn ever shows is typed three times, then fails with why;
 // Send again sends the same text as a new delivery for the same card.
 func TestDeliveryRetriesFailsAndSendsAgain(t *testing.T) {
@@ -204,7 +220,7 @@ func TestDeliveryWaitsOutAPopUp(t *testing.T) {
 	}
 	unknown := []string{"  Pick a colour scheme?", "  ❯ Dark", "    Light", "  ↑/↓ to navigate · esc to cancel"}
 	ds.set(func() { ds.screen = unknown })
-	d := ds.tell(w.ID, fromProject+"use the new token", api.DeliveryProject)
+	d := ds.tell(w.ID, fromLead(api.Project{})+"use the new token", api.DeliveryProject)
 	waitFor(t, "stuck", func() bool { got, _ := ds.Store.Get(w.ID); return got.StatusDetail == api.StuckDetail })
 	time.Sleep(3 * deliverPrompt)
 	if got := ds.state(t, d.ID); got.State != api.DeliverySending || len(ds.told()) != 0 {

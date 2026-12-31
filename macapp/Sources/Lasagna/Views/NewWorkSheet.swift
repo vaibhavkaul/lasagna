@@ -23,9 +23,11 @@ struct NewWorkSheet: View {
     @FocusState private var focused: Bool
     @State private var more = false
 
-    init(previewHelpers: Helpers? = nil, previewPlanMode: Bool? = nil, previewPair: String? = nil, previewNode: String? = nil) {
+    init(project: Bool = false, previewHelpers: Helpers? = nil, previewPlanMode: Bool? = nil, previewPair: String? = nil, previewNode: String? = nil) {
         self.previewNode = previewNode
-        _draft = State(initialValue: NewWorkDraft())
+        let draft = NewWorkDraft()
+        draft.project = project
+        _draft = State(initialValue: draft)
         self.previewHelpers = previewHelpers
         self.previewPlanMode = previewPlanMode
         self.previewPair = previewPair
@@ -41,11 +43,14 @@ struct NewWorkSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 LasagnaMark().accessibilityHidden(true)
-                Text("New task").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+                Text(draft.project ? "New project" : "New task").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
                     .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Chip(title: "Task", on: !draft.project) { draft.project = false; focused = true }
+                Chip(title: "Project", on: draft.project) { draft.project = true; draft.node = ""; focused = true }
             }
             TextField("Task description", text: $draft.summary,
-                      prompt: Text("Describe the task, or leave it blank.").foregroundStyle(Palette.faint),
+                      prompt: Text(draft.project ? "What do you want to get done? Say it in your words, or paste a doc, tickets or links." : "Describe the task, or leave it blank.").foregroundStyle(Palette.faint),
                       axis: .vertical)
                 .lineLimit(5...10)
                 .lasagnaField()
@@ -70,13 +75,17 @@ struct NewWorkSheet: View {
                     return true
                 }
             chips
-            if Self.picksMachine(store) { runOn }
+            if draft.project {
+                Text("You talk it through with the project's lead, who draws the whole plan. Nothing is built until you approve it.")
+                    .font(.ui(size: 12.5)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            if Self.picksMachine(store), !draft.project { runOn }
             WorkAgentPicker(draft: draft)
-            if store.cloudMachine(named: draft.node)?.isAsleep == true && draft.agentList == nil {
+            if store.cloudMachine(named: draft.node)?.isAsleep == true && draft.agentList == nil && !draft.project {
                 Text("This machine will use its default agent when it wakes.")
                     .font(Theme.meta).foregroundStyle(Palette.muted)
             }
-            if claudeOptions {
+            if claudeOptions && !draft.project {
                 if let h = draft.helpers ?? previewHelpers, h.tool("brigade")?.installed == true {
                     HelpersToggle(helpers: h, on: $draft.useHelpers)
                 }
@@ -85,7 +94,7 @@ struct NewWorkSheet: View {
                     PairPicker(login: $draft.pair)
                 }
             }
-            DisclosureGroup("More options", isExpanded: $more) {
+            if !draft.project { DisclosureGroup("More options", isExpanded: $more) {
                 VStack(alignment: .leading, spacing: 12) {
                     saveIn
                     if claudeOptions && draft.node.isEmpty && !store.buildBoxes.isEmpty {
@@ -100,7 +109,7 @@ struct NewWorkSheet: View {
                 .padding(.top, 8)
             }
             .font(.ui(size: 13))
-            .foregroundStyle(Palette.muted)
+            .foregroundStyle(Palette.muted) }
             if let error = draft.error { ErrorText(error) }
             HStack(spacing: 8) {
                 Spacer()
@@ -204,7 +213,7 @@ struct NewWorkSheet: View {
                 }
             }
         }
-        if !kinds.isEmpty {
+        if !kinds.isEmpty, !draft.project {
             FlowLayout(spacing: 6, lineSpacing: 6) {
                 ForEach(kinds, id: \.self) { k in
                     Chip(title: k.label, on: draft.summary.hasPrefix(k.prompt)) {
@@ -246,7 +255,7 @@ struct NewWorkSheet: View {
 
     private func create() {
         guard draft.canCreate else { return }
-        let node = draft.node
+        let node = draft.project ? "" : draft.node
         let waking = store.cloudMachine(named: node)?.isAsleep == true && !(store.nodes.first { $0.name == node }?.connected ?? true)
         if waking { store.wakingMachines.insert(node) }
         Task {
@@ -344,6 +353,38 @@ struct RenameLinkSheet: View {
         .frame(width: 440)
         .background(Palette.card)
         .onAppear { title = link?.title ?? "" }
+    }
+}
+
+/// Rename… on a project: its task's summary, which its room is called.
+struct RenameProjectSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let workID: String
+    @State private var name = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Rename project").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+            TextField("", text: $name, prompt: Text("Name").foregroundStyle(Palette.faint)).lasagnaField()
+            HStack(spacing: 8) {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(LasagnaButton())
+                    .keyboardShortcut(.cancelAction)
+                Button("Rename") {
+                    store.setSummary(workID, name)
+                    dismiss()
+                }
+                .buttonStyle(LasagnaButton(kind: .primary))
+                .keyboardShortcut(.defaultAction)
+                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(22)
+        .frame(width: 440)
+        .background(Palette.card)
+        .onAppear { name = store.work(workID)?.summary ?? "" }
     }
 }
 

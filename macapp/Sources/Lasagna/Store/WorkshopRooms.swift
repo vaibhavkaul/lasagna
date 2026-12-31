@@ -26,6 +26,10 @@ struct RoomPulse: Equatable {
     var stuck = 0
     /// Checks left in the running app.
     var toCheck = 0
+    /// What's ready for you whenever you want it: the phase you're at, or
+    /// something to set up for it. It needs nothing of you now.
+    var next: String?
+    var toReview = false
     var finished = false
 
     var wantsYou: Bool { planWaits || needs > 0 }
@@ -38,7 +42,8 @@ struct RoomPulse: Equatable {
         if stopped > 0 { out.append("\(stopped) stopped") }
         if stuck > 0 { out.append(stuck == 1 ? "1 PR can't merge" : "\(stuck) PRs can't merge") }
         if working > 0 { out.append("\(working) working") }
-        if toCheck > 0 { out.append("\(toCheck) to verify") }
+        if let next { out.append(next) }
+        else if toCheck > 0 { out.append("\(toCheck) to verify") }
         return out.isEmpty ? [finished ? "Finished" : "Nobody at work"] : out
     }
 }
@@ -47,12 +52,18 @@ struct RoomPulse: Equatable {
 enum BenchCue: Equatable {
     /// This Mac has no room for the tasks about to start.
     case full(waiting: Int, room: Int)
-    /// Heavy tasks build on this Mac because today's box budget is spent.
+    /// Tasks have no box to build on because today's box budget is spent.
     case budget(tasks: Int)
 }
 
-/// Where each PR of a plan goes on its drawing: a lane per repo, a column
-/// per step that has to come first.
+/// What of a plan you picked on its drawing.
+enum PlanPick: Equatable {
+    case step(String)
+    case phase(String)
+}
+
+/// Where each step of a plan goes on its drawing: a lane per repo, a column
+/// per step that has to come first, and each phase after the one before.
 struct PRPlan {
     struct Node: Identifiable {
         var subtask: Subtask
@@ -68,24 +79,52 @@ struct PRPlan {
         var id: String { repo }
     }
 
+    /// The columns a phase takes; no phase for what was there before them.
+    struct Span: Identifiable {
+        var phase: Phase?
+        /// Which phase it is, from 0; -1 for none.
+        var number: Int
+        var from: Int
+        var to: Int
+        var id: Int { number }
+    }
+
     var lanes: [Lane] = []
     var columns = 0
+    var spans: [Span] = []
+    /// The phase each step is drawn in, from 0; -1 for none.
+    var phaseOf: [String: Int] = [:]
 
-    init(_ subtasks: [Subtask], repo: (Subtask) -> String) {
+    init(_ subtasks: [Subtask], phases: [Phase] = [], repo: (Subtask) -> String) {
         let byKey = Dictionary(subtasks.map { ($0.key, $0) }) { a, _ in a }
         var next: [String: [String]] = [:]
         for t in subtasks {
             for d in t.dependsOn ?? [] where byKey[d] != nil { next[d, default: []].append(t.key) }
         }
-        // PRs come after what they depend on, so passes settle; the bound
-        // guards against a cycle.
-        var depth = Dictionary(uniqueKeysWithValues: byKey.keys.map { ($0, 0) })
-        for _ in subtasks {
-            for t in subtasks {
-                for d in t.dependsOn ?? [] { if let v = depth[d] { depth[t.key] = min(max(depth[t.key]!, v + 1), subtasks.count) } }
+        // A step in no phase goes with the last one it builds on.
+        let at = Dictionary(phases.enumerated().map { ($1.key, $0) }) { a, _ in a }
+        var group = byKey.mapValues { at[$0.phase ?? ""] ?? -1 }
+        for _ in phases {
+            for t in subtasks where at[t.phase ?? ""] == nil {
+                for d in t.dependsOn ?? [] { group[t.key] = max(group[t.key]!, group[d] ?? -1) }
             }
         }
-        columns = (depth.values.max() ?? -1) + 1
+        phaseOf = group
+        // Steps come after what they depend on, so passes settle; the bound
+        // guards against a cycle.
+        var depth: [String: Int] = [:]
+        for g in Set(group.values).sorted() {
+            let mine = subtasks.filter { group[$0.key] == g }
+            for t in mine { depth[t.key] = columns }
+            for _ in mine {
+                for t in mine {
+                    for d in t.dependsOn ?? [] { if let v = depth[d] { depth[t.key] = min(max(depth[t.key]!, v + 1), columns + mine.count) } }
+                }
+            }
+            let to = (mine.compactMap { depth[$0.key] }.max() ?? columns) + 1
+            if !phases.isEmpty { spans.append(Span(phase: g < 0 ? nil : phases[g], number: g, from: columns, to: to)) }
+            columns = to
+        }
         var order: [String] = []
         var inLane: [String: [Subtask]] = [:]
         for t in subtasks {
@@ -120,6 +159,11 @@ struct PRProgress: Equatable {
     var needsYou = false
     /// The PR can't merge as it is.
     var stuck = false
+    /// Its card says building, but its agent stopped short.
+    var stopped = false
+
+    /// Nobody is on it yet.
+    var quiet: Bool { step == .planned || step == .waiting }
 }
 
 extension AppStore {
@@ -131,7 +175,7 @@ extension AppStore {
             guard let p = workshopProjects.of(w.id) else { continue }
             let subs = (p.subtasks ?? []).filter { !$0.isLinked }.compactMap { $0.workId.flatMap(work) }
             // A subtask that split its own work up brings those tasks along.
-            let all = ([w] + subs + subs.flatMap { inside($0.id) }).reduce(into: [Work]()) { out, x in if !out.contains(where: { $0.id == x.id }) { out.append(x) } }
+            let all = ([w] + [p.verifier.flatMap(work)].compactMap { $0 } + subs + subs.flatMap { inside($0.id) }).reduce(into: [Work]()) { out, x in if !out.contains(where: { $0.id == x.id }) { out.append(x) } }
             rooms.append(ShopRoom(id: w.id, title: TaskName(w.summary).text, project: w, works: all))
             housed.formUnion(all.map(\.id))
         }
@@ -146,6 +190,65 @@ extension AppStore {
         return rooms
     }
 
+    /// The project a task is part of, and the step it's in.
+    func place(_ w: Work) -> (project: Project, step: Subtask?)? {
+        for p in (workshopProjects.projects ?? [:]).values {
+            if p.id == w.id || p.verifier == w.id { return (p, nil) }
+        }
+        var at: Work? = w
+        for _ in 0..<10 {
+            guard let here = at else { return nil }
+            if let (p, t) = workshopProjects.parent(of: here.id) { return (p, t) }
+            if let t = workshopProjects.of(here.id) { return (t, nil) }
+            at = here.parentId.flatMap(work)
+        }
+        return nil
+    }
+
+    /// The phase you're at: the first that isn't merged.
+    func phaseAt(_ p: Project) -> Phase? {
+        p.tested.first { ph in
+            if let s = p.state(ph.key) { return s != .live && s != .done }
+            let steps = p.steps(of: ph)
+            return !steps.allSatisfy { $0.finished == true }
+        }
+    }
+
+    /// Whether the work can't go forward until you answer what a task asked.
+    /// Anything a later phase wants can wait while there's something to do
+    /// before it, and so can what's only needed to check a phase or put it
+    /// live.
+    private func holdsUp(_ w: Work) -> Bool {
+        let kind = needs(w.id)?.kind
+        // An answer is being worked on, or its turn hasn't come.
+        if w.isWorking || boardStage(w) == .queued { return false }
+        guard let (p, step) = place(w) else { return true }
+        if p.verifier == w.id { return false }
+        if kind == .plan { return true }
+        if kind == .setup || kind == .live { return false }
+        let now = phaseAt(p)
+        if w.id != p.id {
+            if (p.phases?.count ?? 0) < 2 { return true }
+            let order = p.tested.map(\.key)
+            if let phase = step?.phase, let at = order.firstIndex(of: phase), at <= (order.firstIndex(of: now?.key ?? "") ?? order.count) { return true }
+            // Its agents are done with the phase you're at: what's left there
+            // is a PR's checks or conflict, not this answer.
+            if let now, p.steps(of: now).allSatisfy({ $0.isLinked || $0.ready == true || $0.finished == true }) { return false }
+        } else if !p.isApproved { return true }
+        // The lead, or a later phase: only when nothing else can go on.
+        let yours = now.flatMap { p.state($0.key) }.map { [.testing, .yours, .review].contains($0) } ?? false
+        let moving = (p.subtasks ?? []).compactMap { $0.workId.flatMap(work) }.contains { s in
+            s.isWorking || s.status == Status.starting || inside(s.id).contains { $0.isWorking || $0.status == Status.starting }
+        }
+        return !yours && !moving
+    }
+
+    /// What the agents of a phase asked for that can wait.
+    func asks(in phase: Phase, of p: Project) -> [Work] {
+        return p.steps(of: phase).filter { !$0.isLinked }.compactMap { $0.workId.flatMap(work) }.flatMap { [$0] + inside($0.id) }
+            .filter { needs($0.id) != nil && stopped($0) == nil && !$0.isWorking }
+    }
+
     func pulse(_ room: ShopRoom) -> RoomPulse {
         let project = workshopProjects.of(room.id)
         let subs = project?.subtasks ?? []
@@ -153,18 +256,38 @@ extension AppStore {
         p.planWaits = project != nil && planWaits(room.id)
         let held = room.works.filter { stopped($0) != nil && !(p.planWaits && $0.id == room.id) }
         p.needs = held.count
-        p.reason = held.lazy.compactMap { self.stages.of($0.id)?.reason }.first
+        p.reason = held.lazy.compactMap { w in
+            self.stages.of(w.id)?.reason.nonEmpty.map { (w.agentName.nonEmpty.map { $0 + ": " } ?? "") + $0 }
+                ?? w.statusDetail.nonEmpty.map { (w.agentName.nonEmpty ?? "Its agent") + " " + $0 }
+        }.first
         p.working = room.works.filter { $0.isWorking && stopped($0) == nil }.count
         // A project's lead rests while its tasks go on, and so does a task
         // while the agents inside it do.
         let own = project == nil ? room.works : subs.filter { !$0.isLinked }.compactMap { $0.workId.flatMap(work) }
         p.stopped = own.filter { w in
-            w.status == Status.idle && [.planning, .building].contains(boardStage(w)) && stopped(w) == nil
-                && !inside(w.id).contains { $0.isWorking || stopped($0) != nil }
+            w.status == Status.idle && [.planning, .building].contains(boardStage(w)) && asked(w) == nil
+                && !inside(w.id).contains { $0.isWorking || asked($0) != nil }
         }.count
         p.stuck = subs.filter { progress($0, in: subs).stuck }.count
-        p.toCheck = (project?.trial?.checks?.count ?? 0) - (project?.trial?.worked ?? 0)
-        p.finished = !subs.isEmpty && subs.allSatisfy(Projects.isReady)
+        p.toCheck = project?.yours ?? 0
+        if let project, project.isApproved, project.verifier.nonEmpty != nil {
+            let at = phaseAt(project) ?? project.tested.first { project.state($0.key) == .live }
+            if let at, let state = project.state(at.key) {
+                let name = (project.phases?.count ?? 0) > 1 ? "Phase \((project.phases ?? []).firstIndex(of: at)! + 1)" : "It"
+                p.toReview = state == .review
+                let setUp = asks(in: at, of: project).filter { needs($0.id)?.kind == .setup || state == .review || state == .live }.count
+                p.next = switch state {
+                case .testing: name + " is ready to verify"
+                case .yours: name + " is yours to check"
+                case .review: name + " is ready for your review"
+                case .live: name + " is merged, to check live"
+                default: nil
+                }
+                if setUp > 0 { p.next = (p.next.map { $0 + ", " } ?? name + " has ") + "\(setUp) to set up" }
+            }
+        }
+        let states = project?.verifier.nonEmpty == nil ? nil : project?.phaseStates
+        p.finished = states.map { !$0.isEmpty && $0.values.allSatisfy { $0 == PhaseState.done.rawValue } } ?? (!subs.isEmpty && subs.allSatisfy(Projects.isReady))
         return p
     }
 
@@ -176,28 +299,48 @@ extension AppStore {
 
     /// A plan you haven't answered yet.
     func planWaits(_ id: String) -> Bool {
-        needs(id)?.kind == .plan || (workshopProjects.of(id)?.subtasks ?? []).contains { $0.isProposed && !$0.isLinked }
+        (needs(id)?.kind == .plan || hasProposed(id)) && work(id)?.isWorking != true
     }
 
-    /// Finished since the running app was last put together, so not in it.
-    func notInTrial(_ p: Project) -> [Subtask] {
-        guard let t = p.trial, t.apps?.isEmpty == false else { return [] }
-        return (p.subtasks ?? []).filter { s in
-            guard !s.isLinked, t.includes?.contains(s.key) != true, let id = s.workId, s.stage == "testing" || s.stage == "done" else { return false }
-            return (stages.of(id)?.since ?? 0) > (t.updated ?? 0)
-        }
-    }
+    /// Steps you haven't approved.
+    func hasProposed(_ id: String) -> Bool { (workshopProjects.of(id)?.subtasks ?? []).contains { $0.isProposed && !$0.isLinked } }
 
-    /// The PRs in the running app that still wait for your word.
-    func toVerify(_ p: Project) -> [Subtask] {
-        (p.subtasks ?? []).filter { !$0.isLinked && p.trial?.includes?.contains($0.key) == true && $0.workId.flatMap(work).map(boardStage) == .testing }
-    }
-
-    /// Opens a room, a project's at the page that wants you.
+    /// Opens a room, a project's at its plan.
     func openRoom(_ id: String?, _ tab: RoomTab? = nil) {
         boardDetail = nil
+        closePlanPick()
+        planPhase = nil
+        (planSection, planShut) = (.phases, false)
+        main.closeArtifacts()
+        workshopTab = .board
         workshopRoom = id
-        roomTab = tab ?? (id.map(planWaits) == true ? .plan : .status)
+        roomTab = tab ?? .plan
+    }
+
+    /// The project a task is part of, if any: the one it leads or its parent.
+    func taskRoom(_ id: String) -> String? { workshopProjects.owner(of: id)?.id }
+
+    /// The room you're in; an open task counts as its project's, wherever
+    /// you opened it.
+    var shownRoom: String? { workshopTab == .board ? boardDetail.flatMap(taskRoom) ?? workshopRoom : nil }
+
+    /// From an open task back to its project, else to where you were.
+    func leaveTask() {
+        if let id = boardDetail, let room = taskRoom(id), room != workshopRoom { openRoom(room) } else { boardDetail = nil }
+    }
+
+    /// One of a project's pages, leaving the task or file that's open.
+    func showPage(_ tab: RoomTab, of room: String) {
+        if room != workshopRoom { openRoom(room) }
+        boardDetail = nil
+        if tab != roomTab { closePlanPick() }
+        main.closeArtifacts()
+        roomTab = tab
+    }
+
+    /// Who you talk to in a room: on the Verify page the verifier, else the lead.
+    func roomAgent(_ room: ShopRoom) -> Work? {
+        roomTab == .verify ? workshopProjects.of(room.id)?.verifier.flatMap(work) ?? room.project : room.project
     }
 
     /// The PR a subtask made, or the one it's linked to: the one still
@@ -212,12 +355,22 @@ extension AppStore {
         return own.first { $0.state == "OPEN" } ?? own.last
     }
 
+    /// The agent to talk to about a step: its task's, or for a PR that was
+    /// there before the plan one that's at work on it, else the one that
+    /// opened it.
+    func planAgent(_ t: Subtask) -> Work? {
+        if let w = t.workId.flatMap(work) { return w }
+        guard let url = t.pr.nonEmpty else { return nil }
+        let on = works.filter { $0.allPRs.contains { $0.pr.url == url } }.sorted { ($0.created ?? 0, $0.id) < ($1.created ?? 0, $1.id) }
+        return on.first(where: \.isWorking) ?? on.first
+    }
+
     /// The repo a planned PR is in: what the plan says, else where its
     /// work has turned out to be.
     func planRepo(_ t: Subtask) -> String {
         if let r = t.repo { return r }
         if let url = t.pr, let p = URL(string: url)?.pathComponents, p.count > 2 { return p[2] }
-        return t.workId.flatMap(work)?.repos?.first?.name ?? "Repo not picked yet"
+        return t.workId.flatMap(work)?.repos?.first?.name ?? "No repo"
     }
 
     /// A planned PR's title without its repo, which its lane says.
@@ -265,20 +418,46 @@ extension AppStore {
         return stage.title + (now.map { ", " + $0 } ?? "")
     }
 
-    /// Why a task's agent can't go on without you, in a few words.
-    func stopped(_ w: Work) -> String? {
+    /// Why a task needs you: what its agent asked for holds the work up.
+    func stopped(_ w: Work) -> String? { asked(w).flatMap { holdsUp(w) ? $0 : nil } }
+
+    /// That a task's agent asked you for something, whether or not it can
+    /// wait, in a few words.
+    func asked(_ w: Work) -> String? {
         if needs(w.id) != nil { return "Needs you" }
         guard w.status == Status.needsInput else { return nil }
-        return w.statusDetail == Status.stuck ? "Stuck on a pop-up" : "Needs you"
+        return switch w.statusDetail {
+        case Status.stuck: "Stuck on a pop-up"
+        case Status.signedOut: "Signed out"
+        default: "Needs you"
+        }
     }
 
+    /// Where a step is. Its PR is nobody's to review before its phase is
+    /// verified, so a finished step says where the phase is instead.
     func progress(_ t: Subtask, in subs: [Subtask]) -> PRProgress {
+        var p = ownProgress(t, in: subs)
+        if p.step == .ready, let state = phaseState(t) {
+            if state != .review || p.text == "Ready to verify" || p.text == "Done, not merged" { p.text = state.ofStep }
+        }
+        return p
+    }
+
+    /// The state of a step's phase, once its project has a verifier.
+    func phaseState(_ t: Subtask) -> PhaseState? {
+        guard let p = (workshopProjects.projects ?? [:]).values.first(where: { $0.verifier.nonEmpty != nil && $0.subtasks?.contains { $0.key == t.key && $0.title == t.title && $0.workId == t.workId } == true }) else { return nil }
+        return p.state(t.phase)
+    }
+
+    private func ownProgress(_ t: Subtask, in subs: [Subtask]) -> PRProgress {
         let pr = planPR(t)
         if pr?.state == "MERGED" { return PRProgress(step: .merged, text: "Merged") }
+        if t.finished == true { return PRProgress(step: .merged, text: "Done") }
         if t.isLinked { return linkedProgress(t, pr) }
         let open = (t.dependsOn ?? []).compactMap { k in subs.first { $0.key == k } }.filter { !Projects.isReady($0) }
+        let first = t.heldBy.nonEmpty.map { "After \($0)" } ?? (open.isEmpty ? nil : waits(t, on: open))
         if t.isProposed || t.workId == nil {
-            return PRProgress(step: .planned, text: open.isEmpty ? "Starts straight away" : waits(t, on: open))
+            return PRProgress(step: t.isProposed ? .planned : .waiting, text: first ?? "Starts straight away")
         }
         guard let id = t.workId, let w = work(id) else {
             return PRProgress(step: t.status == Status.completed ? .merged : .waiting, text: t.status == Status.completed ? "Completed" : "Not started")
@@ -287,8 +466,11 @@ extension AppStore {
         let inside = inside(id)
         let held = inside.filter { stopped($0) != nil }.count
         if held > 0 { return PRProgress(step: pr == nil ? .building : .open, text: "\(held) of \(inside.count) inside need you", needsYou: true) }
+        if asked(w) != nil, !w.isWorking, [.planning, .building, .verified].contains(boardStage(w)) {
+            return PRProgress(step: pr == nil ? .waiting : .open, text: "For you, later")
+        }
         switch waitReason(w) {
-        case .tasks?: return PRProgress(step: .waiting, text: waits(t, on: open))
+        case .tasks?, .phase?: return PRProgress(step: .waiting, text: first ?? "Not started")
         case .starting?: return PRProgress(step: .building, text: "Its agent is starting")
         case .box?: return PRProgress(step: .building, text: "Waits for a box")
         case .noBox?, nil: break
@@ -297,10 +479,39 @@ extension AppStore {
         if stage == .testing, let bad = trouble(pr) { return PRProgress(step: .open, text: bad, stuck: true) }
         if stage == .testing { return PRProgress(step: .ready, text: "Ready to verify") }
         if stage == .done { return PRProgress(step: .ready, text: pr?.wantsApproval == true ? "Needs approvals" : "Done, not merged") }
-        // Its card says building, but nobody is.
         let idle = w.status == Status.idle && !inside.contains(where: \.isWorking)
         return PRProgress(step: pr == nil ? .building : .open,
-                          text: idle ? (pr == nil ? "Agent stopped" : "PR open, agent stopped") : pr == nil ? stage.title : "PR open, " + stage.title.lowercased())
+                          text: idle ? (pr == nil ? "Agent stopped" : "PR open, agent stopped") : pr == nil ? stage.title : "PR open, " + stage.title.lowercased(), stopped: idle)
+    }
+
+    /// Where a phase has got to.
+    func progress(of phase: Phase, in p: Project) -> PRProgress {
+        let all = p.steps(of: phase).map { progress($0, in: p.subtasks ?? []) }
+        func count(_ on: (PRProgress) -> Bool) -> Int { all.filter(on).count }
+        let done = count { $0.step == .merged }, needs = count(\.needsYou), stuck = count { $0.stuck || $0.stopped }
+        let so = "\(done) of \(all.count) done"
+        if all.isEmpty { return PRProgress(step: .waiting, text: "No steps") }
+        let state = p.verifier.nonEmpty == nil ? nil : p.state(phase.key)
+        if done == all.count, let state, state == .live || state == .fixing { return PRProgress(step: .ready, text: state.title) }
+        if done == all.count { return PRProgress(step: .merged, text: "Done") }
+        if needs > 0 { return PRProgress(step: .building, text: needs == 1 ? "1 needs you" : "\(needs) need you", needsYou: true) }
+        if stuck > 0 { return PRProgress(step: .building, text: "\(stuck) stuck", stuck: true) }
+        if let state, state != .building, state != .done { return PRProgress(step: .ready, text: state.title) }
+        if all.allSatisfy({ $0.step == .merged || $0.step == .ready }) { return state == nil ? PRProgress(step: .ready, text: "Ready to verify") : PRProgress(step: .building, text: "Being built") }
+        if all.contains(where: { !$0.quiet && $0.step != .merged }) { return PRProgress(step: .building, text: done > 0 ? so : "Being built") }
+        if done > 0 { return PRProgress(step: .building, text: so) }
+        if all.allSatisfy({ $0.step == .planned }) { return PRProgress(step: .planned, text: "Proposed") }
+        return PRProgress(step: .waiting, text: p.steps(of: phase).lazy.compactMap { $0.heldBy.nonEmpty }.first.map { "After \($0)" } ?? "To come")
+    }
+
+    /// "Phase 1 of 3", the one you're at, or the last once all are live.
+    func phaseNow(_ p: Project) -> String? {
+        guard let phases = p.phases, phases.count > 1, let at = phaseIndex(p) else { return nil }
+        return "Phase \(at + 1) of \(phases.count)"
+    }
+    func phaseIndex(_ p: Project) -> Int? {
+        let now = phaseAt(p)?.key
+        return p.phases?.firstIndex { $0.key == now } ?? p.phases?.indices.last
     }
 
     /// What stops an open PR from merging, if anything.
@@ -313,13 +524,13 @@ extension AppStore {
     /// Where work that was under way before the plan has got to: its task's
     /// agent and its PR say, as for any other.
     private func linkedProgress(_ t: Subtask, _ pr: PR?) -> PRProgress {
-        let w = t.workId.flatMap(work) ?? works.first { $0.allPRs.contains { $0.pr.url == t.pr } }
-        if let w, needs(w.id) != nil || w.status == Status.needsInput { return PRProgress(step: .open, text: "Needs you", needsYou: true) }
+        let w = planAgent(t)
+        if let w, let why = stopped(w) { return PRProgress(step: .open, text: why, needsYou: true) }
         if let w, w.isWorking { return PRProgress(step: pr == nil ? .building : .open, text: pr == nil ? "Building" : "PR open, building") }
         guard let pr else {
             return t.status == Status.completed ? PRProgress(step: .ready, text: "Done") : PRProgress(step: .building, text: "No PR yet")
         }
-        if pr.state == "CLOSED" { return PRProgress(step: .planned, text: "PR closed") }
+        if pr.state == "CLOSED" { return PRProgress(step: .waiting, text: "PR closed") }
         if let bad = trouble(pr) { return PRProgress(step: .open, text: bad, stuck: true) }
         return pr.ci == "pending" ? PRProgress(step: .open, text: "PR open, verifying")
             : PRProgress(step: .ready, text: pr.wantsApproval ? "Needs approvals" : "Ready to verify")
@@ -336,7 +547,7 @@ extension AppStore {
     /// The proposed PRs that would start the moment you agree.
     func startsNow(_ subs: [Subtask]) -> [Subtask] {
         subs.filter { t in
-            t.isProposed && !t.isLinked && (t.dependsOn ?? []).allSatisfy { k in
+            t.isProposed && !t.isLinked && t.heldBy.nonEmpty == nil && (t.dependsOn ?? []).allSatisfy { k in
                 subs.first { $0.key == k }.map { Projects.isReady($0) || $0.isLinked } ?? true
             }
         }
@@ -347,7 +558,7 @@ extension AppStore {
     /// whenever more benches wouldn't make anything faster.
     var benchCue: BenchCue? {
         let short = workshopWorks.filter { w in
-            if case .noBox(let why)? = waitReason(w) { return why.contains("budget") }
+            if case .noBox(let why, _)? = waitReason(w) { return why.contains("budget") }
             return false
         }
         if !short.isEmpty { return .budget(tasks: short.count) }
@@ -362,5 +573,84 @@ extension AppStore {
             }
         }.count
         return next > room ? .full(waiting: next, room: room) : nil
+    }
+}
+
+/// A line of the workshop's sidebar: a step of a project, or a loose task.
+struct ShopTask: Identifiable {
+    var id: String
+    var title: String
+    var work: Work?
+    /// The step's key, for one of a project.
+    var step: String?
+    /// Its phase, from 0.
+    var phase: Int?
+    var progress: PRProgress
+}
+
+/// A room's tasks for the sidebar: the ones going on, and the rest to fold
+/// into counts.
+struct ShopTasks {
+    var live: [ShopTask] = []
+    var toVerify: [ShopTask] = []
+    var waiting: [ShopTask] = []
+    var done: [ShopTask] = []
+}
+
+extension AppStore {
+    /// The sidebar's projects: the ones that need you first, else in order.
+    var shopProjects: (open: [ShopRoom], finished: [ShopRoom], loose: [ShopRoom]) {
+        let rooms = workshopRooms
+        let projects = rooms.filter { $0.project != nil }.map { ($0, pulse($0)) }
+        let open = projects.filter { !$0.1.finished || $0.1.wantsYou }
+        return (open.filter(\.1.wantsYou).map(\.0) + open.filter { !$0.1.wantsYou }.map(\.0),
+                projects.filter { $0.1.finished && !$0.1.wantsYou }.map(\.0),
+                rooms.filter { $0.project == nil && !$0.works.isEmpty })
+    }
+
+    /// Tasks outside the workshop that wait for you.
+    var outsideNeedsYou: Int { waitingIDs.filter { stages.of($0) == nil }.count }
+
+    func shopTasks(_ room: ShopRoom) -> ShopTasks {
+        var all: [ShopTask]
+        if let p = workshopProjects.of(room.id) {
+            let subs = p.subtasks ?? []
+            let phases = PRPlan(subs, phases: p.phases ?? [], repo: planRepo).phaseOf
+            all = subs.map { t in
+                ShopTask(id: t.key, title: planTitle(t), work: planAgent(t), step: t.key, phase: phases[t.key].flatMap { $0 < 0 ? nil : $0 }, progress: progress(t, in: subs))
+            }
+        } else {
+            all = room.works.map { w in
+                let stage = boardStage(w), needs = stopped(w) != nil
+                let idle = w.status == Status.idle && !inside(w.id).contains(where: \.isWorking)
+                let step: PRProgress.Step = switch stage {
+                case .queued: .waiting
+                case .testing: .ready
+                case .done: .merged
+                default: .building
+                }
+                return ShopTask(id: w.id, title: TaskName(w.summary).text, work: w,
+                                progress: PRProgress(step: step, text: headline(w), needsYou: needs, stopped: !needs && step == .building && idle))
+            }
+        }
+        var out = ShopTasks()
+        func rank(_ p: PRProgress) -> Int { p.needsYou ? 0 : p.stuck || p.stopped ? 1 : 2 }
+        for t in all {
+            let p = t.progress
+            if rank(p) < 2 || p.step == .building || p.step == .open { out.live.append(t) }
+            else if p.step == .ready { out.toVerify.append(t) }
+            else if p.step == .merged { out.done.append(t) }
+            else { out.waiting.append(t) }
+        }
+        // Sorting keeps the plan's order within each kind.
+        out.live = (0...2).flatMap { r in out.live.filter { rank($0.progress) == r } }
+        return out
+    }
+
+    /// Opens a line of the sidebar: its agent's chat, or what will happen
+    /// in a step nobody is on yet.
+    func openShopTask(_ t: ShopTask, in room: ShopRoom) {
+        openRoom(room.id, .plan)
+        if let w = t.work, t.step == nil || !t.progress.quiet { boardDetail = w.id } else if let k = t.step { pickPlan(.step(k)) }
     }
 }

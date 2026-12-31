@@ -155,10 +155,9 @@ func (s *Server) refresh() {
 			s.publish("updated", w)
 		}
 	}
-	if len(changed) > 0 {
-		// A new PR may be what a waiting subtask can stack on.
-		go s.advanceProjects()
-	}
+	// A new PR may be what a waiting subtask can stack on, and an agent that
+	// stopped since what a phase waited for.
+	go s.advanceProjects()
 	// The workflows see each work as the poll left it.
 	if now, err := s.Store.List(); err == nil {
 		s.evalWorkflows(now)

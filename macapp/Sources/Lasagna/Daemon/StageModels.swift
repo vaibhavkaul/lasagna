@@ -65,12 +65,18 @@ enum SetupState: String {
 struct TaskDecision: Codable, Hashable {
     var decision: String
     var why: String?
+    /// What was passed over.
+    var over: String?
+    /// The key of the phase a project's lead decided it for.
+    var phase: String?
 }
 
 /// What subtasks' build boxes may cost a day, and have cost today.
 struct BoxBudget: Codable, Equatable {
     var perDay: Double
     var spent: Double
+    /// Every task builds on a box of its own, never on this Mac.
+    var everyTask: Bool?
 }
 
 /// Every task that has a stage, by work id.
@@ -118,7 +124,7 @@ enum BoardStage: String, CaseIterable, Identifiable, Codable {
 /// Why a task stopped for you, in the order the Needs you panel groups
 /// them.
 enum NeedsKind: String, CaseIterable, Identifiable {
-    case setup, plan, blocked
+    case setup, plan, blocked, live
 
     var id: String { rawValue }
     var title: String {
@@ -126,6 +132,7 @@ enum NeedsKind: String, CaseIterable, Identifiable {
         case .setup: "Set up once"
         case .plan: "Plans you chose to review"
         case .blocked: "Blocked"
+        case .live: "Before it goes live"
         }
     }
     var menuTitle: String {
@@ -133,6 +140,7 @@ enum NeedsKind: String, CaseIterable, Identifiable {
         case .setup: "Needs a setup…"
         case .plan: "Plan to review…"
         case .blocked: "Blocked…"
+        case .live: "Before it goes live…"
         }
     }
     var prompt: String {
@@ -140,6 +148,7 @@ enum NeedsKind: String, CaseIterable, Identifiable {
         case .setup: "What setup would let it be checked? (a phone, test data, a login)"
         case .plan: "What should the plan review look at?"
         case .blocked: "What is it blocked on?"
+        case .live: "What has to be there before it goes live?"
         }
     }
 
@@ -157,20 +166,34 @@ struct SetNeedsRequest: Encodable {
     var note = ""
 }
 
-/// The workshop's tabs.
-/// A project room's pages: the work going on, the running app to try, and
-/// the plan.
+/// A project room's pages: the plan with the work going on in it, and the
+/// running app to try.
 enum RoomTab: String, CaseIterable, Identifiable {
-    case status, verify, plan
+    case plan, verify
 
     var id: String { rawValue }
+    var symbol: String {
+        switch self {
+        case .plan: "rectangle.3.group"
+        case .verify: "checkmark.circle"
+        }
+    }
 }
 
+/// The workshop's own pages, listed above its projects in the sidebar.
 enum WorkshopTab: String, CaseIterable, Identifiable {
     case board, setup, capacity, cost
 
     var id: String { rawValue }
-    var title: String { self == .board ? "Floor" : rawValue.capitalized }
+    var title: String { self == .board ? "All projects" : rawValue.capitalized }
+    var symbol: String {
+        switch self {
+        case .board: "square.grid.2x2"
+        case .setup: "slider.horizontal.3"
+        case .capacity: "display"
+        case .cost: "dollarsign"
+        }
+    }
 }
 
 /// Tokens of one or more model calls.
@@ -287,6 +310,8 @@ struct Intakes: Codable, Hashable {
 struct Subtask: Codable, Hashable, Identifiable {
     var key: String
     var title: String
+    /// Its name on the drawing.
+    var short: String?
     var workId: String?
     var linked: Bool?
     var pr: String?
@@ -298,6 +323,17 @@ struct Subtask: Codable, Hashable, Identifiable {
     var boxId: String?
     /// A PR in a plan you haven't agreed: no agent yet.
     var proposed: Bool?
+    /// The phase it's in, by key.
+    var phase: String?
+    /// What will happen in it, how it's checked, and what could go wrong
+    /// and how it's undone, in words for you.
+    var what: String?
+    var check: String?
+    var risk: String?
+    /// Merged, or done with no PR open.
+    var finished: Bool?
+    /// The phase that has to finish first, as "phase 1".
+    var heldBy: String?
     /// Why it comes after the ones it depends on.
     var why: String?
     /// What its agent will start from, while it's proposed.
@@ -324,14 +360,102 @@ struct Subtask: Codable, Hashable, Identifiable {
 struct Project: Codable, Hashable {
     var id: String
     var plan: String?
+    /// What it is and what it leaves out, in a sentence or two.
+    var summary: String?
+    var outOfScope: String?
     var updated: Int64?
     /// The joined machine its PRs are built on; nil is this Mac.
     var machine: String?
     var subtasks: [Subtask]?
+    var phases: [Phase]?
+    /// Priority.safety, .speed or nil: whether a phase waits for the one
+    /// before it.
+    var priority: String?
+    /// When you approved the plan, and its version, which goes up with
+    /// every change.
+    var approved: Int64?
+    var rev: Int64?
+    /// What its agent changed since you approved it.
+    var changes: [PlanChange]?
     /// What it has built so far, running for you to use.
     var trial: Trial?
+    /// The task whose agent tests each phase; no step of the plan.
+    var verifier: String?
+    /// Where each phase is on its way to live, by key; "" when the plan has
+    /// no phases.
+    var phaseStates: [String: String]?
     /// The ones taken off the plan. Their agents are stopped.
     var retired: [Subtask]?
+
+    static let safety = "safety", speed = "speed"
+
+    var isApproved: Bool { (approved ?? 0) > 0 }
+    func steps(of phase: Phase) -> [Subtask] { (subtasks ?? []).filter { lane(of: $0) == phase.key } }
+    func state(_ phase: String?) -> PhaseState? { phaseStates?[phases?.isEmpty == false ? phase ?? "" : ""].flatMap(PhaseState.init) }
+    /// The phases with steps in them; a plan without any is one.
+    var tested: [Phase] {
+        guard let phases, !phases.isEmpty else { return [Phase(key: "", title: "The whole project")] }
+        return phases.filter { !steps(of: $0).isEmpty }
+    }
+    func checks(of phase: Phase) -> [Trial.Check] { (trial?.checks ?? []).filter { ($0.phase ?? "") == phase.key } }
+    /// Checks that wait for you: the verifier's done, in a phase it says works.
+    var yours: Int {
+        guard phaseStates != nil, verifier.nonEmpty != nil else { return (trial?.checks?.count ?? 0) - (trial?.worked ?? 0) }
+        return tested.filter { state($0.key) == .yours }.flatMap(checks).filter { $0.result != Trial.Check.works }.count
+    }
+}
+
+/// Where a phase is: built, tested by the verifier, gone through by you,
+/// its code reviewed and merged, and seen working live.
+enum PhaseState: String {
+    case building, next, testing, fixing, yours, review, live, done
+
+    /// What its steps say once their own work is finished.
+    var ofStep: String {
+        switch self {
+        case .building: "Built, its phase isn't yet"
+        case .next: "Built"
+        case .testing: "Ready to verify"
+        case .fixing: "Something's being fixed"
+        case .yours: "Yours to check"
+        case .review: "Ready for your review"
+        case .live, .done: "Done"
+        }
+    }
+    var title: String {
+        switch self {
+        case .building: "Being built"
+        case .next: "Built"
+        case .testing: "Ready to verify"
+        case .fixing: "Something's being fixed"
+        case .yours: "Yours to check"
+        case .review: "Ready for your review"
+        case .live: "Merged"
+        case .done: "Done"
+        }
+    }
+}
+
+/// What goes live together.
+struct Phase: Codable, Hashable, Identifiable {
+    var key: String
+    var title: String
+    var goal: String?
+    /// What has to be true before the next one.
+    var doneWhen: String?
+    /// That as short lines, one thing each.
+    var done: [String]?
+
+    var id: String { key }
+}
+
+struct PlanChange: Codable, Hashable {
+    var at: Int64
+    var what: String
+    var why: String?
+    var title: String?
+    /// The keys of the phases it changed.
+    var phases: [String]?
 }
 
 /// A project running in one place, its ready PRs combined, and what to
@@ -343,8 +467,50 @@ struct Trial: Codable, Hashable {
     var leftOut: String?
     var checks: [Check]?
     var updated: Int64?
-    /// When you last asked for it, until it's there.
-    var asked: Int64?
+    var phases: [PhaseTest]?
+
+    /// How testing a phase has gone.
+    struct PhaseTest: Codable, Hashable {
+        var key: String
+        var note: String?
+        var liveNote: String?
+        /// When it was last tested, and its PRs' commits then, by address.
+        var tested: Int64?
+        var heads: [String: String]?
+        /// Every time it was tested, oldest first.
+        var runs: [Run]?
+        var retest: Retest?
+    }
+
+    /// Where Lasagna is with having a phase tested again by itself: what it
+    /// asked you, while that waits for you.
+    struct Retest: Codable, Hashable {
+        var held: String?
+    }
+
+    /// One time a phase was tested. It never changes afterwards.
+    struct Run: Codable, Hashable, Identifiable {
+        var n: Int
+        var at: Int64
+        var commits: [String: String]?
+        var note: String?
+        var checks: [RunCheck]
+
+        var id: Int { n }
+    }
+
+    /// How one check went in a run, worded as it was then.
+    struct RunCheck: Codable, Hashable {
+        var key: String
+        var title: String
+        var result: String
+        var saw: String?
+        var proof: [String]?
+        /// The run this comes from, when this one didn't test it.
+        var from: Int?
+        var user: String?
+        var userNote: String?
+    }
 
     struct App: Codable, Hashable {
         var name: String
@@ -354,9 +520,14 @@ struct Trial: Codable, Hashable {
 
     /// One thing to do in the app, and what to see.
     struct Check: Codable, Hashable, Identifiable {
-        static let works = "works", wrong = "wrong"
+        static let works = "works", wrong = "wrong", notTested = "not_tested"
         var key: String
+        var phase: String?
         var title: String
+        /// How it went for the verifier, what it saw and its pictures.
+        var tested: String?
+        var saw: String?
+        var proof: [String]?
         var how: String?
         var expect: String?
         var result: String?
@@ -365,7 +536,6 @@ struct Trial: Codable, Hashable {
         var id: String { key }
     }
 
-    var isAsked: Bool { (asked ?? 0) > 0 }
     var worked: Int { (checks ?? []).filter { $0.result == Check.works }.count }
 }
 
@@ -399,6 +569,12 @@ struct Projects: Codable, Hashable {
                 if out.places == nil { out.places = [:] }
                 out.places?[id] = place
             }
+            if let v = p.verifier.nonEmpty {
+                var place = areas.place(v)
+                place.area = areas.place(p.id).area
+                if out.places == nil { out.places = [:] }
+                out.places?[v] = place
+            }
         }
         return out
     }
@@ -411,7 +587,7 @@ struct Projects: Codable, Hashable {
         var under: [String: [String]] = [:]
         var moved = Set<String>()
         for (pid, p) in projects where here.contains(pid) {
-            let subs = (p.subtasks ?? []).compactMap { $0.isLinked ? nil : $0.workId }.filter { here.contains($0) }
+            let subs = ([p.verifier].compactMap { $0 } + (p.subtasks ?? []).compactMap { $0.isLinked ? nil : $0.workId }).filter { here.contains($0) }
             under[pid] = subs
             moved.formUnion(subs)
         }
@@ -428,7 +604,7 @@ struct Projects: Codable, Hashable {
     /// ready for testing, done, completed or merged.
     static func isReady(_ t: Subtask) -> Bool {
         if t.isProposed { return false }
-        return t.ready == true || t.isLinked || t.stage == "testing" || t.stage == "done" || t.status == "completed"
+        return t.ready == true || t.finished == true || t.isLinked || t.stage == "testing" || t.stage == "done" || t.status == "completed"
     }
 
     /// The keys of the subtasks a task still waits on; empty when it

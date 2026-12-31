@@ -172,6 +172,7 @@ var columns = []struct{ table, name, decl string }{
 	{"work_prs", "base", "TEXT NOT NULL DEFAULT ''"},
 	{"work_prs", "head", "TEXT NOT NULL DEFAULT ''"},
 	{"work_prs", "conflict", "INTEGER NOT NULL DEFAULT 0"},
+	{"work_prs", "commit_sha", "TEXT NOT NULL DEFAULT ''"},
 	// A Before rule's round: the takes it held a PR or commit for.
 	{"workflow_runs", "before", "TEXT NOT NULL DEFAULT ''"},
 	// A plan rule's round: the takes on a plan, with it.
@@ -258,7 +259,7 @@ func (s *Store) migrate() error {
 	if _, err := db.Exec(intakesSchema); err != nil {
 		return fmt.Errorf("creating the intakes table: %w", err)
 	}
-	if _, err := db.Exec(projectsSchema); err != nil {
+	if _, err := db.Exec(projectsSchema + namesSchema); err != nil {
 		return fmt.Errorf("creating the project tables: %w", err)
 	}
 	for _, c := range []struct{ name, decl string }{
@@ -274,6 +275,27 @@ func (s *Store) migrate() error {
 	}
 	if err := addColumn(db, "project_plans", "trial", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return fmt.Errorf("adding a project's trial: %w", err)
+	}
+	for _, c := range []struct{ table, name, decl string }{
+		{"project_plans", "phases", "TEXT NOT NULL DEFAULT ''"}, {"project_plans", "priority", "TEXT NOT NULL DEFAULT ''"},
+		{"project_plans", "approved", "INTEGER NOT NULL DEFAULT 0"}, {"project_plans", "rev", "INTEGER NOT NULL DEFAULT 0"},
+		{"project_plans", "changes", "TEXT NOT NULL DEFAULT ''"},
+		{"project_plans", "verifier", "TEXT NOT NULL DEFAULT ''"},
+		{"project_plans", "summary", "TEXT NOT NULL DEFAULT ''"}, {"project_plans", "out_of_scope", "TEXT NOT NULL DEFAULT ''"},
+		{"project_subtasks", "short", "TEXT NOT NULL DEFAULT ''"},
+		{"works", "verifies", "INTEGER NOT NULL DEFAULT 0"},
+		{"project_subtasks", "phase", "TEXT NOT NULL DEFAULT ''"}, {"project_subtasks", "what", "TEXT NOT NULL DEFAULT ''"},
+		{"project_subtasks", "check_", "TEXT NOT NULL DEFAULT ''"}, {"project_subtasks", "risk", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := addColumn(db, c.table, c.name, c.decl); err != nil {
+			return fmt.Errorf("adding phases: %w", err)
+		}
+	}
+	// Plans from before approval was kept: one whose tasks were made was
+	// agreed to.
+	if _, err := db.Exec(`UPDATE project_plans SET approved = MAX(updated, 1) WHERE approved = 0 AND EXISTS
+		(SELECT 1 FROM project_subtasks t WHERE t.project_id = project_plans.work_id AND t.proposed = 0 AND t.linked = 0 AND t.work_id != '')`); err != nil {
+		return fmt.Errorf("marking approved plans: %w", err)
 	}
 	if err := addColumn(db, "project_subtasks", "move_to", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return fmt.Errorf("adding a subtask's move: %w", err)
@@ -522,8 +544,8 @@ func (s *Store) UnhidePR(id, url string) error {
 // every work that links it, and returns the ids of the works that changed.
 func (s *Store) UpdateLinkedPR(p api.PR) ([]string, error) {
 	rows, err := s.db.Query(`SELECT work_id FROM work_prs WHERE url = ? AND
-		(title != ? OR state != ? OR draft != ? OR ci != ? OR review != ? OR comments != ? OR failing != ? OR base != ? OR head != ? OR conflict != ?)`,
-		p.URL, p.Title, p.State, p.Draft, p.CI, p.Review, p.Comments, strings.Join(p.Failing, "\n"), p.Base, p.Head, p.Conflict)
+		(title != ? OR state != ? OR draft != ? OR ci != ? OR review != ? OR comments != ? OR failing != ? OR base != ? OR head != ? OR conflict != ? OR commit_sha != ?)`,
+		p.URL, p.Title, p.State, p.Draft, p.CI, p.Review, p.Comments, strings.Join(p.Failing, "\n"), p.Base, p.Head, p.Conflict, p.Commit)
 	if err != nil {
 		return nil, err
 	}
@@ -540,8 +562,8 @@ func (s *Store) UpdateLinkedPR(p api.PR) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	_, err = s.db.Exec(`UPDATE work_prs SET title = ?, state = ?, draft = ?, ci = ?, review = ?, comments = ?, failing = ?, base = ?, head = ?, conflict = ? WHERE url = ?`,
-		p.Title, p.State, p.Draft, p.CI, p.Review, p.Comments, strings.Join(p.Failing, "\n"), p.Base, p.Head, p.Conflict, p.URL)
+	_, err = s.db.Exec(`UPDATE work_prs SET title = ?, state = ?, draft = ?, ci = ?, review = ?, comments = ?, failing = ?, base = ?, head = ?, conflict = ?, commit_sha = ? WHERE url = ?`,
+		p.Title, p.State, p.Draft, p.CI, p.Review, p.Comments, strings.Join(p.Failing, "\n"), p.Base, p.Head, p.Conflict, p.Commit, p.URL)
 	return ids, err
 }
 
@@ -649,14 +671,14 @@ func (s *Store) fill(w *api.Work) error {
 	if err != nil {
 		return err
 	}
-	prs, err := s.db.Query(`SELECT url, repo, number, title, state, draft, ci, review, comments, failing, base, head, conflict FROM work_prs WHERE work_id = ? ORDER BY seq`, w.ID)
+	prs, err := s.db.Query(`SELECT url, repo, number, title, state, draft, ci, review, comments, failing, base, head, conflict, commit_sha FROM work_prs WHERE work_id = ? ORDER BY seq`, w.ID)
 	if err != nil {
 		return err
 	}
 	for prs.Next() {
 		var p api.PR
 		var failing string
-		if err := prs.Scan(&p.URL, &p.Repo, &p.Number, &p.Title, &p.State, &p.Draft, &p.CI, &p.Review, &p.Comments, &failing, &p.Base, &p.Head, &p.Conflict); err != nil {
+		if err := prs.Scan(&p.URL, &p.Repo, &p.Number, &p.Title, &p.State, &p.Draft, &p.CI, &p.Review, &p.Comments, &failing, &p.Base, &p.Head, &p.Conflict, &p.Commit); err != nil {
 			prs.Close()
 			return err
 		}
@@ -736,7 +758,9 @@ func (s *Store) fill(w *api.Work) error {
 	var b api.BuildBox
 	err = s.db.QueryRow(`SELECT provider, box_id, box_name, fallback, docker FROM work_build_box WHERE work_id = ?`, w.ID).
 		Scan(&b.Provider, &b.ID, &b.Name, &b.Fallback, &b.Docker)
-	if err == nil {
+	if err == nil && b.ID == "" {
+		w.BuildsHere = true
+	} else if err == nil {
 		w.BuildBox = &b
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -751,11 +775,20 @@ func (s *Store) SetBuildBox(id string, b *api.BuildBox) error {
 		return err
 	}
 	if b == nil || b.ID == "" {
-		return s.exec(`DELETE FROM work_build_box WHERE work_id = ?`, id)
+		// None to delete is fine.
+		_, err := s.db.Exec(`DELETE FROM work_build_box WHERE work_id = ?`, id)
+		return err
 	}
 	return s.exec(`INSERT INTO work_build_box (work_id, provider, box_id, box_name, fallback, docker) VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(work_id) DO UPDATE SET provider = excluded.provider, box_id = excluded.box_id, box_name = excluded.box_name, fallback = excluded.fallback, docker = excluded.docker`,
 		id, b.Provider, b.ID, b.Name, b.Fallback, b.Docker)
+}
+
+// SetBuildsHere keeps the user's pick of this Mac for a work's heavy
+// commands: a build box row without a box.
+func (s *Store) SetBuildsHere(id string) error {
+	return s.exec(`INSERT INTO work_build_box (work_id, provider, box_id) VALUES (?, '', '')
+		ON CONFLICT(work_id) DO UPDATE SET provider = '', box_id = '', box_name = '', fallback = '', docker = 0`, id)
 }
 
 // BuildBoxWorks lists the works building on a box.

@@ -17,3 +17,9 @@ func (s *Server) UseProjectBox(f func(ctx context.Context, req api.NewMachine) (
 
 // AdvanceProjects is advanceProjects, for tests that don't wait on it.
 func (s *Server) AdvanceProjects() { s.advanceProjects() }
+
+// SweepOwnBoxes is sweepOwnBoxes, for tests that don't wait on it.
+func (s *Server) SweepOwnBoxes() { s.sweepOwnBoxes() }
+
+// FirstPrompt is firstPrompt, what a work's agent is started with, for tests.
+func (s *Server) FirstPrompt(w api.Work) string { return s.firstPrompt(w) }

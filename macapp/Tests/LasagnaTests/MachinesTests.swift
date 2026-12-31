@@ -134,16 +134,21 @@ final class MachinesTests: XCTestCase {
         XCTAssertTrue(nodes[0].canUpdate && nodes[0].isUpdating)
         XCTAssertFalse(nodes[1].canUpdate)
         let cmds = try JSON.decoder.decode(BoxCommands.self, from: Data("""
-        {"defaults":[{"name":"npm","subcommands":["install","test"],"on":true},{"name":"make","on":false}],"extra":["just"],"mac_only":["git"]}
+        {"defaults":[{"name":"npm","subcommands":["install","test"],"on":true},{"name":"make","on":false}],"extra":["just"],"mac_only":["git"],"every_task":true}
         """.utf8))
         XCTAssertEqual(BoxCommandsPanel.off(cmds), ["make"])
         XCTAssertEqual(BoxCommandsPanel.uses(cmds.defaults[1]), "every use")
+        XCTAssertEqual(cmds.everyTask, true)
 
         var w = SampleData.works[0]
         w.node = nil
         w.status = Status.working
         let machines = [Machine(name: "laptop", this: true, online: true), Machine(name: "mini", kind: "lasagna", online: true),
                         Machine(name: "gone", online: false), SampleData.deleting]
+        XCTAssertTrue(w.buildsOnMac(every: false))
+        XCTAssertFalse(w.buildsOnMac(every: true))
+        w.buildsHere = true
+        XCTAssertTrue(w.buildsOnMac(every: true))
         XCTAssertEqual(WorkMove.targets(w, machines: machines), ["mini"])
         XCTAssertFalse(WorkMove.canMove(w))
         w.status = Status.idle

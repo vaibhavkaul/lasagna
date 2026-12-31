@@ -17,46 +17,118 @@ struct Sheet<C: View>: View {
 
 /// The plan's colours on blueprint paper.
 extension PRProgress {
-    static let mergedInk = Color(hex: 0xC3A6FF)
-    static let openInk = Color(hex: 0x6FD08C)
+    /// Finished is solid green, on its way there a lighter one.
+    static let doneInk = Color(hex: 0x4CC46F)
+    static let openInk = Color(hex: 0x9BE3AF)
+    static let quietInk = Color(hex: 0xAAB2BD)
     static let buildInk = Color(hex: 0x8DB8FF)
     static let stuckInk = Color(hex: 0xFF8A80)
 
     var color: Color {
         if needsYou { return NeedsKind.amber }
-        if stuck { return Self.stuckInk }
+        if stuck || stopped { return Self.stuckInk }
         return switch step {
-        case .planned, .waiting: Shop.inkMuted
+        case .planned, .waiting: Self.quietInk
         case .building: Self.buildInk
         case .open, .ready: Self.openInk
-        case .merged: Self.mergedInk
+        case .merged: Self.doneInk
         }
     }
 
     var fill: Color {
-        if stuck { return Self.stuckInk.opacity(0.12) }
+        if needsYou { return NeedsKind.amber.opacity(0.24) }
+        if stuck || stopped { return Self.stuckInk.opacity(0.2) }
         return switch step {
         case .planned, .waiting: Shop.paper
         case .building: Self.buildInk.opacity(0.14)
-        case .open, .ready: Self.openInk.opacity(0.16)
-        case .merged: Self.mergedInk.opacity(0.26)
+        case .open, .ready: Self.openInk.opacity(0.13)
+        case .merged: Self.doneInk.opacity(0.42)
         }
     }
 
     var symbol: String {
         switch step {
-        case .planned, .waiting: "circle.dashed"
+        case .planned: "circle.dashed"
+        case .waiting: "circle"
         case .building: "hammer.fill"
         case .open, .ready: "arrow.triangle.pull"
         case .merged: "checkmark.circle.fill"
         }
     }
 
-    var dashed: Bool { step == .planned || step == .waiting }
+    /// Not approved yet.
+    var dashed: Bool { step == .planned }
 }
 
-/// How far the plan is: a bar with a piece per PR, filling in as they open
-/// and merge.
+/// Each phase's own colour, apart from the ones that say how a step is
+/// doing. Its number is always beside it.
+enum PhaseInk {
+    private static let all = [0xB197FC, 0x3BC9DB, 0xF783AC, 0xC0EB75, 0xE8B98A, 0xE599F7].map { Color(hex: $0) }
+    /// Darker, for the light page.
+    private static let onPage = zip([0x7048E8, 0x0C8599, 0xC2255C, 0x5C940D, 0x9C5B1D, 0x9C36B5], [0xB197FC, 0x3BC9DB, 0xF783AC, 0xC0EB75, 0xE8B98A, 0xE599F7])
+        .map { Color(light: NSColor(hex: $0), dark: NSColor(hex: $1)) }
+
+    static func of(_ n: Int?) -> Color? { n.flatMap { $0 < 0 ? nil : all[$0 % all.count] } }
+    static func page(_ n: Int?) -> Color? { n.flatMap { $0 < 0 ? nil : onPage[$0 % onPage.count] } }
+}
+
+/// Picks the phase the drawing shows, each in its colour.
+struct PhaseFilter: View {
+    @Environment(AppStore.self) private var store
+    let project: Project
+
+    var body: some View {
+        let subs = project.subtasks ?? []
+        let at = PRPlan(subs, phases: project.phases ?? [], repo: store.planRepo).phaseOf
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                chip("All phases", nil, subs)
+                if at.values.contains(-1) { chip("Before the phases", -1, subs.filter { at[$0.key] == -1 }) }
+                ForEach(Array((project.phases ?? []).enumerated()), id: \.element.id) { i, ph in
+                    chip(ph.title, i, subs.filter { at[$0.key] == i })
+                }
+            }
+        }
+        .scrollIndicators(.never)
+    }
+
+    private func chip(_ title: String, _ n: Int?, _ steps: [Subtask]) -> some View {
+        let on = store.planPhase == n
+        let color = PhaseInk.of(n) ?? Shop.inkMuted
+        let done = steps.filter { store.progress($0, in: project.subtasks ?? []).step == .merged }.count
+        return Button { store.planPhase = on ? nil : n } label: {
+            HStack(spacing: 7) {
+                if let n, n >= 0 { PhaseTag(number: n) }
+                Text(title).font(.ui(size: 12.5, weight: on ? .semibold : .medium)).foregroundStyle(Shop.ink)
+                Text("\(done)/\(steps.count)").font(.ui(size: 12)).monospacedDigit().foregroundStyle(Shop.inkMuted)
+            }
+            .padding(.horizontal, 10).frame(height: 28)
+            .background(color.opacity(on ? 0.3 : 0.08), in: RoundedRectangle(cornerRadius: Theme.r(6)))
+            .overlay(RoundedRectangle(cornerRadius: Theme.r(6)).strokeBorder(color.opacity(on ? 1 : 0.4)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(steps.isEmpty)
+        .help(n == nil ? "Draw every phase" : "Draw only this phase")
+        .accessibilityLabel("\(title), \(done) of \(steps.count) done")
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// A phase's number on its colour.
+struct PhaseTag: View {
+    let number: Int
+
+    var body: some View {
+        Text("\(number + 1)").font(.ui(size: 11, weight: .bold)).monospacedDigit().foregroundStyle(Color.black.opacity(0.8))
+            .frame(minWidth: 17, minHeight: 17)
+            .background(PhaseInk.of(number) ?? Shop.inkMuted, in: RoundedRectangle(cornerRadius: 4))
+            .accessibilityLabel("Phase \(number + 1)")
+    }
+}
+
+/// How far the plan is: a bar with a piece per step, filling in as they're
+/// built and finished.
 struct PlanTally: View {
     @Environment(AppStore.self) private var store
     let subtasks: [Subtask]
@@ -66,7 +138,7 @@ struct PlanTally: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 3) {
                 ForEach(Array(steps.enumerated()), id: \.offset) { _, p in
-                    RoundedRectangle(cornerRadius: Theme.r(2)).fill(p.dashed ? Color.clear : p.color)
+                    RoundedRectangle(cornerRadius: Theme.r(2)).fill(p.dashed ? Color.clear : p.color.opacity(p.quiet ? 0.45 : 1))
                         .overlay(RoundedRectangle(cornerRadius: Theme.r(2)).strokeBorder(p.color.opacity(p.dashed ? 0.6 : 0)))
                         .frame(maxWidth: 44).frame(height: 7)
                 }
@@ -83,7 +155,8 @@ extension PlanTally {
         let merged = steps.filter { $0.step == .merged }.count
         let open = steps.filter { $0.step == .open || $0.step == .ready }.count
         let building = steps.filter { $0.step == .building }.count
-        return [(merged, "merged"), (open, "open"), (building, "being built"), (steps.count - merged - open - building, "to come")]
+        let proposed = steps.filter { $0.step == .planned }.count
+        return [(merged, "done"), (open, "with a PR open"), (building, "being built"), (steps.count - merged - open - building - proposed, "to come"), (proposed, "proposed")]
             .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: ", ")
     }
 }
@@ -113,37 +186,55 @@ struct PlanLegend: View {
     }
 }
 
-/// A project's PRs, planned and real: a lane per repo under its main
-/// branch, left to right in the order they can start. A planned one is
-/// dashed; it fills in when it's opened and again when it's merged. One an
+/// A project's steps, planned and real: phase after phase, a lane per repo
+/// under its main branch, left to right in the order they can start. One
+/// you haven't approved is dashed; it turns blue while it's built and green
+/// once it's done. One an
 /// agent is on is bigger, and shows what it's doing. Fills the space it's
 /// given, to pan and zoom in.
 struct PRPlanView: View {
     @Environment(AppStore.self) private var store
-    let subtasks: [Subtask]
+    let project: Project
+    /// Every step opens beside the plan, not its agent.
+    var reading = false
+    /// The one phase to draw, from 0.
+    var only: Int?
+    private var all: [Subtask] { project.subtasks ?? [] }
     @State private var over: String?
     @State private var control = ZoomControl()
 
     private var gap: CGFloat { 24 }
+    private var bigHigh: CGFloat { 222 }
     private var rowGap: CGFloat { 12 }
     private var header: CGFloat { 28 }
     private var laneGap: CGFloat { 18 }
+    private var phaseGap: CGFloat { 34 }
+    private var bandHigh: CGFloat { 88 }
 
     var body: some View {
-        let plan = PRPlan(subtasks, repo: store.planRepo)
+        let whole = PRPlan(all, phases: project.phases ?? [], repo: store.planRepo)
+        let picked = only == nil ? all : all.filter { whole.phaseOf[$0.key] == only }
+        // The plan may lose the phase while it's picked.
+        let subtasks = picked.isEmpty ? all : picked
+        let plan = picked.count == all.count ? whole : PRPlan(subtasks, phases: project.phases ?? [], repo: store.planRepo)
         let big = Set(subtasks.filter { store.onIt($0) != nil }.map(\.key))
         let tops = laneTops(plan, big)
         GeometryReader { geo in
             let margin: CGFloat = 24
             let widths = columnWidths(plan, big, geo.size.width - margin * 2)
-            let full = widths.reduce(0) { $0 + $1 + gap }
+            let xs = lefts(plan, widths)
+            let full = (xs.last ?? 0) + (widths.last ?? 0) + gap
             let high = total(plan, big)
-            let place = frames(plan, big, tops, widths)
-            let now = subtasks.first { store.progress($0, in: subtasks).needsYou && place[$0.key] != nil }?.key
+            let place = frames(plan, big, tops, widths, xs)
+            let now = subtasks.first { store.progress($0, in: all).needsYou && place[$0.key] != nil }?.key
                 ?? big.min { place[$0]?.minX ?? 0 < place[$1]?.minX ?? 0 }
             ZoomCanvas(size: CGSize(width: full + margin * 2, height: high + margin * 2),
                        focus: now.flatMap { place[$0] }?.offsetBy(dx: margin, dy: margin), control: control) {
                 ZStack(alignment: .topLeading) {
+                    ForEach(plan.spans) { s in
+                        let x = xs[s.from] - gap, end = xs[s.to - 1] + widths[s.to - 1]
+                        PhaseBand(span: s, project: project, width: end - x, height: high, band: bandHigh).offset(x: x)
+                    }
                     ForEach(Array(plan.lanes.enumerated()), id: \.element.id) { i, lane in
                         trunk(lane, top: tops[i], width: full, place)
                     }
@@ -159,7 +250,7 @@ struct PRPlanView: View {
                     }
                     ForEach(subtasks) { t in
                         if let f = place[t.key] {
-                            PRNode(subtask: t, all: subtasks, big: big.contains(t.key), narrow: f.width < 160)
+                            PRNode(subtask: t, all: all, phase: plan.phaseOf[t.key], big: big.contains(t.key), narrow: f.width < 160, reading: reading)
                                 .frame(width: f.width, height: f.height)
                                 .onHover { over = $0 ? t.key : (over == t.key ? nil : over) }
                                 .offset(x: f.minX, y: f.minY)
@@ -193,16 +284,27 @@ struct PRPlanView: View {
     }
 
     private func rowHeights(_ l: PRPlan.Lane, _ big: Set<String>) -> [CGFloat] {
-        (0..<l.rows).map { r in l.nodes.contains { $0.row == r && big.contains($0.id) } ? 200 : 88 }
+        (0..<l.rows).map { r in l.nodes.contains { $0.row == r && big.contains($0.id) } ? bigHigh : 88 }
     }
 
     /// The columns share the width, the ones with an agent at work taking more.
     private func columnWidths(_ p: PRPlan, _ big: Set<String>, _ space: CGFloat) -> [CGFloat] {
         let busy = Set(p.lanes.flatMap(\.nodes).filter { big.contains($0.id) }.map(\.column))
         let parts = (0..<max(p.columns, 1)).map { busy.contains($0) ? 1.6 : 1.0 }
-        let part = (space - gap * CGFloat(parts.count)) / parts.reduce(0, +)
+        let gaps = gap * CGFloat(parts.count + 1) + phaseGap * CGFloat(max(p.spans.count - 1, 0))
+        let part = (space - gaps) / parts.reduce(0, +)
         return parts.map { w in
-            w > 1 ? min(380, max(250, part * w)) : min(250, max(112, part))
+            w > 1 ? min(380, max(250, part * w)) : min(250, max(p.spans.isEmpty ? 112 : 168, part))
+        }
+    }
+
+    /// Where each column starts, with room between phases.
+    private func lefts(_ p: PRPlan, _ widths: [CGFloat]) -> [CGFloat] {
+        let starts = Set(p.spans.dropFirst().map(\.from))
+        var x = gap
+        return widths.indices.map { c in
+            if c > 0 { x += widths[c - 1] + gap + (starts.contains(c) ? phaseGap : 0) }
+            return x
         }
     }
 
@@ -211,7 +313,7 @@ struct PRPlanView: View {
     }
 
     private func laneTops(_ p: PRPlan, _ big: Set<String>) -> [CGFloat] {
-        var y: CGFloat = 0
+        var y: CGFloat = p.spans.isEmpty ? 0 : bandHigh + 14
         return p.lanes.map { l in
             defer { y += laneHeight(l, big) + laneGap }
             return y
@@ -219,17 +321,17 @@ struct PRPlanView: View {
     }
 
     private func total(_ p: PRPlan, _ big: Set<String>) -> CGFloat {
-        p.lanes.reduce(0) { $0 + laneHeight($1, big) } + laneGap * CGFloat(max(p.lanes.count - 1, 0))
+        (p.spans.isEmpty ? 0 : bandHigh + 14 + 10) + p.lanes.reduce(0) { $0 + laneHeight($1, big) } + laneGap * CGFloat(max(p.lanes.count - 1, 0))
     }
 
-    private func frames(_ p: PRPlan, _ big: Set<String>, _ tops: [CGFloat], _ widths: [CGFloat]) -> [String: CGRect] {
+    private func frames(_ p: PRPlan, _ big: Set<String>, _ tops: [CGFloat], _ widths: [CGFloat], _ xs: [CGFloat]) -> [String: CGRect] {
         var out: [String: CGRect] = [:]
         for (i, l) in p.lanes.enumerated() {
             let rows = rowHeights(l, big)
             for n in l.nodes {
-                let x = gap + widths[..<n.column].reduce(0) { $0 + $1 + gap }
+                let x = xs[n.column]
                 let y = tops[i] + header + rows[..<n.row].reduce(0) { $0 + $1 + rowGap }
-                out[n.id] = CGRect(x: x, y: y, width: widths[n.column], height: big.contains(n.id) ? 200 : 88)
+                out[n.id] = CGRect(x: x, y: y, width: widths[n.column], height: big.contains(n.id) ? bigHigh : 88)
             }
         }
         return out
@@ -274,24 +376,25 @@ struct PRPlanView: View {
     }
 }
 
-/// A plan from far away: a block per PR with no words, the ones that want
-/// a look filled in. Fits whatever space it's given.
+/// A plan from far away: a block per PR, named where there's room, the ones
+/// that want a look filled in. Fits whatever space it's given.
 struct PRPlanMap: View {
     @Environment(AppStore.self) private var store
-    let subtasks: [Subtask]
+    let project: Project
+    private var subtasks: [Subtask] { project.subtasks ?? [] }
 
     var body: some View {
-        let plan = PRPlan(subtasks, repo: store.planRepo)
+        let plan = PRPlan(subtasks, phases: project.phases ?? [], repo: store.planRepo)
         let look = Dictionary(subtasks.map { t in (t.key, (store.progress(t, in: subtasks), store.onIt(t)?.isWorking == true)) }) { a, _ in a }
         Canvas { ctx, size in
             let rows = CGFloat(plan.lanes.reduce(0) { $0 + $1.rows }), lanes = CGFloat(plan.lanes.count)
             guard rows > 0 else { return }
-            let gap: CGFloat = 12, laneGap: CGFloat = 5
+            let gap: CGFloat = 14, laneGap: CGFloat = 8
             let room: CGFloat = size.height - laneGap * (lanes - 1)
-            let step: CGFloat = min(26, room / rows)
+            let step: CGFloat = min(48, room / rows)
             let high = max(step * 0.76, 3)
             let columns = CGFloat(max(plan.columns, 1))
-            let wide: CGFloat = min(64, (size.width - gap * (columns - 1)) / columns)
+            let wide: CGFloat = min(170, (size.width - gap * (columns - 1)) / columns)
             var place: [String: CGRect] = [:]
             var y: CGFloat = 0
             for l in plan.lanes {
@@ -313,31 +416,51 @@ struct PRPlanMap: View {
                 }
             }
             ctx.stroke(lines, with: .color(Shop.inkMuted.opacity(0.4)), lineWidth: 1)
+            for s in plan.spans.dropFirst() {
+                let x = CGFloat(s.from) * (wide + gap) - gap / 2
+                ctx.stroke(Path { $0.move(to: CGPoint(x: x, y: 0)); $0.addLine(to: CGPoint(x: x, y: size.height)) },
+                           with: .color(Shop.inkMuted.opacity(0.55)), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
+            }
             for t in subtasks {
                 guard let r = place[t.key], let (p, working) = look[t.key] else { continue }
                 let box = Path(roundedRect: r.insetBy(dx: 0.75, dy: 0.75), cornerRadius: 2)
-                let color = working && !p.needsYou ? PRProgress.buildInk : p.color
+                let ink = PhaseInk.of(plan.phaseOf[t.key])
+                let color = working && !p.needsYou ? PRProgress.buildInk : p.quiet ? ink ?? p.color : p.color
                 ctx.fill(box, with: .color(Shop.paper))
-                let solid = p.needsYou || p.stuck || working
-                if !p.dashed { ctx.fill(box, with: .color(color.opacity(solid ? 1 : 0.3))) }
+                let solid = p.needsYou || p.stuck || p.stopped || working || p.step == .merged
+                if !p.quiet { ctx.fill(box, with: .color(color.opacity(solid ? 1 : 0.3))) } else if ink != nil { ctx.fill(box, with: .color(color.opacity(0.22))) }
                 let dash: [CGFloat] = p.dashed ? [3, 2] : []
-                ctx.stroke(box, with: .color(color.opacity(p.dashed ? 0.6 : 1)), style: StrokeStyle(lineWidth: 1.25, dash: dash))
+                ctx.stroke(box, with: .color(color.opacity(p.quiet ? 0.6 : 1)), style: StrokeStyle(lineWidth: 1.25, dash: dash))
+                if let ink { ctx.fill(Path(CGRect(x: r.minX, y: r.minY, width: 4, height: r.height)), with: .color(ink)) }
+                if r.width >= 52, r.height >= 15 {
+                    let tight = r.width < 80
+                    let lines = r.height >= 31 ? 2 : 1
+                    let name = Text(store.planTitle(t)).font(.ui(size: tight ? 9.5 : 10.5, weight: solid ? .semibold : .medium))
+                        .foregroundStyle(solid ? Color.black.opacity(0.85) : p.quiet ? Shop.inkMuted : Shop.ink)
+                    let words = ctx.resolve(name)
+                    let space = r.insetBy(dx: tight ? 6 : 8, dy: 0)
+                    let high = min(words.measure(in: CGSize(width: space.width, height: 13.5 * CGFloat(lines))).height, r.height)
+                    ctx.draw(words, in: CGRect(x: space.minX, y: r.midY - high / 2, width: space.width, height: high))
+                }
             }
         }
         .accessibilityHidden(true)
     }
 }
 
-/// One PR of the plan.
+/// One step of the plan.
 struct PRNode: View {
     @Environment(AppStore.self) private var store
     let subtask: Subtask
     let all: [Subtask]
+    /// Its phase, from 0, which colours it.
+    var phase: Int?
     var big = false
     /// No room for its key beside its number.
     var narrow = false
+    /// Opens beside the plan rather than on its agent.
+    var reading = false
     @State private var hover = false
-    @State private var reading = false
 
     var body: some View {
         let name = store.planTitle(subtask)
@@ -345,45 +468,60 @@ struct PRNode: View {
         let pr = store.planPR(subtask)
         let on = big ? store.onIt(subtask) : nil
         let lit = on?.isWorking == true && !p.needsYou
+        let calls = p.needsYou
+        let ink = PhaseInk.of(phase)
+        // Nobody on it yet: its phase is all there is to show.
+        let edge = lit ? PRProgress.buildInk : p.quiet ? ink ?? p.color : p.color
         Button(action: open) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 5) {
-                    Image(systemName: lit ? "lamp.desk.fill" : p.symbol).font(.ui(size: lit ? 13 : 11, weight: .semibold)).foregroundStyle(lit ? Shop.lamp : p.color)
-                    if !narrow || pr == nil { Text(subtask.key).font(.ui(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(Shop.inkMuted).lineLimit(1) }
+                    // As text, icons stay sharp when the sheet is zoomed.
+                    Text(Image(systemName: lit ? "lamp.desk.fill" : p.symbol)).font(.ui(size: lit ? 13 : 11, weight: .semibold)).foregroundStyle(lit ? PRProgress.buildInk : p.color)
+                    if let agent = store.planAgent(subtask)?.agentName.nonEmpty {
+                        let who = Text(verbatim: agent).font(.ui(size: 12, weight: .semibold)).foregroundStyle(Shop.ink).lineLimit(1)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 6) { who; Text(subtask.key).font(.ui(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(Shop.inkMuted).lineLimit(1) }.fixedSize()
+                            who
+                        }
+                    } else if !narrow || pr == nil { Text(subtask.key).font(.ui(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(Shop.inkMuted).lineLimit(1) }
                     Spacer(minLength: 0)
                     // Room for the link on top.
-                    if let pr { Text(verbatim: "#\(pr.number) ↗").font(.ui(size: 11, weight: .medium, design: .monospaced)).hidden() }
+                    if let pr { Text(verbatim: "#\(pr.number) ↗").font(.ui(size: 11, weight: .medium, design: .monospaced)).fixedSize().hidden() }
                 }
-                Text(name).font(.ui(size: big ? 14 : 12.5, weight: big ? .semibold : .medium)).foregroundStyle(p.dashed ? Shop.inkMuted : Shop.ink)
-                    .lineLimit(2).multilineTextAlignment(.leading)
+                // The name mustn't cost the title its second line in a small box.
+                .frame(height: big ? nil : 13)
+                Text(name).font(.ui(size: big ? 14 : 12.5, weight: big ? .semibold : .medium)).foregroundStyle(p.quiet ? Shop.inkMuted : Shop.ink)
+                    .lineLimit(2).multilineTextAlignment(.leading).layoutPriority(1)
                 if let on { doing(on, p) } else {
                     Spacer(minLength: 0)
                     Text(p.text).font(.ui(size: 11.5)).foregroundStyle(p.text == "Starts straight away" ? PRProgress.openInk : p.color).lineLimit(1).minimumScaleFactor(0.8)
                 }
             }
+            .padding(.leading, ink == nil ? 0 : 5)
             .padding(.horizontal, 10).padding(.vertical, 9)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background {
                 Shop.paper
                 p.fill
-                if lit { RadialGradient(colors: [Shop.lamp.opacity(0.28), .clear], center: .topLeading, startRadius: 4, endRadius: 230) }
+                if let ink, p.quiet { ink.opacity(0.2) }
+                if lit { RadialGradient(colors: [PRProgress.buildInk.opacity(0.34), .clear], center: .topLeading, startRadius: 4, endRadius: 230) }
                 if hover { Color.white.opacity(0.08) }
             }
+            .overlay(alignment: .leading) { if let ink { Rectangle().fill(ink).frame(width: 6) } }
             .clipShape(RoundedRectangle(cornerRadius: Theme.r(4)))
             .overlay(RoundedRectangle(cornerRadius: Theme.r(4))
-                .strokeBorder((lit ? Shop.lamp : p.color).opacity(p.dashed ? 0.7 : 1), style: StrokeStyle(lineWidth: p.dashed ? 1 : 1.5, dash: p.dashed ? [4, 3] : [])))
+                .strokeBorder(edge.opacity(calls ? 0.35 : p.quiet ? 0.7 : 1), style: StrokeStyle(lineWidth: p.dashed ? 1 : 1.5, dash: p.dashed ? [4, 3] : [])))
+            .overlay { if store.planPick == .step(subtask.key) { RoundedRectangle(cornerRadius: Theme.r(4)).strokeBorder(Color.white, lineWidth: 2) } }
+            .overlay { if calls { BlinkRing(color: p.color, radius: Theme.r(4), wash: 0.3) } }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(name + "\n" + p.text)
+        .help(Work.line(store.planAgent(subtask)?.agentName, name) + "\n" + p.text)
         .overlay(alignment: .topTrailing) {
             if let pr, let u = SafeURL.web(pr.url) { PRNumberLink(number: pr.number, url: u, color: p.color) }
         }
         .onHover { hover = $0 }
-        .contextMenu {
-            if let pr, let u = SafeURL.web(pr.url) { Button("Open PR #\(String(pr.number))") { NSWorkspace.shared.open(u) } }
-        }
-        .popover(isPresented: $reading, arrowEdge: .bottom) { ProposedPR(subtask: subtask, progress: p) }
+        .contextMenu { StepMenu(subtask: subtask) }
     }
 
     /// What its agent is doing, or needs from you.
@@ -392,17 +530,22 @@ struct PRNode: View {
         Text(p.text + since).font(.ui(size: 12, weight: .medium)).foregroundStyle(p.color).lineLimit(1)
         if let needs = store.needs(w.id) {
             Text(needs.reason).font(.ui(size: 13)).foregroundStyle(Shop.ink).lineLimit(4).multilineTextAlignment(.leading)
+        } else if store.stopped(w) != nil, let why = w.statusDetail.nonEmpty {
+            Text((w.agentName.nonEmpty ?? "Its agent") + " " + why).font(.ui(size: 13)).foregroundStyle(Shop.ink).lineLimit(4).multilineTextAlignment(.leading)
         } else {
             // The paper is dark in light mode too.
             LiveLines(work: w).environment(\.colorScheme, .dark)
         }
         Spacer(minLength: 0)
-        HStack(spacing: 8) {
-            let boxed = w.buildBox?.id.isEmpty == false
-            Label(boxed ? "Cloud box" : w.node.nonEmpty ?? "This Mac", systemImage: boxed ? "cloud" : "desktopcomputer").lineLimit(1)
-            Spacer(minLength: 4)
-            if held > 0 { Text("\(held) wait\(held == 1 ? "s" : "") for this").foregroundStyle(Shop.lamp).fixedSize() }
-            if let usd = store.cost(of: w.id)?.usd, usd >= 0.01 { Text(CostFormat.usd(usd)).monospacedDigit().fixedSize() }
+        // The machine's name gets a line to itself, so it's never cut short.
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(Image(systemName: w.isBoxed ? "cloud" : "desktopcomputer"))  \(w.placeName)").lineLimit(1).truncationMode(.middle)
+            HStack(spacing: 8) {
+                if held > 0 { Text("\(held) wait\(held == 1 ? "s" : "") for this").foregroundStyle(Shop.ink) }
+                Spacer(minLength: 4)
+                if let usd = store.cost(of: w.id)?.usd, usd >= 0.01 { Text(CostFormat.usd(usd)).monospacedDigit() }
+            }
+            .lineLimit(1)
         }
         .font(.ui(size: 11.5)).foregroundStyle(Shop.inkMuted)
         .task(id: w.id) { await store.loadChat(w.id) }
@@ -414,44 +557,13 @@ struct PRNode: View {
     }
 
     private func open() {
-        if subtask.isProposed && !subtask.isLinked {
-            reading = true
-        } else if let id = subtask.workId, store.work(id) != nil {
-            if subtask.isLinked { store.select(id) } else { store.boardDetail = id }
-        } else if let url = subtask.pr, let u = SafeURL.web(url) {
-            NSWorkspace.shared.open(u)
+        if reading || !subtask.isLinked && store.progress(subtask, in: all).quiet {
+            if store.planPick == .step(subtask.key) { store.closePlanPick() } else { store.pickPlan(.step(subtask.key)) }
+        } else if store.planAgent(subtask) != nil {
+            store.openAgent(of: subtask)
+        } else {
+            store.pickPlan(.step(subtask.key))
         }
-    }
-}
-
-/// What a proposed PR is, before anyone builds it.
-struct ProposedPR: View {
-    @Environment(AppStore.self) private var store
-    let subtask: Subtask
-    let progress: PRProgress
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(subtask.title).font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
-                Text(store.planRepo(subtask) + (subtask.heavy == true ? ", on a cloud box" : ""))
-                    .font(.ui(size: 12, design: .monospaced)).foregroundStyle(Palette.muted)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(progress.text).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
-                    if let why = subtask.why, !why.isEmpty, subtask.dependsOn?.isEmpty == false {
-                        Text("Because it needs: " + why).font(.ui(size: 12.5)).foregroundStyle(Palette.text2)
-                    }
-                }
-                if let b = subtask.brief, !b.isEmpty {
-                    Divider()
-                    Markdown(MarkdownCache.content(b)).markdownTheme(.lasagna).textSelection(.enabled)
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .frame(width: 400).frame(minHeight: 160, maxHeight: 420)
     }
 }
 
@@ -472,62 +584,5 @@ private struct PRNumberLink: View {
         .onHover { hover = $0 }
         .help("Open on GitHub")
         .accessibilityLabel("Open PR \(number) on GitHub")
-    }
-}
-
-/// The plan's PRs in the order they can start, in words.
-struct PlanList: View {
-    @Environment(AppStore.self) private var store
-    let subtasks: [Subtask]
-
-    var body: some View {
-        let order = PRPlan(subtasks, repo: store.planRepo).lanes.flatMap(\.nodes).sorted { ($0.column, $0.id) < ($1.column, $1.id) }.map(\.subtask)
-        VStack(spacing: 0) {
-            ForEach(Array(order.enumerated()), id: \.element.id) { i, t in
-                if i > 0 { Divider() }
-                PlanRow(subtask: t, all: subtasks)
-            }
-        }
-        .surface(Palette.card, radius: 10)
-    }
-}
-
-private struct PlanRow: View {
-    @Environment(AppStore.self) private var store
-    let subtask: Subtask
-    let all: [Subtask]
-    @State private var open = false
-
-    var body: some View {
-        let p = store.progress(subtask, in: all)
-        let after = (subtask.dependsOn ?? []).joined(separator: ", ")
-        VStack(alignment: .leading, spacing: 8) {
-            Button { open.toggle() } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: p.symbol).font(.ui(size: 12)).foregroundStyle(p.needsYou ? NeedsKind.amber : p.stuck ? Palette.danger : p.dashed ? Palette.faint : p.step == .building ? Palette.accent : Palette.success).frame(width: 16)
-                    Text(store.planTitle(subtask)).font(.ui(size: 13.5, weight: .medium)).foregroundStyle(Palette.text).lineLimit(1)
-                    Spacer(minLength: 8)
-                    Text(p.text).font(.ui(size: 12.5)).foregroundStyle(p.needsYou ? NeedsKind.amber : Palette.muted).fixedSize()
-                    Image(systemName: "chevron.right").font(.ui(size: 10, weight: .semibold)).foregroundStyle(Palette.faint).rotationEffect(.degrees(open ? 90 : 0))
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if open {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(subtask.key + " in " + store.planRepo(subtask) + (after.isEmpty ? "" : ", after " + after)).foregroundStyle(Palette.muted)
-                    if let why = subtask.why, !why.isEmpty { Text(why).foregroundStyle(Palette.text2).fixedSize(horizontal: false, vertical: true) }
-                    if let b = subtask.brief, !b.isEmpty { Markdown(MarkdownCache.content(b)).markdownTheme(.lasagna).textSelection(.enabled) }
-                    HStack(spacing: 8) {
-                        if let pr = store.planPR(subtask) { PRChip(pr: pr) }
-                        if let id = subtask.workId, store.work(id) != nil {
-                            Button("Open its agent") { if subtask.isLinked { store.select(id) } else { store.boardDetail = id } }.buttonStyle(LasagnaButton(kind: .quiet))
-                        }
-                    }
-                }
-                .font(.ui(size: 12.5)).padding(.leading, 26)
-            }
-        }
-        .padding(.horizontal, 14).padding(.vertical, 11)
     }
 }

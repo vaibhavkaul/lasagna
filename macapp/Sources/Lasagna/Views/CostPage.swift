@@ -238,7 +238,7 @@ struct ExpensiveRow: View {
         } label: {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(work.summary).font(.ui(size: 12.5)).foregroundStyle(Palette.text).lineLimit(1)
+                    Text.agent(work.agentName, work.summary).font(.ui(size: 12.5)).foregroundStyle(Palette.text).lineLimit(1)
                     Text(sub).font(.ui(size: 11.5)).foregroundStyle(Palette.muted).lineLimit(1)
                 }
                 Spacer(minLength: 6)

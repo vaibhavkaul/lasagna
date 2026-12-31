@@ -68,6 +68,9 @@ final class WorkPane {
     }
 
     func hasDisplayChoice(for work: Work) -> Bool { modes.terminal(for: work.id) != nil }
+
+    /// The workshop's agents show their chat until you ask for the terminal.
+    func showsWorkshopTerminal(for work: Work) -> Bool { modes.asked[work.id] ?? false }
 }
 
 /// Display choices follow a work between windows and across restarts. Works
@@ -80,6 +83,8 @@ final class WorkDisplayModes {
     private static let key = "workTerminalChoices"
     private let defaults: UserDefaults?
     private var choices: [String: Bool]
+    /// The ones picked since Lasagna opened, not the way a work began.
+    private(set) var asked: [String: Bool] = [:]
 
     init(defaults: UserDefaults? = nil) {
         self.defaults = defaults
@@ -89,6 +94,11 @@ final class WorkDisplayModes {
     func terminal(for id: String) -> Bool? { choices[id] }
 
     func set(_ terminal: Bool, for id: String) {
+        asked[id] = terminal
+        keep(terminal, for: id)
+    }
+
+    private func keep(_ terminal: Bool, for id: String) {
         choices[id] = terminal
         defaults?.set(choices, forKey: Self.key)
     }
@@ -96,10 +106,11 @@ final class WorkDisplayModes {
     /// New works open in Terminal. A choice already made for this work wins,
     /// including when a create response arrives after its event.
     func begin(_ id: String) {
-        if choices[id] == nil { set(true, for: id) }
+        if choices[id] == nil { keep(true, for: id) }
     }
 
     func remove(_ id: String) {
+        asked[id] = nil
         guard choices.removeValue(forKey: id) != nil else { return }
         defaults?.set(choices, forKey: Self.key)
     }
@@ -214,7 +225,7 @@ enum WorkWindows {
     /// "<repo> · <summary>".
     static func title(_ w: Work?) -> String {
         guard let w else { return "Lasagna" }
-        if let r = w.repoNames.first { return r + " · " + w.summary }
-        return w.summary
+        if let r = w.repoNames.first { return r + " · " + w.titleLine }
+        return w.titleLine
     }
 }

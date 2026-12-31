@@ -105,8 +105,8 @@ extension AppStore {
 
     /// The sidebar's groups below the pinned works: Unsorted first, then
     /// the areas, each with its works' ids in order.
-    /// The workshop's tasks are in their project's area, or in the
-    /// Workshop section when they have none.
+    /// The workshop's tasks are in their project's area, or only in the
+    /// workshop when they have none.
     var areaGroups: [AreaGroup] {
         let shop = Set(sidebarWorkshop(byPriority: false).flatMap { [$0.id] + $0.ids })
         return workshopProjects.follow(areas).groups(belowPinned.filter { !shop.contains($0) })
@@ -120,9 +120,8 @@ extension AppStore {
 
     private var belowPinned: [String] { sidebarIDs.dropFirst(pinnedIDs.count).filter { !isRetired($0) } }
 
-    /// The sidebar's Workshop section: each project or task the workshop
-    /// has, with its subtasks. By area, one in an area is shown there
-    /// instead.
+    /// What the sidebar leaves to the workshop: each project or task it
+    /// has, with its subtasks. By area, one you put in an area stays there.
     func sidebarWorkshop(byPriority: Bool) -> [AreaGroup] {
         let known = Set(areas.list.map(\.id))
         let placed = workshopProjects.follow(areas)

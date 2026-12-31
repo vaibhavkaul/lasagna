@@ -31,9 +31,7 @@ struct ZoomCanvas<Content: View>: NSViewRepresentable {
 
     func makeNSView(context: Context) -> SheetScroll {
         let v = SheetScroll()
-        let host = NSHostingView(rootView: AnyView(content))
-        host.sizingOptions = []
-        v.documentView = host
+        v.documentView = SheetHost(AnyView(content))
         v.focus = focus
         v.moved = { [weak control] z in Task { @MainActor in if control?.zoom != z { control?.zoom = z } } }
         control.scroll = v
@@ -41,15 +39,53 @@ struct ZoomCanvas<Content: View>: NSViewRepresentable {
     }
 
     func updateNSView(_ v: SheetScroll, context: Context) {
-        (v.documentView as? NSHostingView<AnyView>)?.rootView = AnyView(content)
+        (v.documentView as? SheetHost)?.content = AnyView(content)
         if v.documentView?.frame.size != size { v.documentView?.setFrameSize(size) }
     }
+}
+
+/// The sheet's content. The scroll view stretches the sheet; the content is
+/// shrunk back by as much and zoomed by SwiftUI itself, which draws words
+/// sharp and, unlike when it's stretched, puts clicks where they were made.
+final class SheetHost: NSView {
+    private let host: NSHostingView<AnyView>
+    private let shrunk = Flipped()
+    var content: AnyView { didSet { show() } }
+    var zoom: CGFloat = 1 { didSet { if zoom != oldValue { show() } } }
+
+    init(_ content: AnyView) {
+        self.content = content
+        host = NSHostingView(rootView: content)
+        super.init(frame: .zero)
+        host.sizingOptions = []
+        addSubview(shrunk)
+        shrunk.addSubview(host)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); show() }
+
+    private func show() {
+        host.rootView = AnyView(content
+            .frame(width: frame.width, height: frame.height, alignment: .topLeading)
+            .scaleEffect(zoom, anchor: .topLeading)
+            .frame(width: frame.width * zoom, height: frame.height * zoom, alignment: .topLeading))
+        let zoomed = CGRect(x: 0, y: 0, width: frame.width * zoom, height: frame.height * zoom)
+        shrunk.frame = bounds
+        shrunk.bounds = zoomed
+        host.frame = zoomed
+    }
+
+    private final class Flipped: NSView { override var isFlipped: Bool { true } }
 }
 
 final class SheetScroll: NSScrollView {
     fileprivate var focus: CGRect?
     fileprivate var moved: ((CGFloat) -> Void)?
     private var opened = false
+    private var settling: Task<Void, Never>?
 
     static let range: ClosedRange<CGFloat> = 0.2...3
     static func clamp(_ z: CGFloat) -> CGFloat { min(max(z, range.lowerBound), range.upperBound) }
@@ -91,6 +127,14 @@ final class SheetScroll: NSScrollView {
     override func reflectScrolledClipView(_ v: NSClipView) {
         super.reflectScrolledClipView(v)
         moved?(magnification)
+        // Once the zoom rests, not at every step of a pinch.
+        guard let host = documentView as? SheetHost, host.zoom != magnification else { return }
+        settling?.cancel()
+        settling = Task { [weak self, weak host] in
+            try? await Task.sleep(for: .milliseconds(80))
+            guard !Task.isCancelled, let self else { return }
+            host?.zoom = magnification
+        }
     }
 
     func fit() {

@@ -5,7 +5,6 @@ import SwiftUI
 enum Shop {
     static let wood = Color(light: NSColor(hex: 0xC79A63), dark: NSColor(hex: 0x8A6238))
     static let woodEdge = Color(light: NSColor(hex: 0x9C7340), dark: NSColor(hex: 0x5B3F22))
-    static let lamp = Color(light: NSColor(hex: 0xF2B544), dark: NSColor(hex: 0xFFCF70))
     static let floor = Color(light: NSColor(hex: 0xF1EEE9), dark: NSColor(hex: 0x12110F))
     static let floorLine = Color(light: NSColor(hex: 0x000000, alpha: 0.045), dark: NSColor(hex: 0xFFFFFF, alpha: 0.03))
     static let wall = Color(light: NSColor(hex: 0xB9B1A5), dark: NSColor(hex: 0x3A352E))
@@ -13,6 +12,44 @@ enum Shop {
     static let paperLine = Color.white.opacity(0.055)
     static let ink = Color(hex: 0xDCE9FA)
     static let inkMuted = Color(hex: 0xA3BEE0)
+}
+
+/// A border that slowly blinks, on what can't go on without you. The system
+/// runs the animation, so any number of them cost the app nothing.
+struct BlinkRing: NSViewRepresentable {
+    var color: Color
+    var radius: CGFloat
+    /// How much of the colour washes over the whole box with the ring.
+    var wash: Double = 0
+
+    final class Ring: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+            let a = CABasicAnimation(keyPath: "opacity")
+            a.fromValue = 1; a.toValue = 0.15
+            a.duration = 0.7; a.autoreverses = true; a.repeatCount = .infinity
+            a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            a.isRemovedOnCompletion = false
+            layer?.add(a, forKey: "blink")
+        }
+    }
+
+    func makeNSView(context: Context) -> Ring {
+        let v = Ring()
+        v.wantsLayer = true
+        v.layer?.borderWidth = 3
+        v.setAccessibilityHidden(true)
+        return v
+    }
+
+    func updateNSView(_ v: Ring, context: Context) {
+        v.layer?.borderColor = NSColor(color).cgColor
+        v.layer?.backgroundColor = NSColor(color.opacity(wash)).cgColor
+        v.layer?.cornerRadius = radius
+    }
 }
 
 /// Evenly spaced lines both ways: floor tiles, or blueprint paper.
@@ -114,11 +151,11 @@ struct Bench: View {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 7) {
                         Image(systemName: on ? "lamp.desk.fill" : "lamp.desk").font(.ui(size: 13))
-                            .foregroundStyle(needs != nil ? NeedsKind.amber : on ? Shop.lamp : Palette.faint)
+                            .foregroundStyle(needs != nil ? NeedsKind.amber : on ? Palette.accent : Palette.faint)
                         KeyLine(key: name.key, note: needs != nil ? "Needs you" : !on ? "Stopped without handing over" : store.workshopProjects.of(work.id) != nil ? "Working on the plan" : stage.title + since)
                         Spacer(minLength: 0)
                     }
-                    Text(name.text).font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
+                    Text.agent(work.agentName, name.text, weight: .bold).font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
                         .lineLimit(2).multilineTextAlignment(.leading)
                     if let needs {
                         Text(needs.reason).font(.ui(size: 13)).foregroundStyle(NeedsKind.amber).lineLimit(4).multilineTextAlignment(.leading)
@@ -129,11 +166,11 @@ struct Bench: View {
                     if held > 0 {
                         Text("\(held) task\(held == 1 ? " waits" : "s wait") for this").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.warning)
                     }
-                    if case .noBox(let why) = store.waitReason(work) {
-                        Text("On this Mac, not a box: \(why)").font(.ui(size: 12)).foregroundStyle(Palette.warning).lineLimit(2)
+                    if case .noBox(let why, let waits) = store.waitReason(work) {
+                        Text((waits ? "No box to build on: " : "On this Mac, not a box: ") + why).font(.ui(size: 12)).foregroundStyle(Palette.warning).lineLimit(2)
                     }
                     HStack(spacing: 8) {
-                        Label(place, systemImage: boxed ? "cloud" : "desktopcomputer")
+                        Label(work.placeName, systemImage: work.isBoxed ? "cloud" : "desktopcomputer")
                         Spacer(minLength: 0)
                         if let usd = store.cost(of: work.id)?.usd, usd >= 0.01 { Text(CostFormat.usd(usd)).monospacedDigit() }
                     }
@@ -144,12 +181,13 @@ struct Bench: View {
                 .background {
                     hover ? Palette.hover : Palette.card
                     if on, needs == nil {
-                        RadialGradient(colors: [Shop.lamp.opacity(0.2), .clear], center: UnitPoint(x: 0.07, y: 0.06), startRadius: 4, endRadius: 210)
+                        RadialGradient(colors: [Palette.accent.opacity(0.18), .clear], center: UnitPoint(x: 0.07, y: 0.06), startRadius: 4, endRadius: 210)
                     }
                 }
                 .clipShape(UnevenRoundedRectangle(topLeadingRadius: Theme.r(8), topTrailingRadius: Theme.r(8)))
                 .overlay(UnevenRoundedRectangle(topLeadingRadius: Theme.r(8), topTrailingRadius: Theme.r(8))
-                    .strokeBorder(needs != nil ? NeedsKind.amber.opacity(0.7) : on ? Shop.lamp.opacity(0.35) : Palette.border))
+                    .strokeBorder(needs != nil ? NeedsKind.amber.opacity(0.7) : on ? Palette.accent.opacity(0.45) : Palette.border))
+                .overlay { if needs != nil || !on { BlinkRing(color: needs != nil ? NeedsKind.amber : Palette.danger, radius: Theme.r(8)) } }
                 .padding(.horizontal, 8)
                 BenchTop()
             }
@@ -161,102 +199,9 @@ struct Bench: View {
         .task(id: work.id) { await store.loadChat(work.id) }
     }
 
-    private var boxed: Bool { work.buildBox?.id.isEmpty == false }
-    private var place: String {
-        if let b = work.buildBox, boxed { return b.provider.isEmpty ? "Build box" : b.provider.capitalized + " box" }
-        return work.node.nonEmpty ?? "This Mac"
-    }
-
     private var since: String {
         guard let s = store.stages.of(work.id)?.since else { return "" }
         return " for " + BoxRunView.span(Int64(Date().timeIntervalSince1970) - s)
-    }
-}
-
-/// Say what to build and it starts, in one version or several to compare.
-struct BuildBar: View {
-    @Environment(AppStore.self) private var store
-    /// Where it goes: a room's id, or "new" for a project of its own.
-    @State private var to: String
-    @State private var sent = false
-
-    init(to: String = ShopRoom.oddJobs) { _to = State(initialValue: to) }
-    @State private var text = ""
-    @State private var versions = 1
-    @State private var busy = false
-    @State private var error: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                TextField("Build something", text: $text,
-                          prompt: Text("Describe something to build, or paste a ticket, doc or link").foregroundStyle(Palette.muted), axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.ui(size: 14))
-                    .lineLimit(1...6)
-                    .onSubmit(go)
-                Menu {
-                    Button("Odd jobs") { to = ShopRoom.oddJobs }
-                    ForEach(store.areas.list) { a in Button(a.name) { to = "area:" + a.id } }
-                    Divider()
-                    ForEach(projects) { r in Button(r.title) { to = r.id } }
-                    Button("A new project") { to = "new" }
-                } label: {
-                    Text("Goes to: " + place).font(.ui(size: 12.5)).lineLimit(1)
-                }
-                .modifier(ThemedMenuStyle())
-                .frame(maxWidth: 230).fixedSize(horizontal: true, vertical: false)
-                .help(to == "new" ? "Its agent plans the PRs and shows you before any is built" : "The room it's built in")
-                if loose { Menu {
-                    ForEach(1...3, id: \.self) { n in
-                        Button(n == 1 ? "1 version" : "\(n) versions to compare") { versions = n }
-                    }
-                } label: {
-                    Text(versions == 1 ? "1 version" : "\(versions) versions").font(.ui(size: 12.5))
-                }
-                .modifier(ThemedMenuStyle())
-                .fixedSize()
-                .help("Agents can build it more than one way at once, so you pick by looking") }
-                Button(busy ? "Starting…" : to == "new" ? "Plan it" : loose ? "Build" : "Add", action: go)
-                    .buttonStyle(LasagnaButton(kind: .primary))
-                    .disabled(busy || trimmed.isEmpty)
-            }
-            .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 8)
-            .surface(Palette.card, radius: 12, stroke: Palette.input)
-            if sent { Text("Sent to the project's agent. It adds the PR to the plan.").font(.ui(size: 12)).foregroundStyle(Palette.muted) }
-            if let error { ErrorText(error) }
-        }
-    }
-
-    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var projects: [ShopRoom] { store.workshopRooms.filter { $0.project != nil } }
-    private var loose: Bool { to.hasPrefix("area:") }
-    private var place: String {
-        if to == "new" { return "A new project" }
-        if to == ShopRoom.oddJobs { return "Odd jobs" }
-        if loose { return store.areas.list.first { "area:" + $0.id == to }?.name ?? "Odd jobs" }
-        return projects.first { $0.id == to }?.title ?? "Odd jobs"
-    }
-
-    private func go() {
-        guard !busy, !trimmed.isEmpty else { return }
-        error = nil
-        sent = false
-        if to != "new", !loose {
-            store.send("Add this to the project: " + trimmed, to: to)
-            (text, sent) = ("", true)
-            return
-        }
-        busy = true
-        Task {
-            do {
-                try await store.build(trimmed, versions: loose ? versions : 1,
-                                      area: loose ? String(to.dropFirst("area:".count)) : "", project: to == "new")
-                text = ""
-                versions = 1
-            } catch { self.error = error.localizedDescription }
-            busy = false
-        }
     }
 }
 
@@ -266,6 +211,7 @@ struct SendBackField: View {
     let work: Work
     var opening = "Sent back from testing: "
     var stage = BoardStage.building
+    var verb = "Send back"
     let close: () -> Void
     @State private var note = ""
     @FocusState private var typing: Bool
@@ -275,7 +221,7 @@ struct SendBackField: View {
             TextField("What should change?", text: $note, axis: .vertical)
                 .lineLimit(1...4).lasagnaField().focused($typing)
                 .onSubmit(send)
-            Button("Send back", action: send).buttonStyle(LasagnaButton(kind: .primary)).disabled(trimmed.isEmpty)
+            Button(verb, action: send).buttonStyle(LasagnaButton(kind: .primary)).disabled(trimmed.isEmpty)
             Button("Cancel", action: close).buttonStyle(LasagnaButton(kind: .quiet))
         }
         .onAppear { typing = true }
@@ -395,7 +341,7 @@ struct LiveLines: View {
                 BoxRunView(work: work.id)
             } else if let call {
                 HStack(spacing: 6) {
-                    Image(systemName: call.isRunning ? "play.fill" : "terminal").font(.ui(size: 9))
+                    Text(Image(systemName: call.isRunning ? "play.fill" : "terminal")).font(.ui(size: 9))
                         .foregroundStyle(call.isRunning ? Palette.accent : Palette.faint)
                     Text(call.summary).font(.ui(size: 11, design: .monospaced)).foregroundStyle(Palette.muted)
                         .lineLimit(1).truncationMode(.middle)
@@ -412,7 +358,8 @@ enum WaitText {
         switch r {
         case .starting: return "Its agent is starting"
         case .box: return "Waits for its build box to start"
-        case .noBox(let why): return "Builds on this Mac: \(why)"
+        case .noBox(let why, let waits): return (waits ? "Waits for a box: " : "Builds on this Mac: ") + why
+        case .phase(let phase): return "Waits for all of \(phase) to be merged or done"
         case .tasks(let keys):
             let subs = store.workshopProjects.parent(of: work.id)?.project.subtasks ?? []
             return "Waits for " + keys.map { k in

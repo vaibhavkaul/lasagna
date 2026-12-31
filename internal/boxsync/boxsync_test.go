@@ -41,6 +41,13 @@ func TestRoute(t *testing.T) {
 		{"bunx tsc", tree, true, ""},
 		{"dotnet build", tree, true, ""},
 		{"deno task check", tree, true, ""},
+		{"npx react-native run-ios", tree, false, ""},
+		{"npx pod-install && npm test", tree, false, ""},
+		{"npx -y snyk@latest code test web --json-file-output=/tmp/snyk.json", tree, false, ""},
+		{"mise exec -- npx snyk test", tree, false, ""},
+		{"npm ci && npx snyk test", tree, false, "snyk"},
+		{"npx -y eslint@9 .", tree, true, ""},
+		{"python3 -m json.tool x.json", tree, false, ""},
 	} {
 		d := route(c.cmd, c.cwd, trees, nil, false)
 		if d.Remote != c.remote || (c.reason == "") != (d.Reason == "") || (c.reason != "" && !strings.Contains(d.Reason, c.reason)) {

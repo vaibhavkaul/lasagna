@@ -19,7 +19,7 @@ func TestIntakeSendsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	read := make(chan string, 1)
+	read := make(chan string) // it reads until the test has sent the task twice
 	s := &Server{Store: db, StateDir: t.TempDir()}
 	s.intakeClaude = func(_ context.Context, _ []string, stdin []byte) ([]byte, error) {
 		read <- string(stdin)

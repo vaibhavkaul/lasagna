@@ -482,6 +482,9 @@ func (s *Server) overlayRemote(w api.Work) api.Work {
 		}
 	}
 	w.MovingTo = s.movingTo(w.ID)
+	if names, err := s.Store.WorkNames(); err == nil && names[w.ID] != "" {
+		w.AgentName = names[w.ID]
+	}
 	return w
 }
 

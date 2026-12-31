@@ -266,7 +266,7 @@ struct NextSetupCard: View {
             ForEach(setup.waiting.prefix(3)) { w in
                 Button { store.boardDetail = w.id; store.workshopTab = .board } label: {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(w.summary).font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.text).lineLimit(1)
+                        Text.agent(w.agentName, w.summary).font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.text).lineLimit(1)
                         if let r = store.needs(w.id)?.reason, !r.isEmpty {
                             Text(r).font(.ui(size: 11.5)).foregroundStyle(Palette.muted).lineLimit(2)
                         }

@@ -2,10 +2,12 @@ package daemon_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/daemon"
 )
 
 // A project links work already under way, starts subtasks that wait on
@@ -35,6 +37,7 @@ func TestProject(t *testing.T) {
 	if found, err := c.FindTasks(nil, "reshape provider"); err != nil || len(found) != 1 || found[0].ID != old.ID {
 		t.Fatalf("found = %+v, %v", found, err)
 	}
+	approved(t, srv, project.ID)
 	add := func(req api.AddSubtask) api.Subtask {
 		t.Helper()
 		p, err := c.AddSubtask(project.ID, req)
@@ -175,6 +178,138 @@ func TestProposedPRs(t *testing.T) {
 	srv.AdvanceProjects()
 	if w, _ := srv.Store.Get(second.WorkID); w.Status == api.StatusQueued {
 		t.Fatal("p2 still waits for a merged PR")
+	}
+}
+
+// Nothing in a plan starts before the user approves the whole of it. With
+// safety first a phase starts once the one before is finished; its agent
+// can move steps between phases and change them at any time.
+func TestPhases(t *testing.T) {
+	c, _, srv := startServer(t)
+	project, err := c.Create(api.CreateWork{Summary: "Move sign-in", Command: "sh", Workshop: true, Project: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func(key, phase string, on ...string) api.AddSubtask {
+		return api.AddSubtask{Key: key, Title: "Step " + key, Brief: "Do " + key, Phase: phase, What: "It does " + key, DependsOn: on}
+	}
+	// Phases an early build kept, with no key, aren't this plan's.
+	if err := srv.Store.SetPlan(project.ID, "Move it.", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Store.SetPhases(project.ID, []api.Phase{{Title: "Build"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if all, err := srv.Store.Projects(); err != nil || len(all.Projects[project.ID].Phases) != 0 {
+		t.Fatalf("kept %+v %v", all.Projects[project.ID].Phases, err)
+	}
+	two := []api.Phase{{Key: "p1", Title: "Try it", Goal: "Staff use it", Done: []string{"Codes arrive.", " ", "Staff sign in"}}, {Key: "p2", Title: "Everyone", DoneWhen: "It holds"}}
+	named := step("a", "p1")
+	named.Short = "A name on the drawing 25!"
+	for name, bad := range map[string]api.ProposePRs{
+		"no phase":        {Phases: two, PRs: []api.AddSubtask{step("a", "")}},
+		"unknown phase":   {Phases: two, PRs: []api.AddSubtask{step("a", "p9")}},
+		"later phase":     {Phases: two, PRs: []api.AddSubtask{step("a", "p2"), step("b", "p1", "a")}},
+		"long name":       {Phases: two, PRs: []api.AddSubtask{named}},
+		"unknown urgency": {Phases: two, Priority: "asap", PRs: []api.AddSubtask{step("a", "p1")}},
+	} {
+		if _, err := c.ProposePRs(project.ID, bad); err == nil {
+			t.Fatalf("%s: accepted", name)
+		}
+	}
+	named.Short = "Sign in by código, 24 ch"
+	if _, err := c.ProposePRs(project.ID, api.ProposePRs{Phases: two, Priority: api.PrioritySafety, Summary: "Sign-in moves.", OutOfScope: "Passkeys",
+		PRs: []api.AddSubtask{named, step("b", "p2")}}); err != nil {
+		t.Fatal(err)
+	}
+	// Proposed again without them, the summary stays.
+	p, err := c.ProposePRs(project.ID, api.ProposePRs{PRs: []api.AddSubtask{named, step("b", "p2")}})
+	if err != nil || p.Summary != "Sign-in moves." || p.OutOfScope != "Passkeys" || p.Subtasks[0].Short != named.Short ||
+		len(p.Phases[0].Done) != 2 || p.Phases[0].DoneWhen != "Codes arrive; Staff sign in" {
+		t.Fatalf("proposed = %+v, %v", p, err)
+	}
+	seen, err := c.AddSubtask(project.ID, step("c", "p2", "b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := subtask(srv, project.ID, "c"); !got.Proposed || got.WorkID != "" || got.HeldBy != "phase 1" || got.What == "" {
+		t.Fatalf("a step added before approval = %+v", got)
+	}
+
+	// The user approves the plan they saw, not one changed since.
+	text := func(s string) *string { return &s }
+	if _, err := c.ChangePlan(project.ID, api.ChangePlan{Steps: []api.StepChange{{Key: "a", What: text("It does more")}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.StartProposed(project.ID, api.StartProposed{Rev: seen.Rev}); err == nil || subtask(srv, project.ID, "a").WorkID != "" {
+		t.Fatalf("approved a plan that had changed: %v", err)
+	}
+	p, err = c.StartProposed(project.ID, api.StartProposed{})
+	if err != nil || p.Approved == 0 || len(p.Changes) != 0 {
+		t.Fatalf("approved = %+v, %v", p, err)
+	}
+	queued := func(key string) bool {
+		w, _ := srv.Store.Get(subtask(srv, project.ID, key).WorkID)
+		return w.Status == api.StatusQueued
+	}
+	if queued("a") || !queued("b") {
+		t.Fatal("phase 1 should have started and phase 2 not")
+	}
+
+	// b can't wait on what waits on it. Changed, its agent will read the
+	// new brief, and the user sees what changed and why.
+	if _, err := c.ChangePlan(project.ID, api.ChangePlan{Steps: []api.StepChange{{Key: "b", DependsOn: &[]string{"c"}}}}); err == nil {
+		t.Fatal("steps that wait on each other were accepted")
+	}
+	p, err = c.ChangePlan(project.ID, api.ChangePlan{Steps: []api.StepChange{{Key: "b", Brief: text("Do b with the v2 path")}}, Title: "Use v2", Reason: "v1 is going away"})
+	if err != nil || len(p.Changes) != 1 || p.Changes[0].Why != "v1 is going away" {
+		t.Fatalf("changed = %+v, %v", p.Changes, err)
+	}
+	if got := p.Changes[0]; got.Title != "Use v2" || !slices.Equal(got.Phases, []string{"p2"}) {
+		t.Fatalf("the change = %+v", got)
+	}
+
+	// A phase put in moves the ones after it; the others keep their lines
+	// unless what they say of being done changes.
+	p, err = c.ChangePlan(project.ID, api.ChangePlan{Phases: []api.Phase{{Key: "p1", Title: "Try it", Goal: "Staff use it", DoneWhen: "Codes arrive; Staff sign in"}, {Key: "p0", Title: "Beta"}, two[1]}})
+	if err != nil || len(p.Phases[0].Done) != 2 || !slices.Equal(p.Changes[1].Phases, []string{"p0", "p2"}) {
+		t.Fatalf("a phase put in = %+v, %v", p, err)
+	}
+	p, err = c.ChangePlan(project.ID, api.ChangePlan{Phases: []api.Phase{{Key: "p1", Title: "Try it", DoneWhen: "Staff like it"}, two[1]}, Steps: []api.StepChange{{Key: "a", Short: text("Codes")}}})
+	if err != nil || p.Phases[0].Done != nil || subtask(srv, project.ID, "a").Short != "Codes" {
+		t.Fatalf("done_when changed = %+v, %v", p, err)
+	}
+	stages, err := c.SetHandoff(project.ID, api.SetHandoff{Decisions: []api.TaskDecision{{Decision: "Codes", Over: "Links", Phase: "p1"}, {Decision: "SMS", Phase: "p9"}}})
+	if d := stages.Stages[project.ID].Decisions; err != nil || len(d) != 2 || d[0].Over != "Links" || d[0].Phase != "p1" || d[1].Phase != "" {
+		t.Fatalf("decisions = %+v, %v", d, err)
+	}
+	if w, _ := srv.Store.Get(subtask(srv, project.ID, "b").WorkID); !strings.Contains(w.Handoff, "v2 path") {
+		t.Fatalf("b is handed %q", w.Handoff)
+	}
+
+	// Phase 1 done: phase 2 starts.
+	if _, err := c.SetStage(subtask(srv, project.ID, "a").WorkID, api.TaskTesting); err != nil {
+		t.Fatal(err)
+	}
+	srv.AdvanceProjects()
+	if !queued("b") {
+		t.Fatal("phase 2 started before phase 1 was finished")
+	}
+	if _, err := c.SetStage(subtask(srv, project.ID, "a").WorkID, api.TaskDone); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return !queued("b") }, "phase 2 to start")
+}
+
+// approved gives a project a plan the user has agreed to, so what's added
+// to it starts.
+func approved(t *testing.T, srv *daemon.Server, id string) {
+	t.Helper()
+	if err := srv.Store.SetPlan(id, "Move it.", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Store.ApprovePlan(id, 1); err != nil {
+		t.Fatal(err)
 	}
 }
 

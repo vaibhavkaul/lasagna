@@ -254,22 +254,34 @@ func (c *Client) StartProposed(id string, req api.StartProposed) (api.Project, e
 	return p, c.do("POST", "/works/"+url.PathEscape(id)+"/proposed/start", req, &p)
 }
 
+// ChangePlan changes steps, phases or the priority of a project's plan.
+func (c *Client) ChangePlan(id string, req api.ChangePlan) (api.Project, error) {
+	var p api.Project
+	return p, c.do("PATCH", "/works/"+url.PathEscape(id)+"/plan", req, &p)
+}
+
 // SetTrial says what a project has running to try.
 func (c *Client) SetTrial(id string, req api.SetTrial) (api.Project, error) {
 	var p api.Project
 	return p, c.do("PUT", "/works/"+url.PathEscape(id)+"/trial", req, &p)
 }
 
+// SetPhaseChecks says how a phase of a project is tested.
+func (c *Client) SetPhaseChecks(id string, req api.SetPhaseChecks) (api.Project, error) {
+	var p api.Project
+	return p, c.do("PUT", "/works/"+url.PathEscape(id)+"/trial/checks", req, &p)
+}
+
+// PhaseTested says how testing a phase of a project went.
+func (c *Client) PhaseTested(id string, req api.PhaseTested) (api.Project, error) {
+	var p api.Project
+	return p, c.do("PUT", "/works/"+url.PathEscape(id)+"/trial/tested", req, &p)
+}
+
 // RetireSubtasks takes subtasks off a project's plan, or puts them back.
 func (c *Client) RetireSubtasks(id string, req api.RetireSubtasks) (api.Project, error) {
 	var p api.Project
 	return p, c.do("POST", "/works/"+url.PathEscape(id)+"/subtasks/retire", req, &p)
-}
-
-// AskTrial has a project's agent get what it has built running.
-func (c *Client) AskTrial(id string, req api.AskTrial) (api.Project, error) {
-	var p api.Project
-	return p, c.do("POST", "/works/"+url.PathEscape(id)+"/trial/ask", req, &p)
 }
 
 // CheckTrial says how a check in a project's running app went.
@@ -288,6 +300,13 @@ func (c *Client) SetProjectMachine(id, machine string) (api.Project, error) {
 func (c *Client) Projects() (api.Projects, error) {
 	var p api.Projects
 	return p, c.do("GET", "/projects", nil, &p)
+}
+
+// ProjectOf is the project a task leads or verifies; its id is empty when
+// there is none.
+func (c *Client) ProjectOf(id string) (api.Project, error) {
+	var p api.Project
+	return p, c.do("GET", "/works/"+url.PathEscape(id)+"/project", nil, &p)
 }
 
 // FindTasks finds tasks by ticket keys or words in their summary.

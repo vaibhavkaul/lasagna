@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -27,9 +28,21 @@ import (
 
 // projectsChanged tells every client about the projects.
 func (s *Server) projectsChanged() api.Projects {
+	s.nameAgents("", "")
 	p := s.Projects()
+	s.phasesSent.Store(phasesNow(p))
 	s.emit(api.Event{Type: "projects", Projects: &p})
 	return p
+}
+
+// phasesNow is where every project's phases are, to tell when one moved.
+func phasesNow(p api.Projects) string {
+	at := map[string]map[string]string{}
+	for id, pr := range p.Projects {
+		at[id] = pr.PhaseStates
+	}
+	b, _ := json.Marshal(at)
+	return string(b)
 }
 
 // Projects is every project's plan and subtasks. A read that fails serves
@@ -43,7 +56,9 @@ func (s *Server) Projects() api.Projects {
 		return api.Projects{Projects: map[string]api.Project{}}
 	}
 	stages := s.TaskStages()
+	names, _ := s.Store.AgentNames()
 	for id, pr := range p.Projects {
+		pr.Team = teamOf(pr, names[id])
 		for i, t := range pr.Subtasks {
 			pr.Subtasks[i].Ready = !t.Proposed && s.subtaskReady(t, stages)
 			if v, ok := s.planPRs.Load(t.PR); ok {
@@ -58,6 +73,11 @@ func (s *Server) Projects() api.Projects {
 				pr.Subtasks[i].Status = w.Status
 			}
 		}
+		for i, t := range pr.Subtasks {
+			pr.Subtasks[i].Finished = s.subtaskFinished(t, stages)
+			pr.Subtasks[i].HeldBy = s.heldBy(pr, t, stages)
+		}
+		pr.PhaseStates = s.phaseStates(pr, stages)
 		p.Projects[id] = pr
 	}
 	return p
@@ -93,19 +113,22 @@ func (s *Server) refreshPlanPRs(works []api.Work) {
 				have[t.PR] = pr
 			}
 			pr.URL = t.PR
+			have[t.PR] = pr
 			if t.PRNow == nil || !reflect.DeepEqual(*t.PRNow, pr) {
 				s.planPRs.Store(t.PR, pr)
 				changed = true
 			}
 		}
 	}
-	if changed {
+	changed = s.findCommits(have) || changed
+	// A task's own PR moves its phase too: merged or pushed to, here or on
+	// a joined machine.
+	if changed || s.phasesSent.Load() != any(phasesNow(s.Projects())) {
 		s.projectsChanged()
+		// A merged one may have been the last of its phase.
+		go s.advanceProjects()
 	}
 }
-
-// fromProject starts a project agent's message to a subtask.
-const fromProject = "From the project's agent: "
 
 // projectOf is the project a subtask's task belongs to, and its key.
 func (s *Server) projectOf(workID string) (api.Project, string, bool) {
@@ -128,6 +151,9 @@ func (s *Server) workshopProject(id string) (api.Work, error) {
 	if _, ok := s.TaskStages().Stages[id]; !ok {
 		return w, badRequest("only a workshop task can be a project")
 	}
+	if s.verifies(id) != id {
+		return w, badRequest("you verify this project, you don't plan it: tell its lead developer with subtask_message, key lead")
+	}
 	if _, _, ok := s.projectOf(id); ok {
 		return w, badRequest("this task is a subtask: subtasks don't split again; tell the project's agent in your hand-off instead")
 	}
@@ -145,25 +171,30 @@ func (s *Server) SetProjectPlan(id string, req api.SetPlan) (api.Project, error)
 	if err := s.Store.SetPlan(id, req.Plan, time.Now().Unix()); err != nil {
 		return api.Project{}, err
 	}
+	if err := s.Store.SetProjectSummary(id, unwrapped(req.Summary), unwrapped(req.OutOfScope)); err != nil {
+		return api.Project{}, err
+	}
 	return s.projectsChanged().Projects[id], nil
 }
 
 // AddSubtask adds a subtask to a project: linked to work already under
 // way, or a new workshop task that starts now, or once what it depends on
-// is ready.
+// is ready. Before the user has approved the plan it is only proposed.
 func (s *Server) AddSubtask(projectID string, req api.AddSubtask) (api.Project, error) {
 	parent, err := s.workshopProject(projectID)
 	if err != nil {
 		return api.Project{}, err
 	}
 	project := s.Projects().Projects[projectID]
-	for _, d := range req.DependsOn {
-		if !slices.ContainsFunc(project.Subtasks, func(t api.Subtask) bool { return t.Key == d }) {
-			return api.Project{}, badRequestf("depends_on names %s, which isn't a subtask of this project yet: add it first", d)
-		}
-	}
+	project.ID = projectID
+	was := project
 	t, err := s.newSubtask(req)
 	if err != nil {
+		return api.Project{}, err
+	}
+	t.Proposed = project.Approved == 0
+	project.Subtasks = append(slices.Clone(project.Subtasks), t)
+	if err := checkPlan(project, []string{t.Key}); err != nil {
 		return api.Project{}, err
 	}
 	// Recorded first, so a subtask whose task fails to start isn't lost
@@ -171,7 +202,10 @@ func (s *Server) AddSubtask(projectID string, req api.AddSubtask) (api.Project, 
 	if err := s.Store.AddSubtask(projectID, t); err != nil {
 		return api.Project{}, subtaskErr(err)
 	}
-	if t.Linked {
+	if err := s.planChanged(was, api.PlanChange{What: "Added " + t.Key + ": " + t.Title, Why: t.Why}); err != nil {
+		return api.Project{}, err
+	}
+	if t.Linked || t.Proposed {
 		p := s.projectsChanged().Projects[projectID]
 		go s.advanceProjects()
 		return p, nil
@@ -184,10 +218,14 @@ func (s *Server) AddSubtask(projectID string, req api.AddSubtask) (api.Project, 
 
 // newSubtask is the subtask a request asks for, checked but not recorded.
 func (s *Server) newSubtask(req api.AddSubtask) (api.Subtask, error) {
-	t := api.Subtask{Key: strings.TrimSpace(req.Key), Title: strings.TrimSpace(req.Title), DependsOn: req.DependsOn,
-		Heavy: req.Heavy, Repos: req.Repos, PR: strings.TrimSpace(req.PR), Why: strings.TrimSpace(req.Why), Created: time.Now().Unix()}
+	t := api.Subtask{Key: strings.TrimSpace(req.Key), Title: strings.TrimSpace(req.Title), Short: unwrapped(req.Short), DependsOn: req.DependsOn,
+		Heavy: req.Heavy, Repos: req.Repos, PR: strings.TrimSpace(req.PR), Why: strings.TrimSpace(req.Why), Brief: strings.TrimSpace(req.Brief), Created: time.Now().Unix(),
+		Phase: strings.TrimSpace(req.Phase), What: strings.TrimSpace(req.What), Check: strings.TrimSpace(req.Check), Risk: strings.TrimSpace(req.Risk)}
 	if t.Key == "" || t.Title == "" {
 		return t, badRequest("a subtask needs a key and a title")
+	}
+	if err := checkShort(t); err != nil {
+		return t, err
 	}
 	if !req.Link {
 		if strings.TrimSpace(req.Brief) == "" {
@@ -216,14 +254,20 @@ func (s *Server) startSubtask(parent api.Work, project api.Project, t api.Subtas
 		note = "Waits for " + strings.Join(waiting, ", ")
 	}
 	_ = s.Store.SetSubtaskNote(parent.ID, t.Key, note)
+	named := s.newMember(parent.ID, t.Key)
+	project.Team = named.Team
 	child, err := s.CreateWork(api.CreateWork{Summary: t.Title, ParentID: parent.ID,
-		Handoff: s.subtaskHandoff(parent, project, t, brief), Workshop: true, Queue: len(waiting) > 0 || project.Machine != ""})
+		Handoff: s.subtaskHandoff(parent, project, t, brief), Workshop: true, Queue: len(waiting) > 0 || project.Machine != "",
+		Team: teamNote(named, t.Key)})
 	if err != nil {
 		_ = s.Store.SetSubtaskNote(parent.ID, t.Key, "Couldn't start: "+err.Error())
 		s.projectsChanged()
 		return err
 	}
 	_ = s.Store.SetSubtaskWork(parent.ID, t.Key, child.ID)
+	s.toldTeam(named, t.Key)
+	s.writeTeam(parent.ID)
+	s.republish(child.ID)
 	s.placeLike(child.ID, parent.ID)
 	if (len(waiting) > 0 || project.Machine != "") && s.Store.SetStage(child.ID, api.TaskQueued, time.Now().Unix()) == nil {
 		s.stagesChanged()
@@ -231,8 +275,10 @@ func (s *Server) startSubtask(parent api.Work, project api.Project, t api.Subtas
 	return nil
 }
 
-// ProposePRs records the PRs a project's plan proposes, in place of the
-// ones it proposed before. None starts until the user agrees.
+// ProposePRs records the steps a project's plan proposes, in place of the
+// ones it proposed before, and its phases. None starts until the user
+// approves the plan. A step without a repo is one with no PR, such as a
+// rollout.
 func (s *Server) ProposePRs(projectID string, req api.ProposePRs) (api.Project, error) {
 	if len(req.PRs) == 0 {
 		return api.Project{}, badRequest("propose at least one PR")
@@ -240,13 +286,21 @@ func (s *Server) ProposePRs(projectID string, req api.ProposePRs) (api.Project, 
 	if _, err := s.workshopProject(projectID); err != nil {
 		return api.Project{}, err
 	}
+	plan := s.Projects().Projects[projectID]
+	plan.ID = projectID
+	if err := setPriority(&plan, req.Priority); err != nil {
+		return api.Project{}, err
+	}
+	if len(req.Phases) > 0 {
+		plan.Phases = cleanPhases(req.Phases, plan.Phases)
+	}
 	known := map[string]bool{}
-	for _, t := range s.Projects().Projects[projectID].Subtasks {
-		if !t.Proposed {
-			known[t.Key] = true
-		}
+	plan.Subtasks = slices.DeleteFunc(slices.Clone(plan.Subtasks), func(t api.Subtask) bool { return t.Proposed })
+	for _, t := range plan.Subtasks {
+		known[t.Key] = true
 	}
 	var out []api.Subtask
+	var keys []string
 	for _, r := range req.PRs {
 		t, err := s.newSubtask(r)
 		if err != nil {
@@ -260,15 +314,26 @@ func (s *Server) ProposePRs(projectID string, req api.ProposePRs) (api.Project, 
 				return api.Project{}, badRequestf("%s depends on %s, which comes later or isn't in the plan: list PRs in dependency order", t.Key, d)
 			}
 		}
-		if !t.Linked && len(t.Repos) == 0 {
-			return api.Project{}, badRequestf("say which repo %s opens its PR in", t.Key)
-		}
 		known[t.Key] = true
-		t.Proposed, t.Brief = true, strings.TrimSpace(r.Brief)
-		out = append(out, t)
+		t.Proposed = true
+		out, keys = append(out, t), append(keys, t.Key)
+	}
+	plan.Subtasks = append(plan.Subtasks, out...)
+	if err := checkPlan(plan, keys); err != nil {
+		return api.Project{}, err
 	}
 	if err := s.Store.ProposeSubtasks(projectID, out); err != nil {
 		return api.Project{}, subtaskErr(err)
+	}
+	if err := s.Store.SetPhases(projectID, plan.Phases, plan.Priority); err != nil {
+		return api.Project{}, err
+	}
+	if err := s.Store.SetProjectSummary(projectID, unwrapped(req.Summary), unwrapped(req.OutOfScope)); err != nil {
+		return api.Project{}, err
+	}
+	// What is proposed shows as such, so it isn't in the list of changes.
+	if err := s.planChanged(plan, api.PlanChange{}); err != nil {
+		return api.Project{}, err
 	}
 	return s.projectsChanged().Projects[projectID], nil
 }
@@ -276,18 +341,32 @@ func (s *Server) ProposePRs(projectID string, req api.ProposePRs) (api.Project, 
 // MessageSubtask tells a subtask's agent something from its project's
 // agent. One that hasn't started reads it with its brief.
 func (s *Server) MessageSubtask(projectID string, req api.MessageSubtask) (api.Project, error) {
-	p := s.Projects().Projects[projectID]
-	i := slices.IndexFunc(p.Subtasks, func(t api.Subtask) bool { return t.Key == req.Key })
+	p := s.Projects().Projects[s.verifies(projectID)]
 	text := strings.TrimSpace(req.Text)
-	switch {
-	case i < 0:
-		return p, badRequestf("this project has no subtask %s", req.Key)
-	case text == "":
+	if text == "" {
 		return p, badRequest("the message is empty")
+	}
+	key, err := findMember(p, req.Key)
+	if err != nil {
+		return p, err
+	}
+	i := slices.IndexFunc(p.Subtasks, func(t api.Subtask) bool { return t.Key == key })
+	switch {
+	case p.Verifier == projectID && p.Verifier != "":
+		if key != api.MemberLead {
+			return p, badRequestf("%s passes things on to the steps: send it to them, with key lead", leadName(p))
+		}
+		return p, s.tellTask(p.ID, fromVerifier(p)+text, api.DeliveryProject)
+	case key == api.MemberVerifier:
+		return s.noteVerifier(p.ID, text)
+	case key == api.MemberLead:
+		return p, badRequest("that's you")
+	case i < 0:
+		return p, badRequestf("%s was taken off the plan", stepName(p, key))
 	case p.Subtasks[i].Linked:
-		return p, badRequestf("%s is the user's own task: tell them instead", req.Key)
+		return p, badRequestf("%s is the user's own task: tell them instead", key)
 	case p.Subtasks[i].WorkID == "":
-		return p, badRequestf("%s is only proposed: change it with prs_propose", req.Key)
+		return p, badRequestf("%s is only proposed: change it with plan_change", key)
 	}
 	w, err := s.task(p.Subtasks[i].WorkID)
 	if err != nil {
@@ -295,13 +374,17 @@ func (s *Server) MessageSubtask(projectID string, req api.MessageSubtask) (api.P
 	}
 	if w.Status == api.StatusQueued && !isRemote(w.ID) {
 		head, now, found := strings.Cut(w.Handoff, buildsOnHeading)
-		head += "\n\nThe project's agent adds: " + text
+		head += "\n\n" + fromLead(p) + text
 		if found {
 			head += buildsOnHeading + now
 		}
 		return p, s.Store.SetWorkHandoff(w.ID, head)
 	}
-	return p, s.tellTask(w.ID, fromProject+text, api.DeliveryProject)
+	if err := s.tellTask(w.ID, fromLead(p)+text, api.DeliveryProject); err != nil {
+		return p, err
+	}
+	s.passedOn(p.ID, key)
+	return p, nil
 }
 
 // StartProposed is the user agreeing to proposed PRs: the ones named, or
@@ -312,8 +395,18 @@ func (s *Server) StartProposed(projectID string, req api.StartProposed, note str
 	if err != nil {
 		return api.Project{}, err
 	}
+	plan := s.Projects().Projects[projectID]
+	if req.Rev != 0 && req.Rev != plan.Rev {
+		return plan, badRequest("the plan changed while you were looking at it. Look at it again, then approve it")
+	}
+	if !slices.ContainsFunc(plan.Subtasks, func(t api.Subtask) bool { return t.Proposed }) {
+		return api.Project{}, badRequest("there's nothing proposed to start")
+	}
+	if err := s.Store.ApprovePlan(projectID, time.Now().Unix()); err != nil {
+		return api.Project{}, err
+	}
 	var agreed, left []string
-	for _, t := range s.Projects().Projects[projectID].Subtasks {
+	for _, t := range plan.Subtasks {
 		if !t.Proposed {
 			continue
 		}
@@ -334,16 +427,13 @@ func (s *Server) StartProposed(projectID string, req api.StartProposed, note str
 			s.projectsChanged()
 			return api.Project{}, fmt.Errorf("starting %s: %w", t.Key, err)
 		}
-		agreed = append(agreed, t.Key)
-	}
-	if len(agreed) == 0 {
-		return api.Project{}, badRequest("there's nothing proposed to start")
+		agreed = append(agreed, stepName(s.Projects().Projects[projectID], t.Key))
 	}
 	if s.Store.SetStage(projectID, api.TaskBuilding, time.Now().Unix()) == nil {
 		s.stagesChanged()
 	}
-	msg := "I agreed to these PRs from your plan: " + strings.Join(agreed, ", ") +
-		". Lasagna has made their tasks already and starts each when what it builds on is there, so don't add them again. Follow them with subtasks_list."
+	msg := "I approved your plan: " + strings.Join(agreed, ", ") +
+		". Lasagna has made their tasks already and starts each when its turn comes, so don't add them again. Follow them with subtasks_list, and change what turns out wrong with plan_change."
 	if len(left) > 0 {
 		msg += " I haven't agreed to " + strings.Join(left, ", ") + " yet: they stay proposed. Once the agreed ones are ready to try, show me what they made and stop with kind plan again."
 	}
@@ -357,7 +447,7 @@ func (s *Server) StartProposed(projectID string, req api.StartProposed, note str
 // BoxBudget is what subtasks' build boxes may cost a day, and have today.
 func (s *Server) BoxBudget() api.BoxBudget {
 	cfg, _ := setup.Load(s.StateDir)
-	return api.BoxBudget{PerDay: cfg.Workshop.BoxBudget(), Spent: s.boxSpentToday(time.Now())}
+	return api.BoxBudget{PerDay: cfg.Workshop.BoxBudget(), Spent: s.boxSpentToday(time.Now()), EveryTask: s.ownBoxes(cfg)}
 }
 
 // SetBoxBudget changes it. Subtasks that build on this Mac because the
@@ -376,6 +466,7 @@ func (s *Server) SetBoxBudget(req api.BoxBudget) (api.BoxBudget, error) {
 		return api.BoxBudget{}, err
 	}
 	go s.advanceProjects()
+	go s.retryHeld()
 	return s.BoxBudget(), nil
 }
 
@@ -420,6 +511,9 @@ func allMerged(w api.Work) bool {
 func (s *Server) waitingOn(p api.Project, t api.Subtask) []string {
 	stages := s.TaskStages()
 	var out []string
+	if held := s.heldBy(p, t, stages); held != "" {
+		out = append(out, held)
+	}
 	for _, d := range t.DependsOn {
 		for _, on := range p.Subtasks {
 			if on.Key == d && !s.subtaskReady(on, stages) && !s.stackable(on, t.Repos) {
@@ -460,7 +554,7 @@ func (s *Server) buildsOnNow(p api.Project, t api.Subtask) string {
 			if on.Key != d {
 				continue
 			}
-			b.WriteString("- " + s.describeSubtask(on))
+			b.WriteString("- " + s.describeSubtask(p, on))
 			if !s.subtaskReady(on, stages) {
 				b.WriteString(" (still being built: branch from its PR's branch, open yours against that branch, and rebase on it before you hand off)")
 			}
@@ -479,7 +573,14 @@ const buildsOnHeading = "\n## Where those stand now\n\n"
 // own brief, and what the subtasks it builds on did.
 func (s *Server) subtaskHandoff(parent api.Work, p api.Project, t api.Subtask, brief string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "You are a fresh agent on one subtask (%s) of the workshop project %q (task %s). The project's agent planned it and wrote this brief; build only this subtask, on a branch of your own, and open its own PR. If you find the plan is wrong for your part, say so in your hand-off rather than changing other subtasks' scope.\n\n", t.Key, parent.Summary, parent.ID)
+	lead := "Its lead"
+	if n := memberOf(p, api.MemberLead).Name; n != "" {
+		lead += ", " + n + ","
+	}
+	fmt.Fprintf(&b, "You are %s on one subtask (%s) of the workshop project %q (task %s). %s planned it and wrote this brief; build only this subtask, on a branch of your own, and open its own PR. If you find the plan is wrong for your part, say so in your hand-off rather than changing other subtasks' scope.\n\n", titled(p, t.Key, "a fresh agent"), t.Key, parent.Summary, parent.ID, lead)
+	if memberOf(p, t.Key).Name != "" {
+		b.WriteString(namesInside + "\n\n")
+	}
 	b.WriteString("## Brief\n\n" + strings.TrimSpace(brief) + "\n")
 	if len(t.Repos) > 0 {
 		b.WriteString("\nRepos: " + strings.Join(t.Repos, ", ") + "\n")
@@ -489,7 +590,7 @@ func (s *Server) subtaskHandoff(parent api.Work, p api.Project, t api.Subtask, b
 		for _, d := range t.DependsOn {
 			for _, on := range p.Subtasks {
 				if on.Key == d {
-					b.WriteString("- " + s.describeSubtask(on) + "\n")
+					b.WriteString("- " + s.describeSubtask(p, on) + "\n")
 				}
 			}
 		}
@@ -499,8 +600,11 @@ func (s *Server) subtaskHandoff(parent api.Work, p api.Project, t api.Subtask, b
 
 // describeSubtask is one line about a subtask: its title, task, branches
 // and PRs.
-func (s *Server) describeSubtask(t api.Subtask) string {
+func (s *Server) describeSubtask(p api.Project, t api.Subtask) string {
 	parts := []string{t.Key + ": " + t.Title}
+	if n := memberOf(p, t.Key).Name; n != "" {
+		parts = append(parts, "built by "+n)
+	}
 	if t.WorkID != "" {
 		parts = append(parts, "task "+t.WorkID)
 		if w, err := s.task(t.WorkID); err == nil {
@@ -534,6 +638,7 @@ func (s *Server) advanceProjects() {
 	stages := s.TaskStages()
 	changed := false
 	for _, p := range s.Projects().Projects {
+		s.advanceVerify(p, stages)
 		for _, t := range p.Subtasks {
 			if t.Linked || t.WorkID == "" {
 				continue
@@ -582,7 +687,7 @@ func (s *Server) advanceProjects() {
 			case t.BoxID != "" && !building:
 				s.dropSubtaskBox(p.ID, t)
 				changed = true
-			case t.BoxID == "" && building && t.Heavy && !isRemote(t.WorkID):
+			case t.BoxID == "" && building && t.Heavy && !isRemote(t.WorkID) && w.BuildBox == nil && !w.BuildsHere:
 				if _, busy := s.boxing.LoadOrStore(t.WorkID, true); !busy {
 					go s.boxSubtask(p.ID, t)
 				}
@@ -594,23 +699,47 @@ func (s *Server) advanceProjects() {
 	}
 }
 
-// boxSpentToday is what the boxes made for subtasks cost today, at their
-// price when made.
+// boxSpentToday is what the boxes made for tasks cost today, at their price
+// when made, for the time they ran: one that stopped itself costs next to
+// nothing.
 func (s *Server) boxSpentToday(now time.Time) float64 {
-	y, m, d := now.Date()
-	start := time.Date(y, m, d, 0, 0, 0, 0, now.Location()).Unix()
-	boxes, _ := s.Store.ProjectBoxes(start)
+	boxes, _ := s.Store.ProjectBoxes(dayStart(now))
 	total := 0.0
 	for _, b := range boxes {
-		from, to := max(b.Created, start), now.Unix()
-		if b.Deleted != 0 {
-			to = b.Deleted
-		}
-		if to > from {
-			total += b.PerHour * float64(to-from) / 3600
-		}
+		total += b.PerHour * s.ranToday(b, now) / 3600
 	}
 	return total
+}
+
+func dayStart(now time.Time) int64 {
+	y, m, d := now.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, now.Location()).Unix()
+}
+
+// ranToday is how many seconds a box ran today: by its meter, or if it has
+// none (yet, or it's deleted), all the time it existed.
+func (s *Server) ranToday(b store.ProjectBox, now time.Time) float64 {
+	from, to := max(b.Created, dayStart(now)), now.Unix()
+	if b.Deleted != 0 {
+		to = b.Deleted
+	}
+	existed := float64(max(to-from, 0))
+	if m := s.boxMeter(b.BoxID); b.Deleted == 0 && m.Day == now.Format(time.DateOnly) {
+		return min(existed, max(m.ran()-m.DayBase, 0))
+	}
+	return existed
+}
+
+// endProjectBox marks a box deleted, keeping what it ran today: its meter
+// goes with it.
+func (s *Server) endProjectBox(id string, now time.Time) {
+	boxes, _ := s.Store.ProjectBoxes(now.Unix() + 1)
+	for _, b := range boxes {
+		if b.BoxID == id && b.Deleted == 0 {
+			b.Created, b.Deleted = now.Unix()-int64(s.ranToday(b, now)), now.Unix()
+			_ = s.Store.AddProjectBox(b)
+		}
+	}
 }
 
 // boxSubtask makes a heavy subtask's build box and has its task build on
@@ -622,51 +751,28 @@ func (s *Server) boxSubtask(projectID string, t api.Subtask) {
 		s.projectsChanged()
 	}
 	cfg, _ := setup.Load(s.StateDir)
-	budget := cfg.Workshop.BoxBudget()
-	if budget <= 0 {
-		note("Builds on this Mac: boxes for subtasks are turned off")
-		return
-	}
-	if spent := s.boxSpentToday(time.Now()); spent >= budget {
-		note(fmt.Sprintf("Builds on this Mac: today's box budget ($%.0f) is spent", budget))
-		return
-	}
-	provider := cfg.Workshop.BoxProvider
-	if provider == "" {
-		provider = "daytona"
-	}
-	if s.projectBox == nil && s.provider(provider) == nil {
-		note("Builds on this Mac: add a " + provider + " key in Settings > Providers to give it a box")
-		return
-	}
-	scan, err := s.Scan(t.Repos)
+	box, name, err := s.makeBox(t.WorkID, t.Repos)
 	if err != nil {
-		note("Builds on this Mac: " + err.Error())
+		if s.ownBoxes(cfg) {
+			note("Waits for a box: " + err.Error())
+			s.holdForBox(t.WorkID, err.Error())
+		} else {
+			note("Builds on this Mac: " + err.Error())
+		}
 		return
 	}
-	req := api.NewMachine{Provider: provider, Name: "ws-" + t.WorkID, Repos: t.Repos, Needs: scan.Needs,
-		VCPU: max(scan.VCPU, 2), MemoryGiB: max(scan.MemoryGiB, 4), AutoStopMinutes: 30}
-	mk := s.projectBox
-	if mk == nil {
-		mk = s.NewMachine
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	box, err := mk(ctx, req)
-	cancel()
-	if err != nil {
-		note("Builds on this Mac: the box couldn't be made (" + err.Error() + ")")
-		return
-	}
-	_ = s.Store.AddProjectBox(store.ProjectBox{BoxID: box.ID, Provider: provider, WorkID: t.WorkID,
-		PerHour: box.PricePerHour, Created: time.Now().Unix()})
-	if _, err := s.setBuildBox(t.WorkID, &api.BuildBox{Provider: provider, ID: box.ID, Name: req.Name,
-		Fallback: api.FallbackLocal, Docker: api.WantsDocker(scan.Needs)}); err != nil {
-		s.deleteSubtaskBox(provider, box.ID)
-		note("Builds on this Mac: " + err.Error())
-		return
-	}
-	_ = s.Store.SetSubtaskBox(projectID, t.Key, box.ID, "Builds on box "+req.Name)
+	_ = s.Store.SetSubtaskBox(projectID, t.Key, box, "Builds on box "+name)
 	s.projectsChanged()
+	if s.ownBoxes(cfg) {
+		// Its agent's heavy commands wait for the box's tools.
+		if err := s.waitBox(box); err != nil {
+			if !errors.Is(err, errBoxDropped) {
+				s.holdForBox(t.WorkID, err.Error())
+			}
+			return
+		}
+		s.boxReady(t.WorkID, "This task's build box is ready. Heavy commands go there by themselves.")
+	}
 }
 
 // dropSubtaskBox takes a subtask's box away once it's past building.
@@ -687,7 +793,7 @@ func (s *Server) dropSubtaskBox(projectID string, t api.Subtask) {
 }
 
 func (s *Server) deleteSubtaskBox(provider, id string) {
-	_ = s.Store.EndProjectBox(id, time.Now().Unix())
+	s.endProjectBox(id, time.Now())
 	if s.projectBox != nil {
 		return
 	}
@@ -744,6 +850,9 @@ func (s *Server) projectRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) 
 	mux.HandleFunc("GET /projects", guard(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, s.Projects())
 	}))
+	mux.HandleFunc("GET /works/{id}/project", guard(s.onMain("project", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.projectFor(r.PathValue("id")))
+	})))
 	mux.HandleFunc("PUT /works/{id}/plan", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.SetPlan
 		if !decode(w, r, &req) {
@@ -752,22 +861,38 @@ func (s *Server) projectRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) 
 		p, err := s.SetProjectPlan(r.PathValue("id"), req)
 		reply(w, http.StatusOK, p, err)
 	}))
-	mux.HandleFunc("PUT /works/{id}/trial", guard(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("PATCH /works/{id}/plan", guard(func(w http.ResponseWriter, r *http.Request) {
+		var req api.ChangePlan
+		if !decode(w, r, &req) {
+			return
+		}
+		p, err := s.ChangePlan(r.PathValue("id"), req)
+		reply(w, http.StatusOK, p, err)
+	}))
+	mux.HandleFunc("PUT /works/{id}/trial", guard(s.onMain("trial", func(w http.ResponseWriter, r *http.Request) {
 		var req api.SetTrial
 		if !decode(w, r, &req) {
 			return
 		}
 		p, err := s.SetTrial(r.PathValue("id"), req)
 		reply(w, http.StatusOK, p, err)
-	}))
-	mux.HandleFunc("POST /works/{id}/trial/ask", guard(func(w http.ResponseWriter, r *http.Request) {
-		var req api.AskTrial
+	})))
+	mux.HandleFunc("PUT /works/{id}/trial/checks", guard(s.onMain("checks", func(w http.ResponseWriter, r *http.Request) {
+		var req api.SetPhaseChecks
 		if !decode(w, r, &req) {
 			return
 		}
-		p, err := s.AskTrial(r.PathValue("id"), req)
+		p, err := s.SetPhaseChecks(r.PathValue("id"), req)
 		reply(w, http.StatusOK, p, err)
-	}))
+	})))
+	mux.HandleFunc("PUT /works/{id}/trial/tested", guard(s.onMain("tested", func(w http.ResponseWriter, r *http.Request) {
+		var req api.PhaseTested
+		if !decode(w, r, &req) {
+			return
+		}
+		p, err := s.PhaseTested(r.PathValue("id"), req)
+		reply(w, http.StatusOK, p, err)
+	})))
 	mux.HandleFunc("PUT /works/{id}/trial/checks/{key}", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.CheckTrial
 		if !decode(w, r, &req) {
@@ -784,14 +909,14 @@ func (s *Server) projectRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) 
 		p, err := s.AddSubtask(r.PathValue("id"), req)
 		reply(w, http.StatusOK, p, err)
 	}))
-	mux.HandleFunc("POST /works/{id}/subtasks/message", guard(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /works/{id}/subtasks/message", guard(s.onMain("message", func(w http.ResponseWriter, r *http.Request) {
 		var req api.MessageSubtask
 		if !decode(w, r, &req) {
 			return
 		}
 		p, err := s.MessageSubtask(r.PathValue("id"), req)
 		reply(w, http.StatusOK, p, err)
-	}))
+	})))
 	mux.HandleFunc("POST /works/{id}/subtasks/retire", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req api.RetireSubtasks
 		if !decode(w, r, &req) {

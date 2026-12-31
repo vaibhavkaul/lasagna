@@ -82,3 +82,6 @@ func UseAgentMovePoll(d time.Duration) (restore func()) {
 	agentMovePoll = d
 	return func() { agentMovePoll = old }
 }
+
+// RefreshPlanPRs is the projects' part of a refresh.
+func (s *Server) RefreshPlanPRs() { s.refreshPlanPRs(nil) }

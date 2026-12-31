@@ -13,6 +13,9 @@ private final class StubDaemon: URLProtocol {
     nonisolated(unsafe) static var onInteraction: ((URLRequest) -> (Int, String))?
     nonisolated(unsafe) static var onArtifact: ((URLRequest) -> (Int, String, String))?
 
+    /// Checks on Verify, answered when the test says.
+    nonisolated(unsafe) static var onCheck: ((URLRequest, @escaping (Int, String) -> Void) -> Void)?
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
@@ -32,6 +35,15 @@ private final class StubDaemon: URLProtocol {
     }
 
     override func startLoading() {
+        if request.url?.pathComponents.contains("trial") == true, let check = Self.onCheck {
+            nonisolated(unsafe) let me = self
+            check(request) { status, body in
+                me.client?.urlProtocol(me, didReceive: HTTPURLResponse(url: me.request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+                me.client?.urlProtocol(me, didLoad: Data(body.utf8))
+                me.client?.urlProtocolDidFinishLoading(me)
+            }
+            return
+        }
         let response: (Int, String?)
         var headers: [String: String]?
         if request.url?.pathComponents.contains("outbox") == true, let outbox = Self.onOutbox {
@@ -78,6 +90,21 @@ final class PendingSendTests: XCTestCase {
         let deadline = Date().addingTimeInterval(3)
         while !ok(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertTrue(ok(), what)
+    }
+
+    /// Renaming an agent shows what the daemon answered, or says why not.
+    func testRenameAgent() async throws {
+        defer { StubDaemon.sendBody = nil }
+        var w = Work(id: "a", summary: "Retry invoice exports", status: Status.idle); w.agentName = "Maya"
+        let s = store(status: 409, work: w)
+        StubDaemon.sendBody = "Omar is already in this project"
+        do { try await s.renameAgent("a", "Omar"); XCTFail("the name is taken") } catch { XCTAssertEqual(error.localizedDescription, "Omar is already in this project") }
+        XCTAssertEqual(s.work("a")?.agentName, "Maya")
+
+        StubDaemon.status = 200
+        StubDaemon.sendBody = #"{"id":"a","summary":"Retry invoice exports","status":"idle","agent_name":"Noor"}"#
+        try await s.renameAgent("a", "Noor")
+        XCTAssertEqual(s.work("a")?.agentName, "Noor")
     }
 
     /// A sent message shows at once, pending; the transcript's item for it
@@ -577,5 +604,58 @@ final class PendingSendTests: XCTestCase {
         active.activity = "active"
         XCTAssertFalse(slot.thread.showsWorking(for: active))
         XCTAssertEqual(slot.thread.items.count, 1)
+    }
+
+    /// A store with a project of two checks, and its saves, held until told.
+    private func checking() throws -> (AppStore, () async throws -> (Int, String) -> Void, (String, String) -> String) {
+        let s = store(status: 200)
+        func project(_ a: String, _ b: String) -> String {
+            #"{"id":"p","trial":{"checks":[{"key":"a","title":"A","result":"\#(a)"},{"key":"b","title":"B","result":"\#(b)"}]}}"#
+        }
+        nonisolated(unsafe) var held: [(Int, String) -> Void] = []
+        StubDaemon.onCheck = { _, answer in DispatchQueue.main.async { held.append(answer) } }
+        addTeardownBlock { StubDaemon.onCheck = nil }
+        s.receive(try JSON.decoder.decode(Event.self, from: Data(#"{"type":"projects","projects":{"projects":{"p":\#(project("", ""))}}}"#.utf8)))
+        return (s, {
+            for _ in 0..<200 where held.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+            return try XCTUnwrap(held.isEmpty ? nil : held.removeFirst())
+        }, project)
+    }
+
+    private func results(_ s: AppStore) -> [String] { (s.workshopProjects.of("p")?.trial?.checks ?? []).map { $0.result ?? "" } }
+
+    /// A tick shows at once, while its save is slow, and an older event
+    /// doesn't take it back; another check can be ticked meanwhile.
+    func testTickShowsWhileItIsSaved() async throws {
+        let (s, save, project) = try checking()
+        s.checkTrial("p", "a", Trial.Check.works)
+        let first = try await save()
+        s.checkTrial("p", "b", Trial.Check.works)
+        let second = try await save()
+        XCTAssertEqual(results(s), ["works", "works"])
+        s.receive(try JSON.decoder.decode(Event.self, from: Data(#"{"type":"projects","projects":{"projects":{"p":\#(project("", ""))}}}"#.utf8)))
+        XCTAssertEqual(results(s), ["works", "works"])
+        // Ticked back before the first was saved: saved after it, in order.
+        s.checkTrial("p", "a", "")
+        first(200, project("works", ""))
+        let third = try await save()
+        XCTAssertEqual(results(s), ["", "works"])
+        second(200, project("works", "works"))
+        third(200, project("", "works"))
+        for _ in 0..<200 where !s.trialTicks.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(s.trialTicks.isEmpty)
+        XCTAssertEqual(results(s), ["", "works"])
+    }
+
+    /// What couldn't be saved goes back, says why, and keeps what you wrote.
+    func testTickGoesBackWhenItIsNotSaved() async throws {
+        let (s, save, _) = try checking()
+        s.checkTrial("p", "a", Trial.Check.wrong, note: "It's blank")
+        XCTAssertEqual(results(s), ["wrong", ""])
+        try await save()(500, "no room on the disk")
+        for _ in 0..<200 where !s.trialTicks.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(results(s), ["", ""])
+        XCTAssertNotNil(s.error)
+        XCTAssertEqual(s.trialDrafts["p/a"], "It's blank")
     }
 }

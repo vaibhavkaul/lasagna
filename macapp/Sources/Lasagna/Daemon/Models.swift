@@ -18,6 +18,7 @@ enum Status {
     /// The status detail of a work whose agent sits at a pop-up while a
     /// message waits for it.
     static let stuck = "stuck on a pop-up in its terminal"
+    static let signedOut = "signed out: run /login in its terminal"
 }
 
 struct Work: Codable, Identifiable, Hashable {
@@ -49,6 +50,8 @@ struct Work: Codable, Identifiable, Hashable {
     /// The work's own Approvals setting: "on", "off", or nil for Settings.
     /// The build box its heavy commands run on; nil runs them on this Mac.
     var buildBox: BuildBox?
+    /// You had it build on this Mac while every task builds on its own box.
+    var buildsHere: Bool?
     /// How many workflows that are on watch this work, and its ask-first
     /// firings waiting for Run now or Skip.
     var workflows: Int?
@@ -63,6 +66,8 @@ struct Work: Codable, Identifiable, Hashable {
     /// agent asked for and the user approved.
     var movingTo: String?
     var agent: String?
+    /// What its agent goes by in its project: "Maya".
+    var agentName: String?
     var agentSessionId: String?
     var activity: String?
     var nativeChat: Bool?
@@ -877,6 +882,8 @@ struct BuildBox: Codable, Hashable {
 
     var title: String { name.nonEmpty ?? id }
     static let thisMac = BuildBox(provider: "", id: "")
+    /// Back to a box of its own, made when it needs one.
+    static let own = BuildBox(provider: "own", id: "")
 }
 
 /// A build box's sync for the works building on it: their ids, the ports
@@ -1243,6 +1250,8 @@ struct BoxCommands: Codable, Hashable {
     var defaults: [HeavyCommand]
     var extra: [String]
     var macOnly: [String]
+    /// Every task builds on a box of its own, never on this Mac.
+    var everyTask: Bool?
 }
 
 /// One of Lasagna's own heavy commands, and whether it's on.
@@ -1258,6 +1267,8 @@ struct HeavyCommand: Codable, Hashable, Identifiable {
 struct SetBoxCommands: Codable, Hashable {
     var off: [String]
     var extra: [String]
+    /// Nil leaves it as it is.
+    var everyTask: Bool?
 }
 
 /// How much a machine has and uses (GET /machine).

@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -46,13 +47,30 @@ type Server struct {
 	// projectMu runs one pass over the projects at a time; boxing holds
 	// the subtasks whose build box is being made.
 	projectMu sync.Mutex
-	boxing    sync.Map
+	// trialMu is held while a project's trial is read, changed and saved, and
+	// never while something starts, moves or ends: the user's ticks take it.
+	// It may be taken with projectMu held, not the other way round.
+	trialMu sync.Mutex
+	boxing  sync.Map
+	// boxHeld is why each work that waits for a box has none (taskbox.go).
+	boxHeld sync.Map
+	// boxAsked holds the works whose agent was refused a heavy command and
+	// waits to hear.
+	boxAsked sync.Map
 	// moves holds the subtasks on their way to another machine, and when
 	// one that couldn't go is tried again (projectmove.go).
 	moves moveHolds
 	// planPRs is the PRs projects link to that no task here has, by
 	// address, as last looked up (api.PR).
 	planPRs sync.Map
+	// For testing phases again (retest.go): what looked how since when, the
+	// phases whose verifier elsewhere is being asked, and what the user last
+	// answered of a task's Needs you.
+	settling, asking, answered sync.Map
+	// nameMu keeps two agents from getting one name.
+	nameMu sync.Mutex
+	// phasesSent is where the phases were when clients last heard.
+	phasesSent atomic.Value
 	// projectBox makes a subtask's build box; nil makes a real one.
 	projectBox    func(ctx context.Context, req api.NewMachine) (api.CloudBox, error)
 	tunnels       sync.Map // local app lease key -> *portTunnel
@@ -252,6 +270,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc, socket bo
 	mux.HandleFunc("POST /works", guard(s.createHandler))
 	mux.HandleFunc("GET /works/{id}", guard(s.getHandler))
 	mux.HandleFunc("PATCH /works/{id}", guard(s.remoteOr(answerWork, s.patchHandler)))
+	mux.HandleFunc("PUT /works/{id}/agent-name", guard(s.renameAgentHandler))
 	mux.HandleFunc("DELETE /works/{id}", guard(s.deleteHandler))
 	mux.HandleFunc("POST /works/{id}/complete", guard(s.remoteOr(answerWork, s.completeHandler)))
 	mux.HandleFunc("GET /works/{id}/unsaved", guard(s.remoteOr(answerRaw, s.unsavedHandler)))
@@ -282,6 +301,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc, socket bo
 	mux.HandleFunc("POST /guard", guard(s.guardHandler))
 	mux.HandleFunc("POST /works/{id}/start", guard(s.remoteOr(answerWork, s.startHandler)))
 	mux.HandleFunc("POST /works/{id}/resume", guard(s.remoteOr(answerWork, s.resumeHandler)))
+	mux.HandleFunc("POST /works/{id}/stop", guard(s.stopHandler))
 	mux.HandleFunc("POST /works/{id}/attachments", guard(s.remoteOr(answerRaw, s.attachmentHandler)))
 	mux.HandleFunc("GET /works/{id}/attachments/{n}", guard(s.remoteOr(answerRaw, s.attachmentFileHandler)))
 	mux.HandleFunc("POST /works/{id}/artifacts", guard(s.presentArtifactHandler))
@@ -710,9 +730,12 @@ func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, erro
 	if req.Workshop {
 		if req.Project {
 			_ = s.Store.SetPlan(w.ID, "", time.Now().Unix())
-			s.projectsChanged()
+			s.toldTeam(s.projectsChanged().Projects[w.ID], api.MemberLead)
 		}
-		s.joinWorkshop(w, req.ReviewPlan)
+		s.joinWorkshop(w, req)
+	}
+	if req.Team != "" {
+		_ = os.WriteFile(filepath.Join(w.Folder, work.TeamNote), []byte(req.Team), 0o644)
 	}
 	if err := work.WriteClaudeMD(w); err != nil {
 		return fail(err)
@@ -927,6 +950,10 @@ var nonWord = regexp.MustCompile(`[^A-Za-z0-9-]`)
 // firstPrompt is what a work's agent is first asked: its summary, and for
 // a work spun off from another, that work and its handoff.
 func (s *Server) firstPrompt(w api.Work) string {
+	if s.isVerifier(w.ID) {
+		// The user talks first.
+		return ""
+	}
 	parent := ""
 	if w.ParentID != "" {
 		if p, err := s.Store.Get(w.ParentID); err == nil {
@@ -1322,7 +1349,7 @@ func StatusFor(event string) string {
 		return api.StatusIdle
 	case "UserPromptSubmit", "PreToolUse", "PostToolUse":
 		return api.StatusWorking
-	case "Notification":
+	case "Notification", "StopFailure":
 		return api.StatusNeedsInput
 	case "SessionEnd":
 		return api.StatusEnded
@@ -1356,11 +1383,26 @@ func StatusOf(h api.Hook) (status, detail string) {
 		return status, api.PlanReadyDetail
 	case "Stop":
 		// Done, unless Claude's last words ask the user something.
-		path, _ := h.Payload["transcript_path"].(string)
-		if EndsWithQuestion(LastReply(path)) {
+		last, ok := h.Payload["last_assistant_message"].(string)
+		if !ok {
+			path, _ := h.Payload["transcript_path"].(string)
+			last = finalReply(path)
+		}
+		if EndsWithQuestion(last) {
 			return api.StatusNeedsInput, "asked you something"
 		}
 		return status, ""
+	case "StopFailure":
+		// The turn died, and nothing goes on until someone looks.
+		switch kind, _ := h.Payload["error"].(string); kind {
+		case "authentication_failed", "oauth_org_not_allowed":
+			return status, api.SignedOutDetail
+		case "rate_limit":
+			return status, "hit its usage limit"
+		case "billing_error":
+			return status, "is out of credit"
+		}
+		return status, "stopped on an error"
 	case "PreToolUse":
 		// Claude asking the user something is a tool call like any other,
 		// and the only sign of it before the user answers.
@@ -1400,47 +1442,77 @@ func NotificationDetail(msg string) string {
 // the part that matters, intact.
 const transcriptTail = 256 << 10
 
+// finalReply is LastReply once the turn's last words are in the transcript:
+// a Stop can run a moment before Claude Code writes them.
+func finalReply(path string) string {
+	for tries := 0; ; tries++ {
+		text, done := lastReply(path)
+		if done || tries == 3 {
+			return text
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+}
+
 // LastReply is the text of Claude's last reply in a Claude Code transcript
-// (JSON lines), leaving out subagents' messages. Empty when there is none,
-// or the file can't be read.
+// (JSON lines), leaving out subagents' messages. Empty when there is none
+// since the last prompt, or the file can't be read.
 func LastReply(path string) string {
+	text, _ := lastReply(path)
+	return text
+}
+
+// lastReply also says whether nothing came after the reply, so that it ends
+// the turn. A file that can't be read won't get better.
+func lastReply(path string) (reply string, done bool) {
 	if path == "" {
-		return ""
+		return "", true
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return ""
+		return "", true
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return ""
+		return "", true
 	}
 	start := max(info.Size()-transcriptTail, 0)
 	buf := make([]byte, info.Size()-start)
 	if _, err := f.ReadAt(buf, start); err != nil && !errors.Is(err, io.EOF) {
-		return ""
+		return "", true
 	}
 	lines := strings.Split(string(buf), "\n")
 	if start > 0 {
 		lines = lines[1:] // the first line was cut by the tail
 	}
+	done = true
 	for i := len(lines) - 1; i >= 0; i-- {
 		var entry struct {
 			Type        string `json:"type"`
 			IsSidechain bool   `json:"isSidechain"`
+			IsMeta      bool   `json:"isMeta"`
 			Message     struct {
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
 		}
-		if json.Unmarshal([]byte(lines[i]), &entry) != nil || entry.Type != "assistant" || entry.IsSidechain {
+		if json.Unmarshal([]byte(lines[i]), &entry) != nil || entry.IsSidechain || entry.IsMeta ||
+			entry.Type != "assistant" && entry.Type != "user" {
 			continue
 		}
 		var blocks []struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		}
-		if json.Unmarshal(entry.Message.Content, &blocks) != nil {
+		listed := json.Unmarshal(entry.Message.Content, &blocks) == nil
+		if entry.Type == "user" {
+			done = false
+			if !listed || len(blocks) > 0 && blocks[0].Type != "tool_result" {
+				return "", false // what came before answered an earlier prompt
+			}
+			continue
+		}
+		if !listed {
 			continue
 		}
 		var text []string
@@ -1450,10 +1522,10 @@ func LastReply(path string) string {
 			}
 		}
 		if len(text) > 0 {
-			return strings.Join(text, "\n")
+			return strings.Join(text, "\n"), done
 		}
 	}
-	return ""
+	return "", done
 }
 
 // invitations are the phrases a reply leaves the next step to the user with
@@ -1516,6 +1588,9 @@ func (s *Server) Hook(h api.Hook) error {
 	s.started(h.Work)
 	s.hookChat(h)
 	s.pairHook(h)
+	if h.Event == "UserPromptSubmit" {
+		s.userSpoke(h)
+	}
 	if h.Event == "PostToolUse" {
 		s.captureLinks(h)
 		s.captureTouches(h)
@@ -1694,6 +1769,10 @@ func (s *Server) listHandler(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if r.URL.Query().Get("status") == api.StatusCompleted {
 		works, err = s.Store.Completed()
+		names, _ := s.Store.WorkNames()
+		for i := range works {
+			works[i].AgentName = names[works[i].ID]
+		}
 	} else {
 		works, err = s.AllWorks()
 	}

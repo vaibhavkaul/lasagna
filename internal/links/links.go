@@ -163,6 +163,7 @@ type prJSON struct {
 	IsDraft        bool   `json:"isDraft"`
 	BaseRefName    string `json:"baseRefName"`
 	HeadRefName    string `json:"headRefName"`
+	HeadRefOid     string `json:"headRefOid"`
 	URL            string `json:"url"`
 	ReviewDecision string `json:"reviewDecision"`
 	Checks         []struct {
@@ -181,7 +182,7 @@ type prJSON struct {
 	Mergeable string `json:"mergeable"`
 }
 
-const prFields = "number,title,state,isDraft,url,reviewDecision,statusCheckRollup,comments,reviews,baseRefName,headRefName,mergeable"
+const prFields = "number,title,state,isDraft,url,reviewDecision,statusCheckRollup,comments,reviews,baseRefName,headRefName,headRefOid,mergeable"
 
 // pr turns gh's answer into a PR, its checks summed up as passing,
 // failing or pending. Only a check's latest run counts, and one that waits
@@ -214,7 +215,7 @@ func (it prJSON) pr() api.PR {
 	}
 	return api.PR{Number: it.Number, Title: it.Title, State: it.State, Draft: it.IsDraft,
 		URL: it.URL, CI: ci, Review: it.ReviewDecision, Comments: len(it.Comments) + len(it.Reviews), Failing: failing,
-		Base: it.BaseRefName, Head: it.HeadRefName, Conflict: it.Mergeable == "CONFLICTING" && it.State == "OPEN"}
+		Base: it.BaseRefName, Head: it.HeadRefName, Commit: it.HeadRefOid, Conflict: it.Mergeable == "CONFLICTING" && it.State == "OPEN"}
 }
 
 // PRs lists the pull requests from branch in repo (owner/name).

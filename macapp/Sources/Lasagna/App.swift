@@ -159,6 +159,11 @@ struct LasagnaCommands: Commands {
                 store.sheet = .newWork
             }
             .keyboardShortcut("n")
+            Button("New Project…") {
+                store.bringForward()
+                store.sheet = .newProject
+            }
+            .keyboardShortcut("n", modifiers: [.command, .shift])
             // The panel the New work hotkey opens; the hotkey itself is
             // system-wide, so the menu only shows it.
             Button("Quick New Task…") { store.quickNewWork() }
@@ -270,6 +275,9 @@ struct RootView: View {
             if store.showSwitcher && !store.daemonDown {
                 QuickSwitcher()
             }
+        }
+        .overlay {
+            if let show = store.proofShow, !store.daemonDown { ProofViewer(show: show) }
         }
         .background {
             // ⌘[ and ⌘], the older keys for the previous and next work.

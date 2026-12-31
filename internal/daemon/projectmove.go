@@ -42,7 +42,11 @@ func (s *Server) tellTask(id, msg, source string) error {
 		_, err := s.deliver(id, msg, source)
 		return err
 	}
-	_, err := s.askNodeAbout(id, http.MethodPost, "send", Send{Text: msg, Enter: true, Deliver: true, Source: source})
+	news, told := s.teamNews(id)
+	_, err := s.askNodeAbout(id, http.MethodPost, "send", Send{Text: msg + news, Enter: true, Deliver: true, Source: source})
+	if err == nil {
+		told()
+	}
 	return err
 }
 
@@ -193,6 +197,7 @@ func (s *Server) followMove(from, to string) {
 		_ = s.Store.ForgetStage(from)
 	}
 	_ = s.Store.FollowWork(from, to)
+	s.republish(to)
 	s.projectsChanged()
 	s.stagesChanged()
 }
@@ -324,6 +329,8 @@ func (s *Server) moveSubtask(p api.Project, t api.Subtask, w api.Work, st api.Ta
 	s.going(p.ID, t, func(w api.Work) bool {
 		if t.BoxID != "" {
 			s.dropSubtaskBox(p.ID, t)
+		} else {
+			s.dropOwnBox(t.WorkID)
 		}
 		moved, err := s.Move(w.ID, t.MoveTo, false)
 		if moved.ID == "" {

@@ -169,7 +169,7 @@ struct SwitcherRow: View {
                 Image(systemName: "square.stack.3d.up").font(.ui(size: 11)).foregroundStyle(Palette.faint).frame(width: 18)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(work.summary).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text).lineLimit(1)
+                Text.agent(work.agentName, work.summary, weight: .bold).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text).lineLimit(1)
                 Text(Self.detail(work)).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1)
             }
             Spacer(minLength: 0)

@@ -75,9 +75,12 @@ struct SheetContent: View {
     var body: some View {
         switch kind {
         case .newWork: NewWorkSheet()
+        case .newProject: NewWorkSheet(project: true)
         case .complete(let id): CompleteSheet(workID: id)
         case .addLink(let id): AddLinkSheet(workID: id)
         case .renameLink(let id, let n): RenameLinkSheet(workID: id, n: n)
+        case .renameProject(let id): RenameProjectSheet(workID: id)
+        case .renameAgent(let id): RenameAgentSheet(workID: id)
         case .diff(let id): DiffSheet(workID: id)
         case .plan(let id): PlanSheet(workID: id)
         case .ship(let id): ShipSheet(workID: id)
@@ -92,9 +95,10 @@ extension SheetKind {
     /// The work the sheet is about, if any.
     var workID: String? {
         switch self {
-        case .newWork: return nil
+        case .newWork, .newProject: return nil
         case .complete(let id), .addLink(let id), .diff(let id), .plan(let id), .ship(let id): return id
         case .move(let id, _), .renameLink(let id, _): return id
+        case .renameProject(let id), .renameAgent(let id): return id
         case .phone(let id): return id
         case .intake(let id): return id
         }

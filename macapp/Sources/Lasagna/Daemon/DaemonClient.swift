@@ -195,8 +195,8 @@ final class DaemonClient: @unchecked Sendable {
         try await callNoResult("POST", "/machines/cloud/\(box.provider)/\(box.id)/resize", ResizeRequest(vcpu: vcpu, memoryGib: memoryGib))
     }
     func boxCommands() async throws -> BoxCommands { try await get("/build-box/commands") }
-    func setBoxCommands(off: [String], extra: [String]) async throws -> BoxCommands {
-        try await call("POST", "/build-box/commands", SetBoxCommands(off: off, extra: extra))
+    func setBoxCommands(off: [String], extra: [String], everyTask: Bool? = nil) async throws -> BoxCommands {
+        try await call("POST", "/build-box/commands", SetBoxCommands(off: off, extra: extra, everyTask: everyTask))
     }
     func updateNode(_ idOrName: String) async throws -> Node {
         try await call("POST", "/nodes/" + Self.escape(idOrName) + "/update", [String: String]())
@@ -232,6 +232,10 @@ final class DaemonClient: @unchecked Sendable {
     }
     func setSummary(_ id: String, _ summary: String) async throws -> Work {
         try await call("PATCH", work(id), ["summary": summary])
+    }
+
+    func setAgentName(_ id: String, _ name: String) async throws -> Work {
+        try await call("PUT", work(id) + "/agent-name", ["name": name])
     }
 
     func addLink(_ id: String, url: String, title: String) async throws -> Work {
@@ -522,18 +526,18 @@ final class DaemonClient: @unchecked Sendable {
     /// Intake: sending a task to the workshop, and taking it back.
     func intakes() async throws -> Intakes { try await get("/intakes") }
     func projects() async throws -> Projects { try await get("/projects") }
-    /// Agrees to a project's proposed PRs: the ones named, or all.
-    func startProposed(_ id: String, _ keys: [String]) async throws -> Project {
-        try await call("POST", work(id) + "/proposed/start", ["keys": keys])
+    /// Approves a project's plan as it was at `rev`.
+    func startProposed(_ id: String, rev: Int64) async throws -> Project {
+        try await call("POST", work(id) + "/proposed/start", ["rev": rev])
+    }
+    /// Puts safety or speed first in a project's plan.
+    func setPriority(_ id: String, _ priority: String) async throws -> Project {
+        struct Body: Encodable { var priority: String; var byUser = true }
+        return try await call("PATCH", work(id) + "/plan", Body(priority: priority))
     }
     /// Picks the machine a project's PRs are built on, by name.
     func setProjectMachine(_ id: String, _ machine: String) async throws -> Project {
         try await call("PUT", work(id) + "/machine", ["machine": machine])
-    }
-    /// Has a project's agent get what it has built running, or bring that
-    /// up to date.
-    func askTrial(_ id: String, note: String) async throws -> Project {
-        try await call("POST", work(id) + "/trial/ask", ["note": note])
     }
     /// Takes PRs off a project's plan, or puts them back.
     func retire(_ id: String, _ keys: [String], undo: Bool) async throws -> Project {

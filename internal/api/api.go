@@ -33,6 +33,9 @@ type Work struct {
 	Session string `json:"session"` // tmux session name
 	// Agent is the resolved lead agent's ID.
 	Agent string `json:"agent"`
+	// AgentName is what its agent is called, for a task of a workshop
+	// project.
+	AgentName string `json:"agent_name,omitempty"`
 	// AgentSessionID is the lead agent's native conversation ID, when known.
 	AgentSessionID string `json:"agent_session_id,omitempty"`
 	// OfflineQueueKey binds held follow-ups to this particular agent launch.
@@ -86,6 +89,9 @@ type Work struct {
 	// BuildBox is the build box the work's heavy commands run on; nil runs
 	// them on this Mac.
 	BuildBox *BuildBox `json:"build_box,omitempty"`
+	// BuildsHere is the user's pick of this Mac for its heavy commands,
+	// where every task otherwise gets a box of its own.
+	BuildsHere bool `json:"builds_here,omitempty"`
 	// Workflows counts the rules that are on and watch this work, and
 	// WorkflowAsks are ask-first firings waiting for Run now or Skip.
 	Workflows    int           `json:"workflows,omitempty"`
@@ -119,6 +125,10 @@ type BuildBox struct {
 
 // FallbackLocal runs a command on this Mac when its box can't wake.
 const FallbackLocal = "local"
+
+// BuildOwn, as a build box's provider with no id, puts a work back to a box
+// of its own, made when it first needs one.
+const BuildOwn = "own"
 
 // BoxPrepare is what `lasagna box exec` needs to run a command on a work's
 // box, from POST /works/{id}/box/prepare: the box (woken and synced), its
@@ -337,6 +347,8 @@ type PR struct {
 	// the apps can show a PR stacked on another as a stack.
 	Base string `json:"base,omitempty"`
 	Head string `json:"head,omitempty"`
+	// Commit is the last commit on Head.
+	Commit string `json:"commit,omitempty"`
 	// Conflict says it can't merge into Base as it is.
 	Conflict bool `json:"conflict,omitempty"`
 }
@@ -469,6 +481,11 @@ type CreateWork struct {
 	// Project, for a workshop work, gives it a room of its own from the
 	// start: it plans PRs and proposes them before any is built.
 	Project bool `json:"project,omitempty"`
+	// Verifies is the project a workshop work is the verifier of. Only the
+	// daemon makes those.
+	Verifies string `json:"-"`
+	// Team is what its agent is told of its name and its project's team.
+	Team string `json:"-"`
 }
 
 // OutputFolder is POST /works/{id}/output: a plain work's output folder,
@@ -1049,6 +1066,10 @@ const PlanReadyDetail = "plan ready"
 // Lasagna can't read while a message waits for it.
 const StuckDetail = "stuck on a pop-up in its terminal"
 
+// SignedOutDetail is the status detail of a work whose agent's login ran
+// out on its machine.
+const SignedOutDetail = "signed out: run /login in its terminal"
+
 // Prompt is a dialog Claude Code shows in a work's agent pane and waits on:
 // a permission dialog or a question. Seen identifies the dialog as shown;
 // answering it gives Seen back, so a dialog that changed meanwhile isn't
@@ -1348,6 +1369,11 @@ type MoveBundle struct {
 	// Handoff and Stage are a workshop task's brief and place on the board.
 	Handoff string     `json:"handoff,omitempty"`
 	Stage   *TaskStage `json:"stage,omitempty"`
+	// Team is what its agent is told of its name and its project's team.
+	Team string `json:"team,omitempty"`
+	// Verifies is the project it is the verifier of, whose plan stays on
+	// the main.
+	Verifies string `json:"verifies,omitempty"`
 	// Replace: branches the target has with unpushed commits are
 	// replaced, their tips kept on backup branches (MoveWork.Replace).
 	Replace bool `json:"replace,omitempty"`
@@ -1467,6 +1493,11 @@ const (
 	// FeatureWorkshop: it keeps the workshop stages of its own works, says
 	// them with its works (Work.Workshop), and the main changes them there.
 	FeatureWorkshop = "workshop"
+	// FeatureVerifier: a project's verifier can run on it.
+	FeatureVerifier = "verifier"
+	// FeatureAgentNames: a task moved to it brings what its agent is told
+	// of its name (MoveBundle.Team).
+	FeatureAgentNames = "agent-names"
 )
 
 // NodeUpdate is an update of a joined machine started from the main: its
@@ -1885,6 +1916,9 @@ type BoxCommands struct {
 	Defaults []BoxCommand `json:"defaults"`
 	Extra    []string     `json:"extra"`
 	MacOnly  []string     `json:"mac_only"`
+	// EveryTask gives every task a build box of its own when it first runs
+	// one of these, and never runs them on this Mac instead.
+	EveryTask bool `json:"every_task"`
 }
 
 // BoxCommand is one of Lasagna's own heavy commands: its program, the
@@ -1900,6 +1934,8 @@ type BoxCommand struct {
 type SetBoxCommands struct {
 	Off   []string `json:"off"`
 	Extra []string `json:"extra"`
+	// EveryTask turns a box for every task on or off; nil leaves it.
+	EveryTask *bool `json:"every_task,omitempty"`
 }
 
 // ResizeBox is POST /machines/cloud/{provider}/{id}/resize: the size the

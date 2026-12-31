@@ -4,17 +4,20 @@ import Foundation
 enum WaitReason: Equatable {
     /// Earlier subtasks of its project, by key.
     case tasks([String])
+    /// An earlier phase of its project, as "phase 1".
+    case phase(String)
     /// Its build box is being made.
     case box
-    /// It runs, but on this Mac: the box it should have had wasn't made.
-    case noBox(String)
+    /// The box it should have had wasn't made: it builds on this Mac
+    /// instead, or waits when every task builds on its own box.
+    case noBox(String, waits: Bool = false)
     /// Nothing holds it: its agent is about to start.
     case starting
 
     var isCapacity: Bool {
         switch self {
         case .box, .noBox: true
-        case .tasks, .starting: false
+        case .tasks, .phase, .starting: false
         }
     }
 }
@@ -66,14 +69,15 @@ extension AppStore {
         let open = workshopProjects.openDependencies(of: w.id)
         let stage = boardStage(w)
         if stage == .queued || w.status == Status.queued {
+            if let phase = workshopProjects.parent(of: w.id)?.subtask.heldBy.nonEmpty { return .phase(phase) }
             return open.isEmpty ? .starting : .tasks(open)
         }
         guard stage == .building || stage == .verified,
               let t = workshopProjects.parent(of: w.id)?.subtask, t.heavy == true, !w.isRemote, (t.boxId ?? "").isEmpty else { return nil }
-        if let n = t.note, n.hasPrefix("Builds on this Mac: ") {
-            return .noBox(String(n.dropFirst("Builds on this Mac: ".count)))
+        for (prefix, waits) in [("Builds on this Mac: ", false), ("Waits for a box: ", true)] {
+            if let n = t.note, n.hasPrefix(prefix) { return .noBox(String(n.dropFirst(prefix.count)), waits: waits) }
         }
-        return .box
+        return w.buildsHere == true ? nil : .box
     }
 
     /// The workshop's tasks with an agent on them now.

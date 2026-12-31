@@ -24,11 +24,12 @@ struct BoxCommandsPanel: View {
                 Text("Box commands")
                     .font(.ui(size: 24, weight: .bold)).foregroundStyle(Palette.text)
                     .accessibilityAddTraits(.isHeader)
-                Text("When a task builds on a box, these commands run there and everything else stays on this Mac. A line that also needs this Mac (git, gh, a file outside the task) stays here whole.")
+                Text("When a task builds on a box, these commands run there and everything else stays on this Mac. \(commands?.everyTask == true ? "One that also needs this Mac (git, gh, a file outside the task) is sent back to be split." : "A line that also needs this Mac (git, gh, a file outside the task) stays here whole.")")
                     .font(.ui(size: 13)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let c = commands {
+                if let every = c.everyTask { everyTask(every, c) }
                 defaults(c)
                 custom(c)
                 macOnly(c)
@@ -51,6 +52,21 @@ struct BoxCommandsPanel: View {
             guard live else { return }
             do { commands = try await store.client.boxCommands() } catch { self.error = error.localizedDescription }
         }
+    }
+
+    private func everyTask(_ on: Bool, _ c: BoxCommands) -> some View {
+        Toggle(isOn: Binding(get: { on }, set: { save(off: Self.off(c), extra: c.extra, everyTask: $0) })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Every task builds on its own box").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
+                Text("The box is made the first time a task needs one, within the daily box budget. These commands then never run on this Mac: with no box, the task stops and asks you. iOS and Mac app builds still run here.")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .toggleStyle(.switch)
+        .disabled(!live || saving)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surface(Palette.card, radius: 12)
     }
 
     private func defaults(_ c: BoxCommands) -> some View {
@@ -159,12 +175,13 @@ struct BoxCommandsPanel: View {
         save(off: Self.off(c), extra: c.extra + [name])
     }
 
-    private func save(off: [String], extra: [String]) {
+    private func save(off: [String], extra: [String], everyTask: Bool? = nil) {
         guard live else { return }
         saving = true
         error = nil
         Task {
-            do { commands = try await store.client.setBoxCommands(off: off, extra: extra) } catch { self.error = error.localizedDescription }
+            do { commands = try await store.client.setBoxCommands(off: off, extra: extra, everyTask: everyTask) } catch { self.error = error.localizedDescription }
+            await store.loadBoxBudget()
             saving = false
         }
     }

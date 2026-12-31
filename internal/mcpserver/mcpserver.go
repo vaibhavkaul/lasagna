@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,10 +47,13 @@ type Backend interface {
 	MessageSubtask(id string, req api.MessageSubtask) (api.Project, error)
 	SetPlan(id string, req api.SetPlan) (api.Project, error)
 	SetTrial(id string, req api.SetTrial) (api.Project, error)
+	SetPhaseChecks(id string, req api.SetPhaseChecks) (api.Project, error)
+	PhaseTested(id string, req api.PhaseTested) (api.Project, error)
 	RetireSubtasks(id string, req api.RetireSubtasks) (api.Project, error)
 	AddSubtask(id string, req api.AddSubtask) (api.Project, error)
 	ProposePRs(id string, req api.ProposePRs) (api.Project, error)
-	Projects() (api.Projects, error)
+	ChangePlan(id string, req api.ChangePlan) (api.Project, error)
+	ProjectOf(id string) (api.Project, error)
 	FindTasks(tickets []string, query string) ([]api.FoundTask, error)
 }
 
@@ -57,6 +61,7 @@ type Backend interface {
 // worktrees and the shared checkouts available for read-only inspection.
 type View struct {
 	ID           string          `json:"id"`
+	YourName     string          `json:"your_name,omitempty"`
 	Summary      string          `json:"summary"`
 	Folder       string          `json:"folder"`
 	Tickets      []api.Ticket    `json:"tickets"`
@@ -84,7 +89,7 @@ type AttachmentRef struct {
 }
 
 func view(w api.Work, repos []work.RepoRef) View {
-	v := View{ID: w.ID, Summary: w.Summary, Folder: w.Folder, Tickets: w.Tickets, Repos: w.Repos, Links: w.Links, LinkedPRs: w.LinkedPRs, WorkdirRepos: repos,
+	v := View{ID: w.ID, YourName: w.AgentName, Summary: w.Summary, Folder: w.Folder, Tickets: w.Tickets, Repos: w.Repos, Links: w.Links, LinkedPRs: w.LinkedPRs, WorkdirRepos: repos,
 		Note: "Each repo in `repos` is this work's worktree, on its branch: edit and run git there. The `workdir_repos` are the main checkouts: read them freely; the first edit to one makes its worktree here."}
 	if w.Agent != "" && w.Agent != "claude" {
 		v.Note = "The `workdir_repos` are shared checkouts for read-only inspection. Call `repo_add` with the full GitHub repo or PR URL when available (even if unlisted), otherwise the local repo name, before editing or running Git commands that write, and use the returned worktree. If the tool fails, pause repository edits and report the problem."
@@ -119,6 +124,33 @@ func result(v any) (*mcp.CallToolResult, any, error) {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}, nil, nil
 }
 
+// briefTrial leaves the earlier runs of a project's phases out of what an
+// agent reads: the trial says how each check last went.
+func briefTrial(p api.Project) api.Project {
+	if p.Trial == nil {
+		return p
+	}
+	t := *p.Trial
+	t.Phases = slices.Clone(t.Phases)
+	for i := range t.Phases {
+		t.Phases[i].Runs, t.Phases[i].Retest = nil, nil
+	}
+	p.Trial = &t
+	return p
+}
+
+// projectResult is a project as its agents read it, its team by name.
+func projectResult(p api.Project) (*mcp.CallToolResult, any, error) {
+	note := ""
+	if len(p.Team) > 0 {
+		note = "team is this project's agents: call them by name, also to the user. Names are only for inside Lasagna, never in a commit, branch, PR or ticket."
+	}
+	return result(struct {
+		api.Project
+		Note string `json:"team_note,omitempty"`
+	}{briefTrial(p), note})
+}
+
 type empty struct{}
 
 type stageIn struct {
@@ -126,7 +158,7 @@ type stageIn struct {
 }
 
 type needsIn struct {
-	Kind   string `json:"kind,omitempty" jsonschema:"setup, plan or blocked; leave it out once you're past it"`
+	Kind   string `json:"kind,omitempty" jsonschema:"setup, plan, blocked or live; leave it out once you're past it"`
 	Reason string `json:"reason,omitempty" jsonschema:"what you need, in one sentence the user can act on"`
 	Repo   string `json:"repo,omitempty" jsonschema:"for kind setup: the repo the setup is for"`
 	Check  string `json:"check,omitempty" jsonschema:"for kind setup: tests, ci, stack, data, logins, device or preview"`
@@ -140,14 +172,37 @@ type setupIn struct {
 }
 
 type planIn struct {
-	Plan string `json:"plan" jsonschema:"the plan in markdown: the goal, the phases, each subtask with its key, what it depends on and why, and what you linked instead of building"`
+	Plan       string `json:"plan" jsonschema:"a few lines of markdown: the goal, and what is out of scope. The steps and phases are not written here: they are drawn from prs_propose"`
+	Summary    string `json:"summary,omitempty" jsonschema:"what the project is, in one or two plain sentences; leave out to keep the last one"`
+	OutOfScope string `json:"out_of_scope,omitempty" jsonschema:"what it leaves out, in one line; leave out to keep the last one"`
 }
 
 type tryIn struct {
-	Apps     []tryApp   `json:"apps" jsonschema:"what to open, the main one first"`
-	Includes []string   `json:"includes,omitempty" jsonschema:"keys of the project's PRs that are in it"`
-	LeftOut  string     `json:"left_out,omitempty" jsonschema:"what isn't in it, or doesn't work locally, and why, in a sentence or two"`
-	Checks   []tryCheck `json:"checks" jsonschema:"what to check, in the order to do it"`
+	Apps     []tryApp `json:"apps" jsonschema:"what to open, the main one first"`
+	Includes []string `json:"includes,omitempty" jsonschema:"keys of the project's PRs that are in it"`
+	LeftOut  string   `json:"left_out,omitempty" jsonschema:"what isn't in it, or doesn't work locally, and why, in a sentence or two"`
+}
+
+type phaseChecksIn struct {
+	Phase  string     `json:"phase,omitempty" jsonschema:"the phase's key; leave out when the plan has no phases"`
+	Checks []tryCheck `json:"checks" jsonschema:"what to check, in the order to do it"`
+}
+
+type phaseTestedIn struct {
+	Phase   string     `json:"phase,omitempty" jsonschema:"the phase's key; leave out when the plan has no phases"`
+	Results []testedIn `json:"results,omitempty" jsonschema:"how each check of the phase went; when testing again, a check that worked before and wasn't done again may be left out; not with live"`
+	Note    string     `json:"note,omitempty" jsonschema:"anything the results don't say, in a sentence or two; with live, what you saw"`
+	Live    bool       `json:"live,omitempty" jsonschema:"this is the look at a merged phase, live"`
+	Works   bool       `json:"works,omitempty" jsonschema:"with live: it is live and does what the phase is for"`
+}
+
+type testedIn struct {
+	Key       string   `json:"key" jsonschema:"the check"`
+	Works     bool     `json:"works" jsonschema:"true only if you saw it work; false with not_tested"`
+	Saw       string   `json:"saw" jsonschema:"what you saw, in a sentence; when it doesn't work, also what you did and what should have happened; with not_tested, why it couldn't be tried and what it waits for"`
+	Proof     []string `json:"proof,omitempty" jsonschema:"paths of the pictures you took of it, in this task's folder"`
+	Again     bool     `json:"again,omitempty" jsonschema:"the user has ticked this one, and a change since may have broken it: they do it again"`
+	NotTested bool     `json:"not_tested,omitempty" jsonschema:"it couldn't be tried yet (a build, a login or a device is missing), which isn't something that doesn't work; the phase doesn't pass until it's tested"`
 }
 
 type tryApp struct {
@@ -164,7 +219,7 @@ type tryCheck struct {
 }
 
 type retireIn struct {
-	Keys []string `json:"keys" jsonschema:"the subtasks to take off the plan, by key"`
+	Keys []string `json:"keys" jsonschema:"the subtasks to take off the plan, by key or by their agent's name"`
 	By   string   `json:"by,omitempty" jsonschema:"the subtask that replaces them, by key; the ones that built on them build on it instead"`
 	Why  string   `json:"why,omitempty" jsonschema:"why, in a few words, for the user"`
 	Undo bool     `json:"undo,omitempty" jsonschema:"put them back on the plan instead"`
@@ -175,8 +230,21 @@ func (in tryIn) request() api.SetTrial {
 	for _, a := range in.Apps {
 		req.Apps = append(req.Apps, api.TrialApp(a))
 	}
+	return req
+}
+
+func (in phaseChecksIn) request() api.SetPhaseChecks {
+	req := api.SetPhaseChecks{Phase: in.Phase}
 	for _, c := range in.Checks {
 		req.Checks = append(req.Checks, api.TrialCheck{Key: c.Key, Title: c.Title, How: c.How, Expect: c.Expect})
+	}
+	return req
+}
+
+func (in phaseTestedIn) request() api.PhaseTested {
+	req := api.PhaseTested{Phase: in.Phase, Note: in.Note, Live: in.Live, Works: in.Works}
+	for _, r := range in.Results {
+		req.Results = append(req.Results, api.CheckTested(r))
 	}
 	return req
 }
@@ -184,6 +252,7 @@ func (in tryIn) request() api.SetTrial {
 type subtaskIn struct {
 	Key       string   `json:"key" jsonschema:"a short key unique in this project, such as the ticket key (B2B-123) or s1"`
 	Title     string   `json:"title" jsonschema:"one line, shown on its card"`
+	Short     string   `json:"short,omitempty" jsonschema:"its name on the drawing, at most 24 characters: what the user gets, in two to five plain words, no codes or tool names"`
 	Brief     string   `json:"brief,omitempty" jsonschema:"for a new subtask: what its fresh agent builds, done when, how to check it, where (repos, files), and the decisions already made; it starts from this alone"`
 	Repos     []string `json:"repos,omitempty" jsonschema:"the repos it works in, by name"`
 	DependsOn []string `json:"depends_on,omitempty" jsonschema:"keys of subtasks (added before this one) it needs first; it starts once each is ready for testing, or linked"`
@@ -192,19 +261,75 @@ type subtaskIn struct {
 	WorkID    string   `json:"work_id,omitempty" jsonschema:"with link: the id of the task already doing it, from tasks_find"`
 	PR        string   `json:"pr,omitempty" jsonschema:"with link: the PR already doing it"`
 	Why       string   `json:"why,omitempty" jsonschema:"with depends_on: in a few words, what it needs from those before it can start"`
+	Phase     string   `json:"phase,omitempty" jsonschema:"key of the phase it goes live in; needed when the plan has phases"`
+	What      string   `json:"what,omitempty" jsonschema:"for the user, who approves the plan by this: what happens in this step, in two to four plain sentences, no jargon"`
+	Check     string   `json:"check,omitempty" jsonschema:"for the user: how you will know it works, in a sentence or two"`
+	Risk      string   `json:"risk,omitempty" jsonschema:"for the user: what could go wrong and how it is undone, in a sentence or two; say so when it can't be undone"`
+}
+
+type phaseIn struct {
+	Key      string   `json:"key" jsonschema:"a short key, such as p1"`
+	Title    string   `json:"title" jsonschema:"what the user gets, in two to five plain words; no codes, tool names or 'phase 2'"`
+	Goal     string   `json:"goal" jsonschema:"what is live, and for whom, once it is finished, in a sentence"`
+	DoneWhen string   `json:"done_when,omitempty" jsonschema:"leave out: it is made from done"`
+	Done     []string `json:"done" jsonschema:"what has to be true before the next phase goes live: two to four short lines, one thing each"`
+}
+
+func phases(in []phaseIn) []api.Phase {
+	var out []api.Phase
+	for _, p := range in {
+		out = append(out, api.Phase(p))
+	}
+	return out
+}
+
+type stepIn struct {
+	Key       string    `json:"key" jsonschema:"the step to change, by key; what you leave out stays as it is"`
+	Title     *string   `json:"title,omitempty"`
+	Short     *string   `json:"short,omitempty" jsonschema:"its name on the drawing, at most 24 characters: what the user gets, in two to five plain words"`
+	Phase     *string   `json:"phase,omitempty" jsonschema:"key of the phase to move it to"`
+	What      *string   `json:"what,omitempty" jsonschema:"for the user: what happens in it"`
+	Check     *string   `json:"check,omitempty" jsonschema:"for the user: how you will know it works"`
+	Risk      *string   `json:"risk,omitempty" jsonschema:"for the user: what could go wrong and how it is undone"`
+	Brief     *string   `json:"brief,omitempty" jsonschema:"the whole new brief; if its agent has started, it is told"`
+	Why       *string   `json:"why,omitempty" jsonschema:"what it needs from the ones it depends on"`
+	DependsOn *[]string `json:"depends_on,omitempty" jsonschema:"the whole new list of keys; an empty list for none"`
+	Repos     *[]string `json:"repos,omitempty"`
+	Heavy     *bool     `json:"heavy,omitempty"`
+}
+
+type changePlanIn struct {
+	Steps    []stepIn  `json:"steps,omitempty"`
+	Phases   []phaseIn `json:"phases,omitempty" jsonschema:"the whole new list of phases in order, replacing the old one; keep the keys of the ones that stay"`
+	Priority string    `json:"priority,omitempty" jsonschema:"safety or speed"`
+	Title    string    `json:"title,omitempty" jsonschema:"the change in one short line, as the user would say it"`
+	Reason   string    `json:"reason" jsonschema:"why, in one plain sentence, shown to the user beside the change"`
+}
+
+func (in changePlanIn) request() api.ChangePlan {
+	req := api.ChangePlan{Phases: phases(in.Phases), Priority: in.Priority, Title: in.Title, Reason: in.Reason}
+	for _, s := range in.Steps {
+		req.Steps = append(req.Steps, api.StepChange(s))
+	}
+	return req
 }
 
 func (in subtaskIn) request() api.AddSubtask {
-	return api.AddSubtask{Key: in.Key, Title: in.Title, Brief: in.Brief, Repos: in.Repos,
-		DependsOn: in.DependsOn, Heavy: in.Heavy, Link: in.Link, WorkID: in.WorkID, PR: in.PR, Why: in.Why}
+	return api.AddSubtask{Key: in.Key, Title: in.Title, Short: in.Short, Brief: in.Brief, Repos: in.Repos,
+		DependsOn: in.DependsOn, Heavy: in.Heavy, Link: in.Link, WorkID: in.WorkID, PR: in.PR, Why: in.Why,
+		Phase: in.Phase, What: in.What, Check: in.Check, Risk: in.Risk}
 }
 
 type proposeIn struct {
-	PRs []subtaskIn `json:"prs" jsonschema:"every PR the project needs that isn't started yet, in dependency order; title each as the PR will be titled"`
+	PRs        []subtaskIn `json:"prs" jsonschema:"every step the project needs that isn't started yet, in dependency order: one PR each, titled as the PR will be; a step with no PR, such as a rollout, has no repos"`
+	Phases     []phaseIn   `json:"phases,omitempty" jsonschema:"what goes live together, in order; one phase is fine for a small project. Leave out to keep the plan's"`
+	Priority   string      `json:"priority,omitempty" jsonschema:"safety: a phase starts only once every step of the one before is merged or done. speed: phases are built ahead and only decide what goes live when. As the user told you"`
+	Summary    string      `json:"summary,omitempty" jsonschema:"what the project is, in one or two plain sentences; leave out to keep the last one"`
+	OutOfScope string      `json:"out_of_scope,omitempty" jsonschema:"what it leaves out, in one line; leave out to keep the last one"`
 }
 
 type messageIn struct {
-	Key  string `json:"key" jsonschema:"the subtask's key"`
+	Key  string `json:"key" jsonschema:"the subtask's key, or its agent's name"`
 	Text string `json:"text" jsonschema:"what its agent should know or do differently; it can't see your chat"`
 }
 
@@ -220,7 +345,9 @@ type handoffIn struct {
 
 type decisionIn struct {
 	Decision string `json:"decision" jsonschema:"what you picked, in one line"`
-	Why      string `json:"why,omitempty" jsonschema:"why, and the option you passed over"`
+	Why      string `json:"why,omitempty" jsonschema:"why, in one sentence"`
+	Over     string `json:"over,omitempty" jsonschema:"what you passed over, in a few words"`
+	Phase    string `json:"phase,omitempty" jsonschema:"for a project's lead: key of the phase it is about"`
 }
 
 // ownStage is the calling task's entry from a reply carrying every task's.
@@ -374,7 +501,7 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "work_set_summary", Annotations: readOnly,
-		Description: "Replace this work's one-line summary, for when the work has become clearer. Existing branches keep their names."},
+		Description: "Rename this task, or the project it runs: replace its one-line summary, which is the name the user sees on its room and in the sidebar. For when the user asks, or the work has become clearer. Existing branches keep their names."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in summaryIn) (*mcp.CallToolResult, any, error) {
 			b := backend(ctx)
 			w, err := b.SetSummary(workID, in.Summary)
@@ -395,7 +522,7 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "task_needs_you", Annotations: readOnly,
-		Description: "Stop this task for the user, keeping its stage, only for what you can't get past yourself. kind setup: you built it but can't check it until a setup exists (a phone, test data, a login); say what setup. kind blocked: missing access or a secret, or a step that can't be undone or reaches other people. kind plan: only when the user asked to review this task's plan. Questions of taste never stop a task: decide, and write the decision down. Call it with no kind once you're past it."},
+		Description: "Stop this task for the user, keeping its stage, only when they have to step in, not when something is ready for them. A missing secret, account or device never stops the code: use a fake and finish the PR. kind setup: built, but you can't check it for real until a setup exists (a phone, test data, a login, a secret); say what. kind live: built, but something has to exist or be agreed before it goes live. The user sees those two when they get to that phase. kind blocked: you can't write the code without their answer, or the next step can't be undone or reaches other people. kind plan: only when the user asked to review this task's plan. Questions of taste never stop a task: decide, and write the decision down. Call it with no kind once you're past it."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in needsIn) (*mcp.CallToolResult, any, error) {
 			t, err := backend(ctx).SetNeeds(workID, api.SetNeeds{Kind: in.Kind, Reason: in.Reason, Repo: in.Repo, Check: in.Check})
 			if err != nil {
@@ -405,11 +532,11 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "task_handoff", Annotations: readOnly,
-		Description: "Hand this task over before you move it to testing. First show the result with artifact_present (the running page, a screenshot or recording, or a small HTML page of it at work): the user looks rather than reads. how_to_test is at most three short steps; decisions lists only the choices the user might want to change, each in one plain line with why and the option you passed over. The user can change any decision from the board. Each call replaces the last."},
+		Description: "Hand this task over before you move it to testing. First show the result with artifact_present (the running page, a screenshot or recording, or a small HTML page of it at work): the user looks rather than reads. how_to_test is at most three short steps; decisions lists only the choices the user might want to change, each in one plain line, with why in a sentence and what you passed over in a few words. The user can change any decision from the board. Each call replaces the last."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in handoffIn) (*mcp.CallToolResult, any, error) {
 			req := api.SetHandoff{Test: in.HowToTest}
 			for _, d := range in.Decisions {
-				req.Decisions = append(req.Decisions, api.TaskDecision{Decision: d.Decision, Why: d.Why})
+				req.Decisions = append(req.Decisions, api.TaskDecision(d))
 			}
 			t, err := backend(ctx).SetHandoff(workID, req)
 			if err != nil {
@@ -421,27 +548,27 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{Name: "project_plan", Annotations: readOnly,
 		Description: "For a workshop task that is a project (several tickets, an RFC, phases): save its plan, shown to the user on the task. Call it once you've read the docs and tickets and checked with tasks_find what is already under way, then again whenever the plan changes. Each call replaces the last."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in planIn) (*mcp.CallToolResult, any, error) {
-			p, err := backend(ctx).SetPlan(workID, api.SetPlan{Plan: in.Plan})
+			p, err := backend(ctx).SetPlan(workID, api.SetPlan(in))
 			if err != nil {
 				return nil, nil, err
 			}
-			return result(p)
+			return projectResult(p)
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "project_try", Annotations: readOnly,
-		Description: "Say what this project has running for the user to use: its ready PRs combined in one app you started and keep up, not one per PR. They open it from the project's Verify tab, go through the checks and tell you what's wrong. Use it yourself before you call this. Call it again whenever the app moves, gains PRs or gets a fix; each call replaces the last."},
+		Description: "Say what this project has running for the user to use: its ready PRs combined in one app you started and keep up, not one per PR. For the project's verifier. The user opens it from the project's Verify page. Use it yourself before you call this. Call it again whenever the app moves, gains PRs or gets a fix; each call replaces the last."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in tryIn) (*mcp.CallToolResult, any, error) {
 			p, err := backend(ctx).SetTrial(workID, in.request())
 			if err != nil {
 				return nil, nil, err
 			}
-			return result(p.Trial)
+			return result(briefTrial(p).Trial)
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "prs_propose", Annotations: readOnly,
-		Description: "Propose the PRs this project will be built as: the user sees them drawn by repo, with which start straight away, which stack on which PR and why. Nothing starts until the user agrees; then Lasagna makes a task for each and starts it when what it depends on is there. Each call replaces the PRs proposed before and leaves the ones already started alone. Stop with task_needs_you, kind plan, after it."},
+		Description: "Propose this project's plan: its steps (a PR each) in phases. The user sees it drawn, phase by phase, opens any step to read what happens in it, and approves the whole plan at once. Nothing starts until they do; then Lasagna makes a task for each step and starts it when its turn comes. Each call replaces what was proposed before and leaves the steps already started alone. Stop with task_needs_you, kind plan, after it."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in proposeIn) (*mcp.CallToolResult, any, error) {
-			req := api.ProposePRs{}
+			req := api.ProposePRs{Phases: phases(in.Phases), Priority: in.Priority, Summary: in.Summary, OutOfScope: in.OutOfScope}
 			for _, p := range in.PRs {
 				req.PRs = append(req.PRs, p.request())
 			}
@@ -449,35 +576,64 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 			if err != nil {
 				return nil, nil, err
 			}
-			return result(p)
+			return projectResult(p)
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "plan_change", Annotations: readOnly,
+		Description: "Change this project's plan where it stands, at any time and at any step, started or not: what a step does, its brief, what it depends on, the phase it is in; the phases themselves; or whether safety or speed comes first. Use it when the user asks, or when something in the plan turned out wrong, even days later. It takes effect at once and the user sees what changed and why. Add steps with subtask_add and take them off with subtasks_retire. When the direction changes, propose the plan again with prs_propose instead, so the user approves it."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in changePlanIn) (*mcp.CallToolResult, any, error) {
+			p, err := backend(ctx).ChangePlan(workID, in.request())
+			if err != nil {
+				return nil, nil, err
+			}
+			return projectResult(p)
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "subtask_add", Annotations: readOnly,
-		Description: "Add a subtask to this project. A new one becomes a workshop task of its own with a fresh agent that starts from your brief: at once, or once the subtasks in depends_on are ready for testing or have an open PR in the same repo to stack on. Keep each to one PR, and add subtasks in order so depends_on names ones already added. For work already under way (found with tasks_find), pass link with its work_id or pr instead of a brief: it is recorded, never redone or taken over, and counts as ready for the subtasks that depend on it."},
+		Description: "Add a step (a subtask) to this project's plan. Until the user has approved the plan it is only proposed, and starts with the rest. After that a new one becomes a workshop task of its own with a fresh agent that starts from your brief: at once, or once the subtasks in depends_on are ready for testing or have an open PR in the same repo to stack on. Keep each to one PR, and add subtasks in order so depends_on names ones already added. For work already under way (found with tasks_find), pass link with its work_id or pr instead of a brief: it is recorded, never redone or taken over, and counts as ready for the subtasks that depend on it."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in subtaskIn) (*mcp.CallToolResult, any, error) {
 			p, err := backend(ctx).AddSubtask(workID, in.request())
 			if err != nil {
 				return nil, nil, err
 			}
-			return result(p)
+			return projectResult(p)
 		})
 
-	mcp.AddTool(s, &mcp.Tool{Name: "subtasks_list", Annotations: readOnly,
-		Description: "This project's plan and subtasks, each with its task, stage, PR, build box and what it waits for. Use it to follow the project and to hand off once every subtask is ready for testing."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
-			ps, err := backend(ctx).Projects()
+	mcp.AddTool(s, &mcp.Tool{Name: "phase_checks", Annotations: readOnly,
+		Description: "For a project's verifier: write how one phase is tested, when the user asks for it. You go through these checks when you test it, and then they do. Each call replaces that phase's checks; one that keeps its key keeps its results."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in phaseChecksIn) (*mcp.CallToolResult, any, error) {
+			p, err := backend(ctx).SetPhaseChecks(workID, in.request())
 			if err != nil {
 				return nil, nil, err
 			}
-			p, ok := ps.Projects[workID]
-			if !ok {
+			return result(briefTrial(p).Trial)
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "phase_tested", Annotations: readOnly,
+		Description: "For a project's verifier: say how testing a phase went, each check with what you saw and your pictures of it. Each call is kept as a run of its own. What doesn't work goes to the lead developer by itself, and Lasagna asks you to test the phase again once it's fixed; when everything works the user is told to go through it. What couldn't be tried is not_tested, not a problem. With live, say how a merged phase does live."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in phaseTestedIn) (*mcp.CallToolResult, any, error) {
+			p, err := backend(ctx).PhaseTested(workID, in.request())
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(map[string]any{"phase_states": p.PhaseStates})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "subtasks_list", Annotations: readOnly,
+		Description: "This project's plan, its team (each agent's name and what it does) and subtasks, each with its task, stage, PR, build box and what it waits for, how each phase is tested (trial) and where each phase is (phase_states). Use it to follow the project."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+			p, err := backend(ctx).ProjectOf(workID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if p.ID == "" {
 				return result(map[string]string{"note": "this task has no plan or subtasks yet"})
 			}
-			return result(p)
+			return projectResult(p)
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "subtask_message", Annotations: readOnly,
-		Description: "Tell the agent of one of this project's subtasks something: a change the user asked you for, a decision, or what another subtask found. One that hasn't started yet gets it with its brief. Say in the message what to do about it."},
+		Description: "Tell the agent of one of this project's subtasks something: a change the user asked you for, a decision, or what another subtask found. One that hasn't started yet gets it with its brief. Say in the message what to do about it. The lead developer leaves the project's verifier a note with key verifier, which it reads when it next works. The verifier reaches the lead with key lead."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in messageIn) (*mcp.CallToolResult, any, error) {
 			if _, err := backend(ctx).MessageSubtask(workID, api.MessageSubtask{Key: in.Key, Text: in.Text}); err != nil {
 				return nil, nil, err
@@ -493,7 +649,7 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 			if err != nil {
 				return nil, nil, err
 			}
-			return result(p)
+			return projectResult(p)
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "tasks_find", Annotations: readOnly,

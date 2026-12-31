@@ -115,24 +115,25 @@ struct BuildsChip: View {
         let boxes = store.buildBoxes
         let current = work.buildBox.flatMap { b in boxes.first { $0.cloud?.id == b.id } }
         let ports = current?.cloud?.sync?.ports ?? []
+        let here = work.buildsOnMac(every: store.everyTaskOnBox)
         HStack(spacing: 6) {
         Menu {
             BuildChoices(work: work)
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: work.buildBox == nil ? "laptopcomputer" : "server.rack")
+                Image(systemName: here ? "laptopcomputer" : "server.rack")
                     .font(.ui(size: 10, weight: .medium))
-                Text(work.buildBox.map { "Builds: " + $0.title } ?? "Builds: This Mac")
+                Text(work.buildBox.map { "Builds: " + $0.title } ?? (here ? "Builds: This Mac" : "Builds: Its own box"))
 
                 if !ports.isEmpty {
                     Text("· \(ports.count) port\(ports.count == 1 ? "" : "s")").foregroundStyle(Palette.muted)
                 }
             }
             .font(.ui(size: 12, weight: .medium))
-            .foregroundStyle(work.buildBox == nil ? Palette.muted : Palette.box)
+            .foregroundStyle(here ? Palette.muted : Palette.box)
             .padding(.horizontal, 7)
             .frame(height: 20)
-            .background((work.buildBox == nil ? Palette.raised : Palette.box.opacity(0.12)), in: Pill())
+            .background((here ? Palette.raised : Palette.box.opacity(0.12)), in: Pill())
         }
         .modifier(ThemedMenuStyle())
         .menuIndicator(.hidden)
@@ -143,6 +144,19 @@ struct BuildsChip: View {
             }
         }
     }
+}
+
+extension Work {
+    /// Whether its builds go to a cloud box.
+    var isBoxed: Bool { buildBox?.id.isEmpty == false }
+    /// The machines it's on, by name: its cloud box, and the Mac its agent
+    /// runs on when that's another one.
+    var placeName: String {
+        guard let b = buildBox, isBoxed else { return node.nonEmpty ?? "This Mac" }
+        return ([b.title] + [node.nonEmpty].compactMap { $0 }).joined(separator: " · ")
+    }
+    /// Its heavy commands run on this Mac.
+    func buildsOnMac(every: Bool) -> Bool { buildBox == nil && (!every || buildsHere == true) }
 }
 
 /// New work's "Builds run on": this Mac or one of the build boxes.
@@ -183,7 +197,7 @@ struct BoxSyncSection: View {
                         } label: {
                             HStack(spacing: 6) {
                                 if let r = store.work(id)?.repoNames.first { RepoBadge(name: r) }
-                                Text(store.work(id)?.summary ?? id).lineLimit(1)
+                                Text(store.work(id)?.titleLine ?? id).lineLimit(1)
                                 Spacer()
                             }
                             .contentShape(Rectangle())
@@ -279,7 +293,12 @@ struct BuildChoices: View {
         let current = work.buildBox.flatMap { b in boxes.first { $0.cloud?.id == b.id } }
         let ports = current?.cloud?.sync?.ports ?? []
         Section("Builds run on") {
-            Toggle(isOn: Binding(get: { work.buildBox == nil }, set: { if $0 { store.setBuildBox(work.id, nil) } })) {
+            if store.everyTaskOnBox && work.buildBox == nil {
+                Toggle(isOn: Binding(get: { work.buildsHere != true }, set: { if $0 { store.setBuildBox(work.id, to: .own) } })) {
+                    Label("Its own box, made when needed", systemImage: "server.rack")
+                }
+            }
+            Toggle(isOn: Binding(get: { work.buildsOnMac(every: store.everyTaskOnBox) }, set: { if $0 { store.setBuildBox(work.id, nil) } })) {
                 Label("This Mac", systemImage: "laptopcomputer")
             }
             ForEach(boxes) { m in

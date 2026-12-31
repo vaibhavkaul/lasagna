@@ -188,9 +188,18 @@ func (s *Server) heardHook(h api.Hook) {
 		return
 	}
 	st := s.dls()
-	st.mu.Lock()
-	st.hooks[h.Work] = hookMark{event: h.Event, at: time.Now()}
-	st.mu.Unlock()
+	// Claude saying it still sits at its prompt leaves the Stop before it
+	// standing.
+	idle := false
+	if h.Event == "Notification" {
+		status, _ := StatusOf(h)
+		idle = status == ""
+	}
+	if !idle {
+		st.mu.Lock()
+		st.hooks[h.Work] = hookMark{event: h.Event, at: time.Now()}
+		st.mu.Unlock()
+	}
 	s.kickSender(h.Work, false)
 	if h.Event == "Stop" {
 		s.pairAutoKick(h.Work)
@@ -306,8 +315,8 @@ func (s *Server) tellSender(d api.Delivery, how string) {
 		return
 	}
 	if p, key, ok := s.projectOf(d.Work); ok {
-		start := []rune(strings.TrimPrefix(d.Text, fromProject))
-		s.tell(p.ID, fmt.Sprintf("Your message to %s (\"%s…\") %s.", key, string(start[:min(len(start), 80)]), how), api.DeliveryUnblocked)
+		start := []rune(strings.TrimPrefix(d.Text, fromLead(p)))
+		s.tell(p.ID, fmt.Sprintf("Your message to %s (\"%s…\") %s.", stepName(p, key), string(start[:min(len(start), 80)]), how), api.DeliveryUnblocked)
 	}
 }
 
@@ -322,7 +331,11 @@ func (s *Server) stuck(w api.Work) {
 
 func (s *Server) tellStuck(id string) {
 	if p, key, ok := s.projectOf(id); ok {
-		s.tell(p.ID, fmt.Sprintf("The agent of %s is stuck on a pop-up in its terminal, so messages to it wait until the user closes it. Tell the user.", key), api.DeliveryUnblocked)
+		who := "The agent of " + key
+		if memberOf(p, key).Name != "" {
+			who = stepName(p, key)
+		}
+		s.tell(p.ID, fmt.Sprintf("%s is stuck on a pop-up in its terminal, so messages to it wait until the user closes it. Tell the user.", who), api.DeliveryUnblocked)
 	}
 }
 
@@ -390,12 +403,18 @@ func (s *Server) turnOpen(w api.Work) (open bool, left time.Duration) {
 	if left := deliverSettle - time.Since(m.at); left > 0 {
 		return false, left
 	}
-	return m.event == "Stop" || w.StatusDetail == api.StuckDetail || w.Status == api.StatusIdle || w.Status == api.StatusRunning, 0
+	return m.event == "Stop" || m.event == "StopFailure" || w.StatusDetail == api.StuckDetail || w.Status == api.StatusIdle || w.Status == api.StatusRunning, 0
 }
 
 // tryDelivery types a delivery in once the screen shows the empty prompt,
 // and waits for its turn in the transcript.
 func (s *Server) tryDelivery(w api.Work, d api.Delivery) error {
+	text, told := d.Text, func() {}
+	if d.Source != api.DeliveryMessage && !strings.HasPrefix(d.Text, "/") {
+		var news string
+		news, told = s.teamNews(w.ID)
+		text += news
+	}
 	plain := w.Status == api.StatusRunning // not Claude Code: no prompt to see, no transcript to read
 	deadline := time.Now().Add(deliverPrompt)
 	for {
@@ -409,19 +428,24 @@ func (s *Server) tryDelivery(w api.Work, d api.Delivery) error {
 		time.Sleep(deliverPoll)
 	}
 	if plain {
-		return s.sendText(w, d.Text)
+		err := s.sendText(w, text)
+		if err == nil {
+			told()
+		}
+		return err
 	}
 	// Read what the transcript has now, so only a turn after this counts.
 	s.chatNews(w.ID)
 	watch := s.watchTurn(w.ID, d.Text)
 	defer s.unwatchTurn(w.ID, watch)
-	if err := s.sendText(w, d.Text); err != nil {
+	if err := s.sendText(w, text); err != nil {
 		return fmt.Errorf("it couldn't be typed in: %v", err)
 	}
 	deadline = time.Now().Add(deliverConfirm)
 	for {
 		select {
 		case <-watch.seen:
+			told()
 			return nil
 		case <-time.After(deliverRead):
 		}
@@ -429,6 +453,7 @@ func (s *Server) tryDelivery(w api.Work, d api.Delivery) error {
 		if time.Now().After(deadline) {
 			select {
 			case <-watch.seen:
+				told()
 				return nil
 			default:
 			}

@@ -248,7 +248,12 @@ func (s *Server) decorate(w api.Work) api.Work {
 // pair. Every work, every client reply and every event goes through here.
 func (s *Server) decorateAll(works []api.Work, pending map[string][]api.Approval) {
 	rules, here := s.activeRules(), s.hereName()
+	var names map[string]string
+	if s.Store != nil {
+		names, _ = s.Store.WorkNames()
+	}
 	for i := range works {
+		works[i].AgentName = names[works[i].ID]
 		works[i].NativeChat = hasNativeChat(works[i].Agent)
 		if works[i].Status == api.StatusRunning && terminalAgent(works[i].Agent) {
 			if a, ok := s.activity.Load(works[i].ID); ok {

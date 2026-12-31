@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 )
@@ -45,6 +46,13 @@ func (s *Store) SetPlan(id, plan string, now int64) error {
 	return err
 }
 
+// SetProjectSummary keeps what a project is and leaves out, in short. An empty one
+// leaves what is there.
+func (s *Store) SetProjectSummary(projectID, summary, outOfScope string) error {
+	return s.exec(`UPDATE project_plans SET summary = COALESCE(NULLIF(?, ''), summary), out_of_scope = COALESCE(NULLIF(?, ''), out_of_scope)
+		WHERE work_id = ?`, summary, outOfScope, projectID)
+}
+
 // SetTrial keeps what a project has running to try.
 func (s *Store) SetTrial(id string, t *api.Trial, now int64) error {
 	b, err := json.Marshal(t)
@@ -54,6 +62,24 @@ func (s *Store) SetTrial(id string, t *api.Trial, now int64) error {
 	_, err = s.db.Exec(`INSERT INTO project_plans (work_id, trial, updated) VALUES (?, ?, ?)
 		ON CONFLICT (work_id) DO UPDATE SET trial = excluded.trial, updated = excluded.updated`, id, string(b), now)
 	return err
+}
+
+// SetVerifier records the task that verifies a project.
+func (s *Store) SetVerifier(projectID, workID string) error {
+	return s.exec(`UPDATE project_plans SET verifier = ? WHERE work_id = ?`, workID, projectID)
+}
+
+// MarkVerifier records that a workshop task verifies a project, which may be
+// on this machine's main.
+func (s *Store) MarkVerifier(workID string) error {
+	return s.exec(`UPDATE works SET verifies = 1 WHERE id = ?`, workID)
+}
+
+// IsVerifier says whether MarkVerifier recorded a task.
+func (s *Store) IsVerifier(workID string) bool {
+	var on bool
+	_ = s.db.QueryRow(`SELECT verifies FROM works WHERE id = ?`, workID).Scan(&on)
+	return on
 }
 
 // ErrSubtaskExists is AddSubtask's error for a key the project already has.
@@ -75,9 +101,9 @@ func addSubtask(db execer, projectID string, t api.Subtask) error {
 		return err
 	}
 	res, err := db.Exec(`INSERT OR IGNORE INTO project_subtasks
-		(project_id, key, title, work_id, linked, pr, depends_on, heavy, repos, box_id, note, created, proposed, why, brief)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		projectID, t.Key, t.Title, t.WorkID, t.Linked, t.PR, string(deps), t.Heavy, string(repos), t.BoxID, t.Note, t.Created, t.Proposed, t.Why, t.Brief)
+		(project_id, key, title, work_id, linked, pr, depends_on, heavy, repos, box_id, note, created, proposed, why, brief, phase, what, check_, risk, short)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		projectID, t.Key, t.Title, t.WorkID, t.Linked, t.PR, string(deps), t.Heavy, string(repos), t.BoxID, t.Note, t.Created, t.Proposed, t.Why, t.Brief, t.Phase, t.What, t.Check, t.Risk, t.Short)
 	if err != nil {
 		return err
 	}
@@ -104,6 +130,34 @@ func (s *Store) ProposeSubtasks(projectID string, ts []api.Subtask) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// UpdateSubtask changes what the plan says about a subtask.
+func (s *Store) UpdateSubtask(projectID string, t api.Subtask) error {
+	deps, _ := json.Marshal(t.DependsOn)
+	repos, _ := json.Marshal(t.Repos)
+	return s.exec(`UPDATE project_subtasks SET title = ?, depends_on = ?, heavy = ?, repos = ?, why = ?, brief = ?, phase = ?, what = ?, check_ = ?, risk = ?, short = ?
+		WHERE project_id = ? AND key = ?`, t.Title, string(deps), t.Heavy, string(repos), t.Why, t.Brief, t.Phase, t.What, t.Check, t.Risk, t.Short, projectID, t.Key)
+}
+
+// SetPhases keeps a project's phases and what it puts first.
+func (s *Store) SetPhases(projectID string, phases []api.Phase, priority string) error {
+	b, _ := json.Marshal(phases)
+	return s.exec(`UPDATE project_plans SET phases = ?, priority = ? WHERE work_id = ?`, string(b), priority, projectID)
+}
+
+// ApprovePlan records the user's approval of a project's plan, the first
+// time.
+func (s *Store) ApprovePlan(projectID string, now int64) error {
+	_, err := s.db.Exec(`UPDATE project_plans SET approved = ? WHERE work_id = ? AND approved = 0`, now, projectID)
+	return err
+}
+
+// PlanChanged counts a change to a project's plan, with the list of changes
+// to show from now on.
+func (s *Store) PlanChanged(projectID string, changes []api.PlanChange) error {
+	b, _ := json.Marshal(changes)
+	return s.exec(`UPDATE project_plans SET rev = rev + 1, changes = ? WHERE work_id = ?`, string(b), projectID)
 }
 
 // SetProposed marks a subtask agreed (or proposed again, when it couldn't
@@ -151,7 +205,10 @@ func (s *Store) SetSubtaskDeps(projectID, key string, deps []string) error {
 // FollowWork points the subtasks made as task from at task to, which it
 // became when it moved to another machine.
 func (s *Store) FollowWork(from, to string) error {
-	_, err := s.db.Exec(`UPDATE project_subtasks SET work_id = ? WHERE work_id = ?`, to, from)
+	if _, err := s.db.Exec(`UPDATE project_subtasks SET work_id = ? WHERE work_id = ?`, to, from); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE project_plans SET verifier = ? WHERE verifier = ?`, to, from)
 	return err
 }
 
@@ -171,23 +228,28 @@ func (s *Store) SetSubtaskNote(projectID, key, note string) error {
 // Projects is every project with its subtasks, in the order they were added.
 func (s *Store) Projects() (api.Projects, error) {
 	out := api.Projects{Projects: map[string]api.Project{}}
-	rows, err := s.db.Query(`SELECT work_id, plan, updated, machine, trial FROM project_plans`)
+	rows, err := s.db.Query(`SELECT work_id, plan, updated, machine, trial, phases, priority, approved, rev, changes, verifier, summary, out_of_scope FROM project_plans`)
 	if err != nil {
 		return out, err
 	}
 	for rows.Next() {
 		var p api.Project
-		var trial string
-		if err := rows.Scan(&p.ID, &p.Plan, &p.Updated, &p.Machine, &trial); err != nil {
+		var trial, phases, changes string
+		if err := rows.Scan(&p.ID, &p.Plan, &p.Updated, &p.Machine, &trial, &phases, &p.Priority, &p.Approved, &p.Rev, &changes, &p.Verifier, &p.Summary, &p.OutOfScope); err != nil {
 			rows.Close()
 			return out, err
 		}
 		_ = json.Unmarshal([]byte(trial), &p.Trial)
+		_ = json.Unmarshal([]byte(phases), &p.Phases)
+		// An early build kept phases of another shape, with no key a step
+		// could name.
+		p.Phases = slices.DeleteFunc(p.Phases, func(f api.Phase) bool { return f.Key == "" })
+		_ = json.Unmarshal([]byte(changes), &p.Changes)
 		p.Subtasks = []api.Subtask{}
 		out.Projects[p.ID] = p
 	}
 	rows.Close()
-	rows, err = s.db.Query(`SELECT project_id, key, title, work_id, linked, pr, depends_on, heavy, repos, box_id, note, created, proposed, why, brief, move_to, retired, retired_by, retired_why
+	rows, err = s.db.Query(`SELECT project_id, key, title, work_id, linked, pr, depends_on, heavy, repos, box_id, note, created, proposed, why, brief, move_to, retired, retired_by, retired_why, phase, what, check_, risk, short
 		FROM project_subtasks ORDER BY created, rowid`)
 	if err != nil {
 		return out, err
@@ -196,7 +258,7 @@ func (s *Store) Projects() (api.Projects, error) {
 	for rows.Next() {
 		var pid, deps, repos string
 		var t api.Subtask
-		if err := rows.Scan(&pid, &t.Key, &t.Title, &t.WorkID, &t.Linked, &t.PR, &deps, &t.Heavy, &repos, &t.BoxID, &t.Note, &t.Created, &t.Proposed, &t.Why, &t.Brief, &t.MoveTo, &t.Retired, &t.RetiredBy, &t.RetiredWhy); err != nil {
+		if err := rows.Scan(&pid, &t.Key, &t.Title, &t.WorkID, &t.Linked, &t.PR, &deps, &t.Heavy, &repos, &t.BoxID, &t.Note, &t.Created, &t.Proposed, &t.Why, &t.Brief, &t.MoveTo, &t.Retired, &t.RetiredBy, &t.RetiredWhy, &t.Phase, &t.What, &t.Check, &t.Risk, &t.Short); err != nil {
 			return out, err
 		}
 		_ = json.Unmarshal([]byte(deps), &t.DependsOn)
@@ -218,6 +280,9 @@ func (s *Store) Projects() (api.Projects, error) {
 // ForgetProject drops a project's plan and subtasks (not their tasks).
 func (s *Store) ForgetProject(id string) error {
 	if _, err := s.db.Exec(`DELETE FROM project_subtasks WHERE project_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM agent_names WHERE project_id = ?`, id); err != nil {
 		return err
 	}
 	_, err := s.db.Exec(`DELETE FROM project_plans WHERE work_id = ?`, id)

@@ -21,7 +21,7 @@ func (s *Server) BoxCommands() api.BoxCommands {
 	for _, n := range cfg.BuildBox.Off {
 		off[n] = true
 	}
-	out := api.BoxCommands{Defaults: []api.BoxCommand{}, Extra: append([]string{}, cfg.BuildBox.Heavy...), MacOnly: boxsync.MacOnlyNames()}
+	out := api.BoxCommands{Defaults: []api.BoxCommand{}, Extra: append([]string{}, cfg.BuildBox.Heavy...), MacOnly: boxsync.MacOnlyNames(), EveryTask: cfg.BuildBox.EveryTask}
 	for _, n := range boxsync.DefaultNames() {
 		var subs []string
 		for _, sub := range boxsync.Heavy[n] {
@@ -61,10 +61,14 @@ func (s *Server) SetBoxCommands(req api.SetBoxCommands) (api.BoxCommands, error)
 	off := clean(req.Off, func(n string) bool { return isDefault(n) && !readded[n] })
 	if err := s.updateConfig(true, func(cfg *setup.Config) error {
 		cfg.BuildBox.Off, cfg.BuildBox.Heavy = off, added
+		if req.EveryTask != nil {
+			cfg.BuildBox.EveryTask = *req.EveryTask
+		}
 		return nil
 	}); err != nil {
 		return api.BoxCommands{}, err
 	}
+	go s.retryHeld()
 	return s.BoxCommands(), nil
 }
 

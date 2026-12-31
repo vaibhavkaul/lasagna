@@ -126,6 +126,13 @@ type Appearance struct {
 type BuildBox struct {
 	Off   []string `yaml:"off,omitempty"`
 	Heavy []string `yaml:"heavy,omitempty"`
+	// EveryTask gives every task a build box of its own, and keeps heavy
+	// commands off this Mac.
+	EveryTask bool `yaml:"every_task,omitempty"`
+	// Image names an image of your own at the provider that new boxes start
+	// from (Daytona), with your repos' tools and downloads already in it:
+	// setting a box up then only adds what's missing.
+	Image string `yaml:"image,omitempty"`
 }
 
 // Helpers is the helpers setting: Enabled unset means on wherever brigade

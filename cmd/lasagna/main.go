@@ -265,6 +265,7 @@ func runDaemon(args []string) error {
 	go srv.Watch(context.Background())
 	// Messages for agents that were still on their way when the daemon
 	// stopped, and approvals still waiting for the user.
+	srv.NameAgents()
 	srv.ResumeDeliveries()
 	srv.ResumeApprovals()
 	// Voice: stop a whisper-server the last daemon left running, and load

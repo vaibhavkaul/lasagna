@@ -11,12 +11,17 @@ struct CapacityPage: View {
         let boxes = store.machines.filter(\.isBuildBox).sorted { $0.name < $1.name }
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Where the work runs")
-                        .font(.ui(size: 18, weight: .semibold)).foregroundStyle(Palette.text)
-                    Text("Agent machines run the agents, about half a gigabyte each, and only you add them. Build boxes do the heavy builds and tests; they start when a task needs one and stop when it's idle.")
-                        .font(.ui(size: 12.5)).foregroundStyle(Palette.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Where the work runs")
+                            .font(.ui(size: 18, weight: .semibold)).foregroundStyle(Palette.text)
+                        Text("Agent machines run the agents, about half a gigabyte each, and only you add them. Build boxes do the heavy builds and tests; they start when a task needs one and stop when it's idle.")
+                            .font(.ui(size: 12.5)).foregroundStyle(Palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Button("Manage machines") { store.showMachines() }.buttonStyle(LasagnaButton()).fixedSize()
+                        .help("Add, set up and sign in to machines (⇧⌘M)")
                 }
                 kpis(agentMachines, boxes)
                 HStack(alignment: .top, spacing: 14) {
@@ -222,7 +227,7 @@ struct RunningList: View {
                     HStack(spacing: 7) {
                         let s = store.boardStage(w)
                         StatusDot(color: s.color, size: 6)
-                        Text(w.summary).font(.ui(size: 12)).foregroundStyle(Palette.text2).lineLimit(1)
+                        Text.agent(w.agentName, w.summary).font(.ui(size: 12)).foregroundStyle(Palette.text2).lineLimit(1)
                         Spacer(minLength: 6)
                         Text(w.isWorking ? "working" : s.title).font(.ui(size: 11)).foregroundStyle(w.isWorking ? Palette.primary : Palette.faint)
                     }

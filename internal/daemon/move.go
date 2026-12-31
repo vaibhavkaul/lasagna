@@ -62,6 +62,11 @@ func (s *Server) MoveOut(id, from string) (api.MoveBundle, error) {
 	if len(s.pendingFor(id)) > 0 {
 		return api.MoveBundle{}, badRequest("it has approvals waiting; answer them first")
 	}
+	if s.isVerifier(id) {
+		// Its worktrees only combine others' branches, never pushed: it
+		// combines them again there.
+		w.Repos = nil
+	}
 	// The Complete flow's check: here only uncommitted changes stop the
 	// move, since commits are about to be pushed.
 	var dirty []api.Unsaved
@@ -196,7 +201,7 @@ func (s *Server) moveInWork(b api.MoveBundle, fromNode bool, repos map[string]wo
 	if agent == "" {
 		agent = "claude"
 	}
-	req := api.CreateWork{Summary: b.Summary, Agent: agent, Queue: true, Workshop: goodStage(b.Stage)}
+	req := api.CreateWork{Summary: b.Summary, Agent: agent, Queue: true, Workshop: goodStage(b.Stage), Verifies: b.Verifies, Team: b.Team}
 	if !fromNode {
 		req.Handoff = b.Handoff
 	}
@@ -252,6 +257,9 @@ func (s *Server) moveInWork(b api.MoveBundle, fromNode bool, repos map[string]wo
 		_ = s.Store.PutStage(w.ID, *b.Stage)
 		s.stagesChanged()
 	}
+	if b.Verifies != "" {
+		_ = s.Store.SetBuildsHere(w.ID)
+	}
 	if b.Pinned {
 		_ = s.Store.SetPinned(w.ID, true)
 	}
@@ -288,6 +296,9 @@ func (s *Server) moveInWork(b api.MoveBundle, fromNode bool, repos map[string]wo
 		return undo(err)
 	}
 	prompt := s.firstPrompt(w) + fmt.Sprintf("\n\nThis work moved here from %s, where it was %s. Read the note about it at the end of your %s, then carry on where it left off.", b.From, b.ID, work.InstructionsFile(w))
+	if b.Verifies != "" {
+		prompt = "" // the user talks first
+	}
 	if err := s.start(w, w.Agent, prompt, b.TerminalMode); err != nil {
 		return undo(err)
 	}
@@ -621,6 +632,12 @@ func (s *Server) Move(id, to string, replace bool) (api.Moved, error) {
 	if len(s.Projects().Projects[id].Subtasks) > 0 {
 		return api.Moved{}, badRequest("this task runs a project, whose plan stays on this machine; pick where its PRs are built in its room")
 	}
+	project := s.verifies(id)
+	if project == id {
+		project = ""
+	} else if target.node != nil && !target.node.HasFeature(api.FeatureVerifier) {
+		return api.Moved{}, badRequestf("%s runs an older Lasagna that can't verify a project; update it first", target.name)
+	}
 	agent := source.Agent
 	if agent == "" {
 		agent = "claude"
@@ -660,8 +677,10 @@ func (s *Server) Move(id, to string, replace bool) (api.Moved, error) {
 	if err != nil {
 		return api.Moved{}, err
 	}
-	b.Replace = replace
+	b.Replace, b.Verifies = replace, project
 	b.TerminalMode = s.terminalMode()
+	team, me, named := s.agentOf(id)
+	b.Team = teamNote(team, me.Key)
 
 	var moved api.Moved
 	switch {
@@ -688,6 +707,13 @@ func (s *Server) Move(id, to string, replace bool) (api.Moved, error) {
 		return api.Moved{}, fmt.Errorf("making it on %s: %w", target.name, err)
 	}
 
+	if named {
+		if target.node == nil || target.node.HasFeature(api.FeatureAgentNames) {
+			s.toldTeam(team, me.Key)
+		} else {
+			_ = s.Store.SetNamesTold(team.ID, me.Key, nil)
+		}
+	}
 	s.followMove(id, moved.ID)
 	where := target.name + " as " + moved.ID
 	var done api.Work

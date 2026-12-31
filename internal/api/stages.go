@@ -19,13 +19,14 @@ var TaskStageOrder = []string{TaskPlanning, TaskQueued, TaskBuilding, TaskVerifi
 // the stage it stopped at and goes back to it once you unblock it. Kinds,
 // in the order the board groups them:
 const (
-	NeedsSetup   = "setup"   // can't be checked until a setup exists (a phone, test data, a login)
+	NeedsSetup   = "setup"   // built, but can't be checked until a setup exists (a phone, test data, a login, a secret)
 	NeedsPlan    = "plan"    // you chose to review this task's plan
-	NeedsBlocked = "blocked" // missing access, or a step that can't be undone
+	NeedsBlocked = "blocked" // the work itself can't go on
+	NeedsLive    = "live"    // built, but something has to exist or be agreed before it goes live
 )
 
 // NeedsKinds is every kind of Needs you, in board order.
-var NeedsKinds = []string{NeedsSetup, NeedsPlan, NeedsBlocked}
+var NeedsKinds = []string{NeedsSetup, NeedsPlan, NeedsBlocked, NeedsLive}
 
 // TaskStage is one task's place on the board.
 type TaskStage struct {
@@ -53,6 +54,10 @@ type TaskStage struct {
 type TaskDecision struct {
 	Decision string `json:"decision"`
 	Why      string `json:"why,omitempty"`
+	// Over is what was passed over.
+	Over string `json:"over,omitempty"`
+	// Phase is the key of the phase a project's lead decided it for.
+	Phase string `json:"phase,omitempty"`
 }
 
 // SetHandoff is PUT /works/{id}/handoff: what the agent decided and how
