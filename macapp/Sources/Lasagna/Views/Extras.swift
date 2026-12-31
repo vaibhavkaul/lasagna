@@ -90,12 +90,12 @@ struct QuickSwitcher: View {
             VStack(spacing: 0) {
                 HStack(spacing: 9) {
                     Image(systemName: "magnifyingglass").foregroundStyle(Palette.muted)
-                    TextField("", text: $query, prompt: Text("Go to a work: summary, ticket, repo or PR").foregroundStyle(Palette.faint))
+                    TextField("", text: $query, prompt: Text("Go to a task: summary, ticket, repo or PR").foregroundStyle(Palette.faint))
                         .textFieldStyle(.plain)
                         .font(.ui(size: 15))
                         .foregroundStyle(Palette.text)
                         .focused($focused)
-                        .accessibilityLabel("Find a work")
+                        .accessibilityLabel("Find a task")
                         .onSubmit { open(found, at) }
                         .onKeyPress(.downArrow) {
                             if !found.isEmpty { index = (at + 1) % found.count }
@@ -115,7 +115,7 @@ struct QuickSwitcher: View {
                 .frame(height: 48)
                 Rectangle().fill(Palette.border).frame(height: 1)
                 if found.isEmpty {
-                    Text(store.works.isEmpty ? "No works yet" : "Nothing matches “\(query)”")
+                    Text(store.works.isEmpty ? "No tasks yet" : "Nothing matches “\(query)”")
                         .font(.ui(size: 13))
                         .foregroundStyle(Palette.muted)
                         .frame(maxWidth: .infinity)
@@ -169,7 +169,7 @@ struct SwitcherRow: View {
                 Image(systemName: "square.stack.3d.up").font(.ui(size: 11)).foregroundStyle(Palette.faint).frame(width: 18)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(work.summary).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text).lineLimit(1)
+                Text.agent(work.agentName, work.summary, weight: .bold).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text).lineLimit(1)
                 Text(Self.detail(work)).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1)
             }
             Spacer(minLength: 0)

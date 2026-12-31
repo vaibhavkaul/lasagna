@@ -81,7 +81,7 @@ struct HistoryView: View {
         let shown = matches?.filter(filter.includes)
         let inDetail = selectedWork != nil
         let back = { if selectedWork != nil { selectedWork = nil } else { store.closePage() } }
-        PageNavigation(title: inDetail ? "Work details" : "Completed", prompt: "Search completed", query: search,
+        PageNavigation(title: inDetail ? "Task details" : "Completed", prompt: "Search completed", query: search,
                        backTitle: inDetail ? "Back to Completed" : nil,
                        back: back, submit: {
                            selectedWork = CompletedFilter.matching(works ?? [], query: query).first(where: filter.includes)
@@ -113,7 +113,7 @@ struct HistoryView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Completed").font(.ui(size: 24, weight: .bold)).foregroundStyle(Palette.text)
                                 .accessibilityAddTraits(.isHeader)
-                            Text("Browse completed work, saved conversations, and links.")
+                            Text("Browse completed tasks, saved conversations, and links.")
                                 .font(.ui(size: 13)).foregroundStyle(Palette.muted)
                         }
                         results(shown)
@@ -135,7 +135,7 @@ struct HistoryView: View {
                     EmptyNote(symbol: "checkmark.circle", title: "Nothing completed yet")
                         .frame(maxWidth: .infinity)
                 } else {
-                    EmptyNote(symbol: "magnifyingglass", title: "No matching work")
+                    EmptyNote(symbol: "magnifyingglass", title: "No matching tasks")
                         .frame(maxWidth: .infinity)
                 }
             } else {
@@ -145,7 +145,7 @@ struct HistoryView: View {
                             HistoryRow(work: work)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityHint("Opens completed work details")
+                        .accessibilityHint("Opens completed task details")
                         .help(work.completedTitle)
                     }
                 }
@@ -156,7 +156,7 @@ struct HistoryView: View {
                 Button("Retry") { Task { await load() } }.buttonStyle(LasagnaButton())
             }
         } else {
-            ProgressView("Loading completed work…")
+            ProgressView("Loading completed tasks…")
         }
     }
 
@@ -169,7 +169,7 @@ struct HistoryView: View {
             works = CompletedFilter.newestFirst(try await store.client.completed())
         } catch {
             if !Task.isCancelled {
-                self.error = "Couldn't load completed work. " + error.localizedDescription
+                self.error = "Couldn't load completed tasks. " + error.localizedDescription
             }
         }
     }
@@ -177,7 +177,7 @@ struct HistoryView: View {
 
 private extension Work {
     var completedTitle: String {
-        summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled work" : summary
+        summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled task" : summary
     }
 }
 
@@ -347,7 +347,7 @@ private struct CompletedConversation: View {
             } else if isRemote {
                 notice("The saved conversation is unavailable from this machine.")
             } else if unavailable {
-                notice("A saved conversation is unavailable for this work.")
+                notice("A saved conversation is unavailable for this task.")
             } else if thread.loading || (!thread.loaded && thread.error == nil) {
                 ProgressView(thread.loaded ? "Loading older messages…" : "Loading saved conversation…")
             } else if let error = thread.error {
@@ -359,7 +359,7 @@ private struct CompletedConversation: View {
 
             let items = thread.items.filter(ChatItemView.draws)
             if thread.loaded, items.isEmpty, thread.cursor == nil, thread.error == nil, !unavailable {
-                notice("No saved conversation for this work.")
+                notice("No saved conversation for this task.")
             }
             LazyVStack(alignment: .leading, spacing: 16) {
                 ForEach(items) { item in

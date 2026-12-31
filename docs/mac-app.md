@@ -375,7 +375,7 @@ The sidebar groups works into named, coloured areas, the same in the Mac app and
 **App and web:**
 - Pinned works stay on top. Unsorted comes next, only when it has works; then each area as a tinted box with its name, count, chevron and ••• (rename, recolour, delete). A collapsed area says how many of its works need you.
 - Drag a work to reorder it or move it to another area; drag an area by its header to reorder areas; while dragging a work, a target at the end makes a new area for it. Right-click a work for Move to Area.
-- The New area button beside New work opens the editor at the end of the list. New work starts in the area of the work last opened.
+- The New area button beside New work opens the editor at the end of the list. New tasks start in Unsorted, or in Now when the list is by priority.
 
 ## Not now
 

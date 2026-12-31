@@ -24,6 +24,7 @@ struct UseInfo: Codable, Equatable {
 
     static let everyday = "everyday"
     static let developer = "developer"
+    static let workshop = "workshop"
     static let askMode = "mode"
     static let askCode = "code"
 
@@ -31,7 +32,13 @@ struct UseInfo: Codable, Equatable {
     static let initial = UseInfo(mode: developer, show: UseShow(results: true, repos: true, changes: true, prs: true, branches: true, terminal: true),
                                  custom: false, folder: "", kinds: [])
 
-    static func title(_ mode: String) -> String { mode == everyday ? "Everyday work" : "Developer" }
+    static func title(_ mode: String) -> String {
+        switch mode {
+        case everyday: "Everyday work"
+        case workshop: "Software workshop"
+        default: "Developer"
+        }
+    }
 
     // A part that is off still shows on a work that has it. (A work's PR
     // card shows only when it has PRs anyway.)
@@ -65,6 +72,9 @@ struct WorkKind: Codable, Equatable, Hashable {
 
 extension UseInfo {
     var isEveryday: Bool { mode == Self.everyday }
+    /// The mode as Settings shows it. Workshop was a mode before the
+    /// workshop became something you send a task to; it is Developer now.
+    var shownMode: String { mode == Self.workshop ? Self.developer : mode }
 }
 
 extension Work {

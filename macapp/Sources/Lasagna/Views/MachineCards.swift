@@ -78,7 +78,7 @@ struct MachineCard: View {
 
             rule
             FlowLayout(spacing: 14, lineSpacing: 6) {
-                Label("\(stats.works ?? 0) works · \(stats.working ?? 0) working · \(stats.waiting ?? 0) waiting",
+                Label("\(stats.works ?? 0) tasks · \(stats.working ?? 0) working · \(stats.waiting ?? 0) waiting",
                       systemImage: "square.stack.3d.up")
                 if let battery = stats.battery {
                     Label("\(battery.percent)%\(battery.onBattery ? " on battery" : "")",

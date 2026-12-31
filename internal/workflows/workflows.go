@@ -55,7 +55,7 @@ var Triggers = []api.CatalogItem{
 
 // Scopes is every scope.
 var Scopes = []api.CatalogItem{
-	{ID: api.ScopeAny, Label: "any work"},
+	{ID: api.ScopeAny, Label: "any task"},
 	{ID: api.ScopeRepo, Label: "a repo", Value: "repo"},
 	{ID: api.ScopeTicketPrefix, Label: "tickets starting with", Value: "prefix"},
 	{ID: api.ScopeMachine, Label: "a machine", Value: "machine"},
@@ -69,9 +69,9 @@ var Actions = []api.CatalogItem{
 	{ID: api.ActionRequestReviewer, Label: "Request a reviewer", Group: GroupGitHub, Value: "reviewer"},
 	{ID: api.ActionMoveTicket, Label: "Move the ticket", Group: GroupGitHub, Value: "status"},
 	{ID: api.ActionNotify, Label: "Notify me", Group: GroupLasagna, Value: "text"},
-	{ID: api.ActionPin, Label: "Pin the work", Group: GroupLasagna},
-	{ID: api.ActionUnpin, Label: "Unpin the work", Group: GroupLasagna},
-	{ID: api.ActionComplete, Label: "Mark the work complete", Group: GroupLasagna},
+	{ID: api.ActionPin, Label: "Pin the task", Group: GroupLasagna},
+	{ID: api.ActionUnpin, Label: "Unpin the task", Group: GroupLasagna},
+	{ID: api.ActionComplete, Label: "Mark the task complete", Group: GroupLasagna},
 	{ID: api.ActionBuildBox, Label: "Switch build box", Group: GroupLasagna, Value: "box"},
 }
 
@@ -261,7 +261,7 @@ func validateBefore(w api.Workflow, h Have) []string {
 		}
 	}
 	if w.Scope.Kind == api.ScopeMachine && h.Here != "" && !strings.EqualFold(w.Scope.Value, h.Here) {
-		out = append(out, fmt.Sprintf("%s run only for works on %s, where the teammates are", kind, h.Here))
+		out = append(out, fmt.Sprintf("%s run only for tasks on %s, where the teammates are", kind, h.Here))
 	}
 	if h.Joined {
 		out = append(out, kind+" run on the main machine, where the teammates are: add this one there")
@@ -273,11 +273,11 @@ func validateBefore(w api.Workflow, h Have) []string {
 func Notes(w api.Workflow) []string {
 	switch w.Trigger.Kind {
 	case api.TriggerBeforePR:
-		return []string{"Before-PR rules run for works on this Mac."}
+		return []string{"Before-PR rules run for tasks on this Mac."}
 	case api.TriggerBeforeCommit:
-		return []string{"Before-commit rules run for works on this Mac. After a round, the next one waits for a new batch of changes."}
+		return []string{"Before-commit rules run for tasks on this Mac. After a round, the next one waits for a new batch of changes."}
 	case api.TriggerPlanReady:
-		return []string{"Plan rules run for works on this Mac, when the agent presents a plan in plan mode (turn on Plan mode when you start a work)."}
+		return []string{"Plan rules run for tasks on this Mac, when the agent presents a plan in plan mode (turn on Plan mode when you start a task)."}
 	}
 	return nil
 }
@@ -520,14 +520,14 @@ func RuleLine(w api.Workflow) string {
 			trigger += " to " + w.Trigger.Status
 		}
 	}
-	scope := "any work"
+	scope := "any task"
 	switch w.Scope.Kind {
 	case api.ScopeRepo:
 		scope = w.Scope.Value
 	case api.ScopeTicketPrefix:
 		scope = "tickets " + w.Scope.Value
 	case api.ScopeMachine:
-		scope = "works on " + w.Scope.Value
+		scope = "tasks on " + w.Scope.Value
 	}
 	parts := []string{"When " + trigger + " in " + scope}
 	for _, a := range w.Actions {

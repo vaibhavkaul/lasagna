@@ -586,7 +586,7 @@ async function check(browser, agent, width) {
       assert.equal(await page.getByRole('link', { name: 'localhost:3000/demo', exact: true }).count(), 0);
       assert.equal(await page.getByRole('link', { name: 'Alternate address', exact: true }).count(), 0);
       await page.getByText('Alternate address', { exact: true }).waitFor();
-      assert.equal(await page.getByText('Alternate address', { exact: true }).getAttribute('title'), 'Open this address on the machine running the work.');
+      assert.equal(await page.getByText('Alternate address', { exact: true }).getAttribute('title'), 'Open this address on the machine running the task.');
       const offlineStarts = requests.length;
       assert.ok(await attachment.isDisabled());
       await composer.fill('/model');

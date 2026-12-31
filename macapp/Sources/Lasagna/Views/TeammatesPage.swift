@@ -200,7 +200,7 @@ struct TeammatesPage: View {
     private var overview: some View {
         VStack(alignment: .leading, spacing: 18) {
             ProfilePageHeading(title: "Review profiles",
-                               summary: "Simulate how the people you work with review and write code. Pair a Claude Code work with a profile for review notes, or ask a profile for a take on a work.")
+                               summary: "Simulate how the people you work with review and write code. Pair a Claude Code task with a profile for review notes, or ask a profile for a take on a task.")
             Button(action: addProfile) { Label("Add profile", systemImage: "plus") }
                 .buttonStyle(LasagnaButton(kind: .primary))
                 .help("Build a profile from someone's GitHub reviews and pull requests")
@@ -433,7 +433,7 @@ struct TeammateProfile: View {
         .confirmationDialog("Remove \(Teammate.possessive(t.display)) review profile?", isPresented: $confirmRemove) {
             Button("Remove", role: .destructive) { store.removeTeammate(t.login) }
         } message: {
-            Text("Their profile and your edits to it are deleted from this Mac, and they come off every work's reviewers.")
+            Text("Their profile and your edits to it are deleted from this Mac, and they come off every task's reviewers.")
         }
     }
 
@@ -459,7 +459,7 @@ struct TeammateProfile: View {
                     .disabled(t.isBuilding)
                     .help("Change the time range and repos before refreshing. Option-click to refresh with the saved settings.")
                     .fixedSize()
-                Button("Get a take on a work…", action: onPickWork)
+                Button("Get a take on a task…", action: onPickWork)
                     .buttonStyle(LasagnaButton(kind: .primary))
                     .disabled(!t.hasProfile)
                     .fixedSize()
@@ -627,7 +627,7 @@ struct PickWorkSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             ProfilePageHeading(title: "Get a take from \(Teammate.profile(teammate.firstName))",
-                               summary: "Lasagna reviews the work's plan, changes, or pull request using this profile.")
+                               summary: "Lasagna reviews the task's plan, changes, or pull request using this profile.")
             if onFinish != nil {
                 works
             } else {
@@ -652,7 +652,7 @@ struct PickWorkSheet: View {
     private var works: some View {
         LazyVStack(spacing: 0) {
             if store.works.isEmpty {
-                EmptyNote(symbol: "doc.text", title: "No works yet", detail: "Start a work to get a take on its plan or changes.")
+                EmptyNote(symbol: "doc.text", title: "No tasks yet", detail: "Start a task to get a take on its plan or changes.")
             }
             ForEach(store.works) { work in
                 let why = store.takeBlocker(work, teammate)

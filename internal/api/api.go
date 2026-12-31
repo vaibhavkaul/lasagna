@@ -33,14 +33,20 @@ type Work struct {
 	Session string `json:"session"` // tmux session name
 	// Agent is the resolved lead agent's ID.
 	Agent string `json:"agent"`
+	// AgentName is what its agent is called, for a task of a workshop
+	// project.
+	AgentName string `json:"agent_name,omitempty"`
 	// AgentSessionID is the lead agent's native conversation ID, when known.
 	AgentSessionID string `json:"agent_session_id,omitempty"`
 	// OfflineQueueKey binds held follow-ups to this particular agent launch.
 	OfflineQueueKey string `json:"offline_queue_key,omitempty"`
 	// NativeChat enables the rich composer for a terminal-led work on this daemon.
-	NativeChat bool   `json:"native_chat,omitempty"`
-	Activity   string `json:"activity,omitempty"` // active/quiet, independent of lifecycle
-	Status     string `json:"status"`
+	NativeChat bool `json:"native_chat,omitempty"`
+	// Workshop is the work's stage, only in what a joined machine tells its
+	// main; clients read GET /stages.
+	Workshop *TaskStage `json:"workshop,omitempty"`
+	Activity string     `json:"activity,omitempty"` // active/quiet, independent of lifecycle
+	Status   string     `json:"status"`
 	// StatusDetail says what a work needing input is waiting on ("asks
 	// permission: Bash", "has a question for you"). Empty otherwise.
 	StatusDetail string `json:"status_detail,omitempty"`
@@ -83,6 +89,9 @@ type Work struct {
 	// BuildBox is the build box the work's heavy commands run on; nil runs
 	// them on this Mac.
 	BuildBox *BuildBox `json:"build_box,omitempty"`
+	// BuildsHere is the user's pick of this Mac for its heavy commands,
+	// where every task otherwise gets a box of its own.
+	BuildsHere bool `json:"builds_here,omitempty"`
 	// Workflows counts the rules that are on and watch this work, and
 	// WorkflowAsks are ask-first firings waiting for Run now or Skip.
 	Workflows    int           `json:"workflows,omitempty"`
@@ -117,6 +126,10 @@ type BuildBox struct {
 // FallbackLocal runs a command on this Mac when its box can't wake.
 const FallbackLocal = "local"
 
+// BuildOwn, as a build box's provider with no id, puts a work back to a box
+// of its own, made when it first needs one.
+const BuildOwn = "own"
+
 // BoxPrepare is what `lasagna box exec` needs to run a command on a work's
 // box, from POST /works/{id}/box/prepare: the box (woken and synced), its
 // ssh alias in Lasagna's config, and the remote directory for each local
@@ -131,6 +144,17 @@ type BoxPrepare struct {
 	Reason    string            `json:"reason,omitempty"`
 	// Run identifies this command until POST /works/{id}/box/done.
 	Run string `json:"run,omitempty"`
+}
+
+// BoxLog is GET /works/{id}/box/log: a task's latest build-box command,
+// whether it still runs, how it ended, and the end of its output.
+type BoxLog struct {
+	Command string `json:"command,omitempty"`
+	Started int64  `json:"started,omitempty"`
+	Ended   int64  `json:"ended,omitempty"`
+	Exit    *int   `json:"exit,omitempty"`
+	Running bool   `json:"running,omitempty"`
+	Text    string `json:"text"`
 }
 
 // BoxDone is the body of POST /works/{id}/box/done.
@@ -323,6 +347,10 @@ type PR struct {
 	// the apps can show a PR stacked on another as a stack.
 	Base string `json:"base,omitempty"`
 	Head string `json:"head,omitempty"`
+	// Commit is the last commit on Head.
+	Commit string `json:"commit,omitempty"`
+	// Conflict says it can't merge into Base as it is.
+	Conflict bool `json:"conflict,omitempty"`
 }
 
 // Attachment is an image added to a work, kept in its folder.
@@ -426,6 +454,9 @@ type CreateWork struct {
 	// Area is the sidebar area the work starts in, by id; empty is
 	// Unsorted.
 	Area string `json:"area,omitempty"`
+	// Priority is what the work starts at: now, next or later; empty is
+	// the Backlog.
+	Priority string `json:"priority,omitempty"`
 	// Helpers turns brigade's other models on or off for this work; unset
 	// takes the machine's default (GET /helpers).
 	Helpers *bool `json:"helpers,omitempty"`
@@ -441,6 +472,20 @@ type CreateWork struct {
 	// Plain keeps the work dir's repos from the work's agent; unset
 	// follows Your Lasagna's Repos switch.
 	Plain *bool `json:"plain,omitempty"`
+	// Workshop puts the work on the workshop board at Planning. Intake
+	// sets it on the work it makes for an accepted task.
+	Workshop bool `json:"workshop,omitempty"`
+	// ReviewPlan, for a workshop work, has the agent stop in Needs you
+	// with its plan before building.
+	ReviewPlan bool `json:"review_plan,omitempty"`
+	// Project, for a workshop work, gives it a room of its own from the
+	// start: it plans PRs and proposes them before any is built.
+	Project bool `json:"project,omitempty"`
+	// Verifies is the project a workshop work is the verifier of. Only the
+	// daemon makes those.
+	Verifies string `json:"-"`
+	// Team is what its agent is told of its name and its project's team.
+	Team string `json:"-"`
 }
 
 // OutputFolder is POST /works/{id}/output: a plain work's output folder,
@@ -525,6 +570,14 @@ type Event struct {
 	// Areas is the sidebar's areas and where each work is, on an "areas"
 	// event and the snapshot.
 	Areas *Areas `json:"areas,omitempty"`
+	// Stages is every task's place on the workshop board, on a "stages"
+	// event and the snapshot.
+	Stages *TaskStages `json:"stages,omitempty"`
+	Setups *Setups     `json:"setups,omitempty"`
+	// Intakes is every task sent to intake, on an "intakes" event and in
+	// the snapshot.
+	Intakes  *Intakes  `json:"intakes,omitempty"`
+	Projects *Projects `json:"projects,omitempty"`
 	// Voice is the machine's speech-to-text setup, on a "voice" event.
 	Voice *Voice `json:"voice,omitempty"`
 }
@@ -815,6 +868,9 @@ type Appearance struct {
 const (
 	UseEveryday  = "everyday"
 	UseDeveloper = "developer"
+	// UseWorkshop is Developer with the workshop board: agents pick up
+	// tasks, decide and build, and stop only for what they can't get past.
+	UseWorkshop = "workshop"
 )
 
 // Use is GET /use, Settings > Your Lasagna: the mode, the switches for
@@ -1005,6 +1061,26 @@ const (
 // PlanReadyDetail is the status detail of a work whose agent presented a
 // plan and waits for its approval.
 const PlanReadyDetail = "plan ready"
+
+// StuckDetail is the status detail of a work whose agent sits at a pop-up
+// Lasagna can't read while a message waits for it.
+const StuckDetail = "stuck on a pop-up in its terminal"
+
+// SignedOutDetail is the status detail of a work whose agent's login ran
+// out on its machine.
+const SignedOutDetail = "signed out: run /login in its terminal"
+
+// AskedDetail starts the status detail of a work whose agent ended its turn
+// with a question, which follows it.
+const AskedDetail = "asked: "
+
+// The status details of an idle work whose agent isn't just finished: it
+// goes on once what it runs in the background is done, or its last turn
+// answered the user.
+const (
+	BackgroundDetail = "working in the background"
+	RepliedDetail    = "replied to you"
+)
 
 // Prompt is a dialog Claude Code shows in a work's agent pane and waits on:
 // a permission dialog or a question. Seen identifies the dialog as shown;
@@ -1302,6 +1378,14 @@ type MoveBundle struct {
 	Folder    string     `json:"folder,omitempty"`
 	// Queued says it was never started: it waits there too.
 	Queued bool `json:"queued,omitempty"`
+	// Handoff and Stage are a workshop task's brief and place on the board.
+	Handoff string     `json:"handoff,omitempty"`
+	Stage   *TaskStage `json:"stage,omitempty"`
+	// Team is what its agent is told of its name and its project's team.
+	Team string `json:"team,omitempty"`
+	// Verifies is the project it is the verifier of, whose plan stays on
+	// the main.
+	Verifies string `json:"verifies,omitempty"`
 	// Replace: branches the target has with unpushed commits are
 	// replaced, their tips kept on backup branches (MoveWork.Replace).
 	Replace bool `json:"replace,omitempty"`
@@ -1418,6 +1502,14 @@ const (
 	// FeatureCloneRepos: "work.move.in" clones the repos the machine
 	// lacks, and it takes a repo's secrets at /works/{id}/repo-secrets.
 	FeatureCloneRepos = "clone-repos"
+	// FeatureWorkshop: it keeps the workshop stages of its own works, says
+	// them with its works (Work.Workshop), and the main changes them there.
+	FeatureWorkshop = "workshop"
+	// FeatureVerifier: a project's verifier can run on it.
+	FeatureVerifier = "verifier"
+	// FeatureAgentNames: a task moved to it brings what its agent is told
+	// of its name (MoveBundle.Team).
+	FeatureAgentNames = "agent-names"
 )
 
 // NodeUpdate is an update of a joined machine started from the main: its
@@ -1836,6 +1928,9 @@ type BoxCommands struct {
 	Defaults []BoxCommand `json:"defaults"`
 	Extra    []string     `json:"extra"`
 	MacOnly  []string     `json:"mac_only"`
+	// EveryTask gives every task a build box of its own when it first runs
+	// one of these, and never runs them on this Mac instead.
+	EveryTask bool `json:"every_task"`
 }
 
 // BoxCommand is one of Lasagna's own heavy commands: its program, the
@@ -1851,6 +1946,8 @@ type BoxCommand struct {
 type SetBoxCommands struct {
 	Off   []string `json:"off"`
 	Extra []string `json:"extra"`
+	// EveryTask turns a box for every task on or off; nil leaves it.
+	EveryTask *bool `json:"every_task,omitempty"`
 }
 
 // ResizeBox is POST /machines/cloud/{provider}/{id}/resize: the size the

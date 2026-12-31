@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -36,10 +38,19 @@ func nodeDaemon(t *testing.T, dir, addr string, db *store.Store) *daemon.Server 
 			t.Fatal(err)
 		}
 	}
-	if addr == "" {
-		addr = "127.0.0.1:0"
+	var ln net.Listener
+	var err error
+	if addr != "" {
+		ln, err = net.Listen("tcp", addr)
+	} else {
+		// Below the range the system hands out: the network listener takes
+		// the next port up, and must get the same one after a restart.
+		for i := 0; i < 50; i++ {
+			if ln, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", 20000+rand.IntN(25000))); err == nil {
+				break
+			}
+		}
 	}
-	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}

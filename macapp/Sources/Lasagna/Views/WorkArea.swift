@@ -50,7 +50,7 @@ struct WorkArea: View {
         VStack(spacing: 0) {
             HStack(spacing: Theme.small) {
                 if store.use.show.results {
-                    Picker("Work inspector", selection: Binding(get: { artifacts }, set: { show in
+                    Picker("Task inspector", selection: Binding(get: { artifacts }, set: { show in
                         if show { pane.openArtifacts(for: work.id) }
                         else { pane.toggleDetails(for: work.id) }
                     })) {
@@ -73,18 +73,47 @@ struct WorkArea: View {
             .frame(height: Theme.topBar)
             if artifacts {
                 Divider()
-                if let target = pane.liveTarget {
-                    LiveAppPane(work: work, target: target) { pane.openArtifacts(for: work.id) }
-                        .id(target)
-                } else if let file = pane.selectedArtifact {
-                    ArtifactViewer(work: work, file: file) { pane.openArtifacts(for: work.id) }
-                        .id(file)
-                } else {
-                    ArtifactList(work: work) { pane.openArtifacts(for: work.id, file: $0) }
-                }
+                ArtifactContent(work: work, pane: pane)
             } else {
                 RightPanel(work: work).equatable()
             }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Palette.canvas)
+    }
+}
+
+/// The file or running app that's open, or the list of the task's files.
+private struct ArtifactContent: View {
+    let work: Work
+    let pane: WorkPane
+
+    var body: some View {
+        if let target = pane.liveTarget {
+            LiveAppPane(work: work, target: target) { pane.openArtifacts(for: work.id) }.id(target)
+        } else if let file = pane.selectedArtifact {
+            ArtifactViewer(work: work, file: file) { pane.openArtifacts(for: work.id) }.id(file)
+        } else {
+            ArtifactList(work: work) { pane.openArtifacts(for: work.id, file: $0) }
+        }
+    }
+}
+
+/// An agent's files beside its chat in the workshop.
+struct ArtifactPanel: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Label("Artifacts", systemImage: "doc.on.doc").font(Theme.title)
+                Spacer(minLength: 0)
+                IconButton(symbol: "xmark", help: "Close Artifacts") { store.main.closeArtifacts() }
+            }
+            .padding(.horizontal, Theme.medium).frame(height: 44)
+            Divider()
+            ArtifactContent(work: work, pane: store.main)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.canvas)

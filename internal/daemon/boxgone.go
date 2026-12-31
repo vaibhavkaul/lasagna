@@ -34,7 +34,7 @@ func (s *Server) detachBox(boxID string) []api.Work {
 	works := s.boxWorks(boxID)
 	var moved []api.Work
 	for _, w := range works {
-		if _, err := s.SetBuildBox(w.ID, nil); err == nil {
+		if _, err := s.setBuildBox(w.ID, nil); err == nil {
 			moved = append(moved, w)
 		}
 	}
@@ -47,6 +47,9 @@ func (s *Server) boxGone(boxID string) []api.Work {
 	moved := s.detachBox(boxID)
 	for _, w := range moved {
 		name := cmp.Or(w.BuildBox.Name, w.BuildBox.ID)
+		if s.keepsOffMac(w, s.config()) {
+			continue // its next heavy command makes another
+		}
 		s.notice(api.Notice{Work: w.ID, Title: "Build box gone",
 			Body: name + " no longer exists, so " + cmp.Or(w.Summary, w.ID) + " builds on this Mac now"})
 	}

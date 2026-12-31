@@ -418,7 +418,7 @@ struct StoreState: Equatable {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !q.isEmpty else { return works }
         return works.filter { w in
-            var hay = [w.summary, w.id] + w.repoNames
+            var hay = [w.summary, w.id, w.agentName ?? ""] + w.repoNames
             for t in w.tickets ?? [] { hay += [t.key, t.title ?? ""] }
             for (_, p) in w.allPRs { hay += ["#\(p.number)", p.title ?? "", p.url] }
             return hay.contains { $0.lowercased().contains(q) }
@@ -435,10 +435,13 @@ struct FileChange: Hashable {
 
 enum SheetKind: Identifiable, Equatable {
     case newWork
+    case newProject
     case complete(String)
     case addLink(String)
     /// Renaming a work's doc, by its number.
     case renameLink(String, Int)
+    case renameProject(String)
+    case renameAgent(String)
     case diff(String)
     /// A work's plan, big.
     case plan(String)
@@ -447,18 +450,24 @@ enum SheetKind: Identifiable, Equatable {
     case move(String, String)
     /// Open on Phone, for a work or for Lasagna as a whole.
     case phone(String?)
+    /// Sending a work to the workshop, through intake.
+    case intake(String)
 
     var id: String {
         switch self {
         case .newWork: return "new"
+        case .newProject: return "new-project"
         case .complete(let id): return "complete-" + id
         case .addLink(let id): return "link-" + id
         case .renameLink(let id, let n): return "rename-link-\(id)-\(n)"
+        case .renameProject(let id): return "rename-" + id
+        case .renameAgent(let id): return "rename-agent-" + id
         case .diff(let id): return "diff-" + id
         case .plan(let id): return "plan-" + id
         case .ship(let id): return "ship-" + id
         case .move(let id, let machine): return "move-" + id + "-" + machine
         case .phone(let id): return "phone-" + (id ?? "")
+        case .intake(let id): return "intake-" + id
         }
     }
 }
@@ -637,16 +646,17 @@ final class WorkSlot {
 }
 
 enum MainPage: Equatable {
-    case work, workflows, teammates, machines, settings, completed
+    case work, workflows, teammates, machines, settings, completed, board
 
     var title: String {
         switch self {
-        case .work: "Work"
+        case .work: "Tasks"
         case .workflows: "Workflows"
         case .teammates: "Review profiles"
         case .machines: "Machines"
         case .settings: "Settings"
         case .completed: "Completed"
+        case .board: "Workshop"
         }
     }
 }
@@ -772,6 +782,10 @@ final class AppStore {
     var changingMode = false
     /// Each work's diff, as last loaded.
     var diffs: [String: Diff] = [:]
+    /// Works being completed, as last heard of. They are out of the list.
+    @ObservationIgnored var completing: [String: Work] = [:]
+    /// Why a work that came back wasn't completed, until its sheet shows it.
+    @ObservationIgnored var notCompleted: [String: String] = [:]
     /// Works with a PR request waiting on the user's OK.
     var shipping: Set<String> = []
     var startingDaemon = false
@@ -799,6 +813,9 @@ final class AppStore {
         }
     }
 
+    /// Back to the tasks, from whichever page.
+    func showTasks() { visit(.work) }
+
     func closePage() {
         _ = pages.popLast()
     }
@@ -823,9 +840,42 @@ final class AppStore {
 
     /// The sidebar's areas and where each work is (AppStore+Areas).
     var areas = Areas()
-    /// The area a new work starts in: the one last opened, by id; "" is
-    /// Unsorted.
-    var newWorkArea = ""
+    /// Every task's place on the workshop board (AppStore+Board).
+    var stages = TaskStages()
+    var setups = Setups()
+    /// Every task sent to intake (AppStore+Intake).
+    var intakes = Intakes()
+    /// Every workshop project's plan and subtasks.
+    var workshopProjects = Projects()
+    /// What each work's agents have cost, from GET /costs; nil until read.
+    var costs: Costs?
+    /// The workshop's page: its projects, Setup, Capacity or Cost.
+    var workshopTab = WorkshopTab.board
+    /// The task open in the board's detail panel.
+    var boardDetail: String?
+    /// The verifier's screenshots of one check, over the whole window.
+    var proofShow: ProofShow?
+    /// Your word on checks still being saved, by TrialTick.id: what the
+    /// screen shows over what the daemon last said.
+    @ObservationIgnored var trialTicks: [String: TrialTick] = [:]
+    /// The last save started, and the last one whose answer was taken.
+    @ObservationIgnored var trialSaves = (started: 0, taken: 0)
+    /// What you wrote on a check that couldn't be saved, by TrialTick.id.
+    var trialDrafts: [String: String] = [:]
+    /// The room you're in, by ShopRoom.id; nil sees all of them.
+    var workshopRoom: String?
+    var roomTab = RoomTab.plan
+    /// What of the plan is open beside it.
+    var planPick: PlanPick?
+    /// What you picked covers the chat until you ask for the chat again.
+    var planOver = false
+    var planSection = PlanSection.phases
+    /// You closed the phase that was open in the details.
+    var planShut = false
+    /// The one phase its drawing shows, by number from 0; nil for all.
+    var planPhase: Int?
+    /// What build boxes may cost a day, once read.
+    var boxBudget: BoxBudget?
     /// The area editor open in the sidebar, if any.
     var areaEditor: AreaEditing?
     /// The work or area being dragged in the sidebar, if any, and where
@@ -889,6 +939,12 @@ final class AppStore {
     @ObservationIgnored private var launched = false
     /// Opens the main window again after it was closed; set by the window.
     @ObservationIgnored var openMainWindow: (() -> Void)?
+    /// Opens the workshop board.
+    func openBoard() {
+        visit(.board)
+        bringForward()
+    }
+
     func openSettings() {
         visit(.settings)
         bringForward()
@@ -1278,7 +1334,8 @@ final class AppStore {
         if !pending.isEmpty { scheduleFlush(after: 0) }
     }
 
-    func receive(_ ev: Event) {
+    func receive(_ event: Event) {
+        guard let ev = holdingCompleted(event) else { return }
         let before = core
         if ev.type == .created, let w = ev.work, !before.works.contains(where: { $0.id == w.id }) {
             WorkDisplayModes.shared.begin(w.id)
@@ -1292,10 +1349,14 @@ final class AppStore {
         if ev.type == .workflows, let l = ev.workflows { applyWorkflows(l) }
         if ev.type == .teammates, let l = ev.teammates { applyTeammates(l) }
         if let a = ev.areas, ev.type == .areas || ev.type == .snapshot { applyAreas(a) }
+        if let t = ev.stages, ev.type == .stages || ev.type == .snapshot { applyStages(t) }
+        if let s = ev.setups, ev.type == .setups || ev.type == .snapshot { setups = s }
+        if let i = ev.intakes, ev.type == .intakes || ev.type == .snapshot, i != intakes { intakes = i }
+        if let p = ev.projects, ev.type == .projects || ev.type == .snapshot { takeProjects(p) }
         if ev.type == .pair, let id = ev.id, let p = ev.pair { applyPair(id, p) }
         if ev.type == .snapshot { Task { await loadTeammates() } }
         if ev.type == .notify, let n = ev.notice {
-            notifier?.post(n, workTitle: n.work.flatMap { work($0)?.summary }, front: front, settings: settings)
+            notifier?.post(n, workTitle: n.work.flatMap { work($0)?.titleLine }, front: front, settings: settings)
         }
         if ev.type == .use, let u = ev.use { use = u }
         if ev.type == .voice, let v = ev.voice { voice = v }
@@ -1336,7 +1397,7 @@ final class AppStore {
         } else if let id = ev.id ?? ev.work?.id, ev.type == .removed || ev.work?.status == Status.completed {
             forget { $0 == id }
         }
-        if ev.type == .status, let id = ev.id, isShowing(id), ev.status == Status.needsInput, core.prompts[id] == nil {
+        if ev.type == .status, let id = ev.id, ev.status == Status.needsInput ? isShowing(id) && core.prompts[id] == nil : core.prompts[id] != nil {
             Task { await loadPrompt(id) }
         }
         if ev.type == .status, let id = ev.id, isShowing(id), !changingMode {
@@ -1387,9 +1448,50 @@ final class AppStore {
     private var firstInMain: String? { works.first { !popouts.contains($0.id) }?.id }
 
     func updateDock() {
-        let n = waitingIDs.count
+        let n = callingYou.count
         let label = n > 0 ? String(n) : nil
         if NSApp.dockTile.badgeLabel != label { NSApp.dockTile.badgeLabel = label }
+    }
+
+    /// Completes a work: it leaves the list at once, and comes back with why
+    /// (the sheet open again) when the daemon refuses, as it does for work
+    /// saved nowhere else.
+    func complete(_ id: String, discard: Bool = false, trash: [String] = []) async {
+        guard let w = work(id), completing[id] == nil else { return }
+        let draft = drafts.text(id)
+        receive(Event(type: .removed, id: id))
+        completing[id] = w
+        do {
+            _ = try await client.complete(id, discard: discard, trash: trash)
+            completing[id] = nil
+            await refreshSide()
+        } catch {
+            let back = completing.removeValue(forKey: id) ?? w
+            receive(Event(type: .updated, work: back))
+            drafts.set(id, draft)
+            let unsaved = (error as? DaemonError)?.status == 409
+            if !unsaved { notCompleted[id] = error.localizedDescription }
+            if sheet == nil {
+                sheet = .complete(id)
+            } else {
+                self.error = "“\(back.titleLine)” wasn't completed: " + (unsaved ? "it holds work saved nowhere else." : error.localizedDescription)
+            }
+        }
+    }
+
+    /// The daemon still tells of a work while it completes it: that is kept
+    /// for if it comes back, and stays out of the list.
+    private func holdingCompleted(_ ev: Event) -> Event? {
+        guard !completing.isEmpty else { return ev }
+        if let w = ev.work, completing[w.id] != nil {
+            if w.status != Status.completed { completing[w.id] = w }
+            return nil
+        }
+        guard ev.type == .snapshot, let works = ev.works else { return ev }
+        for w in works where completing[w.id] != nil && w.status != Status.completed { completing[w.id] = w }
+        var ev = ev
+        ev.works = works.filter { completing[$0.id] == nil }
+        return ev
     }
 
     /// Reloads the joined machines and the completed works' count.
@@ -1421,6 +1523,7 @@ final class AppStore {
             machines = m
             wakingMachines = wakingMachines.filter { name in m.contains { $0.name == name && !$0.online } }
         }
+        await loadBoxBudget()
     }
 
     /// The room hint for running on a machine: by name, or this Mac for "".
@@ -1482,7 +1585,6 @@ final class AppStore {
         guard id != selectedID else { return }
         selectedID = id
         editingSummary = false
-        if let id { newWorkArea = areas.area(of: id) }
         if let id {
             // Opening a work on a sleeping machine wakes it at the daemon.
             noteWaking(for: id)
@@ -1860,7 +1962,7 @@ final class AppStore {
 
     /// A draft upload can finish before the work event reaches the composer.
     func attach(_ id: String, name: String, data: Data) async throws -> Attachment {
-        guard work(id) != nil else { throw DaemonError.http(404, "The work is unavailable.") }
+        guard work(id) != nil else { throw DaemonError.http(404, "The task is unavailable.") }
         let file = try await client.attach(id, name: name, data: data, draft: true)
         if var current = work(id), current.attachments?.contains(where: { $0.n == file.n }) != true {
             current.attachments = (current.attachments ?? []) + [file]
@@ -1876,6 +1978,12 @@ final class AppStore {
         Task {
             do {
                 try await client.answer(id, Answer(seen: seen, choose: choose, text: text))
+                // The daemon says when the screen moves on; look too, so an
+                // answered question never stays up.
+                for wait in [0.6, 3] where state.prompts[id]?.seen == seen {
+                    try? await Task.sleep(for: .seconds(wait))
+                    if state.prompts[id]?.seen == seen { await loadPrompt(id) }
+                }
             } catch let e as DaemonError where e.status == 409 {
                 await loadPrompt(id)
             } catch {
@@ -1956,7 +2064,10 @@ final class AppStore {
 
     /// Where the work's heavy commands run: a box, or this Mac with nil.
     func setBuildBox(_ id: String, _ m: Machine?) {
-        let box = m?.cloud.map { BuildBox(provider: $0.provider, id: $0.id, name: m?.name) } ?? .thisMac
+        setBuildBox(id, to: m?.cloud.map { BuildBox(provider: $0.provider, id: $0.id, name: m?.name) } ?? .thisMac)
+    }
+
+    func setBuildBox(_ id: String, to box: BuildBox) {
         run {
             let w = try await self.client.setBuildBox(id, box)
             self.mutate { $0.applyAnswer(w) }
@@ -2023,7 +2134,7 @@ final class AppStore {
     @discardableResult
     func create(_ r: NewWorkRequest) async throws -> Work {
         var req = r.createWork
-        if req.area == nil, areas.list.contains(where: { $0.id == newWorkArea }) { req.area = newWorkArea }
+        req.place(byPriority: UserDefaults.standard.bool(forKey: "sidebarByPriority"))
         var w = try await client.create(req)
         if !r.images.isEmpty {
             for (name, data) in r.images { _ = try await client.attach(w.id, name: name, data: data) }
@@ -2031,7 +2142,12 @@ final class AppStore {
         }
         WorkDisplayModes.shared.begin(w.id)
         mutate { $0.applyAnswer(w) }
-        select(w.id)
+        if r.project {
+            await openNewProject(w.id)
+            return w
+        }
+        // From the board, a new task opens in its detail there.
+        if mainPage == .board { boardDetail = w.id } else { select(w.id) }
         return w
     }
 

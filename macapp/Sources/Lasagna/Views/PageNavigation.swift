@@ -55,7 +55,7 @@ private struct PageHeader: View {
                 IconButton(symbol: "sidebar.left", help: "Show Sidebar (⌃⌘S)") { store.toggleSidebar() }
             }
             Button(action: back) {
-                Label(backTitle ?? (store.previousPage == .work ? "Back to work" : "Back to \(store.previousPage.title)"),
+                Label(backTitle ?? (store.previousPage == .work ? "Back to tasks" : "Back to \(store.previousPage.title)"),
                       systemImage: "chevron.left")
                     .frame(height: 30)
                     .contentShape(Rectangle())

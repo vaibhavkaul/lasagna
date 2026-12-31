@@ -79,7 +79,7 @@ struct MachinesSettings: View {
                             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("Remove", role: .destructive) { remove() }
         } message: {
-            Text("Its works leave this Mac's list, and it can no longer connect until it joins again.")
+            Text("Its tasks leave this Mac's list, and it can no longer connect until it joins again.")
         }
     }
 
@@ -218,7 +218,7 @@ struct MachinesSettings: View {
             if let logins = node?.logins, !logins.isEmpty {
                 Label(logins.joined(separator: ", "), systemImage: "exclamationmark.triangle.fill")
                     .font(.ui(size: 12)).foregroundStyle(Palette.warning)
-                Text("Its agents use its own logins. Type /login in one of its works, or sign in on that Mac.")
+                Text("Its agents use its own logins. Type /login in one of its tasks, or sign in on that Mac.")
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted)
             }
             if let w = node?.warning, !w.isEmpty {

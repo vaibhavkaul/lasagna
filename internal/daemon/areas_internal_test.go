@@ -71,6 +71,14 @@ func TestWorkAreas(t *testing.T) {
 	if o := order(); o[0] != "w-2" || o[1] != "w-3" || s.Areas().Places["w-2"].Priority != "now" {
 		t.Fatalf("after a restart, order = %v, places = %+v", o, s.Areas().Places)
 	}
+	// A new work starts where it was asked to, else in Unsorted with no
+	// priority.
+	s.placeNew("w-1", api.CreateWork{Priority: "now"})
+	s.placeNew("w-3", api.CreateWork{})
+	s.placeLike("w-3", "w-1")
+	if p := s.Areas().Places; p["w-1"].Priority != "now" || p["w-3"].Priority != "now" {
+		t.Fatalf("new works at %+v", p)
+	}
 	if _, err := s.DeleteArea(area); err != nil {
 		t.Fatal(err)
 	}

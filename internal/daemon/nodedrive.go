@@ -164,11 +164,11 @@ func (s *Server) forward(w http.ResponseWriter, ctx context.Context, n api.Node,
 			var wk api.Work
 			if json.Unmarshal(out, &wk) == nil && wk.ID != "" {
 				s.keepNodeWork(n, wk)
-				// A work made there starts in the area it was made in,
-				// which only this machine knows.
+				// A work made there starts in the area and at the priority
+				// it was made with, which only this machine knows.
 				var made api.CreateWork
-				if req.Method == http.MethodPost && req.Path == "/works" && json.Unmarshal(req.Body, &made) == nil && made.Area != "" {
-					s.placeNew(wk.ID, made.Area)
+				if req.Method == http.MethodPost && req.Path == "/works" && json.Unmarshal(req.Body, &made) == nil {
+					s.placeNew(wk.ID, made)
 				}
 			}
 		}
@@ -441,6 +441,7 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("GET /works/{id}/commands", s.commandsHandler)
 	mux.HandleFunc("GET /helpers", s.helpersHandler)
 	mux.HandleFunc("PATCH /works/{id}", s.patchHandler)
+	mux.HandleFunc("PUT /works/{id}/agent-name", s.renameAgentHandler)
 	mux.HandleFunc("POST /works/{id}/complete", s.completeHandler)
 	mux.HandleFunc("GET /works/{id}/unsaved", s.unsavedHandler)
 	mux.HandleFunc("GET /works/{id}/output/files", s.outputFilesHandler)
@@ -449,6 +450,7 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("POST /works/{id}/tickets", s.linkTicketHandler)
 	mux.HandleFunc("POST /works/{id}/start", s.startHandler)
 	mux.HandleFunc("POST /works/{id}/resume", s.resumeHandler)
+	mux.HandleFunc("POST /works/{id}/stop", s.stopHandler)
 	mux.HandleFunc("POST /works/{id}/attachments", s.attachmentHandler)
 	mux.HandleFunc("GET /works/{id}/attachments/{n}", s.attachmentFileHandler)
 	mux.HandleFunc("GET /works/{id}/artifacts", s.artifactListHandler)
@@ -488,6 +490,7 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("GET /works/{id}/workflow-runs", s.runsHandler)
 	mux.HandleFunc("POST /works/{id}/workflow-runs/{run}/{do}", s.runActionHandler)
 	mux.HandleFunc("PUT /works/{id}/reviewers-note", s.reviewersNoteHandler)
+	s.taskStageRoutes(mux, func(h http.HandlerFunc) http.HandlerFunc { return h })
 	return mux
 }
 
@@ -618,7 +621,7 @@ func (t *terms) serve(method string, body json.RawMessage) error {
 func (t *terms) open(m api.TermMsg) error {
 	wk, err := t.s.Store.Get(m.ID)
 	if err != nil {
-		return errors.New("no such work")
+		return errors.New("no such task")
 	}
 	v, err := t.s.paneView(wk)
 	if err != nil {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/boxsync"
 	"github.com/vaibhavkaul/lasagna/internal/cloud"
 	"github.com/vaibhavkaul/lasagna/internal/reposcan"
 )
@@ -317,6 +318,18 @@ type boxMeter struct {
 	RunSeconds float64 `json:"run_seconds,omitempty"`
 	RunStart   int64   `json:"run_start,omitempty"`
 	RunSeen    int64   `json:"run_seen,omitempty"`
+	// Day is the last day it was read, and DayBase how long the box had
+	// run in all when that day began, for the daily budget.
+	Day     string  `json:"day,omitempty"`
+	DayBase float64 `json:"day_base,omitempty"`
+}
+
+// ran is how many seconds the box has been seen running in all.
+func (m boxMeter) ran() float64 {
+	if m.RunStart > 0 && m.RunSeen > m.RunStart {
+		return m.RunSeconds + float64(m.RunSeen-m.RunStart)
+	}
+	return m.RunSeconds
 }
 
 // meterRun brings a box's running-time meter up to date with what the
@@ -324,6 +337,12 @@ type boxMeter struct {
 // after the last one was seen closes the last one at its last sighting.
 func meterRun(rec *boxMeter, running bool, startedAt, now time.Time) bool {
 	before := *rec
+	if day := now.Format(time.DateOnly); rec.Day != day {
+		if rec.Day != "" || startedAt.Unix() < dayStart(now) {
+			rec.DayBase = rec.ran()
+		}
+		rec.Day = day
+	}
 	closeRun := func() {
 		if rec.RunStart > 0 && rec.RunSeen > rec.RunStart {
 			rec.RunSeconds += float64(rec.RunSeen - rec.RunStart)
@@ -366,15 +385,39 @@ func (s *Server) meterBoxes(ctx context.Context) {
 	defer t.Stop()
 	for {
 		if entries, _ := os.ReadDir(filepath.Join(s.StateDir, "boxes")); len(entries) > 0 {
-			s.cloudMachines(ctx)
+			for _, m := range s.cloudMachines(ctx) {
+				if c := m.Cloud; c != nil && s.quietBox(*c, time.Now()) {
+					_ = s.cloudAction(ctx, c.Provider, c.ID, "stop")
+				}
+			}
 		}
 		s.checkGoneBoxes(ctx)
+		// Also the projects' sweep: subtasks to start, boxes to make or drop.
+		s.advanceProjects()
+		s.sweepOwnBoxes()
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
 	}
+}
+
+// quietBox says a build box has run with no command on it and no agent at
+// work for its auto-stop time. The provider's own idle timer can't be left
+// to it: the sync's open connection may count as use.
+func (s *Server) quietBox(c api.CloudBox, now time.Time) bool {
+	if c.State != cloud.Running || c.Phase != api.PhaseReady || c.Role != api.RoleBuild || c.AutoStopMinutes <= 0 {
+		return false
+	}
+	used := s.boxBusy(c.ID) > 0 || s.agentOn(c.ID)
+	b := s.box(c.ID)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if used || b.used.IsZero() {
+		b.used = now
+	}
+	return now.Sub(b.used) >= time.Duration(c.AutoStopMinutes)*time.Minute
 }
 
 func (s *Server) boxPath(id string) string {
@@ -463,6 +506,9 @@ func (s *Server) newBox(ctx context.Context, req api.NewMachine, machine *machin
 	}
 	spec := cloud.Spec{Name: name, VCPU: req.VCPU, MemoryGiB: req.MemoryGiB,
 		DiskGiB: cloud.DefaultDiskGiB, AutoStopMinutes: req.AutoStopMinutes, Labels: labels, Docker: api.WantsDocker(req.Needs)}
+	if machine == nil {
+		spec.Image = s.config().BuildBox.Image
+	}
 	createWait := time.Minute
 	if spec.Docker {
 		// The first box with Docker on an account waits for its image to build.
@@ -728,7 +774,7 @@ func (s *Server) cloudBox(p cloud.Provider, m cloud.Machine, provider string) ap
 		r := *rec.Resize
 		if r.State != api.ResizeFailed && !s.resizing(m.ID) {
 			// The daemon restarted while it ran.
-			r.State, r.Error = api.ResizeFailed, "Lasagna restarted during the resize; this box and its works are as they were"
+			r.State, r.Error = api.ResizeFailed, "Lasagna restarted during the resize; this box and its tasks are as they were"
 		}
 		box.Resize = &r
 	}
@@ -839,6 +885,10 @@ func (s *Server) settle(p cloud.Provider, id, action string) {
 	done := func(msg string) {
 		if action == "delete" && msg == "" {
 			s.forgetBox(id)
+			// Its sync sessions would try to reach it for good.
+			ctx, cancel := boxsync.Context()
+			_ = s.mutagen().Terminate(ctx, boxsync.BoxSelector(id))
+			cancel()
 			// Works still pointing at it build on this Mac again.
 			s.detachBox(id)
 			return

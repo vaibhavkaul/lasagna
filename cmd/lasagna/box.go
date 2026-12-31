@@ -3,15 +3,18 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/boxlog"
 	"github.com/vaibhavkaul/lasagna/internal/client"
 	"github.com/vaibhavkaul/lasagna/internal/shell"
 )
@@ -124,7 +127,15 @@ func boxExec(c *client.Client, work, command, cwd string) (int, error) {
 		return 0, fmt.Errorf("%s isn't in one of this work's worktrees, so it isn't on the box", cwd)
 	}
 	stopRenew := renewRun(c, work, p.Run)
-	code := runRemote(p, remote, command)
+	// A copy of the output goes to the task's box log, for the app.
+	log, lerr := boxlog.Begin(work, command)
+	var code int
+	if lerr == nil {
+		code = runRemote(p, remote, command, log)
+		boxlog.End(log, code)
+	} else {
+		code = runRemote(p, remote, command, nil)
+	}
 	stopRenew()
 	if err := c.DoneBox(work, p.Run); err != nil {
 		fmt.Fprintln(os.Stderr, "lasagna: syncing back from the box:", err)
@@ -231,9 +242,14 @@ func RemoteScript(run, dir, command string) string {
 		" && cd " + shell.Quote(dir) + " && exec bash -lc " + shell.Quote(command)
 }
 
-func runRemote(p api.BoxPrepare, dir, command string) int {
+func runRemote(p api.BoxPrepare, dir, command string, log io.Writer) int {
 	cmd := exec.Command(sshPath, "-F", p.SSHConfig, "-o", "BatchMode=yes", p.Alias, RemoteScript(p.Run, dir, command))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if log != nil {
+		// One writer for both, so the log keeps their order.
+		lw := &lockedWriter{w: log}
+		cmd.Stdout, cmd.Stderr = io.MultiWriter(os.Stdout, lw), io.MultiWriter(os.Stderr, lw)
+	}
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, "lasagna: ssh:", err)
 		return 255
@@ -267,6 +283,18 @@ func runRemote(p api.BoxPrepare, dir, command string) int {
 		return 255
 	}
 	return 0
+}
+
+// lockedWriter lets stdout and stderr share one log.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(b)
 }
 
 func runHere(command, cwd string) int {

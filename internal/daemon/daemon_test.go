@@ -74,10 +74,17 @@ func startServer(t *testing.T) (*client.Client, string, *daemon.Server) {
 		}
 		_ = os.Remove(filepath.Join(tmpdir, fmt.Sprintf("tmux-%d", os.Getuid()), tm.Socket))
 		_ = db.Close()
+		if data := filepath.Join(dir, "mutagen"); hasDir(data) {
+			stop := exec.Command("mutagen", "daemon", "stop")
+			stop.Env = append(os.Environ(), "MUTAGEN_DATA_DIRECTORY="+data)
+			_ = stop.Run()
+		}
 		_ = os.RemoveAll(dir)
 	})
 	return &client.Client{Base: hs.URL, Token: "test-token"}, sock, srv
 }
+
+func hasDir(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() }
 
 // stubs puts fake acli and gh first on PATH. acli knows B2B-1 and nothing
 // else, and creates NEW-9; every call is logged to <dir>/calls.
@@ -490,21 +497,31 @@ func TestHookStatusDetail(t *testing.T) {
 	done := transcript("done.jsonl", reply("Both PRs are merged. Nothing left to do."))
 	// Offering choices is asking too, question mark or not.
 	choices := transcript("choices.jsonl", reply("This work has no tickets yet. I can do either of these next:\n1. Look up the signal in Datadog.\n2. Draft a Terraform change."))
+	// The Stop ran before the reply was written: the question before the
+	// user's newer prompt has had its answer.
+	late := transcript("late.jsonl", reply("Which do you want?"), `{"type":"user","message":{"content":"The second"}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read"}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result"}]}}`)
 	for _, tc := range []struct {
 		hook           api.Hook
 		status, detail string
 	}{
+		{api.Hook{Event: "Stop", Payload: map[string]any{"transcript_path": late}}, api.StatusIdle, ""},
+		{api.Hook{Event: "Stop", Payload: map[string]any{"transcript_path": late, "last_assistant_message": "It is pushed.\n\nCI is green. Shall I **merge** it?"}}, api.StatusNeedsInput, "asked: Shall I **merge** it?"},
+		{api.Hook{Event: "Stop", Payload: map[string]any{"last_assistant_message": "Started.", "background_tasks": []any{map[string]any{"status": "running"}}}}, api.StatusIdle, api.BackgroundDetail},
 		{api.Hook{Event: "Notification", Payload: map[string]any{"message": "Claude needs your permission to use Bash"}}, api.StatusNeedsInput, "asks permission: Bash"},
 		{api.Hook{Event: "Notification", Payload: map[string]any{"notification_type": "permission_prompt", "message": "Claude needs your permission"}}, api.StatusNeedsInput, "needs your answer"},
 		{api.Hook{Event: "Notification", Payload: map[string]any{"message": "Claude is waiting for your input"}}, "", ""},
 		{api.Hook{Event: "Notification", Payload: map[string]any{"notification_type": "idle_prompt", "message": "Claude is idle"}}, "", ""},
 		{api.Hook{Event: "Notification", Payload: map[string]any{"notification_type": "elicitation_dialog", "message": "Pick one"}}, api.StatusNeedsInput, "has a question for you"},
-		{api.Hook{Event: "Stop", Payload: map[string]any{"transcript_path": asked}}, api.StatusNeedsInput, "asked you something"},
+		{api.Hook{Event: "Stop", Payload: map[string]any{"transcript_path": asked}}, api.StatusNeedsInput, "asked: Want me to merge them once CI passes?"},
 		{api.Hook{Event: "Stop", Payload: map[string]any{"transcript_path": done}}, api.StatusIdle, ""},
-		{api.Hook{Event: "Stop", Payload: map[string]any{"transcript_path": choices}}, api.StatusNeedsInput, "asked you something"},
+		{api.Hook{Event: "Stop", Payload: map[string]any{"transcript_path": choices}}, api.StatusNeedsInput, "asked: This work has no tickets yet. I can do either of these next: 1. Look up the signal in Datadog. 2. Draft a Terraform change."},
 		{api.Hook{Event: "PreToolUse", Payload: map[string]any{"tool_name": "AskUserQuestion"}}, api.StatusNeedsInput, "has a question for you"},
 		{api.Hook{Event: "PreToolUse", Payload: map[string]any{"tool_name": "Read"}}, api.StatusWorking, ""},
 		{api.Hook{Event: "Stop"}, api.StatusIdle, ""},
+		{api.Hook{Event: "StopFailure", Payload: map[string]any{"error": "authentication_failed"}}, api.StatusNeedsInput, api.SignedOutDetail},
+		{api.Hook{Event: "StopFailure", Payload: map[string]any{"error": "server_error"}}, api.StatusNeedsInput, "stopped on an error"},
 	} {
 		status, detail := daemon.StatusOf(tc.hook)
 		if status != tc.status || detail != tc.detail {

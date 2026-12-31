@@ -208,7 +208,7 @@ struct DetailsPanel: View, Equatable {
     private func openAttachment(_ a: Attachment) {
         if !work.isRemote, let f = work.folder, !f.isEmpty {
             guard let url = SafeFile.inside(folder: f, path: a.path) else {
-                store.error = "Lasagna won't open \u{201C}\(a.name)\u{201D}: it's outside the work's folder."
+                store.error = "Lasagna won't open \u{201C}\(a.name)\u{201D}: it's outside the task's folder."
                 return
             }
             if let why = SafeFile.open(url) { store.error = why }
@@ -307,8 +307,8 @@ struct PRRow: View {
                 }
                 .buttonStyle(.plain)
                 .opacity(hovering ? 1 : 0)
-                .help("Remove #\(pr.number) from this work (the PR itself stays)")
-                .accessibilityLabel("Remove #\(pr.number) from this work")
+                .help("Remove #\(pr.number) from this task (the PR itself stays)")
+                .accessibilityLabel("Remove #\(pr.number) from this task")
             }
         }
         .onHover { hovering = $0 }
@@ -318,7 +318,7 @@ struct PRRow: View {
                 Pasteboard.copy(pr.url)
             }
             Divider()
-            Button("Remove from Work", action: remove).disabled(!canRemove)
+            Button("Remove from Task", action: remove).disabled(!canRemove)
         }
     }
 }

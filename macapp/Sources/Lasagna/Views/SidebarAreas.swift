@@ -83,16 +83,14 @@ struct AreaBox: View {
             }
             .dropFrame(.header, area: areaID)
             if !collapsed {
-                ForEach(ids, id: \.self) { id in tile(id) }
+                ForEach(store.workshopProjects.nested(ids), id: \.self) { id in tile(id) }
                 if ids.isEmpty && area != nil {
-                    Text("Drag work here, or start new work while this area is open")
+                    Text("Drag tasks here")
                         .font(.ui(size: 12))
                         .foregroundStyle(Palette.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-                        .contentShape(Rectangle())
-                        .onTapGesture { store.newWorkArea = areaID }
                         .padding(.horizontal, 6)
                         .padding(.bottom, 4)
                 }
@@ -109,7 +107,7 @@ struct AreaBox: View {
     }
 
     private func header(_ area: Area?, color: Color, collapsed: Bool) -> some View {
-        let needs = collapsed ? ids.filter(store.waitingIDs.contains).count : 0
+        let needs = collapsed ? store.callingYou.filter { ids.contains($0.id) }.count : 0
         return HStack(spacing: 4) {
             Button {
                 if let area { store.setAreaCollapsed(area.id, !collapsed) } else { unsortedCollapsed.toggle() }
@@ -141,8 +139,8 @@ struct AreaBox: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(area?.name ?? "Unsorted"), \(ids.count) works")
-            .accessibilityHint(collapsed ? "Shows its works" : "Hides its works")
+            .accessibilityLabel("\(area?.name ?? "Unsorted"), \(ids.count) tasks")
+            .accessibilityHint(collapsed ? "Shows its tasks" : "Hides its tasks")
             if let area {
                 IconButton(symbol: "ellipsis", help: "Edit area") { store.openAreaEditor(area: area.id) }
                     .accessibilityLabel("Edit area")
@@ -151,7 +149,15 @@ struct AreaBox: View {
         .contentShape(Rectangle())
     }
 
-    private func tile(_ id: String) -> some View {
+    @ViewBuilder private func tile(_ id: String) -> some View {
+        if let p = store.workshopProjects.parent(of: id)?.project, ids.contains(p.id) {
+            SubtaskRow(id: id, projectID: p.id, pageOpen: pageOpen)
+        } else {
+            workTile(id)
+        }
+    }
+
+    private func workTile(_ id: String) -> some View {
         let inWindow = store.isPoppedOut(id)
         return SidebarRow(id: id, selected: !inWindow && id == store.selectedID && !pageOpen, inWindow: inWindow)
             .overlay(alignment: .top) {
@@ -162,6 +168,50 @@ struct AreaBox: View {
             .opacity(store.dragOverList && store.draggingWork == id ? 0.35 : 1)
             .onDrag { store.dragItem(work: id) }
             .dropFrame(.tile(id), area: areaID)
+    }
+}
+
+/// A project's subtask in one line: its stage's dot, key and title. It
+/// moves with its project, so it isn't dragged by itself.
+struct SubtaskRow: View {
+    @Environment(AppStore.self) private var store
+    @State private var hovering = false
+    let id: String
+    let projectID: String
+    let pageOpen: Bool
+
+    var body: some View {
+        if let w = store.work(id) {
+            let name = TaskName(w.summary, key: store.workshopProjects.parent(of: id)?.subtask.key ?? "")
+            let stage = store.boardStage(w)
+            let waits = store.stopped(w) != nil
+            let selected = id == store.selectedID && !pageOpen && !store.isPoppedOut(id)
+            HStack(spacing: 7) {
+                Circle().fill(waits ? Palette.warning : stage.color).frame(width: 6, height: 6)
+                    .opacity(stage == .queued && !waits ? 0.5 : 1)
+                if !name.key.isEmpty { Text(name.key).font(.ui(size: 11, design: .monospaced)).foregroundStyle(Palette.muted).fixedSize() }
+                Text.agent(w.agentName, name.text).font(.ui(size: 12, weight: w.isWorking ? .semibold : .regular))
+                    .foregroundStyle(stage == .queued ? Palette.muted : Palette.text2)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 20).padding(.trailing, 8)
+            .frame(height: 26)
+            .background(selected ? Palette.selected : hovering ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+            .overlay(alignment: .leading) {
+                Rectangle().fill(AreaColor.color(Projects.color(of: projectID))).frame(width: 2).padding(.leading, 8)
+            }
+            .onHover { hovering = $0 }
+            .onTapGesture {
+                if NSEvent.modifierFlags.contains(.command) { store.popOut(id) } else { store.select(id) }
+            }
+            .contextMenu { WorkMenu(work: w) }
+            .help("\(w.titleLine)\n\(waits ? "Needs you" : stage.title)")
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityValue(waits ? "Needs you" : stage.title)
+        }
     }
 }
 
@@ -178,7 +228,7 @@ struct GroupingSwitch: View {
         .background(Palette.hover, in: Capsule())
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Group works")
+        .accessibilityLabel("Group tasks")
     }
 
     private func option(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
@@ -233,12 +283,12 @@ struct PriorityBox: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(title), \(ids.count) works")
+            .accessibilityLabel("\(title), \(ids.count) tasks")
             .dropFrame(.header, area: groupID)
             if !collapsed {
-                ForEach(ids, id: \.self) { id in tile(id) }
+                ForEach(store.workshopProjects.nested(ids), id: \.self) { id in tile(id) }
                 if ids.isEmpty {
-                    Text(priority == .now ? "Drag here what you're doing now" : "Drag work here")
+                    Text(priority == .now ? "Drag here what you're doing now" : "Drag tasks here")
                         .font(.ui(size: 12))
                         .foregroundStyle(Palette.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -530,7 +580,7 @@ struct AreaEditor: View {
                     }
                     .buttonStyle(LasagnaButton(kind: .quiet))
                     .foregroundStyle(Palette.danger)
-                    .help("Its works go to Unsorted")
+                    .help("Its tasks go to Unsorted")
                 }
                 Spacer(minLength: 0)
                 Button("Cancel") { store.areaEditor = nil }

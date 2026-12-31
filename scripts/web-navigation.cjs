@@ -45,7 +45,7 @@ async function check(browser, width, side) {
   await page.goto('http://lasagna.test/');
   const nav = page.locator('.side-foot button');
   const open = async title => {
-    if (width >= 700 && width < 1100) await page.getByLabel('Show works', { exact: true }).click();
+    if (width >= 700 && width < 1100) await page.getByLabel('Show tasks', { exact: true }).click();
     await nav.filter({ hasText: title }).click();
     await page.locator('.workspace-page').waitFor();
   };

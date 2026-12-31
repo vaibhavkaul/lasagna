@@ -75,8 +75,9 @@ struct Composer: View {
         if work.isOffline { return "\(work.node ?? "That machine") is offline" }
         if work.status == Status.ended { return "The agent ended. Resume it from the ⋯ menu." }
         if work.status == Status.queued { return "Queued: press Start above to begin" }
-        if work.hasClaudeControls, let p = work.pair, !work.isRemote { return "Ask anything. @\(p.firstName) to ask \(Teammate.profile(p.firstName))." }
-        return "Ask anything. Paste or drop an image or PDF."
+        let ask = work.agentName.nonEmpty.map { "Message \($0)" } ?? "Ask anything"
+        if work.hasClaudeControls, let p = work.pair, !work.isRemote { return "\(ask). @\(p.firstName) to ask \(Teammate.profile(p.firstName))." }
+        return "\(ask). Paste or drop an image or PDF."
     }
 
     var body: some View {
@@ -107,10 +108,12 @@ struct Composer: View {
             default: break
             }
         }
-        .onChange(of: fill) {
+        .onChange(of: fill, initial: true) {
             guard let f = fill else { return }
-            text = f
-            mentionClosedFor = f
+            let parts = ChatAttachmentParts(f, work: work)
+            text = parts.text
+            attached += parts.files.filter { !attached.contains($0) }
+            mentionClosedFor = parts.text
             focused = true
             store.slot(work.id).composerFill = nil
         }
@@ -620,7 +623,7 @@ struct Composer: View {
                     if let status = (error as? DaemonError)?.status, (400..<500).contains(status), status != 408 {
                         attachmentFailures.append("Couldn’t attach \(name). \(error.localizedDescription)")
                     } else {
-                        attachmentFailures.append("Couldn’t confirm the upload of \(name). Check the work’s attachments before retrying.")
+                        attachmentFailures.append("Couldn’t confirm the upload of \(name). Check the task’s attachments before retrying.")
                         attachmentsToRetry.append((name, data))
                     }
                 }

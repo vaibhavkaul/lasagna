@@ -41,6 +41,8 @@ var allowedTools = []string{
 	"mcp__lasagna__box_find",
 	"mcp__lasagna__box_grep",
 	"mcp__lasagna__ask_teammate",
+	"mcp__lasagna__task_stage",
+	"mcp__lasagna__task_needs_you", "mcp__lasagna__task_handoff", "mcp__lasagna__repo_setup",
 	// brigade's helpers: reading its roster and runs, and waiting on a run.
 	// Starting a run is left to Claude's own permission mode.
 	"mcp__brigade__agents",
@@ -59,7 +61,7 @@ func Settings(exe string) map[string]any {
 		return map[string]any{"type": "command", "command": tmux.Quote(exe) + " hook " + args, "timeout": 5}
 	}
 	hooks := map[string]any{}
-	for _, ev := range []string{"SessionStart", "UserPromptSubmit", "Notification", "Stop", "SessionEnd"} {
+	for _, ev := range []string{"SessionStart", "UserPromptSubmit", "Notification", "Stop", "StopFailure", "SessionEnd"} {
 		hooks[ev] = []map[string]any{{"hooks": []map[string]any{command(ev)}}}
 	}
 	guard := command("guard")
@@ -220,6 +222,10 @@ func (s *Server) Guard(g api.Guard) (api.GuardDecision, error) {
 			if d, held := s.guardBefore(w, g); held {
 				return d, nil
 			}
+			if s.keepsOffMac(w, cfg) {
+				// git stays here; a build on the same line may not.
+				return s.routeToBox(w, cfg, g, cmd), nil
+			}
 			return api.GuardDecision{}, nil
 		}
 		return s.routeToBox(w, cfg, g, cmd), nil
@@ -369,7 +375,8 @@ func (s *Server) guardHandler(w http.ResponseWriter, r *http.Request) {
 // line that also needs this Mac stays here, and Claude is told why, so it's
 // never a silent surprise.
 func (s *Server) routeToBox(w api.Work, cfg setup.Config, g api.Guard, cmd string) api.GuardDecision {
-	if w.BuildBox == nil || cmd == "" {
+	own := s.keepsOffMac(w, cfg)
+	if (w.BuildBox == nil && !own) || cmd == "" {
 		return api.GuardDecision{}
 	}
 	var worktrees, extra []string
@@ -384,7 +391,31 @@ func (s *Server) routeToBox(w api.Work, cfg setup.Config, g api.Guard, cmd strin
 		}
 	}
 	extra = append(extra, cfg.BuildBox.Heavy...)
-	d := boxsync.RouteWith(cmd, g.Cwd, worktrees, boxsync.Rules{Extra: extra, Off: cfg.BuildBox.Off, Docker: w.BuildBox.Docker})
+	if len(worktrees) == 0 {
+		return api.GuardDecision{}
+	}
+	if own && !buildsForMac(worktrees) {
+		cmd = localPrefix.ReplaceAllString(cmd, "")
+	}
+	head, cmd, cwd := intoWorktree(cmd, g.Cwd, worktrees)
+	rules := boxsync.Rules{Extra: extra, Off: cfg.BuildBox.Off, Docker: w.BuildBox == nil || w.BuildBox.Docker}
+	d := boxsync.RouteWith(cmd, cwd, worktrees, rules)
+	if own {
+		if !d.Remote {
+			return s.strict(d, cfg, cwd, cmd, worktrees, rules)
+		}
+		if looks := rules; w.BuildBox == nil && !startsDocker.MatchString(cmd) {
+			// Nothing but a look at Docker: this Mac's answer would be the
+			// wrong one, and it isn't worth making a box for.
+			looks.Docker = false
+			if o := boxsync.RouteWith(cmd, cwd, worktrees, looks); !o.Remote && o.Reason == "" {
+				return deny("Docker for this task is on its build box, not on this Mac, so don't go by what this Mac says. The box is made at the task's first heavy command and has Docker when the repo needs it: run the build or tests plainly and they go there. Run the rest of this line without docker.")
+			}
+		}
+		if d, wait := s.offMac(w); wait {
+			return d
+		}
+	}
 	name := cmp.Or(w.BuildBox.Name, w.BuildBox.ID)
 	if !d.Remote {
 		if d.Reason != "" {
@@ -401,7 +432,7 @@ func (s *Server) routeToBox(w api.Work, cfg setup.Config, g api.Guard, cmd strin
 	if d.Command != "" {
 		run = d.Command
 	}
-	in["command"] = "lasagna box exec --work " + w.ID + " -- " + shellQuote(run)
+	in["command"] = head + "lasagna box exec --work " + w.ID + " -- " + shellQuote(run)
 	s.noteRoute(w.ID, g.ToolUseID, routeNote{Box: name})
 	return api.GuardDecision{UpdatedInput: in, Context: "This command ran on build box " + name + "; files it wrote are synced back."}
 }

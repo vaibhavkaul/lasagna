@@ -18,55 +18,9 @@ struct WorkView: View {
             WorkHeader(work: work, recover: recover)
                 .equatable()
             if pane.showsTerminal(for: work) {
-                TerminalPane(work: work, recover: recover)
-                    .id(work.hasClaudeControls ? work.id : "\(work.id):\(work.status == Status.ended)")
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, (work.approvals ?? []).isEmpty ? 12 : 8)
-                // Lasagna's own approvals (open a PR, create a ticket) aren't
-                // in the terminal: Claude only shows its tool call running
-                // while Lasagna holds it. So they show under it here too.
-                if let approvals = work.approvals, !approvals.isEmpty {
-                    VStack(spacing: 8) {
-                        ForEach(approvals) { a in
-                            ApprovalCard(approval: a)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 12)
-                }
-                if work.movingTo != nil {
-                    MovingCard(work: work)
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 12)
-                }
+                AgentTerminal(work: work, recover: recover)
             } else {
-                ChatView(work: work)
-                    .id(work.nativeChatSource)
-                    .environment(\.buildBoxName, work.buildBox?.title)
-                    .environment(\.boxActivity, work.buildBox == nil ? nil : store.box(work.id))
-                VStack(spacing: 10) {
-                    if work.hasClaudeControls {
-                        ClaudePromptArea(work: work)
-                    } else if work.nativeChatSource != nil, !work.isOffline {
-                        let monitor = store.slot(work.id).nativeInteraction
-                        NativeInteractionCard(work: work, monitor: monitor)
-                            .id(ObjectIdentifier(monitor))
-                    }
-                    ForEach(work.approvals ?? []) { a in
-                        ApprovalCard(approval: a)
-                    }
-                    if work.movingTo != nil {
-                        MovingCard(work: work)
-                    }
-                    if work.status == Status.queued {
-                        QueuedCard(work: work)
-                    }
-                    Composer(work: work, blocked: work.hasClaudeControls && store.prompt(work.id) != nil)
-                }
-                .frame(maxWidth: Theme.chatWidth)
-                .padding(.horizontal, 24)
-                .padding(.bottom, 18)
-                .onAppear { loadNativeChat() }
+                AgentChat(work: work)
             }
             if let e = store.error {
                 ErrorBar(message: e) { store.error = nil }
@@ -77,21 +31,14 @@ struct WorkView: View {
         }
         .frame(maxWidth: .infinity)
         .background(Palette.canvas)
-        .onChange(of: work.nativeChatSource) { loadNativeChat() }
-        .onChange(of: work.isOffline) { loadNativeChat() }
         .alert("Start a fresh conversation?", isPresented: Binding(
             get: { freshWorkID != nil }, set: { if !$0 { freshWorkID = nil } }
         ), presenting: freshWorkID) { id in
             Button("Start Fresh") { store.resume(id, fresh: true) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("The agent starts a new conversation in this work. Its files and tickets stay here.")
+            Text("The agent starts a new conversation in this task. Its files and tickets stay here.")
         }
-    }
-
-    private func loadNativeChat() {
-        guard work.nativeChatSource != nil, !pane.showsTerminal(for: work) else { return }
-        Task { await store.loadChat(work.id) }
     }
 
     private func recover(fresh: Bool) {
@@ -100,6 +47,135 @@ struct WorkView: View {
         } else {
             store.resume(work.id)
         }
+    }
+}
+
+/// A task's terminal, with what Lasagna asks under it.
+struct AgentTerminal: View {
+    let work: Work
+    let recover: (Bool) -> Void
+
+    var body: some View {
+        TerminalPane(work: work, recover: recover)
+            .id(work.hasClaudeControls ? work.id : "\(work.id):\(work.status == Status.ended)")
+            .padding(.horizontal, 12)
+            .padding(.bottom, (work.approvals ?? []).isEmpty ? 12 : 8)
+        // Lasagna's own approvals (open a PR, create a ticket) aren't
+        // in the terminal: Claude only shows its tool call running
+        // while Lasagna holds it. So they show under it here too.
+        if let approvals = work.approvals, !approvals.isEmpty {
+            VStack(spacing: 8) {
+                ForEach(approvals) { a in
+                    ApprovalCard(approval: a)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
+        }
+        if work.movingTo != nil {
+            MovingCard(work: work)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
+        }
+    }
+}
+
+/// An agent in the workshop: its chat, or its terminal at the press of a
+/// button.
+struct WorkshopAgent: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+    var margin: CGFloat = 16
+
+    var body: some View {
+        let terminal = store.main.showsWorkshopTerminal(for: work)
+        VStack(spacing: 0) {
+            let files = store.main.artifactWorkID == work.id
+            AgentNameLine(work: work).padding(.leading, 22).padding(.trailing, 12).padding(.top, 10)
+            HStack(spacing: 2) {
+                if work.supportsChat, !work.hasClaudeControls || store.use.show.terminal || terminal {
+                    mode("Chat", on: !terminal) { store.main.setTerminal(false, for: work) }
+                    mode("Terminal", on: terminal) { store.main.setTerminal(true, for: work) }
+                        .background {
+                            Button("") { store.main.setTerminal(!terminal, for: work) }.keyboardShortcut("t").opacity(0).accessibilityHidden(true)
+                        }
+                }
+                Spacer(minLength: 0)
+                Button { if files { store.main.closeArtifacts() } else { store.main.openArtifacts(for: work.id) } } label: {
+                    Label("Artifacts", systemImage: "doc.on.doc").font(.ui(size: 12.5, weight: files ? .semibold : .regular)).foregroundStyle(files ? Palette.text : Palette.muted)
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(files ? Palette.selected : .clear, in: RoundedRectangle(cornerRadius: Theme.r(6)))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("Files and pages this agent made").accessibilityAddTraits(files ? .isSelected : [])
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            if terminal || !work.supportsChat {
+                AgentTerminal(work: work) { store.resume(work.id, fresh: $0) }
+                if store.showsAsk(work) { NeedsCard(work: work).id(work.id).padding(.horizontal, 12).padding(.bottom, 12) }
+            } else {
+                AgentChat(work: work, margin: margin)
+            }
+        }
+    }
+
+    private func mode(_ title: String, on: Bool, _ pick: @escaping () -> Void) -> some View {
+        Button(action: pick) {
+            Text(title).font(.ui(size: 12.5, weight: on ? .semibold : .regular)).foregroundStyle(on ? Palette.text : Palette.muted)
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background(on ? Palette.selected : .clear, in: RoundedRectangle(cornerRadius: Theme.r(6)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help("Switch with ⌘T").accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// A task's conversation and where you write to its agent, with whatever
+/// the agent asks in between. Used wherever a task's agent can be talked to.
+struct AgentChat: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+    /// The space beside the composer.
+    var margin: CGFloat = 24
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ChatView(work: work, margin: margin + 8)
+                .id(work.nativeChatSource)
+                .environment(\.buildBoxName, work.buildBox?.title)
+                .environment(\.boxActivity, work.buildBox == nil ? nil : store.box(work.id))
+            VStack(spacing: 10) {
+                if work.hasClaudeControls {
+                    ClaudePromptArea(work: work)
+                } else if work.nativeChatSource != nil, !work.isOffline {
+                    let monitor = store.slot(work.id).nativeInteraction
+                    NativeInteractionCard(work: work, monitor: monitor)
+                        .id(ObjectIdentifier(monitor))
+                }
+                ForEach(work.approvals ?? []) { a in
+                    ApprovalCard(approval: a)
+                }
+                if work.movingTo != nil {
+                    MovingCard(work: work)
+                }
+                if work.status == Status.queued {
+                    QueuedCard(work: work)
+                }
+                if store.showsAsk(work) { NeedsCard(work: work).id(work.id) }
+                Composer(work: work, blocked: work.hasClaudeControls && store.prompt(work.id) != nil)
+            }
+            .frame(maxWidth: Theme.chatWidth)
+            .padding(.horizontal, margin)
+            .padding(.bottom, 18)
+        }
+        .onAppear { loadNativeChat() }
+        .onChange(of: work.nativeChatSource) { loadNativeChat() }
+        .onChange(of: work.isOffline) { loadNativeChat() }
+    }
+
+    private func loadNativeChat() {
+        guard work.nativeChatSource != nil else { return }
+        Task { await store.loadChat(work.id) }
     }
 }
 
@@ -160,7 +236,7 @@ struct WorkHeader: View, Equatable {
     private func header(width: CGFloat) -> some View {
         let compact = width < 950
         let narrow = width < 570
-        let builds = work.hasClaudeControls && !work.isRemote && (work.buildBox != nil || !store.buildBoxes.isEmpty)
+        let builds = work.hasClaudeControls && !work.isRemote && (work.buildBox != nil || !store.buildBoxes.isEmpty || store.everyTaskOnBox)
         let ship = store.use.showsShip(work) && (work.nativeChatSource == nil || ShipButton.canShip(work))
         return HStack(spacing: narrow ? 4 : 8) {
             if pane.isPopout {
@@ -201,12 +277,13 @@ struct WorkHeader: View, Equatable {
                         editing = true
                     }
             } else {
-                Text(work.summary)
+                Text.agent(work.agentName, work.summary, weight: .bold)
                     .font(Theme.title)
                     .foregroundStyle(Palette.text)
                     .lineLimit(1)
                     .onTapGesture(count: 2) { if !work.isOffline { pane.editingSummary = true } }
-                    .help(work.isOffline ? work.summary : work.summary + "\nDouble-click or press ⌘E to edit")
+                    .contextMenu { RenameAgentButton(work: work) }
+                    .help(work.isOffline ? work.titleLine : work.titleLine + "\nDouble-click or press ⌘E to edit")
             }
             if !narrow {
                 if work.isRemote {
@@ -340,8 +417,8 @@ struct WorkHeader: View, Equatable {
                     .frame(width: 28, height: 28)
             }
             .modifier(ThemedMenuStyle())
-            .accessibilityLabel("Work actions")
-            .help("Work actions")
+            .accessibilityLabel("Task actions")
+            .help("Task actions")
             .menuIndicator(.hidden)
             .fixedSize()
         }
@@ -371,6 +448,7 @@ struct ChatView: View {
     @Environment(AppStore.self) private var store
     @Environment(WorkPane.self) private var injectedPane: WorkPane?
     let work: Work
+    var margin: CGFloat = 32
     @State private var atBottom = true
     @State private var unseen = false
     @State private var layout = ChatRows()
@@ -475,7 +553,7 @@ struct ChatView: View {
                             .onDisappear { atBottom = false }
                     }
                     .frame(maxWidth: Theme.chatWidth)
-                    .padding(.horizontal, 32)
+                    .padding(.horizontal, margin)
                     .padding(.top, 8)
                     .padding(.bottom, 12)
                     .frame(maxWidth: .infinity)
@@ -722,7 +800,7 @@ struct ShipButton: View {
         .buttonStyle(.plain)
         .disabled(waiting || !Self.canShip(work))
         .opacity(Self.canShip(work) ? 1 : 0.5)
-        .help(work.isRemote ? "Open PRs for \(work.node ?? "that machine")'s works from there"
+        .help(work.isRemote ? "Open PRs for \(work.node ?? "that machine")'s tasks from there"
             : Self.canShip(work) ? "Commit, push and open a PR, after your OK"
             : "No worktree yet: the agent's first edit in a repo makes one")
     }

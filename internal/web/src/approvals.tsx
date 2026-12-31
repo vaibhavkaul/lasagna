@@ -39,7 +39,7 @@ export function ApprovalBar({ works, onView }: { works: any[]; onView: (id: stri
               {list.length} waiting <span aria-hidden="true">{open ? '▴' : '▾'}</span></button>
           )}
           <span class="ab-acts">
-            <button class="btn primary" disabled={offline || busy[a.id]} title={offline ? "That work's machine is offline" : undefined} onClick={() => decide(a.id, true)}>Approve</button>
+            <button class="btn primary" disabled={offline || busy[a.id]} title={offline ? "That task's machine is offline" : undefined} onClick={() => decide(a.id, true)}>Approve</button>
             <button class="btn quiet" disabled={offline || busy[a.id]} onClick={() => decide(a.id, false)}>Decline</button>
             <button class="btn quiet" onClick={() => onView(workId)}>View</button>
           </span>
@@ -59,7 +59,7 @@ export function ApprovalCard({ a, ro }: { a: any; ro: boolean }) {
       {a.kind === 'work_move' ? (
         <Fragment>
           {a.title && <div style="font-size:13px;color:var(--text2);overflow-wrap:anywhere">{a.title}</div>}
-          <div class="small muted">Its agent stops when it finishes this turn, then the work moves with its branches to {a.machine}.</div>
+          <div class="small muted">Its agent stops when it finishes this turn, then the task moves with its branches to {a.machine}.</div>
         </Fragment>
       ) : <div style="font-size:13px;color:var(--text2);overflow-wrap:anywhere">{a.summary}</div>}
       {a.detail && <div class="cmd">{a.detail}</div>}
@@ -77,7 +77,7 @@ export function ApprovalCard({ a, ro }: { a: any; ro: boolean }) {
 // The card's title: what approving does.
 function approvalHead(a: any) {
   if (a.kind === 'pr_create') return a.draft ? 'Open a draft pull request' : 'Open a pull request';
-  if (a.kind === 'work_move') return 'Move this work to ' + a.machine;
+  if (a.kind === 'work_move') return 'Move this task to ' + a.machine;
   if (a.kind === 'repo_secrets') return 'Copy ' + a.repo + "'s secrets to " + a.machine;
   return 'Create a ticket';
 }

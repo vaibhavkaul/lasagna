@@ -99,6 +99,13 @@ func TestKeepBoxAwake(t *testing.T) {
 		t.Fatalf("a wake reset the idle timer %d times", n)
 	}
 
+	w, err := s.Store.Insert(api.Work{Summary: "Invoice retries", Status: api.StatusWorking})
+	if err == nil {
+		err = s.Store.SetBuildBox(w.ID, &api.BuildBox{Provider: "daytona", ID: "sb-1"})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.box("sb-1").cycles = map[string]int{}
 	for _, c := range []struct {
 		sessions string
@@ -108,7 +115,13 @@ func TestKeepBoxAwake(t *testing.T) {
 		{`[{"name":"lasagna-w-1-api","status":"watching","successfulCycles":1}]`, 1}, // a cycle finished
 		{`[{"name":"lasagna-w-1-api","status":"watching","successfulCycles":1}]`, 0}, // nothing changed: idle
 		{`[{"name":"lasagna-w-1-api","status":"watching","successfulCycles":2}]`, 1}, // a file changed
+		{`[{"name":"lasagna-w-1-api","status":"watching","successfulCycles":3}]`, 0}, // its agent is idle
 	} {
+		if strings.Contains(c.sessions, `:3}`) {
+			if _, err := s.Store.SetStatus(w.ID, api.StatusIdle, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
 		f.set(c.sessions)
 		if !s.syncKeepTick(p, "sb-1") {
 			t.Fatal("the keeper stopped while the box runs")
@@ -116,6 +129,15 @@ func TestKeepBoxAwake(t *testing.T) {
 		if n := p.took(); n != c.resets {
 			t.Fatalf("%s: %d resets, want %d", c.sessions, n, c.resets)
 		}
+	}
+	// Quiet for its auto-stop time, it's stopped even if the provider
+	// takes the sync's connection for use.
+	c, now := api.CloudBox{ID: "sb-1", State: cloud.Running, Phase: api.PhaseReady, Role: api.RoleBuild, AutoStopMinutes: 30}, time.Now()
+	if s.quietBox(c, now) || s.quietBox(c, now.Add(29*time.Minute)) || !s.quietBox(c, now.Add(30*time.Minute)) {
+		t.Fatal("an idle box stops after 30 minutes, not before")
+	}
+	if _, err := s.Store.SetStatus(w.ID, api.StatusWorking, ""); err != nil || s.quietBox(c, now.Add(time.Hour)) {
+		t.Fatal("a box whose agent works was stopped", err)
 	}
 	p.state = cloud.Stopped
 	if s.syncKeepTick(p, "sb-1") {

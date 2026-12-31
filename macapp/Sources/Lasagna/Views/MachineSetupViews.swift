@@ -259,7 +259,7 @@ private struct AgentDeviceSignInCard: View {
                 } else if signIn.state == SignInState.failed, let error = signIn.error {
                     ErrorText(error)
                 } else if expired {
-                    Text("\(machine)'s \(agent.signInName) sign-in ran out. Sign in again to run work on it.")
+                    Text("\(machine)'s \(agent.signInName) sign-in ran out. Sign in again to run tasks on it.")
                         .font(.ui(size: 12)).foregroundStyle(Palette.warning).fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text(waitingOnGitHub ? "Next, sign in to \(agent.signInName) once GitHub is signed in."
@@ -362,7 +362,7 @@ struct ClaudeSignInCard: View {
                 if signIn.state == SignInState.failed, let e = signIn.error {
                     ErrorText(e)
                 } else if expired {
-                    Text("\(machine)'s Claude sign-in ran out. Its works wait at Claude's login until it signs in again.")
+                    Text("\(machine)'s Claude sign-in ran out. Its tasks wait at Claude's login until it signs in again.")
                         .font(.ui(size: 12)).foregroundStyle(Palette.warning).fixedSize(horizontal: false, vertical: true)
                 } else if waitingOnGitHub {
                     Text("Next, once GitHub is signed in. Its agents use this sign-in, not this Mac's.")

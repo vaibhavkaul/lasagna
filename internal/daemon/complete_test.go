@@ -59,6 +59,12 @@ func TestCompleteWork(t *testing.T) {
 	if _, err := srv.Store.SetPRs(w.ID, "tb", []api.PR{{Number: 7, State: "MERGED", URL: "https://github.com/o/tb/pull/7"}}); err != nil {
 		t.Fatal(err)
 	}
+	if err := srv.Store.SetStage(w.ID, api.TaskVerified, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.Store.SetNeeds(w.ID, api.SetNeeds{Kind: api.NeedsBlocked, Reason: "can't push"}, 1); err != nil {
+		t.Fatal(err)
+	}
 	wt, branch := w.Repos[0].Worktree, w.Repos[0].Branch
 	done, err := c.Complete(w.ID, false)
 	if err != nil {
@@ -66,6 +72,9 @@ func TestCompleteWork(t *testing.T) {
 	}
 	if done.Status != api.StatusCompleted || done.Completed == 0 || done.Folder != "" || done.Repos[0].Worktree != "" {
 		t.Fatalf("record = %+v", done)
+	}
+	if st := srv.TaskStages().Stages[w.ID]; st.Stage != api.TaskDone || st.Needs != "" {
+		t.Fatalf("a completed workshop task is at %+v", st)
 	}
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {
 		t.Fatalf("worktree still there: %v", err)
@@ -167,7 +176,7 @@ func TestSpunOffWork(t *testing.T) {
 		prompt = string(b)
 		time.Sleep(20 * time.Millisecond)
 	}
-	want := `Spun off from work ` + parent.ID + ` ("Lock down Parameter Store"). Handoff from that work's agent:` + "\nStart with infra/iam.tf; PLAT-5882 has the list."
+	want := `Spun off from work ` + parent.ID + ` ("Lock down Parameter Store"). Handoff:` + "\nStart with infra/iam.tf; PLAT-5882 has the list."
 	if !strings.Contains(prompt, "Audit the other roles\n\n"+want) {
 		t.Fatalf("first prompt:\n%s", prompt)
 	}

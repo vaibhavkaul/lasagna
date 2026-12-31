@@ -15,6 +15,13 @@ enum Status {
     static let queued = "queued"
     /// The status detail of a work whose plan waits for approval.
     static let planReady = "plan ready"
+    /// The status detail of a work whose agent sits at a pop-up while a
+    /// message waits for it.
+    static let stuck = "stuck on a pop-up in its terminal"
+    static let signedOut = "signed out: run /login in its terminal"
+    /// Starts the status detail of a work whose agent ended its turn with a
+    /// question, which follows it.
+    static let askedPrefix = "asked: "
 }
 
 struct Work: Codable, Identifiable, Hashable {
@@ -46,6 +53,8 @@ struct Work: Codable, Identifiable, Hashable {
     /// The work's own Approvals setting: "on", "off", or nil for Settings.
     /// The build box its heavy commands run on; nil runs them on this Mac.
     var buildBox: BuildBox?
+    /// You had it build on this Mac while every task builds on its own box.
+    var buildsHere: Bool?
     /// How many workflows that are on watch this work, and its ask-first
     /// firings waiting for Run now or Skip.
     var workflows: Int?
@@ -60,6 +69,8 @@ struct Work: Codable, Identifiable, Hashable {
     /// agent asked for and the user approved.
     var movingTo: String?
     var agent: String?
+    /// What its agent goes by in its project: "Maya".
+    var agentName: String?
     var agentSessionId: String?
     var activity: String?
     var nativeChat: Bool?
@@ -174,9 +185,14 @@ struct PR: Codable, Hashable {
     /// The branch it merges into and its own branch, for stacks.
     var base: String?
     var head: String?
+    /// It can't merge into its base as it is.
+    var conflict: Bool?
 }
 
 extension PR {
+    /// Out of draft, and GitHub waits for people to approve it.
+    var wantsApproval: Bool { state == "OPEN" && draft != true && review == "REVIEW_REQUIRED" }
+
     /// A repo's PRs as stacks: a PR whose base is another listed PR's head
     /// goes right under it, one level deeper (shown at most 4 deep). Roots
     /// and siblings keep their order. Duplicate heads or a cycle leave the
@@ -311,7 +327,7 @@ struct NodeUpdate: Codable, Hashable {
 /// What an event on GET /events is about.
 enum EventType: String, Codable {
     case snapshot, created, updated, removed, status, chat, box, prompt
-    case nodes, update, workflows, workflow, teammates, pair, notify, appearance, delivery, use, areas, voice
+    case nodes, update, workflows, workflow, teammates, pair, notify, appearance, delivery, use, areas, voice, stages, setups, intakes, projects
     /// A newer daemon's event, which the app skips.
     case unknown
 
@@ -352,6 +368,16 @@ struct Event: Codable {
     var delivery: Delivery?
     /// The areas and works' places, on an "areas" event and the snapshot.
     var areas: Areas?
+    /// Every task's place on the workshop board, on a "stages" event and
+    /// the snapshot.
+    var stages: TaskStages?
+    /// What agents can check on their own, per repo.
+    var setups: Setups?
+    /// Every task sent to intake, on an "intakes" event and the snapshot.
+    var intakes: Intakes?
+    /// Every workshop project's plan and subtasks, on a "projects" event
+    /// and the snapshot.
+    var projects: Projects?
     /// The machine's speech-to-text, on a "voice" event.
     var voice: VoiceInfo?
 }
@@ -566,7 +592,7 @@ struct NativeInteraction: Decodable, Equatable {
         var detail: String {
             switch self {
             case .observed: "Lasagna observed the repository hook during this agent launch."
-            case .unverified: "Review any hook prompt in Terminal. A work started before the hook was installed may need to be resumed."
+            case .unverified: "Review any hook prompt in Terminal. A task started before the hook was installed may need to be resumed."
             }
         }
     }
@@ -829,6 +855,22 @@ struct CreateWork: Codable, Equatable {
     var area: String?
     /// Nil takes the execution machine's selected default.
     var agent: String?
+    /// Workshop: the agent stops in Needs you with its plan before building.
+    var reviewPlan: Bool?
+    /// What the agent starts from, when it's more than the summary.
+    var handoff: String?
+    /// Starts it in the workshop.
+    var workshop: Bool?
+    /// Gives it a room of its own: it proposes PRs before any is built.
+    var project: Bool?
+    /// The priority it starts at; nil is the Backlog.
+    var priority: String?
+
+    /// Puts it where new work goes in the sidebar's view: Now by priority,
+    /// Unsorted by area.
+    mutating func place(byPriority: Bool) {
+        if byPriority, priority == nil { priority = Priority.now.rawValue }
+    }
 }
 
 /// Where a work's heavy commands run: a cloud machine at a provider. An
@@ -843,6 +885,8 @@ struct BuildBox: Codable, Hashable {
 
     var title: String { name.nonEmpty ?? id }
     static let thisMac = BuildBox(provider: "", id: "")
+    /// Back to a box of its own, made when it needs one.
+    static let own = BuildBox(provider: "own", id: "")
 }
 
 /// A build box's sync for the works building on it: their ids, the ports
@@ -1191,7 +1235,7 @@ struct BoxResize: Codable, Hashable {
         case "installing":
             let name = newName ?? "the new box"
             return "Resizing to \(target): setting up \(name)" + (step.map { " (\($0))…" } ?? "…")
-        case "moving": return "Resizing to \(target): moving its works to \(newName ?? "the new box")…"
+        case "moving": return "Resizing to \(target): moving its tasks to \(newName ?? "the new box")…"
         case "deleting": return "Resizing to \(target): deleting the old box…"
         default: return "Resize to \(target) failed: \(error ?? "unknown error")"
         }
@@ -1209,6 +1253,8 @@ struct BoxCommands: Codable, Hashable {
     var defaults: [HeavyCommand]
     var extra: [String]
     var macOnly: [String]
+    /// Every task builds on a box of its own, never on this Mac.
+    var everyTask: Bool?
 }
 
 /// One of Lasagna's own heavy commands, and whether it's on.
@@ -1224,6 +1270,8 @@ struct HeavyCommand: Codable, Hashable, Identifiable {
 struct SetBoxCommands: Codable, Hashable {
     var off: [String]
     var extra: [String]
+    /// Nil leaves it as it is.
+    var everyTask: Bool?
 }
 
 /// How much a machine has and uses (GET /machine).

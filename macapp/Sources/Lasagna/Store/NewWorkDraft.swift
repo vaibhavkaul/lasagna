@@ -14,13 +14,23 @@ struct NewWorkRequest {
     var planMode: Bool
     var pair: String?
     var agent: String?
+    var area: String?
+    /// A project: its lead talks it through and draws a plan first.
+    var project = false
+
+    /// The first line of what was typed, to name it until its agent does.
+    static func short(_ text: String) -> String {
+        let line = text.split(separator: "\n").first.map(String.init) ?? text
+        return line.count > 110 ? String(line.prefix(107)) + "…" : line
+    }
 
     /// The body of POST /works. With images the work is held until they
     /// are attached.
     var createWork: CreateWork {
-        CreateWork(summary: summary, jiraSpace: jiraSpace.isEmpty ? nil : jiraSpace,
+        CreateWork(summary: project ? Self.short(summary) : summary, jiraSpace: jiraSpace.isEmpty ? nil : jiraSpace,
                    hold: images.isEmpty ? nil : true, node: node, helpers: helpers, buildBox: buildBox,
-                   planMode: planMode ? true : nil, pair: pair, agent: agent)
+                   planMode: planMode ? true : nil, pair: pair, area: area, agent: agent,
+                   handoff: project ? summary : nil, workshop: project ? true : nil, project: project ? true : nil)
     }
 }
 
@@ -31,6 +41,8 @@ struct NewWorkRequest {
 @Observable
 final class NewWorkDraft {
     var summary = ""
+    /// A project rather than a task.
+    var project = false
     var space = ""
     /// The joined machine to run on, by name; "" is this Mac.
     var node = "" {
@@ -81,7 +93,7 @@ final class NewWorkDraft {
     var keys: [String] { Self.keys(summary) }
     var trimmedSummary: String { summary.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// An empty summary starts a blank work.
-    var canCreate: Bool { !busy && !loadingAgents && (agentList == nil || selectedAgent?.installed == true) }
+    var canCreate: Bool { !busy && !(project && trimmedSummary.isEmpty) && !loadingAgents && (agentList == nil || selectedAgent?.installed == true) }
     var selectedAgentID: String? { agent ?? agentList?.defaultAgent }
     var selectedAgent: AgentChoice? { selectedAgentID.flatMap { agentList?.choice($0) } }
     var hasClaudeControls: Bool { (selectedAgentID ?? "claude") == "claude" }
@@ -117,6 +129,9 @@ final class NewWorkDraft {
 
     /// What to send. forcePlan starts in Plan mode whatever the switch says.
     func request(buildBoxes: [Machine], forcePlan: Bool = false) -> NewWorkRequest {
+        if project {
+            return NewWorkRequest(summary: trimmedSummary, jiraSpace: "", images: images, planMode: false, agent: selectedAgentID, project: true)
+        }
         if everyday || !hasClaudeControls {
             return NewWorkRequest(summary: trimmedSummary, jiraSpace: "", node: node.isEmpty ? nil : node, images: images,
                                   helpers: nil, buildBox: nil, planMode: false, pair: nil, agent: selectedAgentID)
@@ -153,6 +168,7 @@ final class NewWorkDraft {
     /// Empties the draft for the next work; the Jira space stays.
     func clear() {
         summary = ""
+        project = false
         images = []
         pair = ""
         planMode = false

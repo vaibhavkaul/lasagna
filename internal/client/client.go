@@ -212,6 +212,128 @@ func (c *Client) SetSummary(id, summary string) (api.Work, error) {
 	return w, c.do("PATCH", "/works/"+url.PathEscape(id), api.Patch{Summary: summary}, &w)
 }
 
+// SetStage moves a task to a stage on the workshop board.
+func (c *Client) SetStage(id, stage string) (api.TaskStages, error) {
+	var t api.TaskStages
+	return t, c.do("PUT", "/works/"+url.PathEscape(id)+"/stage", api.SetStage{Stage: stage}, &t)
+}
+
+// SetHandoff keeps what a task's agent decided and how to test it.
+func (c *Client) SetHandoff(id string, req api.SetHandoff) (api.TaskStages, error) {
+	var t api.TaskStages
+	return t, c.do("PUT", "/works/"+url.PathEscape(id)+"/handoff", req, &t)
+}
+
+// SetPlan saves a project's plan.
+func (c *Client) SetPlan(id string, req api.SetPlan) (api.Project, error) {
+	var p api.Project
+	return p, c.do("PUT", "/works/"+url.PathEscape(id)+"/plan", req, &p)
+}
+
+// AddSubtask adds a subtask to a project.
+func (c *Client) AddSubtask(id string, req api.AddSubtask) (api.Project, error) {
+	var p api.Project
+	return p, c.do("POST", "/works/"+url.PathEscape(id)+"/subtasks", req, &p)
+}
+
+// MessageSubtask tells a subtask's agent something from its project's.
+func (c *Client) MessageSubtask(id string, req api.MessageSubtask) (api.Project, error) {
+	var p api.Project
+	return p, c.do("POST", "/works/"+url.PathEscape(id)+"/subtasks/message", req, &p)
+}
+
+// ProposePRs records the PRs a project's plan proposes.
+func (c *Client) ProposePRs(id string, req api.ProposePRs) (api.Project, error) {
+	var p api.Project
+	return p, c.do("PUT", "/works/"+url.PathEscape(id)+"/proposed", req, &p)
+}
+
+// StartProposed agrees to a project's proposed PRs, and starts them.
+func (c *Client) StartProposed(id string, req api.StartProposed) (api.Project, error) {
+	var p api.Project
+	return p, c.do("POST", "/works/"+url.PathEscape(id)+"/proposed/start", req, &p)
+}
+
+// ChangePlan changes steps, phases or the priority of a project's plan.
+func (c *Client) ChangePlan(id string, req api.ChangePlan) (api.Project, error) {
+	var p api.Project
+	return p, c.do("PATCH", "/works/"+url.PathEscape(id)+"/plan", req, &p)
+}
+
+// SetTrial says what a project has running to try.
+func (c *Client) SetTrial(id string, req api.SetTrial) (api.Project, error) {
+	var p api.Project
+	return p, c.do("PUT", "/works/"+url.PathEscape(id)+"/trial", req, &p)
+}
+
+// SetPhaseChecks says how a phase of a project is tested.
+func (c *Client) SetPhaseChecks(id string, req api.SetPhaseChecks) (api.Project, error) {
+	var p api.Project
+	return p, c.do("PUT", "/works/"+url.PathEscape(id)+"/trial/checks", req, &p)
+}
+
+// PhaseTested says how testing a phase of a project went.
+func (c *Client) PhaseTested(id string, req api.PhaseTested) (api.Project, error) {
+	var p api.Project
+	return p, c.do("PUT", "/works/"+url.PathEscape(id)+"/trial/tested", req, &p)
+}
+
+// RetireSubtasks takes subtasks off a project's plan, or puts them back.
+func (c *Client) RetireSubtasks(id string, req api.RetireSubtasks) (api.Project, error) {
+	var p api.Project
+	return p, c.do("POST", "/works/"+url.PathEscape(id)+"/subtasks/retire", req, &p)
+}
+
+// CheckTrial says how a check in a project's running app went.
+func (c *Client) CheckTrial(id, key string, req api.CheckTrial) (api.Project, error) {
+	var p api.Project
+	return p, c.do("PUT", "/works/"+url.PathEscape(id)+"/trial/checks/"+url.PathEscape(key), req, &p)
+}
+
+// SetProjectMachine picks the machine a project's subtasks are built on.
+func (c *Client) SetProjectMachine(id, machine string) (api.Project, error) {
+	var p api.Project
+	return p, c.do("PUT", "/works/"+url.PathEscape(id)+"/machine", api.SetProjectMachine{Machine: machine}, &p)
+}
+
+// Projects is every project's plan and subtasks.
+func (c *Client) Projects() (api.Projects, error) {
+	var p api.Projects
+	return p, c.do("GET", "/projects", nil, &p)
+}
+
+// ProjectOf is the project a task leads or verifies; its id is empty when
+// there is none.
+func (c *Client) ProjectOf(id string) (api.Project, error) {
+	var p api.Project
+	return p, c.do("GET", "/works/"+url.PathEscape(id)+"/project", nil, &p)
+}
+
+// FindTasks finds tasks by ticket keys or words in their summary.
+func (c *Client) FindTasks(tickets []string, query string) ([]api.FoundTask, error) {
+	var out []api.FoundTask
+	q := url.Values{}
+	if len(tickets) > 0 {
+		q.Set("tickets", strings.Join(tickets, ","))
+	}
+	if query != "" {
+		q.Set("q", query)
+	}
+	return out, c.do("GET", "/tasks/find?"+q.Encode(), nil, &out)
+}
+
+// SetSetup reports one repo's check for the Setup tab.
+func (c *Client) SetSetup(req api.SetRepoSetup) (api.Setups, error) {
+	var out api.Setups
+	return out, c.do("PUT", "/setups", req, &out)
+}
+
+// SetNeeds stops a task for the user, or unblocks it with an empty kind.
+func (c *Client) SetNeeds(id string, req api.SetNeeds) (api.TaskStages, error) {
+	var t api.TaskStages
+	return t, c.do("PUT", "/works/"+url.PathEscape(id)+"/needs", req, &t)
+}
+
 // OutputFolder makes a plain work's output folder, or returns it.
 func (c *Client) OutputFolder(id, name string) (api.Work, error) {
 	var w api.Work

@@ -237,7 +237,7 @@ func keepWork(to string, r *http.Request) string {
 // agentPane is the tmux target of a work's agent pane.
 func (s *Server) agentPane(w api.Work) (string, error) {
 	if _, err := s.Tmux.Run("has-session", "-t", "="+w.Session); err != nil {
-		return "", badRequest("this work has no running agent")
+		return "", badRequest("this task has no running agent")
 	}
 	target, err := s.Tmux.Run("show-options", "-v", "-t", "="+w.Session+":", "@lasagna_agent")
 	target = strings.TrimSpace(target)
@@ -261,6 +261,9 @@ type Send struct {
 	// be at its prompt yet (still starting, or at Claude's login). The
 	// answer waits for how it went.
 	Deliver bool `json:"deliver,omitempty"`
+	// Source is api.DeliveryProject or api.DeliveryUnblocked when Lasagna
+	// or a project's agent sends it, not the person.
+	Source string `json:"source,omitempty"`
 }
 
 // sendHandler types text into a work's agent as a paste, so several lines
@@ -268,7 +271,7 @@ type Send struct {
 func (s *Server) sendHandler(w http.ResponseWriter, r *http.Request) {
 	wk, err := s.Store.Get(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "no such work", http.StatusNotFound)
+		http.Error(w, "no such task", http.StatusNotFound)
 		return
 	}
 	var req Send
@@ -287,7 +290,7 @@ func (s *Server) sendHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Deliver && req.Enter && strings.TrimSpace(req.Text) != "" {
-		s.sendAsDelivery(w, wk.ID, req.Text)
+		s.sendAsDelivery(w, wk.ID, req.Text, req.Source)
 		return
 	}
 	pane, err := s.agentPane(wk)
@@ -316,7 +319,7 @@ var quickKeys = map[string]bool{
 func (s *Server) keysHandler(w http.ResponseWriter, r *http.Request) {
 	wk, err := s.Store.Get(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "no such work", http.StatusNotFound)
+		http.Error(w, "no such task", http.StatusNotFound)
 		return
 	}
 	var req struct {
@@ -702,7 +705,7 @@ func (s *Server) screenHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	wk, err := s.Store.Get(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "no such work", http.StatusNotFound)
+		http.Error(w, "no such task", http.StatusNotFound)
 		return
 	}
 	v, err := s.paneView(wk)

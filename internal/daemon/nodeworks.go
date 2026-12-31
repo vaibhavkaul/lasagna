@@ -75,7 +75,7 @@ func asRemote(node string, w api.Work) api.Work {
 	if len(held) > 0 {
 		w.Approvals = held
 	}
-	w.MovingTo = ""
+	w.MovingTo, w.Workshop = "", nil
 	return cleanRemote(w)
 }
 
@@ -137,6 +137,7 @@ func (s *Server) setNodeWorks(n api.Node, works []api.Work) {
 		// Removed meanwhile: what it said no longer counts.
 		return
 	}
+	s.mirrorStages(n, works)
 	tagged := make([]api.Work, 0, len(works))
 	for _, w := range works {
 		if w.Status == api.StatusCompleted {
@@ -155,6 +156,7 @@ func (s *Server) setNodeWorks(n api.Node, works []api.Work) {
 	nodeWorksMu.Unlock()
 	logWorksChange(n.Name, old, tagged)
 	s.publishDiff(old, tagged)
+	s.nodeSubtasks(n, tagged)
 }
 
 // logWorksChange notes, at debug level, the works a node's new list adds
@@ -437,7 +439,7 @@ func (s *Server) pushWorks(ctx context.Context, c *websocket.Conn, chatOn <-chan
 			return
 		case ev := <-ch:
 			switch ev.Type {
-			case "created", "updated", "removed", "status":
+			case "created", "updated", "removed", "status", "stages":
 				if fire == nil {
 					fire = time.After(worksChangedDelay)
 				}
@@ -461,7 +463,7 @@ func (s *Server) pushWorks(ctx context.Context, c *websocket.Conn, chatOn <-chan
 			}
 		case <-fire:
 			fire = nil
-			works, err := s.Works()
+			works, err := s.worksForMain()
 			if err != nil {
 				continue
 			}

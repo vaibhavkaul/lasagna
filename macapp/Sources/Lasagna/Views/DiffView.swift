@@ -49,7 +49,7 @@ struct DiffSheet: View {
             if let d = diff {
                 if d.repos.isEmpty || d.repos.allSatisfy({ $0.files.isEmpty && $0.error == nil }) {
                     EmptyNote(symbol: "checkmark.seal", title: "No changes",
-                              detail: d.repos.isEmpty ? "This work has no worktree yet." : "Its branches match where they started.")
+                              detail: d.repos.isEmpty ? "This task has no worktree yet." : "Its branches match where they started.")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     HStack(spacing: 0) {

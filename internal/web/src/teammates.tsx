@@ -376,10 +376,10 @@ function Profile({ t, works, onBack, onClose, onRefresh }: { t: Teammate; works:
         </div>
         <button class="btn" onClick={refresh} disabled={!!t.build} title="Change how far back and which repos, then build again (alt-click: build again as it is)">{t.build ? 'Building…' : 'Refresh…'}</button>
         <span style="position:relative">
-          <button class="btn primary" disabled={!hasProfile(t)} onClick={() => setPicking(!picking)}>Get a take on a work…</button>
+          <button class="btn primary" disabled={!hasProfile(t)} onClick={() => setPicking(!picking)}>Get a take on a task…</button>
           {picking && (
             <div class="pop tm-pop" style="right:0;top:36px">
-              {open.length === 0 && <div class="small muted" style="padding:8px">No open works.</div>}
+              {open.length === 0 && <div class="small muted" style="padding:8px">No open tasks.</div>}
               {open.map((w) => {
                 const why = takeBlocker(w, nodes);
                 return (
@@ -487,7 +487,7 @@ export function takeBlocker(w: any, nodes: any[] | null): string {
   if (w.offline) return `${w.node} is offline`;
   const n = (nodes || []).find((x: any) => x.name === w.node);
   if (n && !n.connected) return `${w.node} is offline`;
-  if (n && !(n.features || []).includes('takes')) return `Update ${w.node} to use review profiles' takes on its works`;
+  if (n && !(n.features || []).includes('takes')) return `Update ${w.node} to use review profiles' takes on its tasks`;
   return '';
 }
 
@@ -529,7 +529,7 @@ export function TakeMenu({ w, tms }: { w: any; tms: Teammate[] | null }) {
   return (
     <span ref={ref} style="position:relative">
       <button class="btn quiet take-btn" onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} disabled={!!why}
-        title={why || "Read this work's plan, changes or PR against how someone usually reviews (simulated)"}>✦ <span class="ship-label">Get a review profile's take</span> ▾</button>
+        title={why || "Read this task's plan, changes or PR against how someone usually reviews (simulated)"}>✦ <span class="ship-label">Get a review profile's take</span> ▾</button>
       {open && (
         <div class="pop tm-pop" role="menu" style="right:0;top:34px;min-width:240px">
           {!got ? <div style="padding:8px"><span class="spin" /></div> : (
@@ -599,11 +599,11 @@ export function TakeCard({ it, w }: { it: any; w: any }) {
       <div class="take-head">
         <Avatar t={who} size={24} />
         <b>From {possessive(name)} review profile</b>
-        <span class="small muted">{p.state === 'running' ? `reading ${stageText(p) ? stageText(p).replace(/^on /, 'the ') : 'the work'}…`
+        <span class="small muted">{p.state === 'running' ? `reading ${stageText(p) ? stageText(p).replace(/^on /, 'the ') : 'the task'}…`
           : p.state === 'failed' ? '' : `${plural(findings.length, 'thing', 'things')} ${stageText(p)}${p.helper ? ', with ' + p.helper : ''}`}</span>
       </div>
       {p.excerpt && p.state !== 'running' && <div class="small faint take-ex">“{p.excerpt}”</div>}
-      {p.state === 'running' && <div class="small muted"><span class="spin" /> Reading the work against {first}'s profile…</div>}
+      {p.state === 'running' && <div class="small muted"><span class="spin" /> Reading the task against {first}'s profile…</div>}
       {p.state === 'failed' && <div class="small c-danger">{p.error || "Couldn't get the take."}</div>}
       {(p.state === 'done' || p.state === 'fixing') && findings.length === 0 && (p.explains || []).length === 0 && <div class="small muted">Nothing stood out against {first}'s profile.</div>}
       {findings.map((f: any) => (
@@ -670,7 +670,7 @@ export function WhoReviews({ w, tms }: { w: any; tms: Teammate[] | null }) {
             <Avatar t={t} size={20} />
             <a href="#" class="t" style="color:var(--text);font-weight:500" onClick={(e: any) => { e.preventDefault(); window.dispatchEvent(new CustomEvent('lasagna:open-teammate', { detail: r.login })); }}>{display(t)}</a>
             <span class="small faint grow">{r.why}</span>
-            {!done && <button class="icon rm" style="width:20px;height:20px" aria-label={'Take ' + display(t) + ' off'} title="Take off this work" onClick={() => set(r.login, true)}>×</button>}
+            {!done && <button class="icon rm" style="width:20px;height:20px" aria-label={'Take ' + display(t) + ' off'} title="Take off this task" onClick={() => set(r.login, true)}>×</button>}
           </div>
         );
       })}

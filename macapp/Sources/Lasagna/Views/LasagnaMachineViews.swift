@@ -216,14 +216,14 @@ struct LasagnaMachineCard: View {
         .confirmationDialog("Sleep \(machine.name) now?", isPresented: $confirmSleep) {
             Button("Stop its agents and sleep", role: .destructive) { sleepNow(force: true) }
         } message: {
-            Text("A work on it is busy. Its agent stops now and resumes when the machine wakes.")
+            Text("A task on it is busy. Its agent stops now and resumes when the machine wakes.")
         }
     }
 
     /// What Destroy says: it signs the box out first.
     static func destroyMessage(box: CloudBox, works: Int) -> String {
         let signOut = "Lasagna signs it out of GitHub and its configured agents first."
-        let worksLine = works == 0 ? "" : works == 1 ? " Its 1 work leaves this Mac's list." : " Its \(works) works leave this Mac's list."
+        let worksLine = works == 0 ? "" : works == 1 ? " Its 1 task leaves this Mac's list." : " Its \(works) tasks leave this Mac's list."
         if box.provider == "ssh" {
             return signOut + " Then it forgets the host; the server itself isn't touched." + worksLine
         }
@@ -266,7 +266,7 @@ struct LasagnaMachineCard: View {
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted)
             }
             if let works = box.sync?.works, !works.isEmpty {
-                Text("It keeps building for \(works.count == 1 ? "its work" : "its \(works.count) works"), and agents run on it too.")
+                Text("It keeps building for \(works.count == 1 ? "its task" : "its \(works.count) tasks"), and agents run on it too.")
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted)
             }
         }
@@ -412,10 +412,10 @@ struct LasagnaMachineCard: View {
                         }
                     }
                     .labelsHidden().fixedSize()
-                    Text("after its last work goes idle").font(.ui(size: 13)).foregroundStyle(Palette.text2)
+                    Text("after its last task goes idle").font(.ui(size: 13)).foregroundStyle(Palette.text2)
                     Spacer()
                 }
-                Text("It stays awake while any of its works is running or waiting on you. Opening one of its works, or sending it a message, wakes it in \(CloudMachineFormat.wakeTime(box.provider)).")
+                Text("It stays awake while any of its tasks is running or waiting on you. Opening one of its tasks, or sending it a message, wakes it in \(CloudMachineFormat.wakeTime(box.provider)).")
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
@@ -498,7 +498,7 @@ struct MakeMachineSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(adopting ? "Add \(name) as a Lasagna machine" : "Make \(name) a Lasagna machine")
                 .font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
-            Text("You can send this machine work once it has signed in to GitHub and \(agent.signInName).")
+            Text("You can send this machine tasks once it has signed in to GitHub and \(agent.signInName).")
                 .font(.ui(size: 13)).foregroundStyle(Palette.text2)
                 .fixedSize(horizontal: false, vertical: true)
             RemoteMachineAgentPicker(agent: $agent)
@@ -506,9 +506,9 @@ struct MakeMachineSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 bullet("Lasagna installs itself, tmux, git, gh and \(agent.name) there.")
                 bullet("It connects back to this Mac through the SSH link Lasagna already uses. Nothing is opened to the internet.")
-                bullet("You approve two sign-ins in this Mac's browser. Repos are cloned there when a work needs them.")
+                bullet("You approve two sign-ins in this Mac's browser. Repos are cloned there when a task needs them.")
                 if works > 0 {
-                    bullet("It keeps building for its \(works == 1 ? "work" : "\(works) works").")
+                    bullet("It keeps building for its \(works == 1 ? "task" : "\(works) tasks").")
                 }
                 if adopting {
                     bullet("Lasagna adds its labels to the sandbox and keeps its disk when it stops.")
@@ -520,7 +520,7 @@ struct MakeMachineSheet: View {
                     ForEach([15, 30, 60, 120], id: \.self) { Text(Formatting.minutes($0)).tag($0) }
                 }
                 .labelsHidden().fixedSize()
-                Text("after its last work goes idle").font(.ui(size: 13)).foregroundStyle(Palette.text2)
+                Text("after its last task goes idle").font(.ui(size: 13)).foregroundStyle(Palette.text2)
             }
             if let error = action.error {
                 ErrorText(error)

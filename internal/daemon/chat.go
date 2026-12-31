@@ -208,7 +208,7 @@ func (s *Server) hookChat(h api.Hook) {
 	case "UserPromptSubmit":
 		s.chatNewsSoon(h.Work)
 		time.AfterFunc(chatLate, func() { s.chatNews(h.Work) })
-	case "Stop", "PreToolUse", "PostToolUse", "Notification":
+	case "Stop", "StopFailure", "PreToolUse", "PostToolUse", "Notification":
 		go s.chatNews(h.Work)
 		time.AfterFunc(chatLate, func() { s.chatNews(h.Work) })
 	}
@@ -363,7 +363,23 @@ func (s *Server) promptHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, api.Prompt{})
 		return
 	}
+	s.followPrompt(wk.ID, d.Prompt)
 	writeJSON(w, http.StatusOK, d.Prompt)
+}
+
+// followPrompt watches a dialog a client read for itself, so that client is
+// told when it goes. The daemon hasn't shown it when it started, or
+// restarted, with the dialog already up.
+func (s *Server) followPrompt(id string, p api.Prompt) {
+	cs := s.chats()
+	cs.mu.Lock()
+	gen, known := cs.gen[id], cs.shown[id] == p.Seen
+	cs.mu.Unlock()
+	if known {
+		return
+	}
+	s.showPrompt(id, &p)
+	go s.watchPrompt(id, gen, p.Seen)
 }
 
 // errStale means the dialog answered is no longer the one on screen.
@@ -711,6 +727,9 @@ func (s *Server) lookForPrompt(id string, gen int, not string, wait time.Duratio
 			return
 		}
 		if time.Now().After(deadline) {
+			if d == nil {
+				s.showPrompt(id, nil)
+			}
 			return
 		}
 		time.Sleep(4 * screenPoll)
@@ -726,12 +745,12 @@ var promptWatch = time.Second
 // afterAnswer stopped looking, would otherwise leave the card up until the
 // work's status changes.
 func (s *Server) watchPrompt(id string, gen int, seen string) {
-	w, err := s.Store.Get(id)
-	if err != nil {
-		return
-	}
 	for {
 		time.Sleep(promptWatch)
+		w, err := s.Store.Get(id)
+		if err != nil {
+			return
+		}
 		cs := s.chats()
 		cs.mu.Lock()
 		current := cs.gen[id] == gen && cs.shown[id] == seen
@@ -741,7 +760,8 @@ func (s *Server) watchPrompt(id string, gen int, seen string) {
 		}
 		d, _, err := s.readPrompt(w)
 		if err != nil {
-			return
+			// A screen that can't be read now may be the next time.
+			continue
 		}
 		if d == nil {
 			s.showPrompt(id, nil)
@@ -798,7 +818,7 @@ var sendNowHint = regexp.MustCompile(`(?i)queued\s*·\s*ctrl\+x ctrl\+s to send 
 func (s *Server) sendNowHandler(rw http.ResponseWriter, r *http.Request) {
 	w, err := s.Store.Get(r.PathValue("id"))
 	if err != nil {
-		http.Error(rw, "no such work", http.StatusNotFound)
+		http.Error(rw, "no such task", http.StatusNotFound)
 		return
 	}
 	if w.Agent != "" && w.Agent != "claude" {

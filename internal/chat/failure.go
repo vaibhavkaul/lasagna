@@ -20,9 +20,9 @@ func TurnFailure(reason string) string {
 	case has("rate_limit", "rate limit", "too many requests", "usage_limit", "usage limit"):
 		return "Turn failed. The provider’s usage limit was reached. Wait for it to reset before retrying."
 	case has("authentication_error", "invalid_api_key", "invalid api key", "unauthorized", "token expired", "token_expired", "sign in again", "not logged in"):
-		return "Turn failed. Sign in to the agent on the machine running this work, then retry."
+		return "Turn failed. Sign in to the agent on the machine running this task, then retry."
 	case has("context_length", "context window", "context limit", "maximum context"):
-		return "Turn failed. The conversation is too long. Try /compact or start a new work."
+		return "Turn failed. The conversation is too long. Try /compact or start a new task."
 	case has("connection reset", "connection refused", "network is unreachable", "network error", "timed out", "timeout"):
 		return "Turn failed. Check the machine’s connection and the latest reply before retrying."
 	}

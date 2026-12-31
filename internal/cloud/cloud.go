@@ -36,6 +36,10 @@ type Spec struct {
 	Labels          map[string]string
 	// Docker asks for a machine whose image runs Docker Engine.
 	Docker bool
+	// Image is an image of the person's own to start from, by name, for a
+	// provider that has them. It has to run Docker Engine too. One that
+	// isn't ready there is passed over.
+	Image string
 }
 
 // DockerReady is a provider that reports whether Docker Engine is up on a

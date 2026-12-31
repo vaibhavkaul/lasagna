@@ -22,7 +22,7 @@ struct InteractiveArtifactBrowser: View {
                     control.stop()
                     phone.toggle()
                 }
-                IconButton(symbol: "camera", help: "Save a screenshot to this work") {
+                IconButton(symbol: "camera", help: "Save a screenshot to this task") {
                     Task { await saveCapture() }
                 }.disabled(!browser.ready || control.active)
             }.padding(.horizontal, 10).padding(.top, 8)

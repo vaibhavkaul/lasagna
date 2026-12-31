@@ -27,7 +27,7 @@ const (
 	previewOpenKey  = "_lasagna_preview"
 )
 
-var errPreviewGone = errors.New("the preview is no longer running in this work")
+var errPreviewGone = errors.New("the preview is no longer running in this task")
 
 type previewRequest struct {
 	URL  string `json:"url"`
@@ -487,7 +487,7 @@ func (s *Server) verifiedWorkPreview(ctx context.Context, req previewRPC) (net.C
 		return nil, 0, errPreviewGone
 	}
 	if _, err := exec.LookPath("lsof"); err != nil {
-		return nil, 0, errors.New("install lsof on the machine running this work to verify development previews")
+		return nil, 0, errors.New("install lsof on the machine running this task to verify development previews")
 	}
 	pids := s.sessionPIDs(w.Session)
 	if len(pids) == 0 {

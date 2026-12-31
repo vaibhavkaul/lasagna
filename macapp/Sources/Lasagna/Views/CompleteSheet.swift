@@ -8,7 +8,6 @@ struct CompleteSheet: View {
     @Environment(\.dismiss) private var dismiss
     let workID: String
     @State private var unsaved: [Unsaved]?
-    @State private var busy = false
     @State private var error: String?
     /// The work's files (nil while loading), and the ones ticked
     /// for the Trash.
@@ -18,7 +17,7 @@ struct CompleteSheet: View {
     var body: some View {
         let w = store.work(workID)
         VStack(alignment: .leading, spacing: 14) {
-            Text("Complete this work?").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+            Text("Complete this task?").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
             Text(w?.summary ?? workID).font(.ui(size: 14)).foregroundStyle(Palette.text2).lineLimit(3)
             if !(w?.repos ?? []).isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -38,7 +37,7 @@ struct CompleteSheet: View {
             }
             if let files {
                 if files.isEmpty {
-                    Text("Nothing was saved by this work, so nothing is removed.").font(.ui(size: 13)).foregroundStyle(Palette.text2)
+                    Text("Nothing was saved by this task, so nothing is removed.").font(.ui(size: 13)).foregroundStyle(Palette.text2)
                 } else {
                     OutputKeepList(folder: keptIn(w), files: files, trash: $trash)
                 }
@@ -52,13 +51,17 @@ struct CompleteSheet: View {
                     ForEach(unsaved, id: \.self) { u in
                         Text("\(u.repo) (\(u.branch)): \(u.reason)").font(.ui(size: 12)).foregroundStyle(Palette.text2)
                     }
-                    Text("Discarding throws this work away for good.").font(.ui(size: 12)).foregroundStyle(Palette.danger)
+                    Text("Discarding throws this task away for good.").font(.ui(size: 12)).foregroundStyle(Palette.danger)
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Palette.warning.opacity(0.08), in: RoundedRectangle(cornerRadius: Theme.r(12), style: .continuous))
             } else if unsaved == nil {
-                ProgressView().controlSize(.small)
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Looking for unsaved work. You don't have to wait: if there is any, this comes back.")
+                        .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                }
             }
             if let error { ErrorText(error) }
             HStack(spacing: 8) {
@@ -69,12 +72,10 @@ struct CompleteSheet: View {
                 if let unsaved, !unsaved.isEmpty {
                     Button("Discard and complete") { complete(discard: true) }
                         .buttonStyle(LasagnaButton(kind: .danger))
-                        .disabled(busy)
                 } else {
                     Button(trash.isEmpty ? "Complete" : "Complete and move \(trash.count) to Trash") { complete(discard: false) }
                         .buttonStyle(LasagnaButton(kind: .primary))
                         .keyboardShortcut(.defaultAction)
-                        .disabled(busy || unsaved == nil)
                 }
             }
         }
@@ -82,12 +83,13 @@ struct CompleteSheet: View {
         .frame(width: 480)
         .background(Palette.card)
         .task {
+            error = store.notCompleted.removeValue(forKey: workID)
             files = (try? await store.client.outputFiles(workID)) ?? []
             do {
                 unsaved = try await store.client.unsaved(workID)
             } catch {
                 unsaved = []
-                self.error = error.localizedDescription
+                self.error = self.error ?? error.localizedDescription
             }
         }
     }
@@ -99,28 +101,12 @@ struct CompleteSheet: View {
         return "Kept in a new folder in \((store.use.folder as NSString).abbreviatingWithTildeInPath)"
     }
 
+    /// The sheet goes at once; the work leaves the list and is completed
+    /// behind it.
     private func complete(discard: Bool) {
-        busy = true
-        error = nil
-        Task {
-            do {
-                _ = try await store.client.complete(workID, discard: discard, trash: (files ?? []).map(\.name).filter(trash.contains))
-                // As the daemon's event would: the main window moves on,
-                // and the work's own window closes.
-                store.receive(Event(type: .removed, id: workID))
-                await store.refreshSide()
-                dismiss()
-            } catch let e as DaemonError where e.status == 409 {
-                if case .http(_, let body) = e, let refused = try? JSON.decoder.decode(CompleteRefused.self, from: Data(body.utf8)) {
-                    unsaved = refused.unsaved
-                } else {
-                    error = e.localizedDescription
-                }
-            } catch {
-                self.error = error.localizedDescription
-            }
-            busy = false
-        }
+        let trash = (files ?? []).map(\.name).filter(trash.contains)
+        dismiss()
+        Task { await store.complete(workID, discard: discard, trash: trash) }
     }
 }
 
@@ -135,7 +121,7 @@ struct OutputKeepList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Files from this work").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
+            Text("Files from this task").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
             Text(folder).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1).truncationMode(.middle)
             ForEach(files.prefix(Self.shown), id: \.name) { f in
                 Toggle(isOn: Binding(get: { trash.contains(f.name) }, set: { if $0 { trash.insert(f.name) } else { trash.remove(f.name) } })) {

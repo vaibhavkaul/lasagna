@@ -735,7 +735,7 @@ func (s *Server) newTake(id string, req api.StartPreReview) (api.PreReview, api.
 	if pres, _ := s.Store.PreReviews(w.ID); len(pres) > 0 {
 		for _, p := range pres {
 			if p.State == api.PreReviewRunning && strings.EqualFold(p.Login, t.Login) {
-				return api.PreReview{}, t, w, badRequestf("%s's take on this work is still running", teammates.FirstName(t))
+				return api.PreReview{}, t, w, badRequestf("%s's take on this task is still running", teammates.FirstName(t))
 			}
 		}
 	}
@@ -815,7 +815,7 @@ func (s *Server) runTake(p api.PreReview, t api.Teammate, w api.Work, req api.St
 	ctx := context.Background()
 	in, err := s.takeInput(ctx, w, t, req.Message)
 	if err != nil {
-		p.State, p.Error, p.Updated = api.PreReviewFailed, "Couldn't read the work: "+err.Error(), time.Now().Unix()
+		p.State, p.Error, p.Updated = api.PreReviewFailed, "Couldn't read the task: "+err.Error(), time.Now().Unix()
 		p.Findings = []api.PreReviewFinding{}
 		_ = s.Store.UpdatePreReview(p)
 		s.preChanged(p)

@@ -157,7 +157,7 @@ struct ModelsSettings: View {
         Toggle(isOn: Binding(get: { h.enabled }, set: { save(enabled: $0, allowed: h.allowed ?? []) })) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Allow Claude to use helper models")
-                Text("Choose which models Claude can ask for help through Brigade. You can turn this off for individual work in New Work.")
+                Text("Choose which models Claude can ask for help through Brigade. You can turn this off for individual tasks in New Task.")
                     .font(Theme.meta).foregroundStyle(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)

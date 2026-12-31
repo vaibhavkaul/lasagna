@@ -41,6 +41,8 @@ const (
 	DeliveryWorkflow   = "workflow"   // a workflow rule's words
 	DeliveryAttachment = "attachment" // a new screenshot's note
 	DeliveryApproval   = "approval"   // how an approval the agent stopped waiting on went
+	DeliveryUnblocked  = "unblocked"  // the user unblocked a workshop task
+	DeliveryProject    = "project"    // a project's agent, to one of its subtasks
 	// DeliveryMessage is the person's own message, sent to a work on a
 	// Lasagna machine that had to wake for it: it goes in once the agent
 	// is back at its prompt, not onto whatever the screen shows first.

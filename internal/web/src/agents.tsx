@@ -131,7 +131,7 @@ export function AgentSettings({ host }: { host: string }) {
   return (
     <Fragment>
       <section class="set-sub" aria-labelledby="pref-agent-default-title">
-        <h4 id="pref-agent-default-title" class="pref-section-title">New work on {machine}</h4>
+        <h4 id="pref-agent-default-title" class="pref-section-title">New task on {machine}</h4>
         <div class="set-card">
           <div class="pref-agent-default-controls">
             <label for="settings-agent">Default agent</label>
@@ -144,7 +144,7 @@ export function AgentSettings({ host }: { host: string }) {
             <button class="btn" disabled={busy || discovery.loading || discovery.legacy || value === discovery.list?.default || !agentReady(selectedAgent(discovery.list, value))}
               onClick={save}>Save default</button>
           </div>
-          <div class="small muted">Choose another agent in New Work to override the default. Existing conversations keep their agent.</div>
+          <div class="small muted">Choose another agent in New Task to override the default. Existing conversations keep their agent.</div>
         </div>
       </section>
       <section class="set-sub" aria-labelledby="pref-agent-availability-title">

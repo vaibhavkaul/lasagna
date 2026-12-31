@@ -9,7 +9,8 @@ struct Sidebar: View {
 
     var body: some View {
         let _ = RenderCount.hit("Sidebar")
-        @Bindable var store = store
+        // In the workshop it lists the projects, not your other tasks.
+        let shop = store.mainPage == .board
         VStack(spacing: 0) {
             // The window's buttons sit at the top left; the name goes after them.
             HStack(spacing: 8) {
@@ -29,6 +30,46 @@ struct Sidebar: View {
             .titleBar()
             .padding(.bottom, Palette.titleBG == nil ? 0 : 8)
 
+            if shop { ShopSidebar() } else { tasks }
+
+            Rectangle().fill(Palette.border).frame(height: 1)
+            VStack(spacing: 1) {
+                UpdateFootRow()
+                if !shop && !store.use.isEveryday {
+                    FootRow(symbol: "rectangle.split.3x1", title: "Workshop", help: "The software workshop", active: false) {
+                        Text(store.needsYouCount == 0 ? "" : "Needs you \(store.needsYouCount)").foregroundStyle(NeedsKind.amber)
+                    } action: { store.openBoard() }
+                }
+                FootRow(symbol: "checkmark.circle", title: "Completed", help: "Completed tasks", active: store.mainPage == .completed) {
+                    Text("\(store.completedCount)").foregroundStyle(Palette.faint)
+                } action: { store.openCompleted() }
+                FootRow(symbol: WorkflowSymbol.name, title: "Workflows",
+                        help: "Workflows · \(store.workflowsOn) on", active: store.showWorkflows) {
+                    Text(store.workflowsOn == 0 ? "" : "\(store.workflowsOn) on").foregroundStyle(Palette.faint)
+                } action: { store.openWorkflows() }
+                // In the workshop, Capacity has the machines.
+                if !shop { MachinesButton() }
+                FootRow(symbol: TeammateSymbol.name, title: "Review profiles",
+                        help: "Review profiles · simulations of how the people you work with review", active: store.showTeammates) {
+                    Text(store.teammates.isEmpty ? "" : "\(store.teammates.count)").foregroundStyle(Palette.faint)
+                } action: { store.openTeammates() }
+                FootRow(symbol: "gearshape", title: "Settings", help: "Settings (⌘,)", active: store.mainPage == .settings) {
+                    Text("⌘,").foregroundStyle(Palette.faint)
+                } action: { store.openSettings() }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+        }
+        .background {
+            Palette.sidebar
+            if Palette.newsprint { Newsprint().opacity(0.21) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searching = true }
+    }
+
+    /// Search, new task, and your tasks by area or priority.
+    @ViewBuilder private var tasks: some View {
+        @Bindable var store = store
             HStack(spacing: 2) {
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass")
@@ -38,15 +79,19 @@ struct Sidebar: View {
                         .textFieldStyle(.plain)
                         .font(.ui(size: 13))
                         .focused($searching)
-                        .accessibilityLabel("Search works")
+                        .accessibilityLabel("Search tasks")
                 }
                 .padding(.horizontal, 9)
                 .frame(height: 30)
                 .background(searching ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: Theme.r(8)))
                 IconButton(symbol: "rectangle.stack.badge.plus", help: "New area") { store.openAreaEditor() }
                     .accessibilityLabel("New area")
-                IconButton(symbol: "square.and.pencil", help: "New work (⌘N)") { store.sheet = .newWork }
-                    .accessibilityLabel("New work")
+                IconButton(symbol: "square.and.pencil", help: "New task (⌘N)") { store.sheet = .newWork }
+                    .accessibilityLabel("New task")
+                    .contextMenu {
+                        Button("New Task…") { store.sheet = .newWork }
+                        Button("New Project…") { store.sheet = .newProject }
+                    }
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 6)
@@ -72,7 +117,7 @@ struct Sidebar: View {
                         .padding(.bottom, 8)
                     } else {
                         LazyVStack(spacing: 2) {
-                            ForEach(ids, id: \.self) { id in row(id, pageOpen: pageOpen) }
+                            ForEach(store.workshopProjects.nested(ids), id: \.self) { id in row(id, pageOpen: pageOpen) }
                         }
                         .padding(.horizontal, 8)
                         .padding(.bottom, 8)
@@ -87,7 +132,7 @@ struct Sidebar: View {
             .overlay {
                 if store.sidebarIDs.isEmpty && store.areas.list.isEmpty && store.areaEditor == nil {
                     if case .live = store.connection {
-                        EmptyNote(symbol: "square.stack.3d.up", title: "No works yet", detail: "Start one with ⌘N.")
+                        EmptyNote(symbol: "square.stack.3d.up", title: "No tasks yet", detail: "Start one with ⌘N.")
                     } else {
                         ProgressView().controlSize(.small)
                     }
@@ -95,34 +140,6 @@ struct Sidebar: View {
                     EmptyNote(symbol: "magnifyingglass", title: "No matches", detail: "Nothing matches “\(store.search)”.")
                 }
             }
-
-            Rectangle().fill(Palette.border).frame(height: 1)
-            VStack(spacing: 1) {
-                UpdateFootRow()
-                FootRow(symbol: "checkmark.circle", title: "Completed", help: "Completed works", active: store.mainPage == .completed) {
-                    Text("\(store.completedCount)").foregroundStyle(Palette.faint)
-                } action: { store.openCompleted() }
-                FootRow(symbol: WorkflowSymbol.name, title: "Workflows",
-                        help: "Workflows · \(store.workflowsOn) on", active: store.showWorkflows) {
-                    Text(store.workflowsOn == 0 ? "" : "\(store.workflowsOn) on").foregroundStyle(Palette.faint)
-                } action: { store.openWorkflows() }
-                MachinesButton()
-                FootRow(symbol: TeammateSymbol.name, title: "Review profiles",
-                        help: "Review profiles · simulations of how the people you work with review", active: store.showTeammates) {
-                    Text(store.teammates.isEmpty ? "" : "\(store.teammates.count)").foregroundStyle(Palette.faint)
-                } action: { store.openTeammates() }
-                FootRow(symbol: "gearshape", title: "Settings", help: "Settings (⌘,)", active: store.mainPage == .settings) {
-                    Text("⌘,").foregroundStyle(Palette.faint)
-                } action: { store.openSettings() }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
-        }
-        .background {
-            Palette.sidebar
-            if Palette.newsprint { Newsprint().opacity(0.21) }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searching = true }
     }
 
     private static let listEnd = "sidebar-end"
@@ -156,7 +173,23 @@ struct SidebarRow: View {
         }
     }
 
+    /// A project and its subtasks share a colour bar; subtasks sit indented
+    /// under it.
     private func row(_ w: Work) -> some View {
+        let projects = store.workshopProjects
+        let sub = projects.parent(of: w.id) != nil
+        let color = projects.owner(of: w.id).map { AreaColor.color(Projects.color(of: $0.id)) }
+        return content(w)
+            .padding(.leading, sub ? 12 : 0)
+            .overlay(alignment: .leading) {
+                if let color {
+                    Rectangle().fill(color).frame(width: 2)
+                        .padding(.leading, sub ? 8 : 1).padding(.vertical, 2)
+                }
+            }
+    }
+
+    private func content(_ w: Work) -> some View {
             WorkRow(work: w, lastActive: store.slot(id).lastActiveUntracked, selected: selected, inWindow: inWindow,
                     cloud: WorkRow.cloudLine(w, store: store), branches: store.use.show.branches,
                     priority: byPriority ? nil : store.areas.priority(of: w.id),
@@ -173,6 +206,9 @@ struct SidebarRow: View {
                 .help(store.asleepMachine(for: w) != nil ? "\(w.node ?? "Its machine") is asleep: sending it a message wakes it"
                       : w.isOffline ? "\(w.node ?? "That machine") is offline" : "")
                 .contextMenu { WorkMenu(work: w) }
+                .overlay(alignment: .bottomTrailing) {
+                    IntakeFlag(workID: w.id).padding(.trailing, 10).padding(.bottom, 6)
+                }
     }
 }
 
@@ -206,6 +242,7 @@ struct WorkMenu: View {
             pane.editingSummary = true
         }
         .disabled(work.isOffline)
+        RenameAgentButton(work: work)
         Button("Add Link…") {
             store.reveal(work.id)
             store.sheet = .addLink(work.id)
@@ -224,6 +261,10 @@ struct WorkMenu: View {
             Menu("Get a review profile's take") { TakeMenuItems(work: work) }
             PairMenuItems(work: work)
             ReviewMenuItems(work: work)
+        }
+        if !work.isRemote && store.stages.of(work.id) == nil {
+            Divider()
+            IntakeMenuItems(work: work)
         }
         Divider()
         PriorityMenuItems(work: work)

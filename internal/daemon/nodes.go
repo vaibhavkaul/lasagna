@@ -354,12 +354,26 @@ func (s *Server) serveNodeConn(w http.ResponseWriter, r *http.Request, n api.Nod
 		case "req":
 			// What a joined machine may ask: that the user be asked,
 			// here, to move one of its works; where a repo is cloned
-			// from; and that a repo it cloned for a work be offered its
-			// secrets.
+			// from; that a repo it cloned for a work be offered its
+			// secrets; and what a project's verifier there reads and
+			// says of its project.
 			if m.Method == "repo.origin" || m.Method == "repo.cloned" {
 				go func(m api.NodeMsg) {
 					res := api.NodeMsg{ID: m.ID, Type: "res"}
 					out, err := s.nodeAsksRepo(n, m.Method, m.Body)
+					if err != nil {
+						res.Error = err.Error()
+					} else {
+						res.Body, _ = json.Marshal(out)
+					}
+					_ = wsjson.Write(ctx, c, res)
+				}(m)
+				continue
+			}
+			if m.Method == "project.verify" {
+				go func(m api.NodeMsg) {
+					res := api.NodeMsg{ID: m.ID, Type: "res"}
+					out, err := s.nodeVerifies(n, m.Body)
 					if err != nil {
 						res.Error = err.Error()
 					} else {
@@ -410,6 +424,9 @@ func (s *Server) nodeEvent(n api.Node, nc *nodeConn, m api.NodeMsg) {
 			defer cancel()
 			_, _ = s.Call(ctx, n.ID, "events.chat", nil)
 		}()
+		// Subtasks that waited for this machine can move or start now.
+		s.moves.retry()
+		go s.advanceProjects()
 		// Its copy of the rules, so they fire for its works too.
 		if (api.Node{Features: info.Features}).HasFeature(FeatureWorkflows) {
 			go s.pushRulesTo(n)

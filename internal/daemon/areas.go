@@ -140,10 +140,17 @@ func (s *Server) PlaceWork(id string, req api.PlaceWork) (api.Areas, error) {
 	if !slices.ContainsFunc(works, func(w api.Work) bool { return w.ID == id }) {
 		return api.Areas{}, store.ErrNotFound
 	}
+	// A project's subtasks go where it goes.
+	moving := []string{id}
+	for _, t := range s.Projects().Projects[id].Subtasks {
+		if !t.Linked && slices.ContainsFunc(works, func(w api.Work) bool { return w.ID == t.WorkID }) {
+			moving = append(moving, t.WorkID)
+		}
+	}
 	// The area's other open works, in their order.
 	var in []api.Work
 	for _, w := range works {
-		if w.ID != id && cur.Places[w.ID].Area == req.Area {
+		if !slices.Contains(moving, w.ID) && cur.Places[w.ID].Area == req.Area {
 			in = append(in, w)
 		}
 	}
@@ -156,7 +163,7 @@ func (s *Server) PlaceWork(id string, req api.PlaceWork) (api.Areas, error) {
 	if i := slices.Index(ids, req.Before); req.Before != "" && i >= 0 {
 		at = i
 	}
-	ids = slices.Insert(ids, at, id)
+	ids = slices.Insert(ids, at, moving...)
 	places := map[string]api.Place{}
 	for i, wid := range ids {
 		places[wid] = api.Place{Area: req.Area, Position: i + 1}
@@ -188,11 +195,24 @@ func (s *Server) PrioritizeWork(id, priority string) (api.Areas, error) {
 }
 
 // placeNew puts a work just made last in the area it was made in, if that
-// area is still there.
-func (s *Server) placeNew(id, area string) {
-	if area != "" && id != "" {
-		_, _ = s.PlaceWork(id, api.PlaceWork{Area: area})
+// area is still there, and gives it the priority it was made with.
+func (s *Server) placeNew(id string, req api.CreateWork) {
+	if id == "" {
+		return
 	}
+	if req.Area != "" {
+		_, _ = s.PlaceWork(id, api.PlaceWork{Area: req.Area})
+	}
+	if req.Priority != "" {
+		_, _ = s.PrioritizeWork(id, req.Priority)
+	}
+}
+
+// placeLike starts a task made from another in that one's area and at its
+// priority.
+func (s *Server) placeLike(id, parent string) {
+	p := s.Areas().Places[parent]
+	s.placeNew(id, api.CreateWork{Area: p.Area, Priority: p.Priority})
 }
 
 func (s *Server) areaRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http.HandlerFunc) {

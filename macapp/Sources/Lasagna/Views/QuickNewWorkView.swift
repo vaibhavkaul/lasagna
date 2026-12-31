@@ -23,7 +23,7 @@ struct QuickNewWorkView: View {
                 .frame(height: editorHeight)
                 .overlay(alignment: .topLeading) {
                     if draft.summary.isEmpty {
-                        Text("Describe the work, or leave it blank.")
+                        Text("Describe the task, or leave it blank.")
                             .font(.system(size: QuickMetrics.fontSize))
                             .foregroundStyle(Palette.faint)
                             .allowsHitTesting(false)
@@ -68,12 +68,12 @@ struct QuickNewWorkView: View {
     private var header: some View {
         HStack(spacing: 8) {
             LasagnaMark().accessibilityHidden(true)
-            Text("New work").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text2)
+            Text("New task").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text2)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             Text(store.settings.newWorkHotKey.display).font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.faint)
             IconButton(symbol: "xmark", help: "Close (Esc)") { model.perform(.close) }
-                .accessibilityLabel("Close Quick New Work")
+                .accessibilityLabel("Close Quick New Task")
         }
     }
 
@@ -346,8 +346,8 @@ struct QuickTextEditor: NSViewRepresentable {
         tv.allowsUndo = true
         tv.drawsBackground = false
         tv.font = .systemFont(ofSize: QuickMetrics.fontSize)
-        tv.setAccessibilityLabel("Work description")
-        tv.setAccessibilityHelp("Leave blank to start a work without a description.")
+        tv.setAccessibilityLabel("Task description")
+        tv.setAccessibilityHelp("Leave blank to start a task without a description.")
         tv.textColor = NSColor(Palette.text)
         tv.insertionPointColor = NSColor(Palette.primary)
         tv.textContainerInset = .zero

@@ -38,7 +38,7 @@ struct TakeCard: View {
             case TakeState.running:
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Reading the work against \(take.firstName)'s profile…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                    Text("Reading the task against \(take.firstName)'s profile…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 }
             case TakeState.failed:
                 Text(take.error ?? "It didn't finish.").font(.ui(size: 12)).foregroundStyle(Palette.danger)
@@ -231,7 +231,7 @@ struct TakeButton: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel("Get a review profile's take")
-        .help(store.takeBlocker(work) ?? "Get a review profile's take: read the work's plan, changes or PR against how someone usually reviews (simulated)")
+        .help(store.takeBlocker(work) ?? "Get a review profile's take: read the task's plan, changes or PR against how someone usually reviews (simulated)")
         .task(id: work.id) { await store.loadReviewers(work.id) }
     }
 }
@@ -325,7 +325,7 @@ struct ReviewerRow: View {
             }
             .buttonStyle(.plain)
             .opacity(hovering ? 1 : 0)
-            .help("Take \(reviewer.login) off this work's reviewers")
+            .help("Take \(reviewer.login) off this task's reviewers")
             .accessibilityLabel("Remove \(reviewer.login)")
         }
         .onHover { hovering = $0 }

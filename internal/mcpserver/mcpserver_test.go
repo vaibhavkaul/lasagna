@@ -26,6 +26,7 @@ type fake struct {
 	// them.
 	pair  string
 	asked []api.AskPair
+	stage api.TaskStage
 }
 
 type artifactCall struct {
@@ -34,6 +35,25 @@ type artifactCall struct {
 }
 
 func (f *fake) AddRepo(string, string) (api.Work, error) { return f.w, nil }
+
+func (f *fake) SetStage(id, stage string) (api.TaskStages, error) {
+	f.stage = api.TaskStage{Stage: stage}
+	return api.TaskStages{Stages: map[string]api.TaskStage{id: f.stage}}, nil
+}
+
+func (f *fake) SetNeeds(id string, req api.SetNeeds) (api.TaskStages, error) {
+	f.stage.Needs, f.stage.Reason = req.Kind, req.Reason
+	return api.TaskStages{Stages: map[string]api.TaskStage{id: f.stage}}, nil
+}
+
+func (f *fake) SetHandoff(id string, req api.SetHandoff) (api.TaskStages, error) {
+	f.stage.Decisions, f.stage.Test = req.Decisions, req.Test
+	return api.TaskStages{Stages: map[string]api.TaskStage{id: f.stage}}, nil
+}
+
+func (f *fake) SetSetup(req api.SetRepoSetup) (api.Setups, error) {
+	return api.Setups{Setups: []api.RepoSetup{{Repo: req.Repo, Check: req.Check, State: req.State, Note: req.Note}}}, nil
+}
 
 func (f *fake) AgentMove(string, api.AgentMove) (api.AgentMoved, error) {
 	return api.AgentMoved{}, nil
@@ -144,7 +164,7 @@ func TestTools(t *testing.T) {
 		names = append(names, tl.Name)
 	}
 	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || strings.Contains(got, "ticket_create") || strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") ||
-		!strings.Contains(got, "artifact_present") || !strings.Contains(got, "preview_control") || len(names) != 18 {
+		!strings.Contains(got, "artifact_present") || !strings.Contains(got, "preview_control") || !strings.Contains(got, "task_stage") || !strings.Contains(got, "task_needs_you") || !strings.Contains(got, "task_handoff") || !strings.Contains(got, "repo_setup") || !strings.Contains(got, "subtask_add") || !strings.Contains(got, "plan_change") || len(names) != 33 || !strings.Contains(got, "phase_checks") || !strings.Contains(got, "phase_tested") || !strings.Contains(got, "subtask_message") || !strings.Contains(got, "prs_propose") || !strings.Contains(got, "project_try") {
 		t.Fatalf("tools = %s", got)
 	}
 	// The link tools tell the agent to link what it touches without being asked.
@@ -170,6 +190,10 @@ func TestTools(t *testing.T) {
 	if v.Summary != "Fix login" || v.Tickets[0].Key != "B2B-1" || v.Repos[0].Worktree != "/state/work/w-1/tb" ||
 		v.Attachments[0].Path != "/state/work/w-1/attachments/1-shot.png" || v.WorkdirRepos[0].Name != "tb" {
 		t.Fatalf("work_get = %+v", v)
+	}
+	call(t, cs, "task_stage", map[string]any{"stage": "building"})
+	if out := call(t, cs, "task_needs_you", map[string]any{"kind": "setup", "reason": "Needs a phone"}); !strings.Contains(out, `"stage": "building"`) || !strings.Contains(out, `"needs": "setup"`) {
+		t.Fatalf("task_needs_you = %s", out)
 	}
 	if out := call(t, cs, "attachments_list", nil); !strings.Contains(out, "/state/work/w-1/attachments/1-shot.png") {
 		t.Fatalf("attachments_list = %s", out)
@@ -339,4 +363,48 @@ func TestAskTeammate(t *testing.T) {
 	if len(f.asked) != 1 || f.asked[0].Via != api.AskAgent || f.asked[0].Question != "Job queue or a new worker?" {
 		t.Fatalf("asked = %+v", f.asked)
 	}
+}
+
+func (f *fake) SetTrial(id string, req api.SetTrial) (api.Project, error) {
+	return api.Project{ID: id, Trial: &api.Trial{Apps: req.Apps}}, nil
+}
+
+func (f *fake) SetPhaseChecks(id string, req api.SetPhaseChecks) (api.Project, error) {
+	return api.Project{ID: id, Trial: &api.Trial{Checks: req.Checks}}, nil
+}
+
+func (f *fake) PhaseTested(id string, _ api.PhaseTested) (api.Project, error) {
+	return api.Project{ID: id}, nil
+}
+
+func (f *fake) RetireSubtasks(id string, _ api.RetireSubtasks) (api.Project, error) {
+	return api.Project{ID: id}, nil
+}
+
+func (f *fake) SetPlan(id string, req api.SetPlan) (api.Project, error) {
+	return api.Project{ID: id, Plan: req.Plan}, nil
+}
+
+func (f *fake) AddSubtask(id string, req api.AddSubtask) (api.Project, error) {
+	return api.Project{ID: id, Subtasks: []api.Subtask{{Key: req.Key, Title: req.Title}}}, nil
+}
+
+func (f *fake) MessageSubtask(string, api.MessageSubtask) (api.Project, error) {
+	return api.Project{}, nil
+}
+
+func (f *fake) ProposePRs(id string, _ api.ProposePRs) (api.Project, error) {
+	return api.Project{ID: id}, nil
+}
+
+func (f *fake) ChangePlan(id string, _ api.ChangePlan) (api.Project, error) {
+	return api.Project{ID: id}, nil
+}
+
+func (f *fake) ProjectOf(string) (api.Project, error) {
+	return api.Project{}, nil
+}
+
+func (f *fake) FindTasks([]string, string) ([]api.FoundTask, error) {
+	return nil, nil
 }

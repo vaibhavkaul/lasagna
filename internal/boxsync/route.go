@@ -8,6 +8,7 @@ package boxsync
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -92,6 +93,7 @@ var MacOnly = map[string]bool{
 	"xcrun": true, "xcodebuild": true, "pod": true, "simctl": true, "docker": true,
 	"ssh": true, "scp": true, "rsync": true, "curl": true, "wget": true, "lasagna": true,
 	"claude": true, "codex": true, "agy": true, "brigade": true, "acli": true, "say": true,
+	"snyk": true,
 }
 
 // dockerProgs need the Mac's Docker, unless the box has its own: then
@@ -101,6 +103,12 @@ var dockerProgs = map[string]bool{"docker": true, "docker-compose": true}
 // LocalEnv, set on a command (`LASAGNA_LOCAL=1 npm test`), keeps it on
 // this Mac.
 const LocalEnv = "LASAGNA_LOCAL"
+
+// macTask matches a script that builds an iOS app or installs its pods.
+var macTask = regexp.MustCompile(`(?i)(?:^|\s)(?:run[-:]ios|ios|pod-?install)(?:\s|$)`)
+
+// lightModules are `python -m` modules that are no work at all.
+var lightModules = map[string]bool{"json.tool": true, "http.server": true, "base64": true, "calendar": true, "zipfile": true, "tarfile": true, "webbrowser": true}
 
 // Decision is where a command runs, and why when that's worth saying.
 type Decision struct {
@@ -156,7 +164,7 @@ func RouteWith(command, cwd string, worktrees []string, r Rules) Decision {
 	if strings.HasPrefix(line, LocalEnv+"=") {
 		return Decision{}
 	}
-	if !inside(cwd, worktrees) {
+	if !Inside(cwd, worktrees) {
 		return Decision{}
 	}
 	if inner, ok := unwrap(line); ok {
@@ -176,6 +184,10 @@ func RouteWith(command, cwd string, worktrees []string, r Rules) Decision {
 		if docker && dockerProgs[prog] {
 			heavy = true
 			continue
+		}
+		if len(words) > 1 && macTask.MatchString(strings.Join(words[1:], " ")) {
+			// Builds or installs for an iOS app: Xcode's side of it is here.
+			return Decision{}
 		}
 		if MacOnly[prog] {
 			if heavy || anyHeavy(line, r) {
@@ -227,6 +239,9 @@ func isHeavy(prog string, args []string, r Rules) bool {
 	if subs == nil {
 		return true
 	}
+	if len(args) > 1 && args[0] == "-m" && lightModules[args[1]] {
+		return false
+	}
 	first := ""
 	for _, a := range args {
 		if !strings.HasPrefix(a, "-") || a == "-m" {
@@ -240,6 +255,43 @@ func isHeavy(prog string, args []string, r Rules) bool {
 		}
 	}
 	return false
+}
+
+// runners start a tool they fetch or find, given after these subcommands
+// (none: right after the program).
+var runners = map[string][]string{
+	"npx": nil, "bunx": nil, "npm": {"exec", "x"}, "pnpm": {"exec", "dlx"}, "yarn": {"exec", "dlx"},
+	"bun": {"x"}, "mise": {"exec", "x"},
+}
+
+// macTool sees through a runner to a tool that needs this Mac, such as
+// `npx -y snyk@latest code test`: it returns that tool's own words, or ws.
+func macTool(ws []string) []string {
+	subs, ok := runners[filepath.Base(ws[0])]
+	rest := ws[1:]
+	if !ok || subs != nil && (len(rest) == 0 || !slices.Contains(subs, rest[0])) {
+		return ws
+	}
+	if subs != nil {
+		rest = rest[1:]
+	}
+	if i := slices.Index(rest, "--"); i >= 0 {
+		rest = rest[i+1:]
+	}
+	for len(rest) > 0 && strings.HasPrefix(rest[0], "-") {
+		if (rest[0] == "-p" || rest[0] == "--package") && len(rest) > 1 {
+			rest = rest[1:]
+		}
+		rest = rest[1:]
+	}
+	if len(rest) == 0 {
+		return ws
+	}
+	tool, _, _ := strings.Cut(rest[0], "@")
+	if inner := macTool(append([]string{tool}, rest[1:]...)); tool != "" && MacOnly[filepath.Base(inner[0])] {
+		return inner
+	}
+	return ws
 }
 
 // fields splits a simple command into words, dropping leading VAR=value
@@ -257,11 +309,14 @@ func fields(part string) []string {
 	if len(ws) > 0 && (ws[0] == "time" || ws[0] == "env" || ws[0] == "nice") {
 		ws = ws[1:]
 	}
-	return ws
+	if len(ws) == 0 {
+		return nil
+	}
+	return macTool(ws)
 }
 
-// inside reports whether dir is in one of the worktrees.
-func inside(dir string, worktrees []string) bool {
+// Inside reports whether dir is in one of the worktrees.
+func Inside(dir string, worktrees []string) bool {
 	dir = filepath.Clean(dir)
 	for _, w := range worktrees {
 		w = filepath.Clean(w)
@@ -285,9 +340,9 @@ func outside(word, cwd string, worktrees []string) bool {
 		if w == "/dev/null" || strings.HasPrefix(w, "/dev/") {
 			return false
 		}
-		return !inside(w, worktrees)
+		return !Inside(w, worktrees)
 	case strings.HasPrefix(w, "../"):
-		return !inside(filepath.Join(cwd, w), worktrees)
+		return !Inside(filepath.Join(cwd, w), worktrees)
 	}
 	return false
 }

@@ -195,8 +195,8 @@ final class DaemonClient: @unchecked Sendable {
         try await callNoResult("POST", "/machines/cloud/\(box.provider)/\(box.id)/resize", ResizeRequest(vcpu: vcpu, memoryGib: memoryGib))
     }
     func boxCommands() async throws -> BoxCommands { try await get("/build-box/commands") }
-    func setBoxCommands(off: [String], extra: [String]) async throws -> BoxCommands {
-        try await call("POST", "/build-box/commands", SetBoxCommands(off: off, extra: extra))
+    func setBoxCommands(off: [String], extra: [String], everyTask: Bool? = nil) async throws -> BoxCommands {
+        try await call("POST", "/build-box/commands", SetBoxCommands(off: off, extra: extra, everyTask: everyTask))
     }
     func updateNode(_ idOrName: String) async throws -> Node {
         try await call("POST", "/nodes/" + Self.escape(idOrName) + "/update", [String: String]())
@@ -232,6 +232,10 @@ final class DaemonClient: @unchecked Sendable {
     }
     func setSummary(_ id: String, _ summary: String) async throws -> Work {
         try await call("PATCH", work(id), ["summary": summary])
+    }
+
+    func setAgentName(_ id: String, _ name: String) async throws -> Work {
+        try await call("PUT", work(id) + "/agent-name", ["name": name])
     }
 
     func addLink(_ id: String, url: String, title: String) async throws -> Work {
@@ -503,6 +507,57 @@ final class DaemonClient: @unchecked Sendable {
     /// or last.
     func placeWork(_ id: String, area: String, before: String?) async throws -> Areas {
         try await call("PUT", work(id) + "/area", ["area": area, "before": before ?? ""])
+    }
+
+    /// The workshop board: every task's stage, and moving or stopping one.
+    func stages() async throws -> TaskStages { try await get("/stages") }
+    func setStage(_ id: String, _ stage: BoardStage) async throws -> TaskStages {
+        try await call("PUT", work(id) + "/stage", SetStageRequest(stage: stage.rawValue))
+    }
+    func setNeeds(_ id: String, _ kind: NeedsKind?, reason: String, note: String = "") async throws -> TaskStages {
+        try await call("PUT", work(id) + "/needs", SetNeedsRequest(kind: kind?.rawValue ?? "", reason: reason, note: note))
+    }
+
+    /// The Setup tab: what agents can check on their own, per repo.
+    func setups() async throws -> Setups { try await get("/setups") }
+    func setSetup(_ s: SetRepoSetupRequest) async throws -> Setups { try await call("PUT", "/setups", s) }
+    func costs() async throws -> Costs { try await get("/costs") }
+
+    /// Intake: sending a task to the workshop, and taking it back.
+    func intakes() async throws -> Intakes { try await get("/intakes") }
+    func projects() async throws -> Projects { try await get("/projects") }
+    /// Approves a project's plan as it was at `rev`.
+    func startProposed(_ id: String, rev: Int64) async throws -> Project {
+        try await call("POST", work(id) + "/proposed/start", ["rev": rev])
+    }
+    /// Puts safety or speed first in a project's plan.
+    func setPriority(_ id: String, _ priority: String) async throws -> Project {
+        struct Body: Encodable { var priority: String; var byUser = true }
+        return try await call("PATCH", work(id) + "/plan", Body(priority: priority))
+    }
+    /// Picks the machine a project's PRs are built on, by name.
+    func setProjectMachine(_ id: String, _ machine: String) async throws -> Project {
+        try await call("PUT", work(id) + "/machine", ["machine": machine])
+    }
+    /// Takes PRs off a project's plan, or puts them back.
+    func retire(_ id: String, _ keys: [String], undo: Bool) async throws -> Project {
+        struct Body: Encodable { var keys: [String]; var undo: Bool }
+        return try await call("POST", work(id) + "/subtasks/retire", Body(keys: keys, undo: undo))
+    }
+    /// How a check in the running app went.
+    func checkTrial(_ id: String, _ key: String, result: String, note: String) async throws -> Project {
+        try await call("PUT", work(id) + "/trial/checks/" + (key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? key), ["result": result, "note": note])
+    }
+    func boxBudget() async throws -> BoxBudget { try await get("/box-budget") }
+    func setBoxBudget(_ perDay: Double) async throws -> BoxBudget {
+        try await call("PUT", "/box-budget", ["per_day": perDay])
+    }
+    func boxLog(_ id: String) async throws -> BoxLog { try await get(work(id) + "/box/log") }
+    func sendToIntake(_ id: String, note: String, reviewPlan: Bool) async throws -> Intakes {
+        try await call("POST", work(id) + "/intake", SendToIntakeRequest(note: note.isEmpty ? nil : note, reviewPlan: reviewPlan ? true : nil))
+    }
+    func takeBack(_ id: String) async throws -> Intakes {
+        try await JSON.decoder.decode(Intakes.self, from: send(request("DELETE", work(id) + "/intake")))
     }
 
     /// Sets a work's priority; nil clears it.

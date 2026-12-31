@@ -54,6 +54,31 @@ type Config struct {
 	Use Use `yaml:"use,omitempty"`
 	// Voice is the speech-to-text setup: Settings > Voice.
 	Voice Voice `yaml:"voice,omitempty"`
+	// Workshop is how the workshop spends on build boxes for subtasks.
+	Workshop Workshop `yaml:"workshop,omitempty"`
+}
+
+// Workshop is the workshop's build-box spending. BoxBudgetPerDay caps what
+// boxes Lasagna makes for subtasks may cost in a day, in USD (0 means the
+// default, a negative value means none are made); BoxProvider is the cloud
+// provider to make them on ("" picks daytona when its key is set).
+type Workshop struct {
+	BoxBudgetPerDay float64 `yaml:"box_budget_per_day,omitempty"`
+	BoxProvider     string  `yaml:"box_provider,omitempty"`
+}
+
+// DefaultBoxBudgetPerDay is the daily cap on subtask boxes when unset.
+const DefaultBoxBudgetPerDay = 25.0
+
+// BoxBudget is the daily cap on subtask boxes, in USD; 0 makes none.
+func (w Workshop) BoxBudget() float64 {
+	switch {
+	case w.BoxBudgetPerDay < 0:
+		return 0
+	case w.BoxBudgetPerDay == 0:
+		return DefaultBoxBudgetPerDay
+	}
+	return w.BoxBudgetPerDay
 }
 
 // Voice is the Voice setting. Model is the chosen Whisper model; Engine is
@@ -101,6 +126,13 @@ type Appearance struct {
 type BuildBox struct {
 	Off   []string `yaml:"off,omitempty"`
 	Heavy []string `yaml:"heavy,omitempty"`
+	// EveryTask gives every task a build box of its own, and keeps heavy
+	// commands off this Mac.
+	EveryTask bool `yaml:"every_task,omitempty"`
+	// Image names an image of your own at the provider that new boxes start
+	// from (Daytona), with your repos' tools and downloads already in it:
+	// setting a box up then only adds what's missing.
+	Image string `yaml:"image,omitempty"`
 }
 
 // Helpers is the helpers setting: Enabled unset means on wherever brigade

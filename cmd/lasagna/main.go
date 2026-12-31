@@ -85,6 +85,8 @@ for scripts and agents (the UI does all of this for you):
   lasagna work add-repo <repo> [--work ID] add a worktree of a work dir repo to the work
   lasagna work link-ticket <KEY> [--work ID]
   lasagna work attach <image>... [--work ID]
+  lasagna work try <file.json> [--work ID]  what a project has running to try
+  lasagna work retire <key>... [--by KEY] [--why TEXT]  take subtasks off a project's plan (unretire puts them back)
                                            add screenshots to a work; its agent is told once idle
                                            (work new takes --attach <image>, more than once, and
                                            --plan to start the agent in plan mode, and --pair LOGIN
@@ -263,6 +265,7 @@ func runDaemon(args []string) error {
 	go srv.Watch(context.Background())
 	// Messages for agents that were still on their way when the daemon
 	// stopped, and approvals still waiting for the user.
+	srv.NameAgents()
 	srv.ResumeDeliveries()
 	srv.ResumeApprovals()
 	// Voice: stop a whisper-server the last daemon left running, and load
@@ -272,6 +275,7 @@ func runDaemon(args []string) error {
 	go srv.WatchBrigade(context.Background())
 	go srv.Poll(context.Background())
 	go srv.KeepTeammates(context.Background())
+	go srv.ClearRemoved()
 	// The web UI for other devices, when it was on before this start.
 	go srv.RestoreWeb(context.Background())
 	// The main this machine joined, if any.

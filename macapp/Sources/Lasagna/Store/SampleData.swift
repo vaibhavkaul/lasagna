@@ -380,7 +380,7 @@ enum SampleData {
         return NewRuleDraft(workflow: w, parts: [
             WorkflowPart(text: "before a PR opens on api", role: "trigger", mapped: true, as: "Before a PR is opened"),
             WorkflowPart(text: "get Dana and Priya's take", role: "action", mapped: true, as: "Get a review profile's take"),
-        ], notes: ["Before-PR rules run for works on this Mac."])
+        ], notes: ["Before-PR rules run for tasks on this Mac."])
     }()
 
     static let workflows: [Workflow] = {

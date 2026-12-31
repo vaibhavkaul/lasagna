@@ -198,7 +198,7 @@ const mv = { id: 'ap-3', work: 'w-d4f0', kind: 'work_move', summary: 'Move this 
 eq(approvalVerb(pr) + approvalPlace(pr), 'open a draft PR in billing-service', 'PR approval');
 eq(approvalVerb(tk) + approvalPlace(tk), 'create a ticket in Jira WEB', 'ticket approval');
 eq(approvalTitle({ ...tk, title: '' }), 'Create WEB ticket: Fix login', 'title falls back to the summary');
-eq(approvalVerb(mv) + approvalPlace(mv), 'move this work to mini', 'move approval');
+eq(approvalVerb(mv) + approvalPlace(mv), 'move this task to mini', 'move approval');
 eq(pendingApprovals([{ id: 'w-d4f0', approvals: [pr] }, { id: 'w-77aa', offline: true, approvals: [tk] }]).map((x) => [x.workId, x.offline]),
   [['w-77aa', true], ['w-d4f0', false]], 'oldest first');
 

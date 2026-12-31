@@ -19,14 +19,10 @@ extension AppStore {
         if let a = try? await client.areas() { applyAreas(a) }
     }
 
-    /// Makes an area, moving a work in when given. New work starts there
-    /// next.
+    /// Makes an area, moving a work in when given.
     func newArea(name: String, color: String, work: String?) {
         run {
-            let before = Set(self.areas.list.map(\.id))
-            let a = try await self.client.newArea(NewAreaRequest(name: name, color: color, work: work))
-            self.applyAreas(a)
-            if let made = a.list.first(where: { !before.contains($0.id) }) { self.newWorkArea = made.id }
+            self.applyAreas(try await self.client.newArea(NewAreaRequest(name: name, color: color, work: work)))
         }
     }
 
@@ -109,13 +105,35 @@ extension AppStore {
 
     /// The sidebar's groups below the pinned works: Unsorted first, then
     /// the areas, each with its works' ids in order.
+    /// The workshop's tasks are in their project's area, or only in the
+    /// workshop when they have none.
     var areaGroups: [AreaGroup] {
-        areas.groups(Array(sidebarIDs.dropFirst(pinnedIDs.count)))
+        let shop = Set(sidebarWorkshop(byPriority: false).flatMap { [$0.id] + $0.ids })
+        return workshopProjects.follow(areas).groups(belowPinned.filter { !shop.contains($0) })
     }
 
     /// The same works grouped by priority: Now, Next, Later, Backlog.
     var priorityGroups: [AreaGroup] {
-        areas.priorityGroups(Array(sidebarIDs.dropFirst(pinnedIDs.count)))
+        let shop = Set(sidebarWorkshop(byPriority: true).flatMap { [$0.id] + $0.ids })
+        return areas.priorityGroups(belowPinned.filter { !shop.contains($0) })
+    }
+
+    private var belowPinned: [String] { sidebarIDs.dropFirst(pinnedIDs.count).filter { !isRetired($0) } }
+
+    /// What the sidebar leaves to the workshop: each project or task it
+    /// has, with its subtasks. By area, one you put in an area stays there.
+    func sidebarWorkshop(byPriority: Bool) -> [AreaGroup] {
+        let known = Set(areas.list.map(\.id))
+        let placed = workshopProjects.follow(areas)
+        let ids = belowPinned.filter {
+            stages.of($0) != nil && (byPriority || !known.contains(placed.area(of: $0)))
+        }
+        let here = Set(ids)
+        return ids.compactMap { id in
+            if let p = workshopProjects.parent(of: id)?.project, here.contains(p.id) { return nil }
+            let subs = (workshopProjects.of(id)?.subtasks ?? []).compactMap { $0.isLinked ? nil : $0.workId }
+            return AreaGroup(id: id, ids: subs.filter(here.contains))
+        }
     }
 }
 

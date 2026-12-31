@@ -478,7 +478,7 @@ func (s *Server) serveMain(ctx context.Context, method string, body json.RawMess
 		st.Name = name
 		return st, nil
 	case "works.list":
-		works, err := s.Works()
+		works, err := s.worksForMain()
 		if works == nil {
 			works = []api.Work{}
 		}

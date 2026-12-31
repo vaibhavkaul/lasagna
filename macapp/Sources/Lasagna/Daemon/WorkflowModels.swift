@@ -445,7 +445,7 @@ extension WorkflowCatalog {
             CatalogItem(id: "ticket_linked", label: "Ticket linked", group: "Ticket"),
         ],
         scopes: [
-            CatalogItem(id: "any", label: "any work"),
+            CatalogItem(id: "any", label: "any task"),
             CatalogItem(id: "repo", label: "a repo", value: "repo"),
             CatalogItem(id: "ticket_prefix", label: "tickets starting with", value: "prefix"),
             CatalogItem(id: "machine", label: "a machine", value: "machine"),
@@ -457,9 +457,9 @@ extension WorkflowCatalog {
             CatalogItem(id: "request_reviewer", label: "Request a reviewer", group: "GitHub and tickets", value: "reviewer"),
             CatalogItem(id: "move_ticket", label: "Move the ticket", group: "GitHub and tickets", value: "status"),
             CatalogItem(id: "notify", label: "Notify me", group: "Lasagna", value: "text"),
-            CatalogItem(id: "pin", label: "Pin the work", group: "Lasagna"),
-            CatalogItem(id: "unpin", label: "Unpin the work", group: "Lasagna"),
-            CatalogItem(id: "complete", label: "Mark the work complete", group: "Lasagna"),
+            CatalogItem(id: "pin", label: "Pin the task", group: "Lasagna"),
+            CatalogItem(id: "unpin", label: "Unpin the task", group: "Lasagna"),
+            CatalogItem(id: "complete", label: "Mark the task complete", group: "Lasagna"),
             CatalogItem(id: "build_box", label: "Switch build box", group: "Lasagna", value: "box"),
         ],
         helpers: [], repos: [], machines: [], boxes: ["This Mac"])
@@ -481,8 +481,8 @@ enum RuleText {
         switch s.kind {
         case WorkflowScopeKind.repo: return v.isEmpty ? "a repo…" : v
         case WorkflowScopeKind.ticketPrefix: return v.isEmpty ? "tickets…" : "tickets " + v + (v.hasSuffix("-") ? "…" : "-…")
-        case WorkflowScopeKind.machine: return v.isEmpty ? "a machine…" : "works on " + v
-        default: return "any work"
+        case WorkflowScopeKind.machine: return v.isEmpty ? "a machine…" : "tasks on " + v
+        default: return "any task"
         }
     }
 

@@ -225,7 +225,7 @@ struct ArtifactViewer: View {
                     .help("Version actions")
                 }
             }
-            Text("Up to 10 versions per artifact · 100 MiB per work")
+            Text("Up to 10 versions per artifact · 100 MiB per task")
                 .font(Theme.meta)
                 .foregroundStyle(Palette.muted)
         }

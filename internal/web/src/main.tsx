@@ -13,7 +13,7 @@ import { Machines, Settings, Welcome, onVoiceEvent } from './settings';
 import { WorkflowsSheet, WorkflowCard } from './workflows';
 import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, takeBlocker, Avatar, possessive, profileOf, profilesOf } from './teammates';
 import * as Look from './theme';
-import { AreaList, areaMenuItems, newWorkArea, noteOpened, openAreaEditor, setAreas } from './areas';
+import { AreaList, areaMenuItems, openAreaEditor, setAreas } from './areas';
 import * as Use from './use';
 import { workFromHash, workFromLocation, workHash, keepDestination, settingsFromLocation } from './route';
 import { ApprovalBar, ApprovalCard, ApproveBadge, MovingCard } from './approvals';
@@ -572,7 +572,7 @@ function Sidebar({ page, works, sel, live, activity, nodes, machines, completed,
       onPick={() => onPick(w.id)} onMenu={(x: number, y: number) => onMenu(w, x, y)} />
   );
   return (
-    <nav class="side" aria-label="Works">
+    <nav class="side" aria-label="Tasks">
       <div class="brand">
         <Mark /> Lasagna <span class={'conn' + (live ? ' on' : '')} title={live ? 'live' : 'reconnecting'} />
         <span class="grow" />
@@ -585,10 +585,10 @@ function Sidebar({ page, works, sel, live, activity, nodes, machines, completed,
         <button class="icon" onClick={() => openAreaEditor({})} title="New area" aria-label="New area">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2" y="6" width="12" height="8" rx="2" /><path d="M4 3.5h8M8 8v4M6 10h4" /></svg>
         </button>
-        <button class="btn primary new-btn" onClick={onNew} title="New work"><span>＋ New</span><span class="long">＋ New work</span></button>
+        <button class="btn primary new-btn" onClick={onNew} title="New task"><span>＋ New</span><span class="long">＋ New task</span></button>
       </div>
       <div class="rows">
-        {works.length === 0 && (live ? <div class="empty"><b>No works yet</b>Start one with ＋ New.</div>
+        {works.length === 0 && (live ? <div class="empty"><b>No tasks yet</b>Start one with ＋ New.</div>
           : <div class="empty"><span class="spin" /></div>)}
         {works.length > 0 && shown.length === 0 && <div class="empty"><b>No matches</b>Nothing matches “{q}”.</div>}
         {q.trim() ? shown.map((w: Work) => row(w)) : (
@@ -2223,7 +2223,7 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: (fresh?: boolean) => vo
             {w.status === 'queued' && <Fragment><p>Queued. Its agent starts when you start it.</p><button class="btn primary" onClick={() => api(wpath(w.id) + '/start', { method: 'POST' }).catch(fail)}>Start</button></Fragment>}
             {w.status === 'ended' && <Fragment>
               <p>The agent has ended.</p>
-              {!isClaude(w) && <span class="small">{w.agent_session_id ? 'Resume the saved conversation or start fresh in this work.' : 'This work has no saved conversation ID. You can start a new conversation here.'}</span>}
+              {!isClaude(w) && <span class="small">{w.agent_session_id ? 'Resume the saved conversation or start fresh in this task.' : 'This task has no saved conversation ID. You can start a new conversation here.'}</span>}
               <button class="btn primary" onClick={() => onResume()}>{isClaude(w) || w.agent_session_id ? 'Resume' : 'Start fresh…'}</button>
               {!isClaude(w) && w.agent_session_id && <button class="btn quiet" onClick={() => onResume(true)}>Start fresh…</button>}
             </Fragment>}
@@ -2331,7 +2331,7 @@ function BuildsChip({ w, machines, act, host }: any) {
   const on = !!w.build_box;
   return (
     <span class="builds" ref={ref} style="position:relative">
-      <button class={'pill-builds' + (on ? ' on' : '')} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} aria-label={`Builds: ${on ? boxTitle(w.build_box) : host}`} title="Where this work's builds and tests run">
+      <button class={'pill-builds' + (on ? ' on' : '')} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} aria-label={`Builds: ${on ? boxTitle(w.build_box) : host}`} title="Where this task's builds and tests run">
         <span aria-hidden="true">{on ? '▤' : '▭'}</span><span class="builds-label">Builds: {on ? boxTitle(w.build_box) : host}</span>
         {ports.length > 0 && <span class="muted builds-label">· {ports.length} port{ports.length === 1 ? '' : 's'}</span>}
       </button>
@@ -2391,8 +2391,8 @@ function Header({ w, machines, boxAct, host, shipping, term, setTerm, details, s
   const ship = canShip(w);
   return (
     <header class="head">
-      <button class="icon back phone" onClick={onBack} aria-label="Back to works">‹</button>
-      <button class="icon back menu-btn" onClick={onMenu} aria-label="Show works">☰</button>
+      <button class="icon back phone" onClick={onBack} aria-label="Back to tasks">‹</button>
+      <button class="icon back menu-btn" onClick={onMenu} aria-label="Show tasks">☰</button>
       {sideHidden && <button class="icon side-show" onClick={onShowSide} title="Show sidebar" aria-label="Show sidebar">◧</button>}
       <div class="crumb">
         {first && <Fragment><Badge name={first} /><span class="repo">{repoLine(w)}</span><span class="faint slash-sep">/</span></Fragment>}
@@ -2405,7 +2405,7 @@ function Header({ w, machines, boxAct, host, shipping, term, setTerm, details, s
         <span class="pill-agent">{agentName(w.agent)}</span>
         {w.node && <span class="pill-node" title={w.node}>▣ {w.node}</span>}
         {planMode && <span class="pill-plan" title="The agent plans before it writes code">Plan mode</span>}
-        {isClaude(w) && w.workflows > 0 && <span class="faint small wf-count" title="Workflows that watch this work">{w.workflows} workflow{w.workflows === 1 ? '' : 's'}</span>}
+        {isClaude(w) && w.workflows > 0 && <span class="faint small wf-count" title="Workflows that watch this task">{w.workflows} workflow{w.workflows === 1 ? '' : 's'}</span>}
       </div>
       {isClaude(w) && <TakeMenu w={w} tms={tms} />}
       {isClaude(w) && !w.node && (w.build_box || buildBoxes(machines).length > 0) && <BuildsChip w={w} machines={machines} act={boxAct} host={host} />}
@@ -2565,7 +2565,7 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }
                 <span class={c} style="width:12px">{g}</span>
                 <a href={safeHref(p.url)} target="_blank" rel="noopener" style="font-weight:500;color:var(--text)">#{p.number}</a>
                 <span class="t grow" style="color:var(--text2)">{p.title}</span>
-                {!ro && <button class="icon rm" style="width:20px;height:20px" title={`Remove #${p.number} from this work (the PR itself stays)`} aria-label={'Remove #' + p.number + ' from this work'}
+                {!ro && <button class="icon rm" style="width:20px;height:20px" title={`Remove #${p.number} from this task (the PR itself stays)`} aria-label={'Remove #' + p.number + ' from this task'}
                   onClick={() => api(wpath(id) + '/linked-prs?url=' + enc(p.url), { method: 'DELETE' }).catch(fail)}>×</button>}</div>
             ); })}
           </div>
@@ -2626,7 +2626,7 @@ function RightPanel({ w, pairing, onPair, loadPair, tms, onClose, ...rest }: any
   const choose = (t: 'details' | 'pair') => { setTab(t); if (t === 'pair') ls.set('rightTab.' + w.id, t); else ls.del('rightTab.' + w.id); };
   const shown = paired ? tab : 'details';
   return (
-    <aside class={'details' + (paired ? ' paired' : '')} aria-label="Work details">
+    <aside class={'details' + (paired ? ' paired' : '')} aria-label="Task details">
       <div class="details-top">
         {paired ? <PairTabs w={w} tab={shown} setTab={choose} unread={shown === 'pair' ? 0 : unreadFor(w.id, pairing)} onPair={onPair} tms={tms} />
           : <span class="grow details-title">Details</span>}
@@ -2660,7 +2660,7 @@ function DiffSheet({ w, onClose }: any) {
         <button class="btn" onClick={onClose}>Done</button>
       </div>
       {!d ? <div class="empty"><span class="spin" />Reading the changes…</div> : files === 0 ? (
-        <div class="empty"><b>No changes</b>{repos.find((r: any) => r.error)?.error || 'This work hasn\'t changed any files yet.'}</div>
+        <div class="empty"><b>No changes</b>{repos.find((r: any) => r.error)?.error || 'This task hasn\'t changed any files yet.'}</div>
       ) : (
         <div class="diff-body">
           <div class="diff-files">
@@ -2746,7 +2746,7 @@ function ShipSheet({ w, onClose, onShipping }: any) {
       <label class="lbl" for="sh-body">Description (optional)</label>
       <textarea id="sh-body" class="field" rows={4} value={body} onInput={(e: any) => setBody(e.target.value)} />
       <label class="row" style="font-size:14px"><input type="checkbox" checked={draft} onChange={(e: any) => setDraft(e.target.checked)} /> Open as a draft</label>
-      <p class="small muted" style="margin:0">Lasagna asks for your OK on the work's approval card before it commits, pushes or opens anything. The card lists the files it will commit.</p>
+      <p class="small muted" style="margin:0">Lasagna asks for your OK on the task's approval card before it commits, pushes or opens anything. The card lists the files it will commit.</p>
       <div class="acts">
         <button class="btn" onClick={onClose}>Cancel</button>
         <button class="btn primary" disabled={!repo || !title.trim() || (unc > 0 && !commit.trim()) || !d} onClick={go}>Continue</button>
@@ -2827,7 +2827,6 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
           plan_mode: claude && planMode || undefined,
           pair: claude && !node && pair ? pair : undefined,
           build_box: m ? boxRef(m) : undefined,
-          area: newWorkArea(),
         } });
         made.current = w.id;
       }
@@ -2844,9 +2843,9 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
   const online = nodes.filter((n: any) => n.connected);
   const chooseNode = (name: string) => { if (name !== node) { setNode(name); setAgent(''); } };
   return (
-    <Sheet title="New work" onClose={onClose}>
+    <Sheet title="New task" onClose={onClose}>
       <form onSubmit={make} style="display:flex;flex-direction:column;gap:12px">
-        <h2><Mark /> New work</h2>
+        <h2><Mark /> New task</h2>
         <label for="nw-sum" class="sr">What do you need?</label>
         <textarea id="nw-sum" class={'field' + (over ? ' over' : '')} rows={5} value={summary} autoFocus enterkeyhint="go"
           placeholder="What do you need? Describe it, or leave it empty and just start."
@@ -2860,7 +2859,7 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
             <button type="button" class="icon" style="width:18px;height:18px" aria-label={'Remove ' + f.name} onClick={() => setFiles(files.filter((_, j) => j !== i))}>×</button></span>)}
           {keys.map((k) => <span key={k} class="tag" style="margin:0">▭ {k}</span>)}
         </div>}
-        {use.kinds?.length > 0 && <div class="chips" role="group" aria-label="Kind of work">
+        {use.kinds?.length > 0 && <div class="chips" role="group" aria-label="Kind of task">
           {use.kinds.map((k) => <button type="button" key={k.label} class={summary.startsWith(k.prompt) ? 'on' : ''}
             onClick={() => { setSummary(Use.startWith(k, summary, use.kinds)); document.getElementById('nw-sum')?.focus(); }}>{k.label}</button>)}
         </div>}
@@ -2893,7 +2892,7 @@ function NewWork({ nodes, machines, host, tms, onClose, onMade }: any) {
               <span class="lbl">Save in</span>
               {node ? <span class="small muted">On {node}, in its own Lasagna folder.</span> : <Fragment>
                 <span class="mono small">{use.folder}</span>
-                <span class="small muted">Each work gets a folder here, named for it, the first time it saves something. Change it in Settings › Workspace.</span>
+                <span class="small muted">Each task gets a folder here, named for it, the first time it saves something. Change it in Settings › Workspace.</span>
               </Fragment>}
             </div>
             {!everyday && claude && !node && boxes.length > 0 && <div style="display:flex;flex-direction:column;gap:6px">
@@ -2980,8 +2979,8 @@ function Complete({ w, onClose }: any) {
     catch (e: any) { if (e.status === 409 && e.json?.unsaved) setUnsaved(e.json.unsaved); else throw e; }
   });
   return (
-    <Sheet title="Complete this work?" onClose={onClose}>
-      <h2>Complete this work?</h2>
+    <Sheet title="Complete this task?" onClose={onClose}>
+      <h2>Complete this task?</h2>
       <div style="color:var(--text2)">{w.summary}</div>
       {(w.repos || []).length > 0 && (
         <div class="surface" style="padding:12px;display:flex;flex-direction:column;gap:8px;font-size:13px;background:var(--canvas)">
@@ -2989,10 +2988,10 @@ function Complete({ w, onClose }: any) {
           {(w.repos || []).map((r: any) => <div class="line" key={r.name}><Badge name={r.name} /><span>{r.name} worktree</span>{r.branch && <span class="mono muted t">{r.branch}</span>}</div>)}
         </div>
       )}
-      {files && files.length === 0 && <div style="color:var(--text2);font-size:13px">Nothing was saved by this work, so nothing is removed.</div>}
+      {files && files.length === 0 && <div style="color:var(--text2);font-size:13px">Nothing was saved by this task, so nothing is removed.</div>}
       {files && files.length > 0 && (
         <div class="surface" style="padding:12px;display:flex;flex-direction:column;gap:6px;font-size:13px;background:var(--canvas)">
-          <span class="small muted">Files from this work</span>
+          <span class="small muted">Files from this task</span>
           <span class="small muted">{w.output ? <>Kept in <span class="mono">{w.output}</span></> : <>Kept in a new folder in <span class="mono">{use.folder}</span></>}</span>
           {files.slice(0, 12).map((f: any) => (
             <label class="line" key={f.name} style="cursor:pointer">
@@ -3134,12 +3133,12 @@ function CompletedDetail({ w }: { w: Work }) {
         safeHref(url) ? <a key={i} href={safeHref(url)} target="_blank" rel="noopener">{label} ↗</a> : <span key={i}>{label}</span>
       )}</div>}
       <h3>Saved conversation</h3>
-      {remote ? <div class="muted">This conversation is stored on the machine that ran the work.</div>
+      {remote ? <div class="muted">This conversation is stored on the machine that ran the task.</div>
         : terminalOnly ? <div class="muted">Antigravity runs in Terminal only. There’s no saved conversation to display.</div>
         : busy ? <div role="status"><span class="spin" /> Loading messages…</div>
         : failed ? <div role="alert">Couldn’t load messages. <button class="btn" onClick={() => setRequest(n => n + 1)}>Retry</button></div>
         : cursor ? <button class="btn" onClick={() => setRequest(n => n + 1)}>Load older messages</button>
-        : !items.length && <div class="muted">No saved conversation for this work.</div>}
+        : !items.length && <div class="muted">No saved conversation for this task.</div>}
       {items.map(it => {
         // Live action cards would offer controls for work that's finished.
         const record = it.workflow ? [it.workflow.rule_name, it.workflow.why, ...(it.workflow.plan || []), ...(it.workflow.did || []), it.workflow.error]
@@ -3168,7 +3167,7 @@ function History({ onClose }: any) {
     api('/works?status=completed').then((works: Work[] | null) => {
       if (!closed) setList([...(works || [])].sort((a, b) => (b.completed || 0) - (a.completed || 0)));
     }).catch(() => {
-      if (!closed) setError('Could not load completed work.');
+      if (!closed) setError('Could not load completed tasks.');
     });
     return () => { closed = true; };
   }, [attempt]);
@@ -3190,7 +3189,7 @@ function History({ onClose }: any) {
   }, [selected]);
   if (selected) {
     const back = () => select(null);
-    return <WorkspacePage title="Work details" backLabel="Back to Completed" onClose={back} key="detail">
+    return <WorkspacePage title="Task details" backLabel="Back to Completed" onClose={back} key="detail">
       <CompletedDetail w={selected} />
     </WorkspacePage>;
   }
@@ -3198,7 +3197,7 @@ function History({ onClose }: any) {
     <WorkspacePage title="Completed" onClose={onClose} key="list" cls="history-page"
       search={{ placeholder: 'Search completed', value: query, change: setQuery, submit: () => { if (shown.length) open(shown[0]); } }}>
       <div class="completed-history">
-        <div class="completed-filters" role="group" aria-label="Completed work filters">
+        <div class="completed-filters" role="group" aria-label="Completed task filters">
           {filters.map((choice) => (
             <button key={choice.id} type="button" class="btn quiet" aria-pressed={filter === choice.id} onClick={() => setFilter(choice.id)}>
               {choice.label}{list && <span class="completed-count">{choice.works.length}</span>}
@@ -3208,7 +3207,7 @@ function History({ onClose }: any) {
         <div class="completed-results">
           <div class="completed-heading">
             <h2>Completed</h2>
-            <div class="muted">Browse completed work, saved conversations, and links.</div>
+            <div class="muted">Browse completed tasks, saved conversations, and links.</div>
           </div>
           {error ? (
             <div class="empty" role="status">
@@ -3216,11 +3215,11 @@ function History({ onClose }: any) {
               <button type="button" class="btn" onClick={() => { setError(''); setAttempt((n) => n + 1); }}>Retry</button>
             </div>
           ) : !list ? (
-            <div class="empty" role="status"><span class="spin" />Loading completed work…</div>
+            <div class="empty" role="status"><span class="spin" />Loading completed tasks…</div>
           ) : list.length === 0 ? (
-            <div class="empty"><b>Nothing completed yet</b>Completed works show here with their tickets and PRs.</div>
+            <div class="empty"><b>Nothing completed yet</b>Completed tasks show here with their tickets and PRs.</div>
           ) : shown.length === 0 ? (
-            <div class="empty"><b>No matching work</b></div>
+            <div class="empty"><b>No matching tasks</b></div>
           ) : (
             <ul class="completed-list">
               {shown.map(w => {
@@ -3271,9 +3270,9 @@ function Switcher({ works, onPick, onClose }: { works: Work[]; onPick: (id: stri
   };
   return (
     <div class="backdrop switcher-bg" onClick={(e: any) => e.target === e.currentTarget && onClose()}>
-      <div class="switcher" role="dialog" aria-modal="true" aria-label="Go to a work">
-        <label class="sw-in"><span aria-hidden="true">⌕</span><span class="sr">Go to a work</span>
-          <input autoFocus value={q} placeholder="Go to a work: summary, ticket, repo or PR" role="combobox" aria-expanded="true"
+      <div class="switcher" role="dialog" aria-modal="true" aria-label="Go to a task">
+        <label class="sw-in"><span aria-hidden="true">⌕</span><span class="sr">Go to a task</span>
+          <input autoFocus value={q} placeholder="Go to a task: summary, ticket, repo or PR" role="combobox" aria-expanded="true"
             aria-controls="sw-list" aria-activedescendant={found[at] ? 'sw-' + at : undefined}
             onInput={(e: any) => setQ(e.target.value)}
             onKeyDown={(e: any) => {
@@ -3284,7 +3283,7 @@ function Switcher({ works, onPick, onClose }: { works: Work[]; onPick: (id: stri
               else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); }
             }} /></label>
         <div class="sw-list" id="sw-list" role="listbox" ref={list}>
-          {found.length === 0 && <div class="empty">{works.length ? <Fragment>Nothing matches “{q}”.</Fragment> : 'No works yet'}</div>}
+          {found.length === 0 && <div class="empty">{works.length ? <Fragment>Nothing matches “{q}”.</Fragment> : 'No tasks yet'}</div>}
           {found.map((x, n) => {
             const first = repoNames(x)[0];
             return (
@@ -3645,8 +3644,6 @@ function Main({ onLogout }: { onLogout: () => void }) {
     api(wpath(w.id) + '/diff').then(setDiff).catch(() => setDiff(null));
   }, [w?.id, w?.status]);
 
-  // New work starts in the area of the work last opened.
-  useEffect(() => { if (sel) noteOpened(sel); }, [sel]);
   const pick = (id: string) => {
     // A phone going from the list to a work leaves a history entry for the
     // list, so back returns to it.
@@ -3664,7 +3661,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
   const resume = (work: Work, fresh = false) => {
     if (!work || work.offline || work.status !== 'ended') return;
     const startFresh = !isClaude(work) && (fresh || !work.agent_session_id);
-    if (startFresh && !confirm('Start a fresh conversation in this work? Its files and tickets stay here.')) return;
+    if (startFresh && !confirm('Start a fresh conversation in this task? Its files and tickets stay here.')) return;
     return api(wpath(work.id) + '/resume' + (startFresh ? '?fresh=1' : ''), { method: 'POST' }).catch(fail);
   };
   const startWork = (x: Work) => api(wpath(x.id) + '/start', { method: 'POST' }).catch(fail);
@@ -3814,7 +3811,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
               onMore={(x: number, y: number) => workMenu(w, x, y)}
               tms={tms} sideHidden={sideHidden && isWide()} onShowSide={() => setSideHidden(false)} prompt={prompt} />
             {ro && !offlineQueue ? (
-              <div class="empty" style="flex:1;justify-content:center"><b>{w.node} is offline</b>Its works come back, live, when it reconnects.</div>
+              <div class="empty" style="flex:1;justify-content:center"><b>{w.node} is offline</b>Its tasks come back, live, when it reconnects.</div>
             ) : !ro && showTerminal(w, term) ? (
               <Fragment>
                 <AgentTerm key={w.id} w={w} onResume={(fresh) => resume(w, fresh)} />
@@ -3859,13 +3856,13 @@ function Main({ onLogout }: { onLogout: () => void }) {
           </Fragment>
         ) : (
           <Fragment>
-            <header class="head"><button class="icon back phone" onClick={back} aria-label="Back to works">‹</button>
-              <button class="icon back menu-btn" onClick={() => setDrawer(true)} aria-label="Show works">☰</button>
+            <header class="head"><button class="icon back phone" onClick={back} aria-label="Back to tasks">‹</button>
+              <button class="icon back menu-btn" onClick={() => setDrawer(true)} aria-label="Show tasks">☰</button>
               {sideHidden && isWide() && <button class="icon side-show" onClick={() => setSideHidden(false)} title="Show sidebar" aria-label="Show sidebar">◧</button>}</header>
             <div class="empty" style="flex:1;justify-content:center">{sel && live && works.length > 0
-              ? <Fragment><b>That work isn't open</b>It may have been completed, or it's on a machine that isn't connected.</Fragment>
-              : <Fragment><b>No work open</b>Pick one on the left, or start one.</Fragment>}
-              <button class="btn primary" onClick={() => setSheet({ kind: 'new' })}>New work</button></div>
+              ? <Fragment><b>That task isn't open</b>It may have been completed, or it's on a machine that isn't connected.</Fragment>
+              : <Fragment><b>No task open</b>Pick one on the left, or start one.</Fragment>}
+              <button class="btn primary" onClick={() => setSheet({ kind: 'new' })}>New task</button></div>
           </Fragment>
         )}
       </main>

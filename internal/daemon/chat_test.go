@@ -306,6 +306,27 @@ func TestPromptClearedWhenTheScreenMovesOn(t *testing.T) {
 	}
 }
 
+// A dialog already up when the daemon started is known only from a client
+// that read it: that client is told when it's answered too.
+func TestPromptReadByAClientIsCleared(t *testing.T) {
+	c, _ := start(t)
+	fixture, err := filepath.Abs("../chat/testdata/screens/q-single-v3.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := c.Create(api.CreateWork{Summary: "asks", Command: "sh -c 'clear; cat " + fixture + "; sleep 3; clear; sleep 300'"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	events := listen(t, ctx, c)
+	waitFor(t, func() bool { p, _ := c.Prompt(w.ID); return p.Kind == api.PromptQuestion }, "the question")
+	nextEvent(t, ctx, events, "the question cleared", func(ev api.Event) bool {
+		return ev.Type == "prompt" && ev.ID == w.ID && ev.Prompt == nil
+	})
+}
+
 // The user's message shows soon after it goes in: on UserPromptSubmit the
 // transcript is read at once and again shortly after, so a line Claude
 // writes just after the hook arrives well before chatLate or chatPoll.

@@ -10,8 +10,8 @@ enum NoteKind: String, CaseIterable, Identifiable {
         switch self {
         case .prompt: return "Permission and question prompts"
         case .approval: return "Lasagna approvals (tickets and PRs)"
-        case .done: return "A work is done"
-        case .error: return "A work's agent ended or failed"
+        case .done: return "A task is done"
+        case .error: return "A task's agent ended or failed"
         case .node: return "A machine went offline or logged out"
         case .workflow: return "A workflow tells you something"
         }
@@ -59,7 +59,7 @@ struct NoteDiff: Equatable {
         for (id, p) in new.prompts where old.prompts[id]?.seen != p.seen {
             guard id != front, let w = new.works.first(where: { $0.id == id }) else { continue }
             var n = Note(id: promptID(id), kind: .prompt, category: NoteCategory.open,
-                         title: w.summary, body: "", workID: id)
+                         title: w.titleLine, body: "", workID: id)
             if p.kind == PromptKind.permission {
                 n.category = NoteCategory.permission
                 n.body = "Asks permission: \(p.tool.nonEmpty ?? "a tool")" +
@@ -84,7 +84,7 @@ struct NoteDiff: Equatable {
         for (w, a) in newApprovals where !oldApprovals.contains(a.id) && w.id != front {
             d.post.append(Note(id: approvalID(a.id), kind: .approval, category: NoteCategory.approval,
                                title: ApprovalText.headline(a), body: ApprovalText.title(a), workID: w.id,
-                               subtitle: w.summary, info: ["approval": a.id]))
+                               subtitle: w.titleLine, info: ["approval": a.id]))
         }
         let still = Set(newApprovals.map(\.1.id))
         for id in oldApprovals where !still.contains(id) {
@@ -97,14 +97,14 @@ struct NoteDiff: Equatable {
             let wasBusy = o.status == Status.working || o.status == Status.starting || o.status == Status.needsInput
             if wasBusy && w.status == Status.idle && w.id != front {
                 d.post.append(Note(id: "done-" + w.id, kind: .done, category: NoteCategory.open,
-                                   title: w.summary, body: "Done", workID: w.id))
+                                   title: w.titleLine, body: "Done", workID: w.id))
             }
             if o.status != Status.ended && w.status == Status.ended && !w.isOffline {
                 d.post.append(Note(id: "error-" + w.id, kind: .error, category: NoteCategory.open,
-                                   title: w.summary, body: "The agent ended", workID: w.id))
+                                   title: w.titleLine, body: "The agent ended", workID: w.id))
             } else if (o.error ?? "").isEmpty, let e = w.error, !e.isEmpty {
                 d.post.append(Note(id: "error-" + w.id, kind: .error, category: NoteCategory.open,
-                                   title: w.summary, body: e, workID: w.id))
+                                   title: w.titleLine, body: e, workID: w.id))
             }
         }
 

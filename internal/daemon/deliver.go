@@ -67,11 +67,13 @@ var (
 	deliverRead    = time.Second
 	deliverPoll    = 250 * time.Millisecond
 	deliverRecheck = 2 * time.Second
+	deliverHeld    = 2 * time.Minute
 	deliverBackoff = []time.Duration{5 * time.Second, 15 * time.Second}
 )
 
-// deliverTries is how many times a delivery is typed in (or tried) before
-// it fails.
+// deliverTries is how many times a delivery is typed in before it fails.
+// One that can't be typed in yet, because the agent isn't at its prompt,
+// waits instead; after deliverHeld its sender is told.
 const deliverTries = 3
 
 // The person's message to a work whose machine woke for it: its agent has
@@ -81,18 +83,24 @@ const deliverTries = 3
 var (
 	messagePrompt = 2 * time.Minute
 	messageWait   = 150 * time.Second
+	projectWait   = 5 * time.Second
 )
 
 // sendAsDelivery sends the person's message as a delivery and answers once
 // it is delivered (204) or failed (409, with why), or 202 if it is still
-// on its way after messageWait.
-func (s *Server) sendAsDelivery(w http.ResponseWriter, id, text string) {
-	d, err := s.deliver(id, text, api.DeliveryMessage)
+// on its way after messageWait. A project's agent only waits projectWait:
+// its message stays on its way until the task's agent can take it.
+func (s *Server) sendAsDelivery(w http.ResponseWriter, id, text, source string) {
+	wait := projectWait
+	if source != api.DeliveryProject && source != api.DeliveryUnblocked {
+		source, wait = api.DeliveryMessage, messageWait
+	}
+	d, err := s.deliver(id, text, source)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	deadline := time.Now().Add(messageWait)
+	deadline := time.Now().Add(wait)
 	for time.Now().Before(deadline) {
 		cur, err := s.Store.Delivery(d.ID)
 		if err == nil {
@@ -180,9 +188,18 @@ func (s *Server) heardHook(h api.Hook) {
 		return
 	}
 	st := s.dls()
-	st.mu.Lock()
-	st.hooks[h.Work] = hookMark{event: h.Event, at: time.Now()}
-	st.mu.Unlock()
+	// Claude saying it still sits at its prompt leaves the Stop before it
+	// standing.
+	idle := false
+	if h.Event == "Notification" {
+		status, _ := StatusOf(h)
+		idle = status == ""
+	}
+	if !idle {
+		st.mu.Lock()
+		st.hooks[h.Work] = hookMark{event: h.Event, at: time.Now()}
+		st.mu.Unlock()
+	}
 	s.kickSender(h.Work, false)
 	if h.Event == "Stop" {
 		s.pairAutoKick(h.Work)
@@ -223,6 +240,8 @@ func (s *Server) sendOne(d api.Delivery, kick chan struct{}) bool {
 	if d.Source == api.DeliveryMessage {
 		until = time.Now().Add(messagePrompt)
 	}
+	var since time.Time // when it was first held back
+	told := false
 	for {
 		w, why, err := s.waitTurn(d.Work, kick, until)
 		if err != nil {
@@ -230,7 +249,7 @@ func (s *Server) sendOne(d api.Delivery, kick chan struct{}) bool {
 		}
 		if why != "" {
 			d.State, d.Error = api.DeliveryFailed, why
-			return s.saveDelivery(d)
+			return s.failed(d)
 		}
 		d.Attempts++
 		d.Updated = time.Now().Unix()
@@ -238,6 +257,24 @@ func (s *Server) sendOne(d api.Delivery, kick chan struct{}) bool {
 			return false
 		}
 		err = s.tryDelivery(w, d)
+		if held := (*notReady)(nil); errors.As(err, &held) && d.Source != api.DeliveryMessage {
+			if since.IsZero() {
+				since = time.Now()
+			}
+			d.Attempts--
+			d.Error = err.Error()
+			if !s.saveDelivery(d) {
+				return false
+			}
+			if held.state == chat.ScreenDialog {
+				s.stuck(w)
+			} else if !told && held.state != chat.ScreenBusy && time.Since(since) > deliverHeld {
+				told = true
+				s.tellSender(d, "is waiting: "+d.Error)
+			}
+			time.Sleep(deliverRecheck)
+			continue
+		}
 		d.Updated = time.Now().Unix()
 		if err == nil {
 			d.State, d.Error, d.Delivered = api.DeliveryDelivered, "", d.Updated
@@ -246,12 +283,59 @@ func (s *Server) sendOne(d api.Delivery, kick chan struct{}) bool {
 		d.Error = err.Error()
 		if d.Attempts >= deliverTries {
 			d.State = api.DeliveryFailed
-			return s.saveDelivery(d)
+			return s.failed(d)
 		}
 		if !s.saveDelivery(d) {
 			return false
 		}
 		time.Sleep(deliverBackoff[min(d.Attempts-1, len(deliverBackoff)-1)])
+	}
+}
+
+// notReady is a delivery that wasn't typed in: the agent wasn't at its
+// prompt. state is where its screen was.
+type notReady struct{ state string }
+
+func (e *notReady) Error() string { return notAtPrompt(e.state) }
+
+// failed keeps a failed delivery, and tells who sent it.
+func (s *Server) failed(d api.Delivery) bool {
+	if w, err := s.Store.Get(d.Work); err == nil && w.StatusDetail == api.StuckDetail {
+		_ = s.setStatus(d.Work, api.StatusIdle, "")
+	}
+	ok := s.saveDelivery(d)
+	s.tellSender(d, "didn't reach it: "+d.Error+". Send it again once that's sorted out, or tell the user")
+	return ok
+}
+
+// tellSender tells a project's agent how its message to a subtask goes, so
+// it doesn't count on it.
+func (s *Server) tellSender(d api.Delivery, how string) {
+	if d.Source != api.DeliveryProject {
+		return
+	}
+	if p, key, ok := s.projectOf(d.Work); ok {
+		start := []rune(strings.TrimPrefix(d.Text, fromLead(p)))
+		s.tell(p.ID, fmt.Sprintf("Your message to %s (\"%s…\") %s.", stepName(p, key), string(start[:min(len(start), 80)]), how), api.DeliveryUnblocked)
+	}
+}
+
+// stuck marks a work whose agent sits at a pop-up while a message waits
+// for it, and tells its project's agent once.
+func (s *Server) stuck(w api.Work) {
+	if w.StatusDetail == api.StuckDetail || s.setStatus(w.ID, api.StatusNeedsInput, api.StuckDetail) != nil {
+		return
+	}
+	s.tellStuck(w.ID)
+}
+
+func (s *Server) tellStuck(id string) {
+	if p, key, ok := s.projectOf(id); ok {
+		who := "The agent of " + key
+		if memberOf(p, key).Name != "" {
+			who = stepName(p, key)
+		}
+		s.tell(p.ID, fmt.Sprintf("%s is stuck on a pop-up in its terminal, so messages to it wait until the user closes it. Tell the user.", who), api.DeliveryUnblocked)
 	}
 }
 
@@ -271,7 +355,7 @@ func (s *Server) waitTurn(id string, kick chan struct{}, until time.Time) (api.W
 	for {
 		w, err := s.Store.Get(id)
 		if errors.Is(err, store.ErrNotFound) {
-			return w, "the work is gone", nil
+			return w, "the task is gone", nil
 		}
 		if err != nil {
 			return w, "", err
@@ -319,12 +403,18 @@ func (s *Server) turnOpen(w api.Work) (open bool, left time.Duration) {
 	if left := deliverSettle - time.Since(m.at); left > 0 {
 		return false, left
 	}
-	return m.event == "Stop" || w.Status == api.StatusIdle || w.Status == api.StatusRunning, 0
+	return m.event == "Stop" || m.event == "StopFailure" || w.StatusDetail == api.StuckDetail || w.Status == api.StatusIdle || w.Status == api.StatusRunning, 0
 }
 
 // tryDelivery types a delivery in once the screen shows the empty prompt,
 // and waits for its turn in the transcript.
 func (s *Server) tryDelivery(w api.Work, d api.Delivery) error {
+	text, told := d.Text, func() {}
+	if d.Source != api.DeliveryMessage && !strings.HasPrefix(d.Text, "/") {
+		var news string
+		news, told = s.teamNews(w.ID)
+		text += news
+	}
 	plain := w.Status == api.StatusRunning // not Claude Code: no prompt to see, no transcript to read
 	deadline := time.Now().Add(deliverPrompt)
 	for {
@@ -333,24 +423,29 @@ func (s *Server) tryDelivery(w api.Work, d api.Delivery) error {
 			break
 		}
 		if time.Now().After(deadline) {
-			return badRequest(notAtPrompt(state))
+			return &notReady{state}
 		}
 		time.Sleep(deliverPoll)
 	}
 	if plain {
-		return s.sendText(w, d.Text)
+		err := s.sendText(w, text)
+		if err == nil {
+			told()
+		}
+		return err
 	}
 	// Read what the transcript has now, so only a turn after this counts.
 	s.chatNews(w.ID)
 	watch := s.watchTurn(w.ID, d.Text)
 	defer s.unwatchTurn(w.ID, watch)
-	if err := s.sendText(w, d.Text); err != nil {
+	if err := s.sendText(w, text); err != nil {
 		return fmt.Errorf("it couldn't be typed in: %v", err)
 	}
 	deadline = time.Now().Add(deliverConfirm)
 	for {
 		select {
 		case <-watch.seen:
+			told()
 			return nil
 		case <-time.After(deliverRead):
 		}
@@ -358,6 +453,7 @@ func (s *Server) tryDelivery(w api.Work, d api.Delivery) error {
 		if time.Now().After(deadline) {
 			select {
 			case <-watch.seen:
+				told()
 				return nil
 			default:
 			}
@@ -381,11 +477,16 @@ func notAtPrompt(state string) string {
 
 // promptState reads where a work's agent pane is (chat.ScreenPrompt and
 // the others).
+//
+// An optional offer in the way is turned down: a message waits for it.
 func (s *Server) promptState(w api.Work) string {
 	if s.Screen != nil {
 		lines, err := s.Screen(w)
 		if err != nil {
 			return chat.ScreenNone
+		}
+		if chat.ShowsOffer(lines) && s.Dismiss != nil {
+			s.Dismiss(w)
 		}
 		return chat.PromptState(lines)
 	}
@@ -396,6 +497,13 @@ func (s *Server) promptState(w api.Work) string {
 	f, err := s.capture(pane)
 	if err != nil {
 		return chat.ScreenNone
+	}
+	if chat.ShowsOffer(f.Text) {
+		s.leaveMode(pane)
+		_, _ = s.Tmux.Run("send-keys", "-t", pane, "Escape")
+		// Time to close: a second Esc would mean something at the prompt.
+		time.Sleep(time.Second)
+		return chat.ScreenDialog
 	}
 	return chat.PromptState(f.Text)
 }

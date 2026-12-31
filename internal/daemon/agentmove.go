@@ -90,7 +90,7 @@ func (s *Server) AgentMove(id string, req api.AgentMove) (api.AgentMoved, error)
 	// Claude Code's own permissions decided whether the agent may call
 	// this; the move's card in the chat records it.
 	reason := strings.TrimSpace(req.Reason)
-	a := api.Approval{Work: id, Kind: api.ApprovalMove, Summary: "Move this work to " + to, Machine: to, Title: reason,
+	a := api.Approval{Work: id, Kind: api.ApprovalMove, Summary: "Move this task to " + to, Machine: to, Title: reason,
 		Created: time.Now().Unix(), State: api.ApprovalApproved}
 	if reason != "" {
 		a.Summary += ": " + reason
@@ -344,7 +344,7 @@ func (s *Server) moveAfterTurn(m *agentMove) {
 		}
 		ready, gone := s.turnOver(m.work)
 		if gone {
-			s.endMove(m, api.ApprovalFailed, fmt.Sprintf("didn't move to %s: the work was completed or removed first", m.machine))
+			s.endMove(m, api.ApprovalFailed, fmt.Sprintf("didn't move to %s: the task was completed or removed first", m.machine))
 			return
 		}
 		if ready {
@@ -365,7 +365,7 @@ func (s *Server) moveAfterTurn(m *agentMove) {
 	case err != nil && moved.ID == "":
 		msg := fmt.Sprintf("couldn't move it to %s: %v. It stays here", m.machine, err)
 		s.endMove(m, api.ApprovalFailed, msg)
-		s.notice(api.Notice{Work: m.work, Title: "Couldn't move the work to " + m.machine, Body: err.Error() + ". It stays where it was."})
+		s.notice(api.Notice{Work: m.work, Title: "Couldn't move the task to " + m.machine, Body: err.Error() + ". It stays where it was."})
 	case err != nil:
 		s.endMove(m, api.ApprovalApproved, fmt.Sprintf("moved it to %s as %s, but %v", m.machine, moved.ID, err))
 	default:
@@ -441,7 +441,7 @@ func (s *Server) CancelMove(id string) error {
 	m := ms.by[id]
 	if m == nil {
 		ms.mu.Unlock()
-		return badRequest("no move is waiting for this work")
+		return badRequest("no move is waiting for this task")
 	}
 	if m.started {
 		ms.mu.Unlock()
@@ -451,7 +451,7 @@ func (s *Server) CancelMove(id string) error {
 	close(m.cancel)
 	ms.mu.Unlock()
 	a := m.a
-	a.State, a.Outcome, a.Decided = api.ApprovalDeclined, fmt.Sprintf("cancelled the move to %s; the work stays here", m.machine), time.Now().Unix()
+	a.State, a.Outcome, a.Decided = api.ApprovalDeclined, fmt.Sprintf("cancelled the move to %s; the task stays here", m.machine), time.Now().Unix()
 	s.finished(a)
 	s.approvalsChanged(id)
 	return nil
@@ -482,6 +482,9 @@ func (s *Server) overlayRemote(w api.Work) api.Work {
 		}
 	}
 	w.MovingTo = s.movingTo(w.ID)
+	if names, err := s.Store.WorkNames(); err == nil && names[w.ID] != "" {
+		w.AgentName = names[w.ID]
+	}
 	return w
 }
 

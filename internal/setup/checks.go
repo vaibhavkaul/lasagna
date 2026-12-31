@@ -283,7 +283,7 @@ func hasMiseConfig(dir string) bool {
 // with its build box, is installed. Lasagna runs its own Mutagen daemon
 // (in ~/.lasagna/mutagen), apart from any the person uses themselves.
 func MutagenCheck() Check {
-	c := Check{Name: "mutagen", Detail: "Mutagen isn't installed, so works can't run their builds on a build box"}
+	c := Check{Name: "mutagen", Detail: "Mutagen isn't installed, so tasks can't run their builds on a build box"}
 	if _, err := LookPath("mutagen"); err == nil {
 		c.OK, c.Detail = true, ""
 		return c

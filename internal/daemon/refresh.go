@@ -139,6 +139,8 @@ func (s *Server) refresh() {
 		}
 	}
 
+	s.refreshPlanPRs(works)
+
 	for _, w := range works {
 		if p := s.startProblem(w.ID); p != "" {
 			problems[w.ID] = append([]string{p}, problems[w.ID]...)
@@ -153,6 +155,9 @@ func (s *Server) refresh() {
 			s.publish("updated", w)
 		}
 	}
+	// A new PR may be what a waiting subtask can stack on, and an agent that
+	// stopped since what a phase waited for.
+	go s.advanceProjects()
 	// The workflows see each work as the poll left it.
 	if now, err := s.Store.List(); err == nil {
 		s.evalWorkflows(now)

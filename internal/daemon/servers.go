@@ -59,7 +59,7 @@ func (s *Server) RemoveServer(id, key string) ([]api.WorkServer, error) {
 		return nil, err
 	}
 	if !ok {
-		return nil, badRequestf("this work has no server %q", key)
+		return nil, badRequestf("this task has no server %q", key)
 	}
 	return s.Servers(id)
 }
@@ -180,12 +180,19 @@ func answers(raw string) bool {
 	return true
 }
 
-// sessionPIDs are the processes of a work's tmux session: its panes'
+// trySession ends the name of the session a verifier runs its app in.
+const trySession = "-try"
+
+// sessionPIDs are the processes of a work's tmux session, and of the one
+// its app runs in: their panes'
 // and all their descendants.
 func (s *Server) sessionPIDs(session string) []int {
 	out, err := s.Tmux.Run("list-panes", "-s", "-t", "="+session, "-F", "#{pane_pid}")
 	if err != nil {
 		return nil
+	}
+	if app, err := s.Tmux.Run("list-panes", "-s", "-t", "="+session+trySession, "-F", "#{pane_pid}"); err == nil {
+		out += "\n" + app
 	}
 	seen := map[int]bool{}
 	var pids []int

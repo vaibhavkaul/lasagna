@@ -665,7 +665,7 @@ var (
 	errNoPlanRound = errors.New("those takes aren't with a plan waiting for you any more")
 	errNoConcerns  = errors.New("check at least one concern")
 	errNoFeedback  = errors.New("say what to change, or check a concern")
-	errRemotePlan  = errors.New("teammates' takes on a plan run for works on this machine")
+	errRemotePlan  = errors.New("teammates' takes on a plan run for tasks on this machine")
 )
 
 // picked is the round's checked concerns, "login/id", in the takes' order.

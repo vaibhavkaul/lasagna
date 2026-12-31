@@ -152,6 +152,9 @@ func Repo(checkout string) (string, error) {
 	return m[1], nil
 }
 
+// approvalCheck matches checks like "Requires 2 approvals".
+var approvalCheck = regexp.MustCompile(`(?i)\brequires? \d+ approv`)
+
 // prJSON is what gh says about a pull request.
 type prJSON struct {
 	Number         int    `json:"number"`
@@ -160,6 +163,7 @@ type prJSON struct {
 	IsDraft        bool   `json:"isDraft"`
 	BaseRefName    string `json:"baseRefName"`
 	HeadRefName    string `json:"headRefName"`
+	HeadRefOid     string `json:"headRefOid"`
 	URL            string `json:"url"`
 	ReviewDecision string `json:"reviewDecision"`
 	Checks         []struct {
@@ -168,20 +172,35 @@ type prJSON struct {
 		State      string `json:"state"`
 		Name       string `json:"name"`
 		Context    string `json:"context"`
+		Workflow   string `json:"workflowName"`
+		Started    string `json:"startedAt"`
+		Details    string `json:"detailsUrl"`
 	} `json:"statusCheckRollup"`
 	// Only counted: a workflow fires when there are more than last time.
 	Comments []json.RawMessage `json:"comments"`
 	Reviews  []json.RawMessage `json:"reviews"`
+	// MERGEABLE, CONFLICTING, or UNKNOWN while GitHub works it out.
+	Mergeable string `json:"mergeable"`
 }
 
-const prFields = "number,title,state,isDraft,url,reviewDecision,statusCheckRollup,comments,reviews,baseRefName,headRefName"
+const prFields = "number,title,state,isDraft,url,reviewDecision,statusCheckRollup,comments,reviews,baseRefName,headRefName,headRefOid,mergeable"
 
 // pr turns gh's answer into a PR, its checks summed up as passing,
-// failing or pending.
+// failing or pending. Only a check's latest run counts, and one that waits
+// for people to approve is Review's to say.
 func (it prJSON) pr() api.PR {
 	ci := ""
 	var failing []string
+	latest := map[string]string{}
 	for _, c := range it.Checks {
+		if k := c.Workflow + "/" + c.Name + c.Context; runOrder(c.Details, c.Started) > latest[k] {
+			latest[k] = runOrder(c.Details, c.Started)
+		}
+	}
+	for _, c := range it.Checks {
+		if runOrder(c.Details, c.Started) < latest[c.Workflow+"/"+c.Name+c.Context] || approvalCheck.MatchString(c.Name+c.Context) {
+			continue
+		}
 		result := strings.ToUpper(c.Conclusion + c.State)
 		switch {
 		case strings.Contains(result, "FAIL") || strings.Contains(result, "ERROR") || result == "CANCELLED" || result == "TIMED_OUT":
@@ -197,7 +216,19 @@ func (it prJSON) pr() api.PR {
 	}
 	return api.PR{Number: it.Number, Title: it.Title, State: it.State, Draft: it.IsDraft,
 		URL: it.URL, CI: ci, Review: it.ReviewDecision, Comments: len(it.Comments) + len(it.Reviews), Failing: failing,
-		Base: it.BaseRefName, Head: it.HeadRefName}
+		Base: it.BaseRefName, Head: it.HeadRefName, Commit: it.HeadRefOid, Conflict: it.Mergeable == "CONFLICTING" && it.State == "OPEN"}
+}
+
+var actionsRun = regexp.MustCompile(`/actions/runs/(\d+)`)
+
+// runOrder sorts a check's runs. A GitHub Actions run is as new as its
+// number: one run again keeps it, and judges the PR as it was back then.
+func runOrder(details, started string) string {
+	n := ""
+	if m := actionsRun.FindStringSubmatch(details); m != nil {
+		n = m[1]
+	}
+	return fmt.Sprintf("%020s %s", n, started)
 }
 
 // PRs lists the pull requests from branch in repo (owner/name).

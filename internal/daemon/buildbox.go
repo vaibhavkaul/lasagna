@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/boxlog"
 	"github.com/vaibhavkaul/lasagna/internal/boxsync"
 	"github.com/vaibhavkaul/lasagna/internal/cloud"
 	"github.com/vaibhavkaul/lasagna/internal/hostkeys"
@@ -101,6 +102,8 @@ type boxState struct {
 	// finished cycles at its last look, to see files changing.
 	keeping bool
 	cycles  map[string]int
+	// used is when a command or an agent was last seen at work on it.
+	used time.Time
 }
 
 type wakeOp struct {
@@ -148,10 +151,29 @@ func (s *Server) SetBuildBox(id string, b *api.BuildBox) (api.Work, error) {
 	if _, err := s.Store.Get(id); err != nil {
 		return api.Work{}, err
 	}
+	if b != nil && b.Provider == api.BuildOwn && b.ID == "" {
+		return s.setBuildBox(id, nil)
+	}
 	if err := s.checkBuildBox(b); err != nil {
 		return api.Work{}, err
 	}
-	return s.setBuildBox(id, b)
+	w, err := s.setBuildBox(id, b)
+	if err != nil || !s.ownBoxes(s.config()) {
+		return w, err
+	}
+	msg := "The user has this task's heavy commands run on another build box now. Run what you need again."
+	if b == nil || b.ID == "" {
+		msg = "The user has this task build on this Mac now. Run what you need again."
+		if err := s.Store.SetBuildsHere(id); err != nil {
+			return w, err
+		}
+		if w, err = s.Get(id); err != nil {
+			return w, err
+		}
+		s.publish("updated", w)
+	}
+	s.boxReady(id, msg)
+	return w, nil
 }
 
 // checkBuildBox makes sure a box a work is to build on exists, and fills
@@ -231,6 +253,9 @@ func (s *Server) PrepareBox(ctx context.Context, workID string, wait bool) (api.
 	if err != nil {
 		return api.BoxPrepare{}, err
 	}
+	if w.BuildBox == nil && s.keepsOffMac(w, s.config()) {
+		return api.BoxPrepare{}, errors.New("this task's build box is gone; run the command again and Lasagna makes another")
+	}
 	if w.BuildBox == nil {
 		return api.BoxPrepare{Local: true, Reason: "this work's builds run on this Mac"}, nil
 	}
@@ -238,7 +263,7 @@ func (s *Server) PrepareBox(ctx context.Context, workID string, wait bool) (api.
 	out := api.BoxPrepare{Box: b}
 	p := s.provider(b.Provider)
 	if p == nil {
-		return s.fallback(out, errors.New(b.Provider+" isn't set up"))
+		return s.fallback(w, out, errors.New(b.Provider+" isn't set up"))
 	}
 	err = s.wakeBox(ctx, p, b.ID, wait)
 	// The chat shows "Waking <box>…" while it starts, and stops once it runs.
@@ -253,9 +278,12 @@ func (s *Server) PrepareBox(ctx context.Context, workID string, wait bool) (api.
 		if errors.Is(err, cloud.ErrNotFound) {
 			// The box is gone: the work builds on this Mac from now on.
 			s.boxGone(b.ID)
+			if s.keepsOffMac(w, s.config()) {
+				return api.BoxPrepare{}, errors.New("this task's build box is gone; run the command again and Lasagna makes another")
+			}
 			return api.BoxPrepare{Local: true, Reason: cmp.Or(b.Name, b.ID) + " no longer exists, so this work builds on this Mac now"}, nil
 		}
-		return s.fallback(out, err)
+		return s.fallback(w, out, err)
 	}
 	out.SSHConfig = boxsync.ConfigPath(s.StateDir)
 	out.Alias = boxsync.Alias(b.ID)
@@ -314,8 +342,8 @@ func (s *Server) PrepareBox(ctx context.Context, workID string, wait bool) (api.
 
 // fallback answers a box that can't be readied: the work's fallback runs
 // the command here; otherwise it fails with why.
-func (s *Server) fallback(out api.BoxPrepare, err error) (api.BoxPrepare, error) {
-	if out.Box.Fallback == api.FallbackLocal {
+func (s *Server) fallback(w api.Work, out api.BoxPrepare, err error) (api.BoxPrepare, error) {
+	if out.Box.Fallback == api.FallbackLocal && !s.keepsOffMac(w, s.config()) {
 		out.Local, out.Reason = true, err.Error()
 		return out, nil
 	}
@@ -938,7 +966,9 @@ func waitDocker(p cloud.Provider, id string, limit time.Duration) string {
 // pick up changes, so a first big upload or active editing isn't cut off
 // by the provider's idle stop (which doesn't count ssh or sync traffic).
 // It looks every keepAliveEvery and resets the idle timer only when a
-// session is staging or scanning, or finished a cycle since the last look.
+// session is staging or scanning, or finished a cycle since the last look
+// while an agent works on the box. (Mutagen counts cycles that moved
+// nothing too, so on their own they'd keep a quiet box up for good.)
 // Once nothing changes, it stops resetting and the provider's own idle
 // timer stops the box after its auto-stop time. It ends when the box isn't
 // running or has no sessions left.
@@ -984,10 +1014,10 @@ func (s *Server) syncKeepTick(p cloud.Provider, id string) bool {
 		return false
 	}
 	st := s.box(id)
-	busy := false
+	busy, working := false, s.agentOn(id)
 	st.mu.Lock()
 	for _, h := range hs {
-		if syncMoving(h.Status) || h.Cycles != st.cycles[h.Name] {
+		if syncMoving(h.Status) || working && h.Cycles != st.cycles[h.Name] {
 			busy = true
 		}
 		st.cycles[h.Name] = h.Cycles
@@ -999,6 +1029,17 @@ func (s *Server) syncKeepTick(p cloud.Provider, id string) bool {
 		kcancel()
 	}
 	return true
+}
+
+// agentOn says the agent of a work building on a box is working.
+func (s *Server) agentOn(boxID string) bool {
+	ids, _ := s.Store.BuildBoxWorks(boxID)
+	for _, id := range ids {
+		if w, err := s.Store.Get(id); err == nil && w.Status == api.StatusWorking {
+			return true
+		}
+	}
+	return false
 }
 
 // syncMoving reports a Mutagen session status of a sync at work: scanning,
@@ -1020,4 +1061,36 @@ var makeRemoteParent = func(ctx context.Context, stateDir, alias, remote string)
 		return hostkeys.Explain(fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out))), string(out))
 	}
 	return nil
+}
+
+// BoxLog is GET /works/{id}/box/log: the task's latest box command and the
+// end of what it printed. A command whose CLI died without saying how it
+// ended counts as ended once nothing holds the box.
+func (s *Server) BoxLog(workID string) (api.BoxLog, error) {
+	w, err := s.Store.Get(workID)
+	if err != nil {
+		return api.BoxLog{}, err
+	}
+	last, err := boxlog.Read(workID, 16<<10)
+	if err != nil {
+		return api.BoxLog{}, err
+	}
+	out := api.BoxLog{Command: last.Command, Started: last.Started, Ended: last.Ended, Exit: last.Exit, Text: last.Text}
+	if last.Command != "" && last.Exit == nil && w.BuildBox != nil {
+		b := s.box(w.BuildBox.ID)
+		b.mu.Lock()
+		now := time.Now()
+		for _, until := range b.leases {
+			if until.After(now) {
+				out.Running = true
+			}
+		}
+		b.mu.Unlock()
+	}
+	return out, nil
+}
+
+func (s *Server) boxLogHandler(w http.ResponseWriter, r *http.Request) {
+	out, err := s.BoxLog(r.PathValue("id"))
+	reply(w, http.StatusOK, out, err)
 }

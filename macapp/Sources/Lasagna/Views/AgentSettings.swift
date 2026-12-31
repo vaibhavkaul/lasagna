@@ -25,9 +25,9 @@ struct AgentSettings: View {
                     LabeledContent("Default agent") { Text(checkStatus).foregroundStyle(.secondary) }
                 }
             } header: {
-                Text("New work on this Mac")
+                Text("New tasks on this Mac")
             } footer: {
-                Text("Choose another agent in New Work to override this default. Existing conversations keep their agent.")
+                Text("Choose another agent in New Task to override this default. Existing conversations keep their agent.")
             }
             Section {
                 if let list, !list.agents.isEmpty {
@@ -195,7 +195,7 @@ struct WorkAgentPicker: View {
                     Text("No supported agents found on \(draft.machineName). Install an agent there, then refresh the list.")
                         .font(Theme.meta).foregroundStyle(Palette.muted)
                 } else if draft.selectedAgent?.installed != true {
-                    Text("Choose an installed agent to start this work.")
+                    Text("Choose an installed agent to start this task.")
                         .font(Theme.meta).foregroundStyle(Palette.muted)
                 } else if let guidance = draft.selectedAgent?.guidance(on: draft.machineName) {
                     Text(guidance).font(Theme.meta).foregroundStyle(Palette.muted)

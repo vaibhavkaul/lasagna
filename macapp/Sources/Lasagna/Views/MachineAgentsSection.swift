@@ -147,7 +147,7 @@ struct MachineAgentsSection: View {
                 } else if case .signedIn = status, !isDefault {
                     actionButton(.makeDefault(agent), title: "Make default", pending: "Saving…")
                         .accessibilityLabel("Make \(agent.name) the default")
-                        .help("Use \(agent.name) for new work on this machine")
+                        .help("Use \(agent.name) for new tasks on this machine")
                 }
             }
             if let failure, failure.operation.agent == agent {

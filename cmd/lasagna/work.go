@@ -86,7 +86,7 @@ func runWork(args []string) error {
 		return err
 	}
 	sub, rest := args[0], args[1:]
-	pos, flags, err := workArgs(rest, "jira", "agent", "command", "work", "attach", "handoff-file", "parent", "node", "pair")
+	pos, flags, err := workArgs(rest, "jira", "agent", "command", "work", "attach", "handoff-file", "parent", "node", "pair", "by", "why")
 	if err != nil {
 		return err
 	}
@@ -130,6 +130,44 @@ func runWork(args []string) error {
 			return err
 		}
 		printWork(w)
+	case "try":
+		// For a project's agent whose session is older than project_try.
+		if len(pos) != 1 {
+			return errors.New(`usage: lasagna work try <file.json> [--work ID]
+the file: {"apps": [{"name", "url", "sign_in"}], "includes": ["PR key"], "left_out": "what isn't in it and why",
+  "checks": [{"key", "title", "how", "expect"}]}`)
+		}
+		id, err := workID(flags["work"])
+		if err != nil {
+			return err
+		}
+		b, err := os.ReadFile(pos[0])
+		if err != nil {
+			return err
+		}
+		var req api.SetTrial
+		if err := json.Unmarshal(b, &req); err != nil {
+			return fmt.Errorf("%s: %w", pos[0], err)
+		}
+		p, err := c.SetTrial(id, req)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("The Verify tab shows %d apps and %d checks\n", len(p.Trial.Apps), len(p.Trial.Checks))
+	case "retire", "unretire":
+		// For a project's agent whose session is older than subtasks_retire.
+		if len(pos) == 0 {
+			return errors.New("usage: lasagna work " + sub + " <subtask key>... [--by KEY] [--why TEXT] [--work ID]")
+		}
+		id, err := workID(flags["work"])
+		if err != nil {
+			return err
+		}
+		p, err := c.RetireSubtasks(id, api.RetireSubtasks{Keys: pos, By: flags["by"], Why: flags["why"], Undo: sub == "unretire"})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%d subtasks on the plan, %d retired\n", len(p.Subtasks), len(p.Retired))
 	case "attach":
 		id, err := workID(flags["work"])
 		if err != nil {

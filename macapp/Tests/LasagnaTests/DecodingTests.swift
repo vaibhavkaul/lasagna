@@ -99,7 +99,7 @@ final class DecodingTests: XCTestCase {
         for f in files {
             let p = try JSON.decoder.decode(Prompt.self, from: Data(contentsOf: f))
             let name = f.lastPathComponent
-            if name.hasPrefix("idle") || name.hasPrefix("working") {
+            if name.hasPrefix("idle") || name.hasPrefix("working") || name.hasPrefix("offer") {
                 XCTAssertTrue(p.isEmpty, name)
                 continue
             }
@@ -150,8 +150,8 @@ final class DecodingTests: XCTestCase {
         let w = try JSON.decoder.decode(Work.self, from: Data(line.utf8))
         let a = try XCTUnwrap(w.approvals?.first)
         XCTAssertEqual(w.movingTo, "box")
-        XCTAssertEqual(ApprovalText.headline(a) + ": " + ApprovalText.title(a), "mini:w-2 wants to move this work to box: keep it going")
-        XCTAssertEqual(ApprovalCard.head(a), "Move this work to box")
+        XCTAssertEqual(ApprovalText.headline(a) + ": " + ApprovalText.title(a), "mini:w-2 wants to move this task to box: keep it going")
+        XCTAssertEqual(ApprovalCard.head(a), "Move this task to box")
     }
 
     func testEncodesRequests() throws {
@@ -203,5 +203,13 @@ final class DecodingTests: XCTestCase {
         XCTAssertEqual(DaemonClient.escape("mini:w-1"), "mini:w-1")
         XCTAssertEqual(DaemonClient(config: c).request("GET", "/works/mini:w-1/chat").url?.absoluteString,
                        "http://127.0.0.1:7500/works/mini:w-1/chat")
+    }
+
+    func testBoxLog() throws {
+        let json = #"{"command":"./gradlew test","started":1767000000,"running":true,"text":"> Task :test\n3 tests completed"}"#
+        let log = try JSON.decoder.decode(BoxLog.self, from: Data(json.utf8))
+        XCTAssertEqual(log.command, "./gradlew test")
+        XCTAssertEqual(log.running, true)
+        XCTAssertNil(log.exit)
     }
 }

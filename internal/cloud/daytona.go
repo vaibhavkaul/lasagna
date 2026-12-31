@@ -241,8 +241,8 @@ func daytonaState(s string) string {
 }
 
 // Create makes a persistent sandbox (only a persistent one can be stopped
-// and started again) on the platform's default image, or on Lasagna's
-// Docker image when spec.Docker, sized as asked: the
+// and started again) on spec.Image, else on the platform's default image or,
+// when spec.Docker, on Lasagna's Docker image, sized as asked: the
 // V2 API counts CPU in cores, one core being two vCPUs, and memory and
 // disk in MiB. It stops itself after AutoStopMinutes idle. Create returns
 // once the sandbox is accepted; Get follows it from there.
@@ -284,7 +284,13 @@ func (d *Daytona) Create(ctx context.Context, spec Spec) (Machine, error) {
 		},
 		"wait_seconds": 0,
 	}
-	if spec.Docker {
+	own, err := d.findImage(ctx, spec.Image)
+	if err != nil {
+		return Machine{}, err
+	}
+	if own.Status == "ready" {
+		body["image"] = own.ID
+	} else if spec.Docker {
 		img, err := d.dockerImage(ctx)
 		if err != nil {
 			return Machine{}, fmt.Errorf("the Docker image: %w", err)
@@ -539,29 +545,40 @@ RUN apt-get update \
 // dockerImageWait bounds the wait for the Docker image's first build.
 var dockerImageWait = 10 * time.Minute
 
+type daytonaImage struct {
+	ID     string  `json:"id"`
+	Status string  `json:"status"`
+	Error  *string `json:"error"`
+}
+
+// findImage looks an image up by name; none, or only failed ones, is empty.
+func (d *Daytona) findImage(ctx context.Context, name string) (daytonaImage, error) {
+	if name == "" {
+		return daytonaImage{}, nil
+	}
+	var page struct {
+		Images []daytonaImage `json:"images"`
+	}
+	// GET /images is retired on Daytona V2 ("use GET /images/search").
+	q := url.Values{"name": {name}}
+	if err := d.do(ctx, http.MethodGet, d.base()+"/images/search?"+q.Encode(), nil, &page); err != nil {
+		return daytonaImage{}, err
+	}
+	for _, i := range page.Images {
+		if i.Status != "failed" {
+			return i, nil
+		}
+	}
+	return daytonaImage{}, nil
+}
+
 // dockerImage returns the id of Lasagna's Docker image, looking it up by
 // name (GET /images?name=) and registering it from its Dockerfile (POST
 // /images) when it isn't there, then waiting until it's built.
 func (d *Daytona) dockerImage(ctx context.Context) (string, error) {
-	type image struct {
-		ID     string  `json:"id"`
-		Status string  `json:"status"`
-		Error  *string `json:"error"`
-	}
-	var page struct {
-		Images []image `json:"images"`
-	}
-	// GET /images is retired on Daytona V2 ("use GET /images/search").
-	q := url.Values{"name": {DockerImageName}}
-	if err := d.do(ctx, http.MethodGet, d.base()+"/images/search?"+q.Encode(), nil, &page); err != nil {
+	img, err := d.findImage(ctx, DockerImageName)
+	if err != nil {
 		return "", err
-	}
-	var img image
-	for _, i := range page.Images {
-		if i.Status != "failed" {
-			img = i
-			break
-		}
 	}
 	if img.ID == "" {
 		body := map[string]any{"name": DockerImageName, "dockerfile": DockerImageDockerfile}
