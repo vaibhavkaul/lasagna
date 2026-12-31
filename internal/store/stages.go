@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 )
@@ -37,7 +38,7 @@ func (s *Store) SetStage(id, stage string, now int64) error {
 		ON CONFLICT (work_id) DO UPDATE SET
 			since = CASE WHEN work_stages.stage = excluded.stage THEN work_stages.since ELSE excluded.since END,
 			stage = excluded.stage, needs = '', reason = '', needs_since = 0,
-			setup_repo = '', setup_check = ''`, id, stage, now)
+			setup_repo = '', setup_check = '', then_ = '', options = ''`, id, stage, now)
 	return err
 }
 
@@ -53,9 +54,9 @@ func (s *Store) PutStage(id string, t api.TaskStage) error {
 		raw = string(b)
 	}
 	_, err := s.db.Exec(`INSERT OR REPLACE INTO work_stages
-		(work_id, stage, since, needs, reason, needs_since, decisions, test, setup_repo, setup_check)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, t.Stage, t.Since, t.Needs, t.Reason, t.NeedsSince, raw, t.Test, t.SetupRepo, t.SetupCheck)
+		(work_id, stage, since, needs, reason, needs_since, decisions, test, setup_repo, setup_check, then_, options)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, t.Stage, t.Since, t.Needs, t.Reason, t.NeedsSince, raw, t.Test, t.SetupRepo, t.SetupCheck, t.Then, strings.Join(t.Options, "\n"))
 	return err
 }
 
@@ -65,15 +66,15 @@ func (s *Store) PutStage(id string, t api.TaskStage) error {
 func (s *Store) SetNeeds(id string, req api.SetNeeds, now int64) (bool, error) {
 	kind, reason, repo, check := req.Kind, req.Reason, req.Repo, req.Check
 	if kind == "" {
-		reason, now = "", 0
+		reason, now, req.Then, req.Options = "", 0, "", nil
 	}
 	if kind != api.NeedsSetup {
 		repo, check = "", ""
 	}
 	res, err := s.db.Exec(`UPDATE work_stages SET needs = ?, reason = ?,
 		needs_since = CASE WHEN needs = ? AND ? != 0 THEN needs_since ELSE ? END,
-		setup_repo = ?, setup_check = ?
-		WHERE work_id = ?`, kind, reason, kind, now, now, repo, check, id)
+		setup_repo = ?, setup_check = ?, then_ = ?, options = ?
+		WHERE work_id = ?`, kind, reason, kind, now, now, repo, check, req.Then, strings.Join(req.Options, "\n"), id)
 	if err != nil {
 		return false, err
 	}
@@ -103,7 +104,7 @@ func (s *Store) SetHandoff(id string, decisions []api.TaskDecision, test string)
 // TaskStages is every task's stage.
 func (s *Store) TaskStages() (api.TaskStages, error) {
 	out := api.TaskStages{Stages: map[string]api.TaskStage{}}
-	rows, err := s.db.Query(`SELECT work_id, stage, since, needs, reason, needs_since, decisions, test, setup_repo, setup_check FROM work_stages`)
+	rows, err := s.db.Query(`SELECT work_id, stage, since, needs, reason, needs_since, decisions, test, setup_repo, setup_check, then_, options FROM work_stages`)
 	if err != nil {
 		return out, err
 	}
@@ -111,13 +112,16 @@ func (s *Store) TaskStages() (api.TaskStages, error) {
 	for rows.Next() {
 		var id string
 		var t api.TaskStage
-		var decisions string
-		if err := rows.Scan(&id, &t.Stage, &t.Since, &t.Needs, &t.Reason, &t.NeedsSince, &decisions, &t.Test, &t.SetupRepo, &t.SetupCheck); err != nil {
+		var decisions, options string
+		if err := rows.Scan(&id, &t.Stage, &t.Since, &t.Needs, &t.Reason, &t.NeedsSince, &decisions, &t.Test, &t.SetupRepo, &t.SetupCheck, &t.Then, &options); err != nil {
 			return out, err
 		}
 		if decisions != "" {
 			// A row this build can't read keeps its stage.
 			_ = json.Unmarshal([]byte(decisions), &t.Decisions)
+		}
+		if options != "" {
+			t.Options = strings.Split(options, "\n")
 		}
 		out.Stages[id] = t
 	}

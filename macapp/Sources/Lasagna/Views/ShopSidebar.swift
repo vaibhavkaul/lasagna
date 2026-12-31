@@ -123,7 +123,7 @@ private struct ShopRoomRow: View {
                         Text(pulse.lines.dropFirst().joined(separator: ", ")).font(.ui(size: 12.5)).foregroundStyle(Palette.text2)
                             .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     }
-                    if calls, let why = pulse.reason {
+                    if let why = calls ? pulse.reason : pulse.wrong {
                         Text(why.inlineMarkdown).font(.ui(size: 13)).foregroundStyle(Palette.text).lineLimit(3).multilineTextAlignment(.leading)
                     }
                     if let project, !subs.isEmpty {

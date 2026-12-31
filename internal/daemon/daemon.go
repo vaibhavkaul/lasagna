@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -67,6 +68,11 @@ type Server struct {
 	// phases whose verifier elsewhere is being asked, and what the user last
 	// answered of a task's Needs you.
 	settling, asking, answered sync.Map
+	// rests is why each quiet task's agent is quiet, finishedAt the commits a
+	// task was finished at, and spoke the works whose turn answers the user.
+	rests, finishedAt, spoke sync.Map
+	// hasMain is set once this machine reported its works to a main.
+	hasMain atomic.Bool
 	// nameMu keeps two agents from getting one name.
 	nameMu sync.Mutex
 	// phasesSent is where the phases were when clients last heard.
@@ -1391,7 +1397,14 @@ func StatusOf(h api.Hook) (status, detail string) {
 			last = finalReply(path)
 		}
 		if EndsWithQuestion(last) {
-			return api.StatusNeedsInput, "asked you something"
+			return api.StatusNeedsInput, api.AskedDetail + lastQuestion(last)
+		}
+		// It goes on by itself once what it started there is done.
+		if tasks, _ := h.Payload["background_tasks"].([]any); slices.ContainsFunc(tasks, func(t any) bool {
+			m, _ := t.(map[string]any)
+			return m["status"] == "running"
+		}) {
+			return status, api.BackgroundDetail
 		}
 		return status, ""
 	case "StopFailure":
@@ -1568,6 +1581,34 @@ func EndsWithQuestion(reply string) bool {
 	return false
 }
 
+// lastQuestion is what a reply that ends by asking something asks: its last
+// sentence with a question mark, else its last paragraph.
+func lastQuestion(reply string) string {
+	var q string
+	for _, l := range strings.Split(reply, "\n") {
+		end := strings.LastIndex(l, "?")
+		if end < 0 {
+			continue
+		}
+		from := 0
+		for _, stop := range []string{". ", "? ", "! ", ": "} {
+			if i := strings.LastIndex(l[:end], stop); i >= 0 {
+				from = max(from, i+len(stop))
+			}
+		}
+		q = l[from : end+1]
+	}
+	if q == "" {
+		paragraphs := strings.Split(strings.TrimSpace(reply), "\n\n")
+		q = strings.Join(strings.Fields(paragraphs[len(paragraphs)-1]), " ")
+	}
+	q = strings.TrimSpace(strings.Trim(strings.TrimSpace(q), "*_#>`- "))
+	if r := []rune(q); len(r) > 300 {
+		q = strings.TrimSpace(string(r[:299])) + "…"
+	}
+	return q
+}
+
 // looksLikeList reports whether a paragraph is a numbered or bulleted list.
 func looksLikeList(p string) bool {
 	first := strings.TrimSpace(strings.SplitN(p, "\n", 2)[0])
@@ -1592,6 +1633,11 @@ func (s *Server) Hook(h api.Hook) error {
 	s.pairHook(h)
 	if h.Event == "UserPromptSubmit" {
 		s.userSpoke(h)
+		if s.fromUser(h) {
+			s.spoke.Store(h.Work, true)
+		} else if _, noted := s.spoke.Load(h.Work); noted && !s.noted(h) {
+			s.spoke.Delete(h.Work)
+		}
 	}
 	if h.Event == "PostToolUse" {
 		s.captureLinks(h)
@@ -1602,6 +1648,13 @@ func (s *Server) Hook(h api.Hook) error {
 	status, detail := StatusOf(h)
 	if status == "" {
 		return nil
+	}
+	if h.Event == "Stop" && status == api.StatusIdle && detail == "" {
+		if _, ok := s.spoke.Load(h.Work); ok {
+			if _, staged := s.TaskStages().Stages[h.Work]; staged {
+				detail = api.RepliedDetail
+			}
+		}
 	}
 	// A plan a revise round holds shows no dialog; a dialog Claude Code
 	// doesn't name while the plan waits is that plan.

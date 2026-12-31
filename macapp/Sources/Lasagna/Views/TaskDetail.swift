@@ -99,7 +99,7 @@ struct TaskPage: View {
             if stage == .testing, let project {
                 Button("See how it's verified") { store.openRoom(project.id, .verify) }.buttonStyle(LasagnaButton())
                     .help("It's tested with the rest of its phase, in one running app")
-            } else if stage == .testing || stage == .verified {
+            } else if stage == .testing || stage == .verified, store.asked(shown) == nil {
                 Button("Looks good") { store.looksGood(work.id) }
                     .buttonStyle(LasagnaButton(kind: .primary))
                     .help("Marks it done. Merging stays yours.")
@@ -409,19 +409,31 @@ struct NeedsCard: View {
             let plan = needs.kind == .plan, now = store.work(work.id).map { store.stopped($0) != nil } ?? true
             let color = now ? NeedsKind.amber : Palette.muted
             VStack(alignment: .leading, spacing: 10) {
-                Text(now ? plan ? "Needs you to agree" : "Needs you" : needs.kind == .live ? "Before it goes live" : needs.kind == .setup ? "To verify it" : "It can wait").font(.ui(size: 13, weight: .semibold)).foregroundStyle(color)
+                Text(now ? plan ? "\(who) needs you to agree" : "\(who) needs an answer" : needs.kind == .live ? "Before it goes live" : needs.kind == .setup ? "To verify it" : "It can wait").font(.ui(size: 13, weight: .semibold)).foregroundStyle(color)
                 ScrollView {
                     Markdown(MarkdownCache.content(needs.reason)).markdownTheme(.lasagna).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(maxHeight: 180).fixedSize(horizontal: false, vertical: true)
+                if let then = entry?.then.nonEmpty {
+                    (Text("Then: ").fontWeight(.semibold) + Text(then.inlineMarkdown)).font(.ui(size: 13)).foregroundStyle(Palette.text2).fixedSize(horizontal: false, vertical: true)
+                }
+                let options = entry?.options ?? []
+                if !options.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { picks(options) }
+                        VStack(alignment: .leading, spacing: 8) { picks(options) }
+                    }
+                }
                 if plan, store.workshopProjects.of(work.id) != nil {
                     Button("Look at the plan") { store.openRoom(work.id, .plan) }.buttonStyle(LasagnaButton(kind: .primary))
                 } else {
                     HStack(alignment: .bottom, spacing: 8) {
-                        TextField(plan ? "Say what to change" : "Answer it, or say what you did", text: $answer, axis: .vertical).lineLimit(1...4).lasagnaField().onSubmit(go)
-                        Button(!trimmed.isEmpty ? "Reply and continue" : plan ? "Build it" : "It's done, carry on", action: go).buttonStyle(LasagnaButton(kind: .primary))
+                        TextField(plan ? "Say what to change" : !options.isEmpty ? "Or write your own answer" : "Answer it, or say what you did", text: $answer, axis: .vertical).lineLimit(1...4).lasagnaField().onSubmit(go)
+                        if options.isEmpty || !trimmed.isEmpty {
+                            Button(!trimmed.isEmpty ? "Reply and continue" : plan ? "Build it" : "It's done, carry on", action: go).buttonStyle(LasagnaButton(kind: .primary))
+                        }
                     }
                 }
             }
@@ -429,9 +441,27 @@ struct NeedsCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Palette.card, in: RoundedRectangle(cornerRadius: Theme.r(10)))
             .surface(color.opacity(0.1), radius: 10, stroke: color.opacity(0.5))
+        } else if let q = store.work(work.id).flatMap(store.question) {
+            // It only asked in the chat, so the answer goes there too.
+            VStack(alignment: .leading, spacing: 8) {
+                Text("\(who) needs an answer").font(.ui(size: 13, weight: .semibold)).foregroundStyle(NeedsKind.amber)
+                Text(q.inlineMarkdown).font(.ui(size: 14)).foregroundStyle(Palette.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                Text("Reply below. \(who) waits until you do.").font(.ui(size: 12.5)).foregroundStyle(Palette.muted)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.card, in: RoundedRectangle(cornerRadius: Theme.r(10)))
+            .surface(NeedsKind.amber.opacity(0.1), radius: 10, stroke: NeedsKind.amber.opacity(0.5))
         }
     }
 
+    private var entry: TaskStage? { store.stages.of(work.id) }
+    private var who: String { work.agentName.nonEmpty ?? "Its agent" }
+    @ViewBuilder private func picks(_ options: [String]) -> some View {
+        ForEach(Array(options.enumerated()), id: \.offset) { i, o in
+            Button(o) { store.unblock(work.id, note: o) }.buttonStyle(LasagnaButton(kind: i == 0 ? .primary : .secondary))
+        }
+    }
     private var trimmed: String { answer.trimmingCharacters(in: .whitespacesAndNewlines) }
     private func go() { store.unblock(work.id, note: trimmed) }
 }

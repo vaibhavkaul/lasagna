@@ -23,6 +23,7 @@ func (s *Server) TaskStages() api.TaskStages {
 	if err != nil {
 		return api.TaskStages{Stages: map[string]api.TaskStage{}}
 	}
+	s.setRests(t)
 	return t
 }
 
@@ -90,7 +91,14 @@ func (s *Server) NeedYou(id string, req api.SetNeeds) (api.TaskStages, error) {
 		}
 		return s.TaskStages(), nil
 	}
-	req.Kind, req.Reason = kind, reason
+	req.Kind, req.Reason, req.Then = kind, reason, strings.TrimSpace(req.Then)
+	var options []string
+	for _, o := range req.Options {
+		if o = strings.Join(strings.Fields(o), " "); o != "" && len(options) < api.MaxOptions && !slices.Contains(options, o) {
+			options = append(options, o)
+		}
+	}
+	req.Options = options
 	req.Repo, req.Check = strings.TrimSpace(req.Repo), strings.ToLower(strings.TrimSpace(req.Check))
 	if req.Check != "" && !slices.Contains(api.SetupChecks, req.Check) {
 		return api.TaskStages{}, badRequest("pick tests, ci, stack, data, logins, device or preview")
@@ -110,29 +118,43 @@ func (s *Server) NeedYou(id string, req api.SetNeeds) (api.TaskStages, error) {
 	}
 	if kind == "" && req.ByUser && was.Needs != "" {
 		// The agent stopped and waits for its turn: tell it to go on.
+		if strings.TrimSpace(req.Note) != "" {
+			s.spoke.Store(id, true)
+		}
 		s.tell(id, unblockedMessage(was, strings.TrimSpace(req.Note)), api.DeliveryUnblocked)
 	}
 	return s.stagesChanged(), nil
 }
 
+// fromUser says whether the user wrote a prompt. What Lasagna itself types
+// in, and Claude's own notices, aren't the user.
+func (s *Server) fromUser(h api.Hook) bool {
+	prompt, _ := h.Payload["prompt"].(string)
+	prompt = strings.TrimSpace(prompt)
+	if s.Store == nil || prompt == "" || strings.HasPrefix(prompt, "<task-notification>") {
+		return false
+	}
+	d, ok, err := s.Store.NextDelivery(h.Work)
+	return err == nil && (!ok || d.Source == api.DeliveryMessage ||
+		!strings.Contains(prompt, strings.TrimSpace(strings.SplitN(strings.TrimSpace(d.Text), "\n", 2)[0])))
+}
+
+// noted says whether a prompt is Lasagna passing on the user's answer, or
+// Claude's own notice, neither of which ends the turn's answer to the user.
+func (s *Server) noted(h api.Hook) bool {
+	prompt, _ := h.Payload["prompt"].(string)
+	d, ok, err := s.Store.NextDelivery(h.Work)
+	return strings.HasPrefix(strings.TrimSpace(prompt), "<task-notification>") || err == nil && ok && d.Source == api.DeliveryUnblocked
+}
+
 // userSpoke clears a task's Needs you once the user has written to its
-// agent, which stops again if it still can't go on. What Lasagna itself
-// types in, and Claude's own notices, aren't the user.
+// agent, which stops again if it still can't go on.
 func (s *Server) userSpoke(h api.Hook) {
 	if s.Store == nil {
 		return
 	}
 	was := s.TaskStages().Stages[h.Work]
-	if was.Needs == "" {
-		return
-	}
-	prompt, _ := h.Payload["prompt"].(string)
-	prompt = strings.TrimSpace(prompt)
-	if prompt == "" || strings.HasPrefix(prompt, "<task-notification>") {
-		return
-	}
-	if d, ok, err := s.Store.NextDelivery(h.Work); err != nil || ok && d.Source != api.DeliveryMessage &&
-		strings.Contains(prompt, strings.TrimSpace(strings.SplitN(strings.TrimSpace(d.Text), "\n", 2)[0])) {
+	if was.Needs == "" || !s.fromUser(h) {
 		return
 	}
 	s.answered.Store(h.Work, was.Reason)
@@ -154,6 +176,10 @@ func unblockedMessage(was api.TaskStage, note string) string {
 		msg = "What you needed before this goes live is done (" + was.Reason + "). Carry on."
 	default:
 		msg = "I've unblocked this task (you needed: " + was.Reason + "). Carry on, and stop with task_needs_you again if it still can't be done."
+	}
+	if slices.Contains(was.Options, note) {
+		// Picked from what it offered, which may be a no.
+		return "You asked: " + was.Reason + "\n\nMy answer: " + note
 	}
 	if note != "" {
 		msg += "\n\n" + note
@@ -298,10 +324,11 @@ This work is a task on the user's workshop board. Build rather than ask:
 
 - Move this task's card yourself with the lasagna ` + "`task_stage`" + ` tool: planning while you read and plan, queued once the plan is written, building while you build, verified while you check your own work (tests, CI, a read of your diff; the board calls it Verifying), testing once those pass and it's ready for the user to try (a PR, a preview, how to test it), and done after it merges.
 - Use your best judgement. When there is a choice, pick one, say what you picked and why in your hand-off, and keep going. Questions of taste never stop a task; rewriting is cheap.
-- Stop for the user with ` + "`task_needs_you`" + ` only when something needs them to step in, not when something is ready for them to look at. A missing secret, account or test device never stops the code: read it from the environment, use a fake here, and finish the PR. Then say what it stops: kind setup if you built it but can't check it for real until a setup exists (a phone, test data, a login, a secret), kind live if it only has to be there or be agreed before this goes live, and kind blocked only if you can't write the code at all without their answer, or the next step can't be undone or reaches other people. Lasagna shows setup and live when the user gets to that phase, so call it once and don't chase them. Say exactly what you need in one sentence, starting with "Ask early:" if it takes someone else days. When the user writes to you Lasagna clears it: call it again if you still can't go on. Call it with no kind once you're past it.
+- Stop for the user with ` + "`task_needs_you`" + ` only when something needs them to step in, not when something is ready for them to look at. A missing secret, account or test device never stops the code: read it from the environment, use a fake here, and finish the PR. Then say what it stops: kind setup if you built it but can't check it for real until a setup exists (a phone, test data, a login, a secret), kind live if it only has to be there or be agreed before this goes live, and kind blocked only if you can't write the code at all without their answer, or the next step can't be undone or reaches other people. Lasagna shows setup and live when the user gets to that phase, so call it once and don't chase them. Say exactly what you need in one sentence the user can answer without reading anything else, with then (what you do next) and, when short answers fit, options to click; never end a message with a question instead. Start it with "Ask early:" if it takes someone else days. When the user writes to you Lasagna clears it: call it again if you still can't go on. Call it with no kind once you're past it.
 - Show, don't tell. The user reviews things they can look at and code, not descriptions. Before you move it to testing, put the result in front of them with ` + "`artifact_present`" + `: the running page or app (its local URL), a screenshot or short recording of it working, or, for work with no screen, one small HTML page showing it at work (the real request and response, before and after, the plan's resources). Use sample data, never customers' or secrets. Take it from a real run, and say on it what you didn't run. When a design could go more than one way and the user will have a taste, build the versions and present each.
 - Then call ` + "`task_handoff`" + `: how to test it in at most three short steps (open this, press that, see this), and only the decisions the user might want to change, each in one plain line, with why in a sentence and what you passed over in a few words. What a reviewer needs beyond that goes in the PR. The user changes a decision from the board, and the task comes back to you with their note.
 - Keep the Setup tab true with ` + "`repo_setup`" + `: for each repo you work in, report which checks agents can run there on their own (tests, ci, stack, data, logins, device, preview), as ready, draft (you made it; it waits on the user), missing, or na. When a task stops for a setup, pass the repo and check to ` + "`task_needs_you`" + `.
+- Commit and push to your own branch and its PR whenever you want, force-pushes after a rebase included. Never ask first, unless the repo's own instructions say to. Never push to main or master.
 - Never merge a PR yourself.
 
 ### When this task is a project
@@ -320,7 +347,7 @@ When the user started this as a project, or the brief points at a design doc or 
 5. For anything with a screen, show what it will be: a clickable sketch or prototype with ` + "`" + `artifact_present` + "`" + `. Put the choices the user may want to change in ` + "`" + `task_handoff` + "`" + ` as decisions (your pick, why, what you passed over, and the phase it is for), at most three. Keep ` + "`" + `project_plan` + "`" + ` to a few lines, with its summary and what is out of scope. Then stop with ` + "`" + `task_needs_you` + "`" + `, kind plan. The user approves the whole plan, or tells you what to change; then change it (` + "`" + `plan_change` + "`" + `, or ` + "`" + `prs_propose` + "`" + ` again) and stop with kind plan again. Until they approve, no agent starts: don't build any of it, and don't start agents another way (` + "`" + `work_create` + "`" + `).
 6. Once they approve, Lasagna makes the steps' tasks: don't add those yourself. Move this task to building and follow them with ` + "`" + `subtasks_list` + "`" + `. The user talks to you about the whole project while it is built: answer from what the steps have done, and pass on what they ask for with ` + "`" + `subtask_message` + "`" + ` to the step it is about.
 7. The plan is yours to keep right, for as long as the project runs. When the user asks, or a step shows that something in it was wrong, change it with ` + "`" + `plan_change` + "`" + `: any step, the phases, or what comes first. Give the change a title of one short line and say why in a sentence; the user sees each change. Add a small missing step with ` + "`" + `subtask_add` + "`" + ` (it starts without asking) and take off what is no longer needed with ` + "`" + `subtasks_retire` + "`" + `. When the direction changes, propose again and stop with kind plan.
-8. Testing isn't yours. Once the plan is approved there is a verifier, an agent of its own that the user talks to. It tests a phase the first time when they ask it to: it writes how the phase is tested, runs its PRs together once all are green and tests it. The user reviews the code only after that. When something doesn't work you're told what and where: find the step it's in, pass it on with ` + "`" + `subtask_message` + "`" + ` and see that it's fixed, pushed and green. Lasagna then has the verifier test it again by itself, so don't ask the user to. After three tries that don't get it working it stops and asks the user: tell them what you think is wrong, and wait for their answer. If the verifier has something wrong, or needs to know something, leave it a note with ` + "`" + `subtask_message` + "`" + `, key verifier. Never send the user to a PR, or ask for a review, before its phase is verified (` + "`" + `subtasks_list` + "`" + ` has phase_states).
+8. Testing isn't yours. Once the plan is approved there is a verifier, an agent of its own that the user talks to. It tests a phase the first time when they ask it to: it writes how the phase is tested, runs its PRs together once all are green and tests it. The user reviews the code only after that. When something doesn't work you're told what and where: find the step it's in, pass it on with ` + "`" + `subtask_message` + "`" + ` and see that it's fixed, pushed and green. Never tell a step to ask before it pushes. Lasagna then has the verifier test it again by itself, so don't ask the user to. After three tries that don't get it working it stops and asks the user: tell them what you think is wrong, and wait for their answer. If the verifier has something wrong, or needs to know something, leave it a note with ` + "`" + `subtask_message` + "`" + `, key verifier. Never send the user to a PR, or ask for a review, before its phase is verified (` + "`" + `subtasks_list` + "`" + ` has phase_states).
 9. When every phase is done, hand off this task with the decisions you made, then move it to testing.
 
 You don't build the subtasks' code yourself.

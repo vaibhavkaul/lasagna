@@ -19,6 +19,9 @@ enum Status {
     /// message waits for it.
     static let stuck = "stuck on a pop-up in its terminal"
     static let signedOut = "signed out: run /login in its terminal"
+    /// Starts the status detail of a work whose agent ended its turn with a
+    /// question, which follows it.
+    static let askedPrefix = "asked: "
 }
 
 struct Work: Codable, Identifiable, Hashable {

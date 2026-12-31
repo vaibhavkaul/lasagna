@@ -637,7 +637,10 @@ func (s *Server) advanceProjects() {
 	defer s.projectMu.Unlock()
 	stages := s.TaskStages()
 	changed := false
-	for _, p := range s.Projects().Projects {
+	projects := s.Projects().Projects
+	s.watchRests(projects, stages)
+	stages = s.TaskStages()
+	for _, p := range projects {
 		s.advanceVerify(p, stages)
 		for _, t := range p.Subtasks {
 			if t.Linked || t.WorkID == "" {

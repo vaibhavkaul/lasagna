@@ -282,7 +282,7 @@ private struct PhaseBody: View {
                 if !runs.isEmpty { PlanLink(title: "Open in Verify") { store.showPage(.verify, of: project.id) } }
             }
             .padding(.bottom, 7)
-            ForEach(runs) { r in
+            ForEach(runs.reversed()) { r in
                 let bad = r.checks.contains { $0.result == Trial.Check.wrong }
                 let good = r.checks.allSatisfy { $0.result == Trial.Check.works }
                 HStack(alignment: .firstTextBaseline, spacing: 12) {

@@ -158,10 +158,12 @@ type stageIn struct {
 }
 
 type needsIn struct {
-	Kind   string `json:"kind,omitempty" jsonschema:"setup, plan, blocked or live; leave it out once you're past it"`
-	Reason string `json:"reason,omitempty" jsonschema:"what you need, in one sentence the user can act on"`
-	Repo   string `json:"repo,omitempty" jsonschema:"for kind setup: the repo the setup is for"`
-	Check  string `json:"check,omitempty" jsonschema:"for kind setup: tests, ci, stack, data, logins, device or preview"`
+	Kind    string   `json:"kind,omitempty" jsonschema:"setup, plan, blocked or live; leave it out once you're past it"`
+	Reason  string   `json:"reason,omitempty" jsonschema:"what you need, in one sentence the user can act on"`
+	Then    string   `json:"then,omitempty" jsonschema:"what you do once they've answered, in one short sentence"`
+	Options []string `json:"options,omitempty" jsonschema:"for a question with short answers: up to three, each a few words the user picks with one click, your pick first"`
+	Repo    string   `json:"repo,omitempty" jsonschema:"for kind setup: the repo the setup is for"`
+	Check   string   `json:"check,omitempty" jsonschema:"for kind setup: tests, ci, stack, data, logins, device or preview"`
 }
 
 type setupIn struct {
@@ -522,9 +524,9 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "task_needs_you", Annotations: readOnly,
-		Description: "Stop this task for the user, keeping its stage, only when they have to step in, not when something is ready for them. A missing secret, account or device never stops the code: use a fake and finish the PR. kind setup: built, but you can't check it for real until a setup exists (a phone, test data, a login, a secret); say what. kind live: built, but something has to exist or be agreed before it goes live. The user sees those two when they get to that phase. kind blocked: you can't write the code without their answer, or the next step can't be undone or reaches other people. kind plan: only when the user asked to review this task's plan. Questions of taste never stop a task: decide, and write the decision down. Call it with no kind once you're past it."},
+		Description: "Stop this task for the user, keeping its stage, only when they have to step in, not when something is ready for them. A missing secret, account or device never stops the code: use a fake and finish the PR. kind setup: built, but you can't check it for real until a setup exists (a phone, test data, a login, a secret); say what. kind live: built, but something has to exist or be agreed before it goes live. The user sees those two when they get to that phase. kind blocked: you can't write the code without their answer, or the next step can't be undone or reaches other people. kind plan: only when the user asked to review this task's plan. Questions of taste never stop a task: decide, and write the decision down. Pushing to your own branch or PR, force-pushing it included, never needs asking unless the repo's own instructions say so. Any question that stops you goes here, not at the end of a message. Call it with no kind once you're past it."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in needsIn) (*mcp.CallToolResult, any, error) {
-			t, err := backend(ctx).SetNeeds(workID, api.SetNeeds{Kind: in.Kind, Reason: in.Reason, Repo: in.Repo, Check: in.Check})
+			t, err := backend(ctx).SetNeeds(workID, api.SetNeeds{Kind: in.Kind, Reason: in.Reason, Then: in.Then, Options: in.Options, Repo: in.Repo, Check: in.Check})
 			if err != nil {
 				return nil, nil, err
 			}

@@ -145,14 +145,14 @@ struct Bench: View {
         let stage = store.boardStage(work)
         let held = store.workshopProjects.heldUp(by: work.id)
         let on = work.isWorking || work.status == Status.starting
-        let needs = store.needs(work.id)
+        let needs = store.needs(work.id), quiet = store.quiet(work), wrong = quiet?.stopped == true
         Button { store.boardDetail = work.id } label: {
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 7) {
                         Image(systemName: on ? "lamp.desk.fill" : "lamp.desk").font(.ui(size: 13))
                             .foregroundStyle(needs != nil ? NeedsKind.amber : on ? Palette.accent : Palette.faint)
-                        KeyLine(key: name.key, note: needs != nil ? "Needs you" : !on ? "Stopped without handing over" : store.workshopProjects.of(work.id) != nil ? "Working on the plan" : stage.title + since)
+                        KeyLine(key: name.key, note: needs != nil ? "Needs you" : !on ? quiet?.why ?? stage.title : store.workshopProjects.of(work.id) != nil ? "Working on the plan" : stage.title + since)
                         Spacer(minLength: 0)
                     }
                     Text.agent(work.agentName, name.text, weight: .bold).font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
@@ -187,7 +187,7 @@ struct Bench: View {
                 .clipShape(UnevenRoundedRectangle(topLeadingRadius: Theme.r(8), topTrailingRadius: Theme.r(8)))
                 .overlay(UnevenRoundedRectangle(topLeadingRadius: Theme.r(8), topTrailingRadius: Theme.r(8))
                     .strokeBorder(needs != nil ? NeedsKind.amber.opacity(0.7) : on ? Palette.accent.opacity(0.45) : Palette.border))
-                .overlay { if needs != nil || !on { BlinkRing(color: needs != nil ? NeedsKind.amber : Palette.danger, radius: Theme.r(8)) } }
+                .overlay { if needs != nil || wrong { BlinkRing(color: needs != nil ? NeedsKind.amber : Palette.danger, radius: Theme.r(8)) } }
                 .padding(.horizontal, 8)
                 BenchTop()
             }

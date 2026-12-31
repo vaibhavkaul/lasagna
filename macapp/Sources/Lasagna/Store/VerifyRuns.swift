@@ -56,16 +56,16 @@ struct VerifyRuns {
         }
     }
 
-    /// The runs an open check shows side by side: the one picked, or the
-    /// last that went differently (or the one before), and the latest.
+    /// The runs an open check shows side by side, the latest first: with the
+    /// one picked, or the last that went differently (or the one before).
     func pair(_ key: String, picked: Int?) -> [Int] {
         let has = runs.map(\.n).filter { result(key, in: $0) != nil }
         guard let last = has.last else { return [] }
-        if let picked, has.contains(picked), picked != last { return [picked, last] }
+        if let picked, has.contains(picked), picked != last { return [last, picked] }
         let now = result(key, in: last)
         // Carried over from an earlier run, that one would say the same again.
         let before = has.last { result(key, in: $0)?.result != now?.result } ?? ((now?.from ?? 0) > 0 ? nil : has.dropLast().last)
-        return (before.map { [$0] } ?? []) + [last]
+        return [last] + (before.map { [$0] } ?? [])
     }
 
     /// "9 of 10 work, 1 not tested yet in run 2".

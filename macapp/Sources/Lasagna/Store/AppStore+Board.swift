@@ -26,6 +26,9 @@ extension AppStore {
         return (k, t.reason ?? "")
     }
 
+    /// Whether what its agent asked is pinned above where you type.
+    func showsAsk(_ w: Work) -> Bool { needs(w.id) != nil || stages.of(w.id) != nil && question(w) != nil }
+
     /// The works in the workshop: the ones intake let in, which have a
     /// stage. Your own works stay off the board.
     var workshopWorks: [Work] { works.filter { stages.of($0.id) != nil && !isRetired($0.id) } }
@@ -77,6 +80,8 @@ extension AppStore {
         if var t = stages.of(id) {
             t.needs = nil
             t.reason = nil
+            t.then = nil
+            t.options = nil
             stages.stages?[id] = t
         }
         run { self.applyStages(try await self.client.setNeeds(id, nil, reason: "", note: note)) }

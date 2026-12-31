@@ -1070,6 +1070,18 @@ const StuckDetail = "stuck on a pop-up in its terminal"
 // out on its machine.
 const SignedOutDetail = "signed out: run /login in its terminal"
 
+// AskedDetail starts the status detail of a work whose agent ended its turn
+// with a question, which follows it.
+const AskedDetail = "asked: "
+
+// The status details of an idle work whose agent isn't just finished: it
+// goes on once what it runs in the background is done, or its last turn
+// answered the user.
+const (
+	BackgroundDetail = "working in the background"
+	RepliedDetail    = "replied to you"
+)
+
 // Prompt is a dialog Claude Code shows in a work's agent pane and waits on:
 // a permission dialog or a question. Seen identifies the dialog as shown;
 // answering it gives Seen back, so a dialog that changed meanwhile isn't

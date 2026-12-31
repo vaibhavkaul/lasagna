@@ -112,7 +112,7 @@ struct WorkshopAgent: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             if terminal || !work.supportsChat {
                 AgentTerminal(work: work) { store.resume(work.id, fresh: $0) }
-                if store.needs(work.id) != nil { NeedsCard(work: work).id(work.id).padding(.horizontal, 12).padding(.bottom, 12) }
+                if store.showsAsk(work) { NeedsCard(work: work).id(work.id).padding(.horizontal, 12).padding(.bottom, 12) }
             } else {
                 AgentChat(work: work, margin: margin)
             }
@@ -161,7 +161,7 @@ struct AgentChat: View {
                 if work.status == Status.queued {
                     QueuedCard(work: work)
                 }
-                if store.needs(work.id) != nil { NeedsCard(work: work).id(work.id) }
+                if store.showsAsk(work) { NeedsCard(work: work).id(work.id) }
                 Composer(work: work, blocked: work.hasClaudeControls && store.prompt(work.id) != nil)
             }
             .frame(maxWidth: Theme.chatWidth)

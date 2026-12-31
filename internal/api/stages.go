@@ -47,6 +47,15 @@ type TaskStage struct {
 	// SetupRepo and SetupCheck name the setup a Needs you: setup waits on.
 	SetupRepo  string `json:"setup_repo,omitempty"`
 	SetupCheck string `json:"setup_check,omitempty"`
+	// Then is what happens once a Needs you is answered, and Options are
+	// answers the user can pick.
+	Then    string   `json:"then,omitempty"`
+	Options []string `json:"options,omitempty"`
+	// Idle is why its agent is quiet while the task isn't finished, and
+	// Stopped that it's something wrong which nobody is on. Each machine
+	// works these out; they aren't kept.
+	Idle    string `json:"idle,omitempty"`
+	Stopped bool   `json:"stopped,omitempty"`
 }
 
 // TaskDecision is one choice an agent made and why, with the option it
@@ -59,6 +68,9 @@ type TaskDecision struct {
 	// Phase is the key of the phase a project's lead decided it for.
 	Phase string `json:"phase,omitempty"`
 }
+
+// MaxOptions caps the answers a Needs you offers.
+const MaxOptions = 3
 
 // SetHandoff is PUT /works/{id}/handoff: what the agent decided and how
 // to test it. Each call replaces both.
@@ -90,6 +102,10 @@ type SetNeeds struct {
 	// Repo and Check, for kind setup, name the setup it waits on.
 	Repo  string `json:"repo,omitempty"`
 	Check string `json:"check,omitempty"`
+	// Then is what happens once it's answered, and Options are short
+	// answers to pick from.
+	Then    string   `json:"then,omitempty"`
+	Options []string `json:"options,omitempty"`
 	// ByUser marks the user unblocking it (the app, not the agent): its
 	// agent is told to go on, with Note when the user wrote one.
 	ByUser bool   `json:"by_user,omitempty"`

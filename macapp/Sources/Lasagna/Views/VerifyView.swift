@@ -61,11 +61,12 @@ private struct VerifierLine: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     if !held { ProgressView().controlSize(.small) }
-                    Text((verifier.agentName.nonEmpty ?? "The verifier") + (held ? " asked you something" : " is working")).font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
+                    Text((verifier.agentName.nonEmpty ?? "The verifier") + (held ? " needs an answer" : " is working")).font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
                     Spacer(minLength: 8)
                     Button(held ? "Answer it" : "Open its chat", action: chat).buttonStyle(LasagnaButton(kind: held ? .primary : .secondary))
                 }
                 if let needs { Text(needs.reason.inlineMarkdown).font(.ui(size: 13)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
+                else if let q = store.question(verifier) { Text(q.inlineMarkdown).font(.ui(size: 13)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
                 else if !held { LiveLines(work: verifier) }
             }
             .padding(18)
@@ -117,7 +118,7 @@ private struct PhaseTestCard: View {
                 ForEach(runs.rows) { r in
                     Divider()
                     CheckRow(project: project.id, row: r, runs: runs, own: own, width: width,
-                             yours: [.yours, .review].contains(state) || state == .fixing && r.check?.tested == Trial.Check.works,
+                             yours: [.yours, .review].contains(state) || r.check?.tested == Trial.Check.works,
                              open: flipped.contains(r.key) != runs.runs.isEmpty, picked: picked[r.key],
                              flip: { picked[r.key] = nil; if flipped.remove(r.key) == nil { flipped.insert(r.key) } },
                              pick: { picked[r.key] = $0; if !runs.runs.isEmpty { flipped.insert(r.key) } })
@@ -158,11 +159,7 @@ private struct PhaseTestCard: View {
             .accessibilityHint(open ? "Hides its checks" : "Shows its checks")
             if grid {
                 let old = runs.runs.dropLast(own)
-                if let first = old.first, let end = old.last {
-                    Text(old.count == 1 ? "Run \(first.n)" : "Runs \(first.n)–\(end.n)").font(.ui(size: 12.5, weight: .semibold)).foregroundStyle(Palette.muted).lineLimit(1)
-                        .frame(width: VerifyRuns.folded(old.count))
-                }
-                ForEach(runs.runs.suffix(own)) { r in
+                ForEach(runs.runs.suffix(own).reversed()) { r in
                     let last = r.n == runs.last?.n
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Run \(r.n)").font(.ui(size: 14, weight: .semibold)).foregroundStyle(last ? Palette.text : Palette.text2)
@@ -171,6 +168,10 @@ private struct PhaseTestCard: View {
                     .padding(.horizontal, 12)
                     .frame(width: last ? VerifyRuns.latest : VerifyRuns.earlier, alignment: .leading).frame(maxHeight: .infinity)
                     .background { Rectangle().fill(last ? Palette.hover : .clear) }
+                }
+                if let first = old.first, let end = old.last {
+                    Text(old.count == 1 ? "Run \(first.n)" : "Runs \(end.n)–\(first.n)").font(.ui(size: 12.5, weight: .semibold)).foregroundStyle(Palette.muted).lineLimit(1)
+                        .frame(width: VerifyRuns.folded(old.count))
                 }
                 Text("You").font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text).frame(width: VerifyRuns.you)
             }
@@ -351,9 +352,15 @@ private struct CheckRow: View {
                 .buttonStyle(.plain).accessibilityHint(open ? "Hides what was seen" : "Shows what was seen")
                 if !runs.runs.isEmpty {
                     let old = runs.runs.dropLast(own)
+                    ForEach(runs.runs.suffix(own).reversed()) { r in
+                        let last = r.n == runs.last?.n
+                        cell(r.n, on: open && pair.contains(r.n))
+                            .frame(width: last ? VerifyRuns.latest : VerifyRuns.earlier).frame(maxHeight: .infinity)
+                            .background { Rectangle().fill(last ? Palette.hover : .clear) }
+                    }
                     if !old.isEmpty {
                         HStack(spacing: 0) {
-                            ForEach(old.suffix(VerifyRuns.dots)) { r in
+                            ForEach(old.suffix(VerifyRuns.dots).reversed()) { r in
                                 let w = runs.word(row.key, in: r.n)
                                 Button { pick(r.n) } label: { dot(w).frame(width: 20, height: 40).contentShape(Rectangle()) }
                                     .buttonStyle(.plain).disabled(w == nil)
@@ -361,12 +368,6 @@ private struct CheckRow: View {
                             }
                         }
                         .frame(width: VerifyRuns.folded(old.count))
-                    }
-                    ForEach(runs.runs.suffix(own)) { r in
-                        let last = r.n == runs.last?.n
-                        cell(r.n, on: open && pair.contains(r.n))
-                            .frame(width: last ? VerifyRuns.latest : VerifyRuns.earlier).frame(maxHeight: .infinity)
-                            .background { Rectangle().fill(last ? Palette.hover : .clear) }
                     }
                     you.frame(width: VerifyRuns.you)
                 }

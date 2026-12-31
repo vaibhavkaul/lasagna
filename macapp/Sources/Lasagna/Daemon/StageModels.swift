@@ -15,6 +15,13 @@ struct TaskStage: Codable, Hashable {
     /// The setup a Needs you: setup waits on.
     var setupRepo: String?
     var setupCheck: String?
+    /// What happens once its Needs you is answered, and answers to pick.
+    var then: String?
+    var options: [String]?
+    /// Why its agent is quiet while the task isn't finished, and whether
+    /// that's something wrong which nobody is on.
+    var idle: String?
+    var stopped: Bool?
 }
 
 /// One check agents can run on their own, in one repo.

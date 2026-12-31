@@ -116,8 +116,10 @@ func goodStage(t *api.TaskStage) bool {
 // worksForMain is this machine's works with their stages, as it tells its
 // main.
 func (s *Server) worksForMain() ([]api.Work, error) {
+	s.hasMain.Store(true)
 	works, err := s.Works()
-	stages := s.TaskStages().Stages
+	kept, _ := s.Store.TaskStages() // each machine sees for itself which rest
+	stages := kept.Stages
 	for i, w := range works {
 		if st, ok := stages[w.ID]; ok {
 			works[i].Workshop = &st
@@ -128,7 +130,8 @@ func (s *Server) worksForMain() ([]api.Work, error) {
 
 // mirrorStages keeps the stages a joined machine says its works are at.
 func (s *Server) mirrorStages(n api.Node, works []api.Work) {
-	have := s.TaskStages().Stages
+	kept, _ := s.Store.TaskStages()
+	have := kept.Stages
 	changed := false
 	for _, w := range works {
 		id := RemoteID(n.Name, w.ID)

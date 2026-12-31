@@ -22,6 +22,8 @@ struct RoomPulse: Equatable {
     var working = 0
     /// Agents that stopped with their task unfinished.
     var stopped = 0
+    /// What's wrong with the first of the stopped or stuck ones.
+    var wrong: String?
     /// PRs that can't merge as they are.
     var stuck = 0
     /// Checks left in the running app.
@@ -40,7 +42,7 @@ struct RoomPulse: Equatable {
         if planWaits { out.append("Plan waits for you") }
         if needs > 0 { out.append(needs == 1 ? "1 needs you" : "\(needs) need you") }
         if stopped > 0 { out.append("\(stopped) stopped") }
-        if stuck > 0 { out.append(stuck == 1 ? "1 PR can't merge" : "\(stuck) PRs can't merge") }
+        if stuck > 0 { out.append(stuck == 1 ? "1 PR stuck" : "\(stuck) PRs stuck") }
         if working > 0 { out.append("\(working) working") }
         if let next { out.append(next) }
         else if toCheck > 0 { out.append("\(toCheck) to verify") }
@@ -266,11 +268,11 @@ extension AppStore {
         // A project's lead rests while its tasks go on, and so does a task
         // while the agents inside it do.
         let own = project == nil ? room.works : subs.filter { !$0.isLinked }.compactMap { $0.workId.flatMap(work) }
-        p.stopped = own.filter { w in
-            w.status == Status.idle && [.planning, .building].contains(boardStage(w)) && asked(w) == nil
-                && !inside(w.id).contains { $0.isWorking || asked($0) != nil }
-        }.count
-        p.stuck = subs.filter { progress($0, in: subs).stuck }.count
+        p.stopped = own.filter { quiet($0)?.stopped == true }.count
+        let stuck = subs.filter { progress($0, in: subs).stuck }
+        p.stuck = stuck.count
+        p.wrong = own.lazy.compactMap { w in self.quiet(w).flatMap { $0.stopped ? (w.agentName.nonEmpty.map { $0 + ": " } ?? "") + $0.why : nil } }.first
+            ?? stuck.first.map { t in (planAgent(t)?.agentName.nonEmpty.map { $0 + ": " } ?? "") + progress(t, in: subs).text }
         p.toCheck = project?.yours ?? 0
         if let project, project.isApproved, project.verifier.nonEmpty != nil {
             let at = phaseAt(project) ?? project.tested.first { project.state($0.key) == .live }
@@ -415,9 +417,25 @@ extension AppStore {
         let now: String? = if let why = stopped(w) { why.lowercased() }
             else if held > 0 { "\(held) of \(inside.count) inside need you" }
             else if w.isWorking || inside.contains(where: \.isWorking) { "working now" }
-            else if stage == .building && w.status == Status.idle { "agent stopped" }
+            else if let q = quiet(w) { q.why.prefix(1).lowercased() + q.why.dropFirst() }
             else { nil }
         return stage.title + (now.map { ", " + $0 } ?? "")
+    }
+
+    /// Why nobody is on an unfinished task, once the daemon knows: what it
+    /// waits for, or what's wrong (stopped).
+    func quiet(_ w: Work) -> (why: String, stopped: Bool)? {
+        let all = [w] + inside(w.id)
+        guard !all.contains(where: { $0.isWorking || $0.status == Status.starting || asked($0) != nil }) else { return nil }
+        let quiet = all.compactMap { w in stages.of(w.id).flatMap { s in s.idle.nonEmpty.map { ($0, s.stopped == true) } } }
+        return quiet.first(where: \.1) ?? quiet.first
+    }
+
+    /// What a task's agent asked at the end of its last message, when it
+    /// didn't stop the task for it.
+    func question(_ w: Work) -> String? {
+        guard needs(w.id) == nil, w.status == Status.needsInput, let d = w.statusDetail, d.hasPrefix(Status.askedPrefix) else { return nil }
+        return Optional(String(d.dropFirst(Status.askedPrefix.count))).nonEmpty
     }
 
     /// Why a task needs you: what its agent asked for holds the work up.
@@ -478,12 +496,14 @@ extension AppStore {
         case .noBox?, nil: break
         }
         let stage = boardStage(w)
-        if stage == .testing, let bad = trouble(pr) { return PRProgress(step: .open, text: bad, stuck: true) }
+        if stage == .testing, let bad = trouble(pr) {
+            return w.isWorking || inside.contains(where: \.isWorking) ? PRProgress(step: .open, text: "Fixing it: " + bad, fixing: true) : PRProgress(step: .open, text: bad, stuck: true)
+        }
         if stage == .testing { return PRProgress(step: .ready, text: "Ready to verify") }
         if stage == .done { return PRProgress(step: .ready, text: pr?.wantsApproval == true ? "Needs approvals" : "Done, not merged") }
-        let idle = w.status == Status.idle && !inside.contains(where: \.isWorking)
+        let quiet = quiet(w)
         return PRProgress(step: pr == nil ? .building : .open,
-                          text: idle ? (pr == nil ? "Agent stopped" : "PR open, agent stopped") : pr == nil ? stage.title : "PR open, " + stage.title.lowercased(), stopped: idle)
+                          text: quiet?.why ?? (pr == nil ? stage.title : "PR open, " + stage.title.lowercased()), stopped: quiet?.stopped == true)
     }
 
     /// Where a phase has got to.
@@ -520,7 +540,9 @@ extension AppStore {
     func trouble(_ pr: PR?) -> String? {
         guard let pr, pr.state == "OPEN" else { return nil }
         if pr.conflict == true { return "Conflicts with " + (pr.base ?? "its base") }
-        return pr.ci == "failing" ? "Checks failing" : nil
+        guard pr.ci == "failing" else { return nil }
+        guard let first = pr.failing?.first else { return "Checks failing" }
+        return pr.failing!.count == 1 ? first + " is failing" : "\(first) and \(pr.failing!.count - 1) more are failing"
     }
 
     /// Where work that was under way before the plan has got to: its task's
@@ -624,7 +646,6 @@ extension AppStore {
         } else {
             all = room.works.map { w in
                 let stage = boardStage(w), needs = stopped(w) != nil
-                let idle = w.status == Status.idle && !inside(w.id).contains(where: \.isWorking)
                 let step: PRProgress.Step = switch stage {
                 case .queued: .waiting
                 case .testing: .ready
@@ -632,7 +653,7 @@ extension AppStore {
                 default: .building
                 }
                 return ShopTask(id: w.id, title: TaskName(w.summary).text, work: w,
-                                progress: PRProgress(step: step, text: headline(w), needsYou: needs, stopped: !needs && step == .building && idle))
+                                progress: PRProgress(step: step, text: headline(w), needsYou: needs, stopped: !needs && quiet(w)?.stopped == true))
             }
         }
         var out = ShopTasks()

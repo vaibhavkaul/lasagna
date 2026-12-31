@@ -264,11 +264,22 @@ final class WorkshopTests: XCTestCase {
             XCTAssertEqual(store.workshopRooms.first?.works.map(\.id), ["p", "a", "b", "c"])
             let subs = try XCTUnwrap(store.workshopProjects.of("p")?.subtasks)
             let room = store.pulse(try XCTUnwrap(store.workshopRooms.first))
+            XCTAssertEqual(room.wrong, needs.contains("stopped") && b == "idle" ? "lint is failing" : nil)
             return [store.progress(subs[0], in: subs).text, store.headline(try XCTUnwrap(store.work("a"))), room.lines.joined(separator: ", ")].joined(separator: " / ")
         }
         XCTAssertEqual(try text("working", #","needs":"blocked","reason":"R""#), "1 of 2 inside need you / Building, 1 of 2 inside need you / 1 needs you, 1 working")
         XCTAssertEqual(try text("working", ""), "Building / Building, working now / 1 working")
-        XCTAssertEqual(try text("idle", ""), "Agent stopped / Building, agent stopped / 1 stopped")
+        XCTAssertEqual(try text("idle", ""), "Building / Building / Nobody at work", "quiet, and nothing is known to be wrong")
+        XCTAssertEqual(try text("idle", #","idle":"Waits for its checks""#), "Waits for its checks / Building, waits for its checks / Nobody at work")
+        XCTAssertEqual(try text("idle", #","idle":"lint is failing","stopped":true"#), "lint is failing / Building, lint is failing / 1 stopped")
+        XCTAssertEqual(try text("working", #","idle":"lint is failing","stopped":true"#), "Building / Building, working now / 1 working")
+
+        let store = AppStore()
+        store.receive(try JSON.decoder.decode(Event.self, from: Data(json("needs_input", "").replacingOccurrences(of: #""status":"needs_input""#, with: #""status":"needs_input","status_detail":"asked: Push it?""#).utf8)))
+        let b = try XCTUnwrap(store.work("b"))
+        XCTAssertEqual(store.question(b), "Push it?")
+        XCTAssertTrue(store.showsAsk(b))
+        XCTAssertEqual(store.pulse(store.workshopRooms[0]).reason, "Its agent asked: Push it?")
     }
 
     /// An agent's steps come apart, and an address moves to this Mac's port.
@@ -380,7 +391,7 @@ final class WorkshopTests: XCTestCase {
         XCTAssertEqual((1...3).map { r.word("a", in: $0) }, [.works, .from(1, works: true), .again])
         XCTAssertEqual((1...3).map { r.word("b", in: $0) }, [.wrong, .fixed, .from(2, works: true)])
         XCTAssertEqual((1...3).map { r.word("c", in: $0) }, [nil, .notTested, .notTested])
-        XCTAssertEqual([r.pair("a", picked: nil), r.pair("a", picked: 1), r.pair("b", picked: nil), r.pair("c", picked: nil), r.pair("old", picked: nil)], [[2, 3], [1, 3], [1, 3], [2, 3], [1]])
+        XCTAssertEqual([r.pair("a", picked: nil), r.pair("a", picked: 1), r.pair("b", picked: nil), r.pair("c", picked: nil), r.pair("old", picked: nil)], [[3, 2], [3, 1], [3, 1], [3, 2], [1]])
         XCTAssertEqual(r.summary, "1 of 3 work, 1 doesn't, 1 not tested yet in run 3")
         // A daemon from before there were runs: today's result is the one run.
         let one = VerifyRuns(checks: checks, test: nil)
