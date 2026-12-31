@@ -23,10 +23,13 @@ extension PRProgress {
     static let quietInk = Color(hex: 0xAAB2BD)
     static let buildInk = Color(hex: 0x8DB8FF)
     static let stuckInk = Color(hex: 0xFF8A80)
+    /// Orange, not the amber of "Needs you": it is in hand.
+    static let fixInk = Color(hex: 0xFFA657)
 
     var color: Color {
         if needsYou { return NeedsKind.amber }
         if stuck || stopped { return Self.stuckInk }
+        if fixing { return Self.fixInk }
         return switch step {
         case .planned, .waiting: Self.quietInk
         case .building: Self.buildInk
@@ -38,6 +41,7 @@ extension PRProgress {
     var fill: Color {
         if needsYou { return NeedsKind.amber.opacity(0.24) }
         if stuck || stopped { return Self.stuckInk.opacity(0.2) }
+        if fixing { return Self.fixInk.opacity(0.16) }
         return switch step {
         case .planned, .waiting: Shop.paper
         case .building: Self.buildInk.opacity(0.14)

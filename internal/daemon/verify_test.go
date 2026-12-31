@@ -81,9 +81,11 @@ func TestVerifyPhase(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(v.Folder, "in.png"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if report(true, "in.png") == nil {
-		t.Fatal("tested before it was built")
+	// What it saw is kept before the phase is built, which it still isn't.
+	if err := report(true, "in.png"); err != nil {
+		t.Fatal(err)
 	}
+	state(api.PhaseBuilding)
 
 	step := subtask(srv, id, "s1").WorkID
 	if err := srv.Store.AddRepo(step, api.WorkRepo{Name: "api", Branch: "codes"}); err != nil {
@@ -113,11 +115,14 @@ func TestVerifyPhase(t *testing.T) {
 	}
 	state(api.PhaseFixing)
 	told(id, "A wrong code (bad): Let me in")
-	push("passing", "a2", "OPEN")
-	state(api.PhaseTesting)
+	// A red PR doesn't hold up the results, nor the user.
+	push("failing", "a2", "OPEN")
+	state(api.PhaseFixing)
 	if err := report(true, "in.png"); err != nil {
 		t.Fatal(err)
 	}
+	state(api.PhaseYours)
+	push("passing", "a2", "OPEN")
 	state(api.PhaseYours)
 
 	check := func(key, result, note string) {

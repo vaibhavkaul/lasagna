@@ -141,7 +141,7 @@ struct PriorityMenu: View {
 extension PRProgress {
     /// Its colour on the page rather than on blueprint paper.
     var pageColor: Color {
-        needsYou ? NeedsKind.amber : stuck || stopped ? Palette.danger : quiet ? Palette.muted : step == .building ? Palette.accent : Palette.success
+        needsYou ? NeedsKind.amber : stuck || stopped ? Palette.danger : fixing ? Palette.warning : quiet ? Palette.muted : step == .building ? Palette.accent : Palette.success
     }
 }
 

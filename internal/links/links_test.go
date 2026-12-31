@@ -16,6 +16,9 @@ func TestChecks(t *testing.T) {
 		{`{"name":"policy","conclusion":"FAILURE","status":"COMPLETED","startedAt":"2026-01-01T10:00:00Z"},
 		  {"name":"policy","conclusion":"SUCCESS","status":"COMPLETED","startedAt":"2026-01-01T11:00:00Z"},
 		  {"name":"Requires 2 Approvals","conclusion":"FAILURE","status":"COMPLETED"}`, "passing", nil},
+		// An old run done again fails later than the newest one passed.
+		{`{"name":"policy","conclusion":"FAILURE","status":"COMPLETED","startedAt":"2026-01-01T11:00:00Z","detailsUrl":"https://github.com/acme/api/actions/runs/998/job/3"},
+		  {"name":"policy","conclusion":"SUCCESS","status":"COMPLETED","startedAt":"2026-01-01T10:00:00Z","detailsUrl":"https://github.com/acme/api/actions/runs/1001/job/2"}`, "passing", nil},
 		{`{"name":"policy","conclusion":"SUCCESS","status":"COMPLETED","startedAt":"2026-01-01T10:00:00Z"},
 		  {"name":"policy","conclusion":"FAILURE","status":"COMPLETED","startedAt":"2026-01-01T11:00:00Z"}`, "failing", []string{"policy"}},
 	} {

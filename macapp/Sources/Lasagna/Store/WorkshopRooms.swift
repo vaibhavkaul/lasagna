@@ -161,6 +161,8 @@ struct PRProgress: Equatable {
     var stuck = false
     /// Its card says building, but its agent stopped short.
     var stopped = false
+    /// A test found something wrong, and an agent is on it.
+    var fixing = false
 
     /// Nobody is on it yet.
     var quiet: Bool { step == .planned || step == .waiting }
@@ -438,7 +440,7 @@ extension AppStore {
     func progress(_ t: Subtask, in subs: [Subtask]) -> PRProgress {
         var p = ownProgress(t, in: subs)
         if p.step == .ready, let state = phaseState(t) {
-            if state != .review || p.text == "Ready to verify" || p.text == "Done, not merged" { p.text = state.ofStep }
+            if state != .review || p.text == "Ready to verify" || p.text == "Done, not merged" { p.text = state.ofStep; p.fixing = state == .fixing }
         }
         return p
     }
@@ -492,11 +494,11 @@ extension AppStore {
         let so = "\(done) of \(all.count) done"
         if all.isEmpty { return PRProgress(step: .waiting, text: "No steps") }
         let state = p.verifier.nonEmpty == nil ? nil : p.state(phase.key)
-        if done == all.count, let state, state == .live || state == .fixing { return PRProgress(step: .ready, text: state.title) }
+        if done == all.count, let state, state == .live || state == .fixing { return PRProgress(step: .ready, text: state.title, fixing: state == .fixing) }
         if done == all.count { return PRProgress(step: .merged, text: "Done") }
         if needs > 0 { return PRProgress(step: .building, text: needs == 1 ? "1 needs you" : "\(needs) need you", needsYou: true) }
         if stuck > 0 { return PRProgress(step: .building, text: "\(stuck) stuck", stuck: true) }
-        if let state, state != .building, state != .done { return PRProgress(step: .ready, text: state.title) }
+        if let state, state != .building, state != .done { return PRProgress(step: .ready, text: state.title, fixing: state == .fixing) }
         if all.allSatisfy({ $0.step == .merged || $0.step == .ready }) { return state == nil ? PRProgress(step: .ready, text: "Ready to verify") : PRProgress(step: .building, text: "Being built") }
         if all.contains(where: { !$0.quiet && $0.step != .merged }) { return PRProgress(step: .building, text: done > 0 ? so : "Being built") }
         if done > 0 { return PRProgress(step: .building, text: so) }

@@ -782,6 +782,10 @@ final class AppStore {
     var changingMode = false
     /// Each work's diff, as last loaded.
     var diffs: [String: Diff] = [:]
+    /// Works being completed, as last heard of. They are out of the list.
+    @ObservationIgnored var completing: [String: Work] = [:]
+    /// Why a work that came back wasn't completed, until its sheet shows it.
+    @ObservationIgnored var notCompleted: [String: String] = [:]
     /// Works with a PR request waiting on the user's OK.
     var shipping: Set<String> = []
     var startingDaemon = false
@@ -1330,7 +1334,8 @@ final class AppStore {
         if !pending.isEmpty { scheduleFlush(after: 0) }
     }
 
-    func receive(_ ev: Event) {
+    func receive(_ event: Event) {
+        guard let ev = holdingCompleted(event) else { return }
         let before = core
         if ev.type == .created, let w = ev.work, !before.works.contains(where: { $0.id == w.id }) {
             WorkDisplayModes.shared.begin(w.id)
@@ -1446,6 +1451,47 @@ final class AppStore {
         let n = callingYou.count
         let label = n > 0 ? String(n) : nil
         if NSApp.dockTile.badgeLabel != label { NSApp.dockTile.badgeLabel = label }
+    }
+
+    /// Completes a work: it leaves the list at once, and comes back with why
+    /// (the sheet open again) when the daemon refuses, as it does for work
+    /// saved nowhere else.
+    func complete(_ id: String, discard: Bool = false, trash: [String] = []) async {
+        guard let w = work(id), completing[id] == nil else { return }
+        let draft = drafts.text(id)
+        receive(Event(type: .removed, id: id))
+        completing[id] = w
+        do {
+            _ = try await client.complete(id, discard: discard, trash: trash)
+            completing[id] = nil
+            await refreshSide()
+        } catch {
+            let back = completing.removeValue(forKey: id) ?? w
+            receive(Event(type: .updated, work: back))
+            drafts.set(id, draft)
+            let unsaved = (error as? DaemonError)?.status == 409
+            if !unsaved { notCompleted[id] = error.localizedDescription }
+            if sheet == nil {
+                sheet = .complete(id)
+            } else {
+                self.error = "“\(back.titleLine)” wasn't completed: " + (unsaved ? "it holds work saved nowhere else." : error.localizedDescription)
+            }
+        }
+    }
+
+    /// The daemon still tells of a work while it completes it: that is kept
+    /// for if it comes back, and stays out of the list.
+    private func holdingCompleted(_ ev: Event) -> Event? {
+        guard !completing.isEmpty else { return ev }
+        if let w = ev.work, completing[w.id] != nil {
+            if w.status != Status.completed { completing[w.id] = w }
+            return nil
+        }
+        guard ev.type == .snapshot, let works = ev.works else { return ev }
+        for w in works where completing[w.id] != nil && w.status != Status.completed { completing[w.id] = w }
+        var ev = ev
+        ev.works = works.filter { completing[$0.id] == nil }
+        return ev
     }
 
     /// Reloads the joined machines and the completed works' count.

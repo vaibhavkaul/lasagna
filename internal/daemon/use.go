@@ -310,7 +310,10 @@ func (s *Server) removeFolder(w api.Work) error {
 		return nil
 	}
 	if s.isScratchFolder(w.Folder) {
-		return os.RemoveAll(w.Folder)
+		if err := s.setAside(w.Folder); err != nil {
+			return os.RemoveAll(w.Folder)
+		}
+		return nil
 	}
 	for _, f := range lasagnaFiles(w) {
 		_ = os.Remove(filepath.Join(w.Folder, f))

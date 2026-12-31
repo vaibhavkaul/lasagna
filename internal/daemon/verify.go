@@ -40,7 +40,7 @@ Whatever you're asked, first read the plan as it is now with the lasagna ` + "`s
 
 ` + tryHow + `
 
-- **Testing a phase.** Go through every check yourself, as the user will, with its PRs as they are now. Take a picture of what you saw for each and save it in this task's folder (a screenshot, or for work with no screen the real output). Then call ` + "`phase_tested`" + ` with each check's result, what you saw in a sentence, and its pictures. Say it works only if you saw it work. What you couldn't try (a build or a login that isn't there yet) is not_tested, with why: it goes to nobody as a problem, and the phase doesn't pass until it's tested. If only the user has what's missing, say so to them.
+- **Testing a phase.** Go through every check yourself, as the user will, with its PRs as they are now. Take a picture of what you saw for each and save it in this task's folder (a screenshot, or for work with no screen the real output). Then call ` + "`phase_tested`" + ` with each check's result, what you saw in a sentence, and its pictures. Record it whatever its PRs look like: a red or unfinished PR never means you keep the results to yourself. Say it works only if you saw it work. What you couldn't try (a build or a login that isn't there yet) is not_tested, with why: it goes to nobody as a problem, and the phase doesn't pass until it's tested. If only the user has what's missing, say so to them.
    - What doesn't work goes to the lead developer by itself: say what you did, what you saw and what should have happened, so they can find it without asking you.
    - When everything works, the user goes through the checks. Keep the app up until they're done.
    - Testing again after a PR changed: test what didn't work or couldn't be tested, what the change could touch, and the main path. For a merge from main alone the main path is enough. Leave out of ` + "`phase_tested`" + ` a check that worked and that you didn't do again: it keeps its result, marked as from the earlier run. Every run is kept for the user to compare. Mark again on a check whose earlier tick by the user no longer counts, and no other.
@@ -131,10 +131,11 @@ func settle(t *api.Trial, f *api.PhaseTest) {
 
 // phaseBuild is how far the building of a phase is.
 type phaseBuild struct {
-	// finished: every step is merged or done. built: every PR in it is
-	// green and its agent has finished; steps with no repo, such as a
-	// rollout, come after and don't count. merging: some PR has merged.
-	finished, built, merging bool
+	// finished: every step is merged or done. coded: every step has its PR
+	// and its agent has finished; steps with no repo, such as a rollout,
+	// come after and don't count. built: coded, and every PR is green.
+	// merging: some PR has merged.
+	finished, coded, built, merging bool
 	// heads is each PR's last commit, by address.
 	heads map[string]string
 	// unchecked: an open PR shows no checks, passing or not.
@@ -142,7 +143,7 @@ type phaseBuild struct {
 }
 
 func (s *Server) buildOf(p api.Project, phase string, stages api.TaskStages) phaseBuild {
-	b := phaseBuild{finished: true, built: true, heads: map[string]string{}}
+	b := phaseBuild{finished: true, coded: true, built: true, heads: map[string]string{}}
 	counted := false
 	steps := stepsOf(p, phase)
 	for _, t := range steps {
@@ -164,6 +165,7 @@ func (s *Server) buildOf(p api.Project, phase string, stages api.TaskStages) pha
 		counted = true
 		stage := stages.Stages[t.WorkID].Stage
 		ready := t.Linked && len(open) > 0 || !t.Linked && (stage == api.TaskTesting || stage == api.TaskDone)
+		b.coded = b.coded && ready
 		if !ready || slices.ContainsFunc(open, func(pr api.PR) bool {
 			return pr.CI == "failing" || pr.CI == "pending" || pr.Conflict || pr.Commit == ""
 		}) {
@@ -171,7 +173,7 @@ func (s *Server) buildOf(p api.Project, phase string, stages api.TaskStages) pha
 		}
 	}
 	b.finished = b.finished && len(steps) > 0
-	b.built = b.built && counted
+	b.coded, b.built = b.coded && counted, b.built && counted
 	return b
 }
 
@@ -299,7 +301,8 @@ func phaseState(b phaseBuild, f api.PhaseTest, checks []*api.TrialCheck) string 
 		return api.PhaseReview
 	case some(func(c *api.TrialCheck) bool { return c.Tested == api.CheckWrong || c.Result == api.CheckWrong }) && (!b.built || b.upToDate(f)):
 		return api.PhaseFixing
-	case !b.built:
+	case !b.built && !(b.coded && b.upToDate(f) && f.Passed != 0):
+		// A red PR doesn't undo a test that passed on the same code.
 		return api.PhaseBuilding
 	case !b.upToDate(f) || f.Passed == 0:
 		return api.PhaseTesting
@@ -521,9 +524,6 @@ func (s *Server) PhaseTested(id string, req api.PhaseTested) (api.Project, error
 		}
 		return s.saveTrial(p.ID, t)
 	}
-	if !build.built {
-		return p, badRequest("this phase isn't built yet: not every PR in it is there and green")
-	}
 	checks := checksOf(t, req.Phase)
 	if len(checks) == 0 {
 		return p, badRequest("this phase has no checks: write them first with phase_checks")
@@ -596,7 +596,7 @@ func (s *Server) PhaseTested(id string, req api.PhaseTested) (api.Project, error
 		if _, err := s.deliver(p.ID, msg+"\n\n"+next, api.DeliveryProject); err != nil {
 			return p, err
 		}
-	} else if was == 0 && f.Passed != 0 && f.Verified == 0 {
+	} else if was == 0 && f.Passed != 0 && f.Verified == 0 && build.coded {
 		s.notice(api.Notice{Work: p.ID, Title: "Ready for you to check: " + ph.Title, Body: "It all worked for " + titled(p, api.MemberVerifier, "the verifier") + ". Go through the checks on the project's Verify page."})
 	}
 	defer func() { go s.advanceProjects() }()

@@ -174,6 +174,7 @@ type prJSON struct {
 		Context    string `json:"context"`
 		Workflow   string `json:"workflowName"`
 		Started    string `json:"startedAt"`
+		Details    string `json:"detailsUrl"`
 	} `json:"statusCheckRollup"`
 	// Only counted: a workflow fires when there are more than last time.
 	Comments []json.RawMessage `json:"comments"`
@@ -192,12 +193,12 @@ func (it prJSON) pr() api.PR {
 	var failing []string
 	latest := map[string]string{}
 	for _, c := range it.Checks {
-		if k := c.Workflow + "/" + c.Name + c.Context; c.Started > latest[k] {
-			latest[k] = c.Started
+		if k := c.Workflow + "/" + c.Name + c.Context; runOrder(c.Details, c.Started) > latest[k] {
+			latest[k] = runOrder(c.Details, c.Started)
 		}
 	}
 	for _, c := range it.Checks {
-		if c.Started < latest[c.Workflow+"/"+c.Name+c.Context] || approvalCheck.MatchString(c.Name+c.Context) {
+		if runOrder(c.Details, c.Started) < latest[c.Workflow+"/"+c.Name+c.Context] || approvalCheck.MatchString(c.Name+c.Context) {
 			continue
 		}
 		result := strings.ToUpper(c.Conclusion + c.State)
@@ -216,6 +217,18 @@ func (it prJSON) pr() api.PR {
 	return api.PR{Number: it.Number, Title: it.Title, State: it.State, Draft: it.IsDraft,
 		URL: it.URL, CI: ci, Review: it.ReviewDecision, Comments: len(it.Comments) + len(it.Reviews), Failing: failing,
 		Base: it.BaseRefName, Head: it.HeadRefName, Commit: it.HeadRefOid, Conflict: it.Mergeable == "CONFLICTING" && it.State == "OPEN"}
+}
+
+var actionsRun = regexp.MustCompile(`/actions/runs/(\d+)`)
+
+// runOrder sorts a check's runs. A GitHub Actions run is as new as its
+// number: one run again keeps it, and judges the PR as it was back then.
+func runOrder(details, started string) string {
+	n := ""
+	if m := actionsRun.FindStringSubmatch(details); m != nil {
+		n = m[1]
+	}
+	return fmt.Sprintf("%020s %s", n, started)
 }
 
 // PRs lists the pull requests from branch in repo (owner/name).

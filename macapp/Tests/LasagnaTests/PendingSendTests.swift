@@ -107,6 +107,31 @@ final class PendingSendTests: XCTestCase {
         XCTAssertEqual(s.work("a")?.agentName, "Noor")
     }
 
+    /// A completed work leaves the list before the daemon answers, and what
+    /// the daemon says of it meanwhile doesn't bring it back. One it refuses
+    /// returns with its draft and the sheet.
+    func testCompleteLeavesAtOnce() async {
+        let s = store(status: 500)
+        s.drafts.set("a", "half a thought")
+        let done = Task { await s.complete("a") }
+        while s.completing["a"] == nil { await Task.yield() }
+        s.receive(Event(type: .updated, work: Work(id: "a", summary: "Retry invoice exports", status: Status.ended)))
+        XCTAssertNil(s.work("a"))
+        await done.value
+        XCTAssertEqual(s.work("a")?.status, Status.ended)
+        XCTAssertEqual(s.drafts.text("a"), "half a thought")
+        XCTAssertEqual(s.sheet, .complete("a"))
+        XCTAssertNotNil(s.notCompleted["a"])
+        s.drafts.clear("a")
+
+        StubDaemon.status = 200
+        StubDaemon.sendBody = #"{"id":"a","summary":"Retry invoice exports","status":"completed"}"#
+        defer { StubDaemon.sendBody = nil }
+        await s.complete("a")
+        XCTAssertNil(s.work("a"))
+        XCTAssertTrue(s.completing.isEmpty)
+    }
+
     /// A sent message shows at once, pending; the transcript's item for it
     /// takes its place, so it shows once.
     func testPendingReplacedByTranscript() {

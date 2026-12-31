@@ -251,7 +251,7 @@ private struct ShopTaskRow: View {
     var body: some View {
         let p = task.progress
         let on = task.work != nil && store.boardDetail == task.work?.id || task.step != nil && store.planPick == .step(task.step!)
-        let color = p.needsYou ? NeedsKind.amber : p.stuck || p.stopped ? Palette.danger : p.quiet ? Palette.faint : p.step == .building || p.step == .open ? Palette.accent : Palette.success
+        let color = p.needsYou ? NeedsKind.amber : p.stuck || p.stopped ? Palette.danger : p.fixing ? Palette.warning : p.quiet ? Palette.faint : p.step == .building || p.step == .open ? Palette.accent : Palette.success
         Button { store.openShopTask(task, in: room) } label: {
             HStack(spacing: 7) {
                 RoundedRectangle(cornerRadius: 1).fill(PhaseInk.page(task.phase) ?? .clear).frame(width: 3, height: 14)

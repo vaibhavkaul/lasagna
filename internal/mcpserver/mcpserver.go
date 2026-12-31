@@ -610,7 +610,7 @@ func New(backend func(context.Context) Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "phase_tested", Annotations: readOnly,
-		Description: "For a project's verifier: say how testing a phase went, each check with what you saw and your pictures of it. Each call is kept as a run of its own. What doesn't work goes to the lead developer by itself, and Lasagna asks you to test the phase again once it's fixed; when everything works the user is told to go through it. What couldn't be tried is not_tested, not a problem. With live, say how a merged phase does live."},
+		Description: "For a project's verifier: say how testing a phase went, each check with what you saw and your pictures of it. Each call is kept as a run of its own, also while a PR is red or unfinished. What doesn't work goes to the lead developer by itself, and Lasagna asks you to test the phase again once it's fixed; when everything works the user is told to go through it. What couldn't be tried is not_tested, not a problem. With live, say how a merged phase does live."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in phaseTestedIn) (*mcp.CallToolResult, any, error) {
 			p, err := backend(ctx).PhaseTested(workID, in.request())
 			if err != nil {

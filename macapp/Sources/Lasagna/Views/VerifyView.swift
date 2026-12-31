@@ -195,7 +195,7 @@ private struct PhaseTestCard: View {
         let v = tester ?? "the verifier", V = tester ?? "The verifier"
         let lead = store.work(project.id)?.agentName.nonEmpty.map { $0 + ", the lead," } ?? "The lead developer"
         return switch s {
-        case .building: "\(built) of \(steps.count) steps are built. " + (checks.isEmpty ? "Ask \(v) how it would test this." : "This is how \(v) will test it. Tell it in its chat if you want something else.")
+        case .building: "\(built) of \(steps.count) steps are built. " + (again ? "\(V) has tested it already. If its code changes, that counts as an earlier version." : checks.isEmpty ? "Ask \(v) how it would test this." : "This is how \(v) will test it. Tell it in its chat if you want something else.")
         case .next: "Its PRs are green. The phase before it comes first."
         case .testing: again ? "The fixes are in and its PRs are green. \(V) tests it again by itself." : "Its PRs are green. Tell \(v) in the chat when you want it tested."
         case .fixing: "Something didn't work. \(lead) is getting it fixed, then \(v) tests it again by itself."

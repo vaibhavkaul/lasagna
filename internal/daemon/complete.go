@@ -3,9 +3,12 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -49,6 +52,16 @@ func (s *Server) Complete(id string, discard bool) (api.Work, []api.Unsaved, err
 // complete is Complete that also moves the work's files named in
 // trash to the Trash; trashErr says which of them couldn't go (they stay).
 func (s *Server) complete(id string, discard bool, trash []string) (_ api.Work, _ []api.Unsaved, trashErr, _ error) {
+	// Looking for unsaved work reads every file of a big repo, so it is
+	// done before the lock, and again only if the repos changed meanwhile.
+	seen, err := s.Store.Get(id)
+	if err != nil {
+		return api.Work{}, nil, nil, err
+	}
+	if seen.Status == api.StatusCompleted {
+		return seen, nil, nil, nil
+	}
+	unsaved := unsavedIn(seen)
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	w, err := s.Store.Get(id)
@@ -58,7 +71,9 @@ func (s *Server) complete(id string, discard bool, trash []string) (_ api.Work, 
 	if w.Status == api.StatusCompleted {
 		return w, nil, nil, nil
 	}
-	unsaved := unsavedIn(w)
+	if !sameCheckouts(seen, w) {
+		unsaved = unsavedIn(w)
+	}
 	if len(unsaved) > 0 && !discard {
 		return w, unsaved, nil, ErrUnsaved
 	}
@@ -78,7 +93,7 @@ func (s *Server) complete(id string, discard bool, trash []string) (_ api.Work, 
 			if _, err := os.Stat(r.Worktree); err == nil {
 				// Checked above: nothing here is lost, or the user chose to
 				// discard it. --force also takes untracked files.
-				if err := removeWorktree(r.Path, r.Worktree); err != nil {
+				if err := s.dropWorktree(r.Path, r.Worktree); err != nil {
 					return w, nil, nil, fmt.Errorf("removing the %s worktree: %w", r.Name, err)
 				}
 			}
@@ -101,6 +116,77 @@ func (s *Server) complete(id string, discard bool, trash []string) (_ api.Work, 
 	s.forgetWork(id)
 	w, err = s.Store.Get(id)
 	return w, nil, trashErr, err
+}
+
+// sameCheckouts reports whether a and b hold the same repos and branches.
+func sameCheckouts(a, b api.Work) bool {
+	return slices.EqualFunc(a.Repos, b.Repos, func(x, y api.WorkRepo) bool {
+		return x.Path == y.Path && x.Worktree == y.Worktree && x.Branch == y.Branch
+	})
+}
+
+// dropWorktree removes a work's checkout of a repo without waiting for its
+// files to be deleted: a linked worktree is set aside and git forgets it.
+// Anything else (a repo's own checkout, a locked worktree, one git can't
+// read) goes to removeWorktree, which refuses what git refuses.
+func (s *Server) dropWorktree(main, path string) error {
+	out, err := exec.Command("git", "-C", path, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel").Output()
+	dirs := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if err != nil || len(dirs) != 3 || dirs[0] == dirs[1] || !sameFile(dirs[2], path) {
+		return removeWorktree(main, path)
+	}
+	if _, err := os.Stat(filepath.Join(dirs[0], "locked")); err == nil {
+		return removeWorktree(main, path)
+	}
+	if err := s.setAside(path); err != nil {
+		return removeWorktree(main, path)
+	}
+	_ = exec.Command("git", "--git-dir", dirs[1], "worktree", "prune").Run()
+	return nil
+}
+
+func sameFile(a, b string) bool {
+	x, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	y, err := os.Stat(b)
+	return err == nil && os.SameFile(x, y)
+}
+
+// removingDir holds folders already removed as far as anyone can tell,
+// until their files are deleted.
+func (s *Server) removingDir() string { return filepath.Join(s.StateDir, "removing") }
+
+// setAside moves a folder out of the way at once and deletes it in the
+// background: a checkout with its packages can hold 300,000 files.
+func (s *Server) setAside(path string) error {
+	if err := os.MkdirAll(s.removingDir(), 0o700); err != nil {
+		return err
+	}
+	slot, err := os.MkdirTemp(s.removingDir(), "")
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(path, filepath.Join(slot, filepath.Base(path))); err != nil {
+		_ = os.Remove(slot)
+		return err
+	}
+	go s.ClearRemoved()
+	return nil
+}
+
+// ClearRemoved deletes what was set aside, also by a daemon that stopped
+// before it was done.
+func (s *Server) ClearRemoved() {
+	s.clearing.Lock()
+	defer s.clearing.Unlock()
+	entries, _ := os.ReadDir(s.removingDir())
+	for _, e := range entries {
+		if err := os.RemoveAll(filepath.Join(s.removingDir(), e.Name())); err != nil {
+			log.Printf("deleting a completed task's files: %v", err)
+		}
+	}
 }
 
 // removeWorktree removes a work's checkout of a repo. One git no longer

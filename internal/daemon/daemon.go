@@ -155,6 +155,8 @@ type Server struct {
 	kickInit sync.Once
 	// changing serializes changes to works, so two add-repos can't race.
 	changing sync.Mutex
+	// clearing is held while set-aside folders are deleted.
+	clearing sync.Mutex
 	// resumeMu keeps the watcher from reaping a session while Resume opens it.
 	resumeMu sync.Mutex
 	// held is the agent command of each work made with Hold and not started

@@ -275,6 +275,7 @@ func runDaemon(args []string) error {
 	go srv.WatchBrigade(context.Background())
 	go srv.Poll(context.Background())
 	go srv.KeepTeammates(context.Background())
+	go srv.ClearRemoved()
 	// The web UI for other devices, when it was on before this start.
 	go srv.RestoreWeb(context.Background())
 	// The main this machine joined, if any.
